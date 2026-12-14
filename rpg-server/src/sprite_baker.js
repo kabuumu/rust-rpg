@@ -10,6 +10,8 @@
 
   const VIRTUAL_W = 428;
   const VIRTUAL_H = 240;
+  const RENDER_W = 856;
+  const RENDER_H = 480;
 
   const ZOOM_PRESETS = {
     Close: { orthoH: 9.2 },
@@ -2033,6 +2035,56 @@
     const floorBp = floorMap ? TileModelEngine.get(floorMap.tile_model_id) : null;
     const brazierMap = TileModelEngine.resolveMapping("Brazier");
 
+    if (state.zone_id === "Village") {
+      const surfaces = state.surface_tags || [];
+      mb.surfaceClass = SURF_ENV;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const idx = y * w + x;
+          const vis = visible[idx];
+          const exp = explored[idx];
+          if (!exp && !vis) continue;
+          const visVal = vis ? 1.0 : 0.45;
+          mb.visState = visVal;
+          const th = tileHash(x, y);
+          const surf = surfaces[idx] || 0;
+          const jit = Math.round((th - 0.5) * 14);
+          let baseCol;
+          if (surf === 1) {
+            baseCol = [86 + jit, 84 + jit, 80 + jit];
+          } else if (surf === 3) {
+            baseCol = [78 + jit, 64 + jit, 50 + jit];
+          } else if (surf === 4) {
+            baseCol = [68 + jit, 52 + jit, 38 + jit];
+          } else if (surf === 5) {
+            baseCol = [92 + jit, 94 + jit, 102 + jit];
+          } else {
+            baseCol = [54 + jit, 68 + jit, 42 + jit];
+          }
+          mb.addFlatRect(x, 0.0, y, x + 1, y + 1, baseCol);
+          if (surf === 1 || surf === 5) {
+            const seamCol = [
+              Math.max(20, baseCol[0] - 16),
+              Math.max(20, baseCol[1] - 16),
+              Math.max(20, baseCol[2] - 16),
+            ];
+            mb.addFlatRect(x + 0.04, 0.004, y + 0.04, x + 0.46, y + 0.46, seamCol);
+            mb.addFlatRect(x + 0.54, 0.004, y + 0.54, x + 0.96, y + 0.96, seamCol);
+          } else if (surf === 2 && ((x * 7 + y * 13) % 5 === 0)) {
+            mb.addFlatRect(x + 0.25, 0.004, y + 0.25, x + 0.72, y + 0.68, [46 + jit, 60 + jit, 36 + jit]);
+          }
+        }
+      }
+      for (const pt of (state.portals || [])) {
+        if (isExpOrVis(pt.x, pt.y)) {
+          mb.visState = 1.0;
+          mb.surfaceClass = SURF_ENV;
+          mb.addFlatRect(pt.x + 0.06, 0.014, pt.y + 0.06, pt.x + pt.w - 0.06, pt.y + pt.h - 0.06, [126, 122, 114]);
+        }
+      }
+      return { verts: new Float32Array(mb.verts), dynamicProps, staticLights, hingedDoors, groundGltfDraws: [] };
+    }
+
     const renderedDoors = new Set();
 
     for (let y = 0; y < h; y++) {
@@ -2195,12 +2247,16 @@
       }
     }
 
-    // 3D Floor Loot Props (single-source ItemModelBlueprint)
+    // 3D Floor Loot Props (single-source ItemModelBlueprint or Quaternius 3D weapon)
+    const groundGltfDraws = [];
     for (const g of (state.ground_items || [])) {
       if (!isExpOrVis(g.x, g.y)) continue;
       const visVal = visible[g.y * w + g.x] ? 1.0 : 0.45;
       const mat = mat4RotateY(mat4Translate(mat4Identity(), g.x + 0.5, 0.08, g.y + 0.5), tileHash(g.x, g.y) * 2.5);
-      if (window.ItemIconBaker) {
+      if (window.QuaterniusAssets && window.QuaterniusAssets.hasWeaponModel(g.item)) {
+        const wDraws = window.QuaterniusAssets.buildWeaponDraw(g.item, mat, "ground", visVal);
+        if (wDraws) groundGltfDraws.push(...wDraws);
+      } else if (window.ItemIconBaker) {
         window.ItemIconBaker.appendItemBlueprintMesh(mb, mat, g.item, "ground", {
           visState: visVal,
           lights: staticLights,
@@ -2208,7 +2264,7 @@
       }
     }
 
-    return { verts: new Float32Array(mb.verts), dynamicProps, staticLights, hingedDoors };
+    return { verts: new Float32Array(mb.verts), dynamicProps, staticLights, hingedDoors, groundGltfDraws };
   }
 
   // Per-door swing tracker (presentation only; passability follows the core `open` flag immediately).
@@ -2231,6 +2287,7 @@
         : Math.max(target, entry.value - stepAmount);
       return entry.value;
     },
+
     isAnimating() {
       for (const entry of this.doors.values()) {
         if (entry.value !== entry.target) return true;
@@ -2254,7 +2311,7 @@
     const isSolidAt = (tx, ty) => {
       if (tx < 0 || ty < 0 || tx >= w || ty >= h) return true;
       const t = tiles[ty * w + tx];
-      return t === "Wall" || t === "Pillar" || (typeof t === "object" && t.LinkedDoor && !t.LinkedDoor.open);
+      return t === "Wall" || t === "Pillar" || t === "PropSolid" || (typeof t === "object" && t.LinkedDoor && !t.LinkedDoor.open);
     };
 
     // 1. Dynamic / Oscillating Tile Props (Braziers, Crystal Obelisks, Eldritch Spires, Bone Altars)
@@ -2284,6 +2341,76 @@
         stateBlend: { from: "closed", to: "open", t },
         paletteOverrides: door.paletteOverrides,
       });
+    }
+
+    // 1c. Static Quaternius .gltf Architecture, Props & Nature (with indoor Dual Cutaway)
+    const staticGltfDraws = [];
+    if (Array.isArray(state.static_meshes) && state.static_meshes.length > 0 && window.QuaterniusAssets) {
+      let activeBuildingId = null;
+      if (p && Array.isArray(state.building_ids)) {
+        for (let dy = 0; dy < p.h && activeBuildingId === null; dy++) {
+          for (let dx = 0; dx < p.w && activeBuildingId === null; dx++) {
+            const bid = state.building_ids[(p.y + dy) * w + (p.x + dx)];
+            if (bid !== null && bid !== undefined) activeBuildingId = bid;
+          }
+        }
+      }
+      const doorOpenMap = new Map();
+      for (let i = 0; i < tiles.length; i++) {
+        const t = tiles[i];
+        if (t && typeof t === "object" && t.LinkedDoor) {
+          doorOpenMap.set(t.LinkedDoor.door_id, !!t.LinkedDoor.open);
+        }
+      }
+      const exploredArr = state.explored || [];
+      for (const m of state.static_meshes) {
+        const tx = Math.max(0, Math.min(w - 1, Math.floor(m.x)));
+        const tz = Math.max(0, Math.min(h - 1, Math.floor(m.z)));
+        const tidx = tz * w + tx;
+        const isVis = !!visible[tidx];
+        const isExp = !!exploredArr[tidx];
+        if (!isVis && !isExp) continue;
+        const visVal = isVis ? 1.0 : 0.45;
+
+        if (m.light_rgb && m.light_radius && visVal >= 0.7) {
+          const off = m.light_offset || [0, 0.4, 0.5];
+          collectedLights.push({
+            x: m.x + off[0],
+            y: m.y + off[1],
+            z: m.z + off[2],
+            radius: m.light_radius,
+            rgb: m.light_rgb,
+            flicker: 0.08,
+            pulse_hz: 2.2,
+            phase: (m.x * 0.7 + m.z * 0.3),
+          });
+        }
+
+        let scaleYMult = 1.0;
+        if (activeBuildingId !== null && m.building_id === activeBuildingId) {
+          if (m.cutaway_role === "roof") continue;
+          if (m.cutaway_role === "front_wall") {
+            if (m.light_rgb) continue;
+            scaleYMult = 0.11;
+          }
+        }
+
+        let extraRotYDeg = 0;
+        if (m.cutaway_role === "door_leaf" && m.door_id !== null && m.door_id !== undefined) {
+          const isOpen = !!doorOpenMap.get(m.door_id);
+          const swingT = DoorSwing.progress(m.door_id, isOpen, nowMs);
+          extraRotYDeg = swingT * (m.hinge_swing_deg || 0);
+        }
+
+        const draws = window.QuaterniusAssets.buildStaticMeshDraws(m, visVal, {
+          scaleYMult,
+          extraRotYDeg,
+          allowOcclusion: true,
+        });
+        if (draws && draws.length > 0) {
+          staticGltfDraws.push(...draws);
+        }
+      }
     }
 
     // 2. Telegraph Danger Zones
@@ -2368,6 +2495,7 @@
 
     // 4. Visible Multi-Tile 3D Actors + Contact Shadows + Wall-Clip Prevention
     let actorDrawCount = 0;
+    const gltfDraws = [...staticGltfDraws];
     for (const a of state.actors) {
       const ov = overrides[a.id] || {};
       const visAlive = ov.alive !== undefined ? ov.alive : a.alive;
@@ -2465,15 +2593,40 @@
 
       const rootMat = mat4Translate(mat4Identity(), cx, 0.016, cz);
       const actorForRender = (visAlive && a.anim_state === "dead") ? { ...a, anim_state: "idle" } : a;
-      appendBlueprintMesh(mb, actorForRender, 0, rootMat, 1.0, {
-        animType,
-        animProgress,
-        yawOverride,
-        strikeTarget,
-        timeSec,
-        phaseOffset: a.id * 0.61,
-        lights: collectedLights,
-      });
+      if (window.QuaterniusAssets && window.QuaterniusAssets.isReady()) {
+        const bpForScale = ModelEngine.get(a.model_id);
+        const qDraws = window.QuaterniusAssets.buildActorDraws(actorForRender, rootMat, 1.0, {
+          animType,
+          animProgress,
+          yawOverride,
+          timeSec,
+          phaseOffset: a.id * 0.61,
+          idleHeight: bpForScale ? bpForScale.idleHeight : 1.7,
+        });
+        if (qDraws && qDraws.length > 0) {
+          gltfDraws.push(...qDraws);
+        } else {
+          appendBlueprintMesh(mb, actorForRender, 0, rootMat, 1.0, {
+            animType,
+            animProgress,
+            yawOverride,
+            strikeTarget,
+            timeSec,
+            phaseOffset: a.id * 0.61,
+            lights: collectedLights,
+          });
+        }
+      } else {
+        appendBlueprintMesh(mb, actorForRender, 0, rootMat, 1.0, {
+          animType,
+          animProgress,
+          yawOverride,
+          strikeTarget,
+          timeSec,
+          phaseOffset: a.id * 0.61,
+          lights: collectedLights,
+        });
+      }
 
       // Tiny pixel-locked HP bar above wounded or hovered actor
       const dispHp = ov.hp !== undefined ? ov.hp : a.hp;
@@ -2493,7 +2646,7 @@
       }
     }
 
-    return { verts: new Float32Array(mb.verts), actorDrawCount, lights: collectedLights };
+    return { verts: new Float32Array(mb.verts), actorDrawCount, lights: collectedLights, gltfDraws };
   }
 
   // --- Unified David Holland / t3ssel8r WebGL2 Shaders ---
@@ -2597,6 +2750,173 @@
     float packedA = surfClass < 0.5
       ? metal * 0.34
       : (surfClass < 1.5 ? 0.38 + metal * 0.24 : 0.66 + metal * 0.22);
+
+    outAlbedoMetal = vec4(clamp(col, 0.0, 1.0), packedA);
+    outNormDepth = vec4(n * 0.5 + 0.5, vLinearDepth);
+  }`;
+
+  const PASS1_GLTF_VS = `#version 300 es
+  precision highp float;
+  layout(location=0) in vec3 aPos;
+  layout(location=1) in vec3 aNorm;
+  layout(location=2) in vec2 aUv;
+  layout(location=3) in vec4 aJoints;
+  layout(location=4) in vec4 aWeights;
+
+  uniform mat4 uModelView;
+  uniform mat4 uProj;
+  uniform mat4 uModel;
+  uniform float uUseSkinning;
+  uniform float uNormalOffset;
+  uniform mat4 uJointMats[72];
+
+  out vec3 vWorldPos;
+  out vec3 vViewNorm;
+  out vec2 vUv;
+  out float vLinearDepth;
+
+  void main() {
+    vec4 localPos = vec4(aPos + aNorm * uNormalOffset, 1.0);
+    vec3 localNorm = aNorm;
+    if (uUseSkinning > 0.5) {
+      float wSum = aWeights.x + aWeights.y + aWeights.z + aWeights.w;
+      if (wSum > 0.001) {
+        mat4 skinMat =
+          aWeights.x * uJointMats[int(aJoints.x)] +
+          aWeights.y * uJointMats[int(aJoints.y)] +
+          aWeights.z * uJointMats[int(aJoints.z)] +
+          aWeights.w * uJointMats[int(aJoints.w)];
+        localPos = skinMat * localPos;
+        localNorm = mat3(skinMat) * localNorm;
+      }
+    }
+    vec4 worldPos = uModel * localPos;
+    vec3 worldNorm = normalize(mat3(uModel) * localNorm);
+    vec4 vp = uModelView * worldPos;
+    gl_Position = uProj * vp;
+    vWorldPos = worldPos.xyz;
+    vViewNorm = normalize(mat3(uModelView) * worldNorm);
+    vUv = aUv;
+    vLinearDepth = clamp((gl_Position.z * 0.5 + 0.5) * 0.98, 0.0, 0.98);
+  }`;
+
+  const PASS1_GLTF_FS = `#version 300 es
+  precision highp float;
+  in vec3 vWorldPos;
+  in vec3 vViewNorm;
+  in vec2 vUv;
+  in float vLinearDepth;
+
+  uniform sampler2D uBaseColorTex;
+  uniform float uHasTex;
+  uniform vec4 uBaseColorFactor;
+  uniform vec3 uTint;
+  uniform float uRecolorStrength;
+  uniform float uMetalness;
+  uniform float uVisState;
+  uniform float uSurfClass;
+  uniform vec4 uLightPosRad[8];
+  uniform vec4 uLightColor[8];
+  uniform float uUseTorches;
+  uniform float uOcclusionEnabled;
+  uniform vec2 uPlayerScreenPos;
+  uniform float uPlayerViewDepth;
+  uniform vec2 uCursorScreenPos;
+  uniform float uCursorViewDepth;
+
+  layout(location=0) out vec4 outAlbedoMetal;
+  layout(location=1) out vec4 outNormDepth;
+
+  float bayer4x4(ivec2 p) {
+    int x = p.x & 3;
+    int y = p.y & 3;
+    int idx = (y << 2) | x;
+    int m = 0;
+    if (idx == 0) m = 0;
+    else if (idx == 1) m = 8;
+    else if (idx == 2) m = 2;
+    else if (idx == 3) m = 10;
+    else if (idx == 4) m = 12;
+    else if (idx == 5) m = 4;
+    else if (idx == 6) m = 14;
+    else if (idx == 7) m = 6;
+    else if (idx == 8) m = 3;
+    else if (idx == 9) m = 11;
+    else if (idx == 10) m = 1;
+    else if (idx == 11) m = 9;
+    else if (idx == 12) m = 15;
+    else if (idx == 13) m = 7;
+    else if (idx == 14) m = 13;
+    else m = 5;
+    return (float(m) + 0.5) / 16.0;
+  }
+
+  void main() {
+    vec4 texCol = uHasTex > 0.5 ? texture(uBaseColorTex, vUv) : vec4(1.0);
+    if (texCol.a < 0.1) discard;
+    if (uOcclusionEnabled > 0.5) {
+      float keep = 1.0;
+      if (uPlayerViewDepth > 0.0 && vLinearDepth < uPlayerViewDepth - 0.004) {
+        float dp = length((gl_FragCoord.xy - uPlayerScreenPos) * vec2(1.0, 0.78));
+        keep = min(keep, clamp((dp - 28.0) / (62.0 - 28.0), 0.0, 1.0));
+      }
+      if (uCursorViewDepth > 0.0 && vLinearDepth < uCursorViewDepth - 0.004) {
+        float dc = length((gl_FragCoord.xy - uCursorScreenPos) * vec2(1.0, 0.85));
+        keep = min(keep, clamp((dc - 14.0) / (34.0 - 14.0), 0.0, 1.0));
+      }
+      if (keep < 0.999 && bayer4x4(ivec2(gl_FragCoord.xy)) >= keep) {
+        discard;
+      }
+    }
+    vec3 n = normalize(vViewNorm);
+    if (!gl_FrontFacing) n = -n;
+
+    vec3 baseRgb = texCol.rgb * uBaseColorFactor.rgb;
+    float baseLum = dot(baseRgb, vec3(0.299, 0.587, 0.114));
+    vec3 recolored = clamp(vec3(baseLum * 1.65 + 0.14) * uTint, 0.0, 1.0);
+    vec3 col = mix(baseRgb * uTint, recolored, clamp(uRecolorStrength, 0.0, 1.0));
+    if (uUseTorches > 0.5) {
+      float torchAccum = 0.0;
+      vec3 lightColorSum = vec3(0.0);
+      float lightWeightSum = 0.0;
+      for (int i = 0; i < 8; i++) {
+        float rad = uLightPosRad[i].w;
+        if (rad > 0.1) {
+          vec3 diff = vWorldPos - uLightPosRad[i].xyz;
+          float d = length(vec3(diff.x, diff.y * 0.40, diff.z));
+          float att = clamp(1.0 - d / rad, 0.0, 1.0) * uLightColor[i].w;
+          torchAccum = max(torchAccum, att * 1.12) + att * 0.12;
+          float w = att * att;
+          lightColorSum += uLightColor[i].rgb * w;
+          lightWeightSum += w;
+        }
+      }
+      vec2 fc = mod(floor(gl_FragCoord.xy), 2.0);
+      float dither2x2 = (fc.x + fc.y * 2.0) * 0.25 - 0.375;
+      float ring = floor(clamp(torchAccum + dither2x2 * 0.16, 0.0, 0.999) * 5.0) / 4.0;
+      vec3 deepShadow = vec3(0.56, 0.60, 0.78);
+      vec3 midStone = vec3(0.86, 0.86, 0.92);
+      vec3 avgLightRgb = lightWeightSum > 0.0001
+        ? (lightColorSum / lightWeightSum)
+        : vec3(1.0, 0.83, 0.63);
+      vec3 warmPool = mix(vec3(1.10, 0.96, 0.78), avgLightRgb * vec3(1.22, 1.18, 1.14), 0.75);
+      vec3 torchTint = ring < 0.26
+        ? deepShadow
+        : (ring < 0.52
+          ? mix(deepShadow, midStone, 0.55)
+          : (ring < 0.76 ? midStone : mix(midStone, warmPool, 0.85)));
+      col *= torchTint;
+
+      if (uVisState < 0.75) {
+        float lum = dot(col, vec3(0.299, 0.587, 0.114));
+        col = mix(vec3(lum), col, 0.32) * vec3(0.46, 0.50, 0.66);
+      }
+    }
+
+    float metal = clamp(uMetalness, 0.0, 1.0);
+    float packedA = uSurfClass < 0.5
+      ? metal * 0.34
+      : (uSurfClass < 1.5 ? 0.38 + metal * 0.24 : 0.66 + metal * 0.22);
 
     outAlbedoMetal = vec4(clamp(col, 0.0, 1.0), packedA);
     outNormDepth = vec4(n * 0.5 + 0.5, vLinearDepth);
@@ -2902,8 +3222,8 @@
         displayWidth: VIRTUAL_W * 3,
         displayHeight: VIRTUAL_H * 3,
         inventoryCellPx: 20,
-        internalWidth: VIRTUAL_W,
-        internalHeight: VIRTUAL_H,
+        internalWidth: RENDER_W,
+        internalHeight: RENDER_H,
         actorDrawCount: 0,
         bakedCount: 0,
         cacheHits: 0,
@@ -2913,7 +3233,32 @@
       if (!gl) return;
 
       this.prog1 = createProgram(gl, PASS1_VS, PASS1_FS);
+      this.prog1Gltf = createProgram(gl, PASS1_GLTF_VS, PASS1_GLTF_FS);
       this.prog2 = createProgram(gl, PASS2_VS, PASS2_FS);
+      this.gltfUniforms = {
+        uModelView: gl.getUniformLocation(this.prog1Gltf, "uModelView"),
+        uProj: gl.getUniformLocation(this.prog1Gltf, "uProj"),
+        uModel: gl.getUniformLocation(this.prog1Gltf, "uModel"),
+        uUseSkinning: gl.getUniformLocation(this.prog1Gltf, "uUseSkinning"),
+        uNormalOffset: gl.getUniformLocation(this.prog1Gltf, "uNormalOffset"),
+        uJointMats: gl.getUniformLocation(this.prog1Gltf, "uJointMats"),
+        uBaseColorTex: gl.getUniformLocation(this.prog1Gltf, "uBaseColorTex"),
+        uHasTex: gl.getUniformLocation(this.prog1Gltf, "uHasTex"),
+        uBaseColorFactor: gl.getUniformLocation(this.prog1Gltf, "uBaseColorFactor"),
+        uTint: gl.getUniformLocation(this.prog1Gltf, "uTint"),
+        uRecolorStrength: gl.getUniformLocation(this.prog1Gltf, "uRecolorStrength"),
+        uMetalness: gl.getUniformLocation(this.prog1Gltf, "uMetalness"),
+        uVisState: gl.getUniformLocation(this.prog1Gltf, "uVisState"),
+        uSurfClass: gl.getUniformLocation(this.prog1Gltf, "uSurfClass"),
+        uUseTorches: gl.getUniformLocation(this.prog1Gltf, "uUseTorches"),
+        uLightPosRad: gl.getUniformLocation(this.prog1Gltf, "uLightPosRad"),
+        uLightColor: gl.getUniformLocation(this.prog1Gltf, "uLightColor"),
+        uOcclusionEnabled: gl.getUniformLocation(this.prog1Gltf, "uOcclusionEnabled"),
+        uPlayerScreenPos: gl.getUniformLocation(this.prog1Gltf, "uPlayerScreenPos"),
+        uPlayerViewDepth: gl.getUniformLocation(this.prog1Gltf, "uPlayerViewDepth"),
+        uCursorScreenPos: gl.getUniformLocation(this.prog1Gltf, "uCursorScreenPos"),
+        uCursorViewDepth: gl.getUniformLocation(this.prog1Gltf, "uCursorViewDepth"),
+      };
 
       this.meshVao = gl.createVertexArray();
       this.meshVbo = gl.createBuffer();
@@ -3014,6 +3359,63 @@
         gl.drawArrays(gl.TRIANGLES, 0, verts.length / 12);
       }
 
+      if (opts.gltfDraws && opts.gltfDraws.length > 0 && this.prog1Gltf) {
+        const u = this.gltfUniforms;
+        gl.useProgram(this.prog1Gltf);
+        gl.uniformMatrix4fv(u.uModelView, false, mv);
+        gl.uniformMatrix4fv(u.uProj, false, proj);
+        gl.uniform1f(u.uUseTorches, opts.useTorches ? 1.0 : 0.0);
+        gl.uniform4fv(u.uLightPosRad, opts.lightPosRad || new Float32Array(32));
+        gl.uniform4fv(u.uLightColor, opts.lightColor || new Float32Array(32));
+        gl.uniform1i(u.uBaseColorTex, 2);
+        const occ = opts.occlusion || null;
+        const pPos = (occ && occ.playerScreenPos) || [0, 0];
+        const cPos = (occ && occ.cursorScreenPos) || [0, 0];
+        gl.uniform2f(u.uPlayerScreenPos, pPos[0], pPos[1]);
+        gl.uniform1f(u.uPlayerViewDepth, (occ && occ.playerViewDepth) || 0.0);
+        gl.uniform2f(u.uCursorScreenPos, cPos[0], cPos[1]);
+        gl.uniform1f(u.uCursorViewDepth, (occ && occ.cursorViewDepth) || 0.0);
+
+        for (const d of opts.gltfDraws) {
+          const pr = d.prim;
+          gl.uniformMatrix4fv(u.uModel, false, d.modelMat);
+          gl.uniform1f(u.uOcclusionEnabled, d.occlusionEnabled ? 1.0 : 0.0);
+          gl.uniform1f(u.uUseSkinning, d.useSkinning ? 1.0 : 0.0);
+          gl.uniform1f(u.uNormalOffset, d.normalOffset ?? 0.0);
+          if (d.useSkinning && d.jointMats) {
+            gl.uniformMatrix4fv(u.uJointMats, false, d.jointMats);
+          }
+          if (pr.tex) {
+            gl.activeTexture(gl.TEXTURE2);
+            gl.bindTexture(gl.TEXTURE_2D, pr.tex);
+            gl.uniform1f(u.uHasTex, 1.0);
+          } else {
+            gl.uniform1f(u.uHasTex, 0.0);
+          }
+          const bcf = pr.baseColorFactor || [1, 1, 1, 1];
+          gl.uniform4f(u.uBaseColorFactor, bcf[0], bcf[1], bcf[2], bcf[3]);
+          const tint = d.tint || [1, 1, 1];
+          gl.uniform3f(u.uTint, tint[0], tint[1], tint[2]);
+          gl.uniform1f(u.uRecolorStrength, d.recolorStrength ?? 0.0);
+          gl.uniform1f(u.uMetalness, d.metalness ?? pr.metalness ?? 0.0);
+          gl.uniform1f(u.uVisState, d.visState ?? 1.0);
+          gl.uniform1f(u.uSurfClass, d.surfClass ?? 2.0);
+
+          gl.bindVertexArray(pr.vao);
+          if (d.iboOverride) {
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, d.iboOverride);
+            gl.drawElements(gl.TRIANGLES, d.drawCountOverride, pr.indexType, 0);
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, pr.ibo);
+          } else if (pr.hasIndices) {
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, pr.ibo);
+            gl.drawElements(gl.TRIANGLES, pr.drawCount, pr.indexType, 0);
+          } else {
+            gl.drawArrays(gl.TRIANGLES, 0, pr.drawCount);
+          }
+        }
+        gl.bindVertexArray(null);
+      }
+
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, w, h);
       gl.disable(gl.DEPTH_TEST);
@@ -3064,7 +3466,8 @@
         : "";
       const pal = actor.palette_overrides ? JSON.stringify(actor.palette_overrides) : "";
       const pose = poseOverride || actor.anim_state || "idle";
-      return `${actor.model_id || ""}:${actor.model_scale || 1}:${pal}:${armKey}:${clk}:${mh}:${oh}:${actor.stance_pose}:${pose}:${f[0]},${f[1]}:${fIdx % 4}:${res}`;
+      const qFlag = window.QuaterniusAssets && window.QuaterniusAssets.isReady() ? 1 : 0;
+      return `q${qFlag}:${actor.model_id || ""}:${actor.model_scale || 1}:${pal}:${armKey}:${clk}:${mh}:${oh}:${actor.stance_pose}:${pose}:${f[0]},${f[1]}:${fIdx % 4}:${res}`;
     }
 
     bake(actor, frameIdx, opts = {}) {
@@ -3083,15 +3486,7 @@
       }
       if (!core.gl) return null;
 
-      const mb = new MeshBuilder();
       const actorForMesh = facing === actor.facing ? actor : { ...actor, facing };
-      appendBlueprintMesh(mb, actorForMesh, fIdx, mat4Identity(), 1.0, {
-        poseOverride,
-        animType: opts.animType || null,
-        animProgress: opts.animProgress || 0,
-      });
-      const verts = new Float32Array(mb.verts);
-
       const bp = ModelEngine.get(actor.model_id);
       const estH = (bp ? bp.idleHeight : 1.7) * (actor.model_scale || 1.0);
       const orthoH = Math.max(1.25, estH * 1.32);
@@ -3104,12 +3499,37 @@
       mv = mat4RotateX(mv, PAPERDOLL_PITCH_RAD);
       const proj = mat4Ortho(-halfH, halfH, -halfH, halfH, 0.5, 10.0);
 
-      core.renderTwoPass(res, res, mv, proj, [verts], {
-        useTorches: false,
-        lightLevel: 1.0,
-        depthThresh: 0.022,
-        isScene: false,
-      });
+      if (window.QuaterniusAssets && window.QuaterniusAssets.isReady()) {
+        const qDraws = window.QuaterniusAssets.buildActorDraws(actorForMesh, mat4Identity(), 1.0, {
+          poseOverride,
+          animType: opts.animType || null,
+          animProgress: opts.animProgress || 0,
+          timeSec: 0,
+          phaseOffset: 0,
+          idleHeight: bp ? bp.idleHeight : 1.7,
+        });
+        core.renderTwoPass(res, res, mv, proj, [], {
+          useTorches: false,
+          lightLevel: 1.0,
+          depthThresh: 0.022,
+          isScene: false,
+          gltfDraws: qDraws,
+        });
+      } else {
+        const mb = new MeshBuilder();
+        appendBlueprintMesh(mb, actorForMesh, fIdx, mat4Identity(), 1.0, {
+          poseOverride,
+          animType: opts.animType || null,
+          animProgress: opts.animProgress || 0,
+        });
+        const verts = new Float32Array(mb.verts);
+        core.renderTwoPass(res, res, mv, proj, [verts], {
+          useTorches: false,
+          lightLevel: 1.0,
+          depthThresh: 0.022,
+          isScene: false,
+        });
+      }
 
       const out = document.createElement("canvas");
       out.width = res;
@@ -3176,6 +3596,10 @@
       this.lastCam = null;
     }
 
+    getGL() {
+      return core.gl;
+    }
+
     isAnimating() {
       return DoorSwing.isAnimating();
     }
@@ -3184,7 +3608,8 @@
       if (!core.gl || !state) return;
 
       const themeId = TileModelEngine.theme ? TileModelEngine.theme.theme_id : "none";
-      const envKey = `${themeId}:${TileModelEngine.blueprints.size}:${state.state_hash}:${state.explored.length}:${(state.decals || []).length}:${(state.ground_items || []).length}:${(state.props || []).length}`;
+      const qFlag = window.QuaterniusAssets && window.QuaterniusAssets.isReady() ? 1 : 0;
+      const envKey = `q${qFlag}:${state.zone_id || "Keep"}:${themeId}:${TileModelEngine.blueprints.size}:${state.state_hash}:${state.explored.length}:${(state.decals || []).length}:${(state.ground_items || []).length}:${(state.props || []).length}`;
       if (this.cachedHash !== envKey) {
         this.cachedEnv = buildStaticEnvironment(state);
         this.cachedHash = envKey;
@@ -3193,11 +3618,12 @@
       const preset = ZOOM_PRESETS[opts.zoomPreset] || ZOOM_PRESETS.Medium;
       const pixelScale = opts.pixelScale || 3;
 
-      // Fixed 428x240 (16:9 widescreen SNES) internal framebuffer + exact integer upscale
-      const intW = VIRTUAL_W;
-      const intH = VIRTUAL_H;
-      const displayW = intW * pixelScale;
-      const displayH = intH * pixelScale;
+      // Fixed 856x480 (16:9 widescreen 480p retro PC) internal framebuffer
+      const intW = RENDER_W;
+      const intH = RENDER_H;
+      const canvasScale = Math.max(1, Math.floor(pixelScale / 2));
+      const displayW = intW * canvasScale;
+      const displayH = intH * canvasScale;
       const renderW = intW + 2;
       const renderH = intH + 2;
 
@@ -3244,6 +3670,27 @@
       const curTick = opts.displayTick !== undefined ? opts.displayTick : (state.world_tick || 0);
       const { lightPosRad, lightColor } = packPointLights(p, dyn.lights, camX, camZ, curTick * 0.01);
 
+      const projectOcclusionTarget = (wx, wy, wz) => {
+        const vx = mv[0] * wx + mv[4] * wy + mv[8] * wz + mv[12];
+        const vy = mv[1] * wx + mv[5] * wy + mv[9] * wz + mv[13];
+        const vz = mv[2] * wx + mv[6] * wy + mv[10] * wz + mv[14];
+        const vw = mv[3] * wx + mv[7] * wy + mv[11] * wz + mv[15];
+        const cx = proj[0] * vx + proj[4] * vy + proj[8] * vz + proj[12] * vw;
+        const cy = proj[1] * vx + proj[5] * vy + proj[9] * vz + proj[13] * vw;
+        const cz = proj[2] * vx + proj[6] * vy + proj[10] * vz + proj[14] * vw;
+        const cw = proj[3] * vx + proj[7] * vy + proj[11] * vz + proj[15] * vw || 1.0;
+        const ndcX = cx / cw;
+        const ndcY = cy / cw;
+        const ndcZ = cz / cw;
+        return {
+          screenPos: [(ndcX * 0.5 + 0.5) * renderW, (ndcY * 0.5 + 0.5) * renderH],
+          viewDepth: Math.max(0.0, Math.min(0.98, (ndcZ * 0.5 + 0.5) * 0.98)),
+        };
+      };
+
+      const pOcc = p ? projectOcclusionTarget(p.x + p.w * 0.5, 0.85, p.y + p.h * 0.5) : null;
+      const cOcc = opts.hoverTile ? projectOcclusionTarget(opts.hoverTile.x + 0.5, 0.45, opts.hoverTile.y + 0.5) : null;
+
       core.renderTwoPass(renderW, renderH, mv, proj, [this.cachedEnv.verts, dyn.verts], {
         useTorches: true,
         lightPosRad,
@@ -3251,6 +3698,13 @@
         lightLevel: 1.0,
         depthThresh: 0.0085,
         isScene: true,
+        occlusion: {
+          playerScreenPos: pOcc ? pOcc.screenPos : [0, 0],
+          playerViewDepth: pOcc ? pOcc.viewDepth : 0.0,
+          cursorScreenPos: cOcc ? cOcc.screenPos : [0, 0],
+          cursorViewDepth: cOcc ? cOcc.viewDepth : 0.0,
+        },
+        gltfDraws: [...(this.cachedEnv.groundGltfDraws || []), ...(dyn.gltfDraws || [])],
       });
 
       if (targetCanvas.width !== displayW || targetCanvas.height !== displayH) {
@@ -3261,12 +3715,12 @@
       const ctx = targetCanvas.getContext("2d");
       ctx.imageSmoothingEnabled = false;
       ctx.clearRect(0, 0, displayW, displayH);
-      const offsetX = Math.round((-1 - fracTexelX) * pixelScale);
-      const offsetY = Math.round((-1 + fracTexelY) * pixelScale);
+      const offsetX = Math.round((-1 - fracTexelX) * canvasScale);
+      const offsetY = Math.round((-1 + fracTexelY) * canvasScale);
       ctx.drawImage(
         core.canvas,
         0, 0, renderW, renderH,
-        offsetX, offsetY, renderW * pixelScale, renderH * pixelScale
+        offsetX, offsetY, renderW * canvasScale, renderH * canvasScale
       );
 
       this.lastCam = { camX, camZ, orthoW, orthoH, sinP, sinY, cosY };
@@ -3336,14 +3790,16 @@
   // Lab gear presets are served by `/api/lab_gear` (resolved from data/model_lab_gear.json + ContentRegistry).
   function makeLabActor(bp, pose, gear) {
     const preset = gear && typeof gear === "object" ? gear : null;
+    const isPlayer = !!(window.QuaterniusAssets && window.QuaterniusAssets.isPlayerModel(bp.id));
     return {
       model_id: bp.id,
       model_scale: 1.0,
+      is_player: isPlayer,
       anim_state: pose || "idle",
       stance_pose: "balanced",
       facing: [0, 1],
       visual_armour: (preset && preset.armour) || [],
-      visual_cloak: null,
+      visual_cloak: (preset && preset.cloak) || null,
       visual_main_hand: (preset && preset.mh) || null,
       visual_off_hand: (preset && preset.oh) || null,
       attack_style: (preset && preset.attack_style) || null,
@@ -3370,8 +3826,8 @@
   class ModelLabRenderer {
     renderLineup(targetCanvas, modelIds, opts = {}) {
       if (!core.gl) return [];
-      const intW = VIRTUAL_W;
-      const intH = VIRTUAL_H;
+      const intW = RENDER_W;
+      const intH = RENDER_H;
       const pixelScale = opts.pixelScale || 2;
       const pose = opts.pose || "idle";
       const gear = opts.gear || null;
@@ -3401,17 +3857,34 @@
 
       const mb = new MeshBuilder();
       appendLabFloor(mb, -orthoW * 0.55, orthoW * 0.55, -3.5, 3.5);
+      const gltfDraws = [...staticGltfDraws];
+      const qReady = !!(window.QuaterniusAssets && window.QuaterniusAssets.isReady());
 
       for (const item of positions) {
         const actor = makeLabActor(item.bp, pose, gear);
         const rootMat = mat4Translate(mat4Identity(), item.x, 0.012, 0.0);
-        appendBlueprintMesh(mb, actor, 0, rootMat, 1.0, {
+        const animType = opts.animMode && opts.animMode !== "static" ? opts.animMode : null;
+        const animProg = opts.animProgress || 0;
+        const qDraws = qReady ? window.QuaterniusAssets.buildActorDraws(actor, rootMat, 1.0, {
           yawOverride: -0.42,
-          exactPose: true,
-          animType: opts.animMode && opts.animMode !== "static" ? opts.animMode : null,
-          animProgress: opts.animProgress || 0,
-          debugJoints: !!opts.debugJoints,
-        });
+          poseOverride: pose,
+          animType,
+          animProgress: animProg,
+          timeSec: 0,
+          phaseOffset: 0,
+          idleHeight: item.bp.idleHeight,
+        }) : [];
+        if (qDraws && qDraws.length > 0) {
+          gltfDraws.push(...qDraws);
+        } else {
+          appendBlueprintMesh(mb, actor, 0, rootMat, 1.0, {
+            yawOverride: -0.42,
+            exactPose: true,
+            animType,
+            animProgress: animProg,
+            debugJoints: !!opts.debugJoints,
+          });
+        }
       }
 
       const pitchRad = 24 * DEG2RAD;
@@ -3427,10 +3900,11 @@
         lightLevel: 1.05,
         depthThresh: 0.016,
         isScene: true,
+        gltfDraws,
       });
 
-      const dispW = intW * pixelScale;
-      const dispH = intH * pixelScale;
+      const dispW = intW;
+      const dispH = intH;
       if (targetCanvas.width !== dispW || targetCanvas.height !== dispH) {
         targetCanvas.width = dispW;
         targetCanvas.height = dispH;
@@ -3444,7 +3918,7 @@
         id: p.bp.id,
         name: p.bp.name,
         footprint: p.bp.footprint,
-        vx: Math.round(((p.x / (orthoW * 0.5)) * 0.5 + 0.5) * intW),
+        vx: Math.round(((p.x / (orthoW * 0.5)) * 0.5 + 0.5) * VIRTUAL_W),
       }));
     }
 
@@ -3453,16 +3927,15 @@
       const bp = ModelEngine.get(modelId);
       if (!bp) return;
 
-      const intW = VIRTUAL_W;
-      const intH = VIRTUAL_H;
+      const intW = RENDER_W;
+      const intH = RENDER_H;
       const cellW = intW / 2;
       const cellH = intH / 2;
-      const pixelScale = opts.pixelScale || 2;
       const pose = opts.pose || "idle";
       const gear = opts.gear || null;
 
-      const dispW = intW * pixelScale;
-      const dispH = intH * pixelScale;
+      const dispW = intW;
+      const dispH = intH;
       if (targetCanvas.width !== dispW || targetCanvas.height !== dispH) {
         targetCanvas.width = dispW;
         targetCanvas.height = dispH;
@@ -3484,17 +3957,32 @@
 
       const actor = makeLabActor(bp, pose, gear);
       const floorExtent = Math.max(2, Math.ceil(orthoW * 0.55));
+      const qReady = !!(window.QuaterniusAssets && window.QuaterniusAssets.isReady());
 
       for (const ang of angles) {
         const mb = new MeshBuilder();
         appendLabFloor(mb, -floorExtent, floorExtent, -floorExtent, floorExtent);
-        appendBlueprintMesh(mb, actor, 0, mat4Translate(mat4Identity(), 0, 0.012, 0), 1.0, {
+        const rootMat = mat4Translate(mat4Identity(), 0, 0.012, 0);
+        const animType = opts.animMode && opts.animMode !== "static" ? opts.animMode : null;
+        const animProg = opts.animProgress || 0;
+        const gltfDraws = qReady ? window.QuaterniusAssets.buildActorDraws(actor, rootMat, 1.0, {
           yawOverride: ang.yaw,
-          exactPose: true,
-          animType: opts.animMode && opts.animMode !== "static" ? opts.animMode : null,
-          animProgress: opts.animProgress || 0,
-          debugJoints: !!opts.debugJoints,
-        });
+          poseOverride: pose,
+          animType,
+          animProgress: animProg,
+          timeSec: 0,
+          phaseOffset: 0,
+          idleHeight: bp.idleHeight,
+        }) : [];
+        if (!gltfDraws || gltfDraws.length === 0) {
+          appendBlueprintMesh(mb, actor, 0, rootMat, 1.0, {
+            yawOverride: ang.yaw,
+            exactPose: true,
+            animType,
+            animProgress: animProg,
+            debugJoints: !!opts.debugJoints,
+          });
+        }
 
         const texelH = orthoH / cellH;
         const rawY = -estH * 0.42;
@@ -3508,15 +3996,16 @@
           lightLevel: 1.05,
           depthThresh: 0.018,
           isScene: true,
+          gltfDraws,
         });
 
         ctx.drawImage(
           core.canvas,
           0, 0, cellW, cellH,
-          ang.qx * cellW * pixelScale,
-          ang.qy * cellH * pixelScale,
-          cellW * pixelScale,
-          cellH * pixelScale
+          ang.qx * cellW,
+          ang.qy * cellH,
+          cellW,
+          cellH
         );
       }
       return angles;
@@ -3524,8 +4013,8 @@
 
     renderEnvProps(targetCanvas, tileIds, opts = {}) {
       if (!core.gl) return [];
-      const intW = VIRTUAL_W;
-      const intH = VIRTUAL_H;
+      const intW = RENDER_W;
+      const intH = RENDER_H;
       const pixelScale = opts.pixelScale || 2;
       const timeSec = opts.timeSec || 0;
       const doorState = opts.doorState || "closed";
@@ -3590,8 +4079,8 @@
         isScene: true,
       });
 
-      const dispW = intW * pixelScale;
-      const dispH = intH * pixelScale;
+      const dispW = intW;
+      const dispH = intH;
       if (targetCanvas.width !== dispW || targetCanvas.height !== dispH) {
         targetCanvas.width = dispW;
         targetCanvas.height = dispH;
@@ -3605,8 +4094,8 @@
       const cosP = Math.cos(pitchRad);
       return positions.map((p) => {
         const vyWorld = (-0.18) * cosP - p.z * sinP - snappedY;
-        const vx = Math.round(((p.x / (orthoW * 0.5)) * 0.5 + 0.5) * intW);
-        const vy = Math.round((1 - (vyWorld / (orthoH * 0.5)) * 0.5 - 0.5) * intH);
+        const vx = Math.round(((p.x / (orthoW * 0.5)) * 0.5 + 0.5) * VIRTUAL_W);
+        const vy = Math.round((1 - (vyWorld / (orthoH * 0.5)) * 0.5 - 0.5) * VIRTUAL_H);
         return { id: p.bp.id, name: p.bp.name, vx, vy };
       });
     }
@@ -3789,13 +4278,58 @@
       const cStr = Array.isArray(itemView.color_rgb) ? itemView.color_rgb.join(",") : "";
       const tStr = Array.isArray(itemView.trim_rgb) ? itemView.trim_rgb.join(",") : "";
       const met = typeof itemView.metalness === "number" ? itemView.metalness.toFixed(2) : "0";
-      const key = `${modelId}:${cStr}:${tStr}:${met}:${outW}x${outH}`;
+      const useQ3d = !!(window.QuaterniusAssets && window.QuaterniusAssets.hasWeaponModel(itemView));
+      const key = `${useQ3d ? "q3d:" : ""}${modelId}:${cStr}:${tStr}:${met}:${outW}x${outH}`;
 
       if (this.cache.has(key)) {
         const hit = this.cache.get(key);
         this.cache.delete(key);
         this.cache.set(key, hit);
         return hit;
+      }
+
+      if (useQ3d) {
+        const built = window.QuaterniusAssets.buildWeaponIconDraw(itemView, outW, outH);
+        if (built && built.draws.length > 0) {
+          const b = built.bounds;
+          const cx = (b.minX + b.maxX) * 0.5;
+          const cy = (b.minY + b.maxY) * 0.5;
+          const cz = (b.minZ + b.maxZ) * 0.5;
+          const spanX = Math.max(0.04, b.maxX - b.minX);
+          const spanY = Math.max(0.04, b.maxY - b.minY);
+          const aspect = outW / outH;
+          const fill = Math.min(0.86, Math.min((outW - 3) / outW, (outH - 3) / outH));
+          const orthoH = Math.max(spanY / fill, (spanX / fill) / aspect);
+          const orthoW = orthoH * aspect;
+          const texelWorld = orthoH / outH;
+          const snapX = Math.round(-cx / texelWorld) * texelWorld;
+          const snapY = Math.round(-cy / texelWorld) * texelWorld;
+          const mv = mat4Translate(mat4Identity(), snapX, snapY, -5.0 - cz);
+          const proj = mat4Ortho(-orthoW * 0.5, orthoW * 0.5, -orthoH * 0.5, orthoH * 0.5, 0.5, 16.0);
+
+          core.renderTwoPass(outW, outH, mv, proj, [], {
+            useTorches: false,
+            lightLevel: 1.00,
+            depthThresh: 0.055,
+            isScene: false,
+            isIcon: true,
+            gltfDraws: built.draws,
+          });
+
+          const out = document.createElement("canvas");
+          out.width = outW;
+          out.height = outH;
+          const octx = out.getContext("2d");
+          octx.imageSmoothingEnabled = false;
+          octx.drawImage(core.canvas, 0, 0);
+
+          if (this.cache.size >= this.maxCache) {
+            this.cache.delete(this.cache.keys().next().value);
+          }
+          this.cache.set(key, out);
+          this.status.bakedCount += 1;
+          return out;
+        }
       }
 
       const baseRot = bp.icon_rot_deg || bp.rot_deg || [12, -22, 0];

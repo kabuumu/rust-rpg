@@ -1,5 +1,39 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
+pub enum ZoneId {
+    Village,
+    Keep,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum TileSurface {
+    Default = 0,
+    Cobble = 1,
+    Grass = 2,
+    Dirt = 3,
+    WoodFloor = 4,
+    KeepStone = 5,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ZonePortal {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub target_zone: ZoneId,
+    pub target_spawn: (i32, i32),
+    pub label: String,
+}
+
+impl ZonePortal {
+    pub fn footprint(&self) -> Footprint {
+        Footprint::new(self.x, self.y, self.w, self.h)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TileKind {
     Floor,
@@ -8,6 +42,7 @@ pub enum TileKind {
     Pillar,
     Rubble,
     LinkedDoor { door_id: u32, open: bool },
+    PropSolid,
 }
 
 impl TileKind {
@@ -15,14 +50,14 @@ impl TileKind {
         match self {
             TileKind::Wall | TileKind::Pillar => true,
             TileKind::LinkedDoor { open, .. } => !open,
-            TileKind::Floor | TileKind::Grate1x1 | TileKind::Rubble => false,
+            TileKind::Floor | TileKind::Grate1x1 | TileKind::Rubble | TileKind::PropSolid => false,
         }
     }
 
     pub fn is_passable_for(self, actor_w: u32, actor_h: u32) -> bool {
         match self {
             TileKind::Floor | TileKind::Rubble => true,
-            TileKind::Wall | TileKind::Pillar => false,
+            TileKind::Wall | TileKind::Pillar | TileKind::PropSolid => false,
             TileKind::Grate1x1 => actor_w <= 1 && actor_h <= 1,
             TileKind::LinkedDoor { open, .. } => open,
         }
@@ -117,14 +152,19 @@ pub struct TileGrid {
     pub width: u32,
     pub height: u32,
     pub tiles: Vec<TileKind>,
+    pub building_ids: Vec<Option<u16>>,
+    pub surfaces: Vec<u8>,
 }
 
 impl TileGrid {
     pub fn new(width: u32, height: u32, fill: TileKind) -> Self {
+        let count = (width * height) as usize;
         Self {
             width,
             height,
-            tiles: vec![fill; (width * height) as usize],
+            tiles: vec![fill; count],
+            building_ids: vec![None; count],
+            surfaces: vec![TileSurface::Default as u8; count],
         }
     }
 
@@ -147,6 +187,26 @@ impl TileGrid {
     pub fn set(&mut self, x: i32, y: i32, kind: TileKind) {
         if let Some(i) = self.idx(x, y) {
             self.tiles[i] = kind;
+        }
+    }
+
+    pub fn get_building_id(&self, x: i32, y: i32) -> Option<u16> {
+        self.idx(x, y).and_then(|i| self.building_ids[i])
+    }
+
+    pub fn set_building_id(&mut self, x: i32, y: i32, id: Option<u16>) {
+        if let Some(i) = self.idx(x, y) {
+            self.building_ids[i] = id;
+        }
+    }
+
+    pub fn get_surface(&self, x: i32, y: i32) -> u8 {
+        self.idx(x, y).map(|i| self.surfaces[i]).unwrap_or(0)
+    }
+
+    pub fn set_surface(&mut self, x: i32, y: i32, surface: TileSurface) {
+        if let Some(i) = self.idx(x, y) {
+            self.surfaces[i] = surface as u8;
         }
     }
 

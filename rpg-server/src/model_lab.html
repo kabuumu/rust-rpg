@@ -64,6 +64,40 @@
       color: #ffe08a;
       font-weight: 700;
     }
+    .equip-bar {
+      width: 100%;
+      background: #0d121d;
+      border-bottom: 1px solid #2b364d;
+      padding: 5px 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      z-index: 10;
+    }
+    .equip-bar.hidden { display: none; }
+    select.equip-sel {
+      background: #161f30;
+      color: #cfd9ea;
+      border: 1px solid #3f4f6e;
+      padding: 3px 6px;
+      font: inherit;
+      font-size: 11px;
+      border-radius: 2px;
+      max-width: 148px;
+      cursor: pointer;
+    }
+    select.equip-sel.equipped {
+      background: #2f2514;
+      border-color: #f2c14e;
+      color: #ffe08a;
+      font-weight: 700;
+    }
+    select.equip-sel:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
     .stage-wrap {
       flex: 1;
       width: 100%;
@@ -116,6 +150,33 @@
       <a href="/" style="color:#8cb8ff;text-decoration:none;margin-left:4px;font-size:11px;">[Dungeon]</a>
     </div>
   </div>
+  <div class="equip-bar" id="equipBar">
+    <div class="group">
+      <span class="lbl">Main</span>
+      <select class="equip-sel" id="slotMainHand" aria-label="Main hand weapon"></select>
+      <span class="lbl">Off</span>
+      <select class="equip-sel" id="slotOffHand" aria-label="Off hand item"></select>
+    </div>
+    <div class="group">
+      <span class="lbl">Head</span>
+      <select class="equip-sel" id="slotHead" aria-label="Head armour"></select>
+      <span class="lbl">Torso</span>
+      <select class="equip-sel" id="slotTorso" aria-label="Torso armour"></select>
+      <span class="lbl">Hands</span>
+      <select class="equip-sel" id="slotHands" aria-label="Hands armour"></select>
+      <span class="lbl">Legs</span>
+      <select class="equip-sel" id="slotLegs" aria-label="Legs armour"></select>
+      <span class="lbl">Feet</span>
+      <select class="equip-sel" id="slotFeet" aria-label="Feet armour"></select>
+      <span class="lbl">Cloak</span>
+      <select class="equip-sel" id="slotCloak" aria-label="Cloak"></select>
+    </div>
+    <div class="group">
+      <span class="lbl">Mat</span>
+      <select class="equip-sel" id="slotMaterial" aria-label="Material override"></select>
+    </div>
+    <div class="group" id="equipQuickBtns"></div>
+  </div>
   <div id="errBox"></div>
   <div class="stage-wrap">
     <div id="studioStage" class="studio-stage">
@@ -124,6 +185,7 @@
     </div>
   </div>
 
+  <script src="/quaternius_loader.js"></script>
   <script src="/sprite_baker.js"></script>
   <script>
     (() => {
@@ -131,8 +193,9 @@
       const VIRTUAL_W = 428;
       const VIRTUAL_H = 240;
       const POSES = ["idle", "walk_a", "walk_b", "windup", "attack", "stagger", "dead"];
-      // Gear presets are data-driven (data/model_lab_gear.json resolved by /api/lab_gear).
+      // Gear presets & full item catalog are data-driven (resolved by /api/lab_gear).
       let GEAR_OPTIONS = [];
+      let GEAR_CATALOG = { weapons: [], armour: [], accessories: [], materials: [] };
 
       const FONT_4X6 = {
         " ": [0,0,0,0,0,0],
@@ -149,7 +212,7 @@
         "3": [14,1,6,1,14,0], "4": [9,9,15,1,1,0], "5": [15,8,14,1,14,0],
         "6": [7,8,14,9,6,0], "7": [15,1,2,4,4,0], "8": [6,9,6,9,6,0],
         "9": [6,9,7,1,14,0],
-        ":": [0,4,0,4,0,0], "-": [0,0,14,0,0,0], "/": [1,2,4,8,0,0],
+        ":": [0,4,0,4,0,0], "-": [0,0,14,0,0,0], "+": [0,4,14,4,0,0], "/": [1,2,4,8,0,0],
         "[": [6,4,4,4,6,0], "]": [6,2,2,2,6,0], "(": [2,4,4,4,2,0], ")": [8,4,4,4,8,0],
       };
 
@@ -162,8 +225,37 @@
       const gearBtns = document.getElementById("gearBtns");
       const animBtns = document.getElementById("animBtns");
       const reloadBtn = document.getElementById("reloadBtn");
+      const equipBar = document.getElementById("equipBar");
+      const slotMainHand = document.getElementById("slotMainHand");
+      const slotOffHand = document.getElementById("slotOffHand");
+      const slotHead = document.getElementById("slotHead");
+      const slotTorso = document.getElementById("slotTorso");
+      const slotHands = document.getElementById("slotHands");
+      const slotLegs = document.getElementById("slotLegs");
+      const slotFeet = document.getElementById("slotFeet");
+      const slotCloak = document.getElementById("slotCloak");
+      const slotMaterial = document.getElementById("slotMaterial");
+      const equipQuickBtns = document.getElementById("equipQuickBtns");
       const errBox = document.getElementById("errBox");
       octx.imageSmoothingEnabled = false;
+
+      const SLOT_SELECT_MAP = {
+        main_hand: slotMainHand,
+        off_hand: slotOffHand,
+        head: slotHead,
+        torso: slotTorso,
+        hands: slotHands,
+        legs: slotLegs,
+        feet: slotFeet,
+        cloak: slotCloak,
+      };
+      const ARMOUR_ZONE_SLOTS = [
+        ["head", "Head"],
+        ["torso", "Torso"],
+        ["hands", "Hands"],
+        ["legs", "Legs"],
+        ["feet", "Feet"],
+      ];
 
       const ANIM_MODES = ["idle", "walk", "attack", "pause"];
       const FRAME_PROGRESS = [0.0, 0.16, 0.30, 0.42, 0.54, 0.70, 0.85, 1.0];
@@ -174,6 +266,18 @@
       let activeModel = "spider_centaur";
       let activePose = "idle";
       let activeGear = "sword_shield";
+      let equippedSlots = {
+        main_hand: "",
+        off_hand: "",
+        head: "",
+        torso: "",
+        hands: "",
+        legs: "",
+        feet: "",
+        cloak: "",
+      };
+      let materialOverride = "";
+      let hasLoadedInitialGear = false;
       let activeAnimMode = "idle";
       let pausedAnimMode = "walk";
       let activeAnimFrame = 0;
@@ -188,11 +292,234 @@
       let pixelScale = 2;
 
       function updateStageScale() {
+        const toolbarEl = document.querySelector(".toolbar");
+        const topBarsH =
+          (toolbarEl ? toolbarEl.offsetHeight : 36) +
+          (equipBar && !equipBar.classList.contains("hidden") ? equipBar.offsetHeight : 0) +
+          20;
         const availW = window.innerWidth - 20;
-        const availH = window.innerHeight - 64;
+        const availH = Math.max(120, window.innerHeight - topBarsH);
         pixelScale = Math.max(1, Math.floor(Math.min(availW / VIRTUAL_W, availH / VIRTUAL_H)));
         studioStage.style.width = `${VIRTUAL_W * pixelScale}px`;
         studioStage.style.height = `${VIRTUAL_H * pixelScale}px`;
+      }
+
+      function setSelectOptions(sel, items, emptyLabel = "None") {
+        sel.innerHTML = "";
+        const emptyOpt = document.createElement("option");
+        emptyOpt.value = "";
+        emptyOpt.textContent = emptyLabel;
+        sel.appendChild(emptyOpt);
+        for (const it of items) {
+          const opt = document.createElement("option");
+          opt.value = it.id;
+          opt.textContent = it.label;
+          sel.appendChild(opt);
+        }
+      }
+
+      function isTwoHandedWeaponId(weaponId) {
+        if (!weaponId) return false;
+        const w = (GEAR_CATALOG.weapons || []).find((it) => it.id === weaponId);
+        return !!(w && w.hand_slot === "TwoHand");
+      }
+
+      function syncEquipControlValues() {
+        const twoHand = isTwoHandedWeaponId(equippedSlots.main_hand);
+        if (twoHand && equippedSlots.off_hand) {
+          equippedSlots.off_hand = "";
+        }
+        for (const [key, sel] of Object.entries(SLOT_SELECT_MAP)) {
+          const val = equippedSlots[key] || "";
+          sel.value = val;
+          sel.classList.toggle("equipped", !!val);
+        }
+        slotOffHand.disabled = twoHand;
+        slotOffHand.title = twoHand ? "Disabled while a TwoHand weapon is equipped" : "";
+        slotMaterial.value = materialOverride || "";
+        slotMaterial.classList.toggle("equipped", !!materialOverride);
+      }
+
+      function applyPresetSlots(presetId) {
+        const preset = GEAR_OPTIONS.find((g) => g.id === presetId) || GEAR_OPTIONS[0];
+        if (!preset) return;
+        activeGear = preset.id;
+        const s = preset.slots || {};
+        equippedSlots = {
+          main_hand: s.main_hand || "",
+          off_hand: s.off_hand || "",
+          head: s.head || "",
+          torso: s.torso || "",
+          hands: s.hands || "",
+          legs: s.legs || "",
+          feet: s.feet || "",
+          cloak: s.cloak || "",
+        };
+        materialOverride = "";
+        syncEquipControlValues();
+      }
+
+      function populateEquipControls() {
+        const weapons = GEAR_CATALOG.weapons || [];
+        const armour = GEAR_CATALOG.armour || [];
+        const accessories = GEAR_CATALOG.accessories || [];
+        const materials = GEAR_CATALOG.materials || [];
+
+        setSelectOptions(
+          slotMainHand,
+          weapons
+            .filter((w) => w.droppable !== false && w.hand_slot !== "OffHand")
+            .map((w) => ({
+              id: w.id,
+              label: w.hand_slot === "TwoHand" ? `${w.name} (2H)` : w.name,
+            })),
+          "Unarmed"
+        );
+        setSelectOptions(
+          slotOffHand,
+          weapons
+            .filter((w) => w.hand_slot === "OffHand")
+            .map((w) => ({ id: w.id, label: w.name })),
+          "None"
+        );
+        for (const [slotKey, zoneName] of ARMOUR_ZONE_SLOTS) {
+          setSelectOptions(
+            SLOT_SELECT_MAP[slotKey],
+            armour
+              .filter((a) => a.zone === zoneName)
+              .map((a) => ({ id: a.id, label: `${a.name} (${a.armour_class})` })),
+            "None"
+          );
+        }
+        setSelectOptions(
+          slotCloak,
+          accessories
+            .filter((a) => a.slot_kind === "Cloak")
+            .map((a) => ({ id: a.id, label: a.name })),
+          "None"
+        );
+        setSelectOptions(
+          slotMaterial,
+          materials.map((m) => ({ id: m.id, label: m.name })),
+          "Default"
+        );
+
+        equipQuickBtns.innerHTML = `<span class="lbl">Set</span>`;
+        const zonesByClass = new Map();
+        for (const a of armour) {
+          if (!zonesByClass.has(a.armour_class)) zonesByClass.set(a.armour_class, new Set());
+          zonesByClass.get(a.armour_class).add(a.zone);
+        }
+        for (const [cls, zones] of zonesByClass.entries()) {
+          if (zones.size < 2) continue;
+          const btn = document.createElement("button");
+          btn.textContent = cls.charAt(0).toUpperCase() + cls.slice(1);
+          btn.addEventListener("click", () => {
+            for (const [slotKey, zoneName] of ARMOUR_ZONE_SLOTS) {
+              const match = armour.find((a) => a.armour_class === cls && a.zone === zoneName);
+              equippedSlots[slotKey] = match ? match.id : "";
+            }
+            activeGear = "custom";
+            syncEquipControlValues();
+            render();
+          });
+          equipQuickBtns.appendChild(btn);
+        }
+
+        const bareBtn = document.createElement("button");
+        bareBtn.textContent = "Bare";
+        bareBtn.addEventListener("click", () => {
+          for (const [slotKey] of ARMOUR_ZONE_SLOTS) {
+            equippedSlots[slotKey] = "";
+          }
+          equippedSlots.cloak = "";
+          activeGear = "custom";
+          syncEquipControlValues();
+          render();
+        });
+        equipQuickBtns.appendChild(bareBtn);
+
+        const clearBtn = document.createElement("button");
+        clearBtn.textContent = "Clear All";
+        clearBtn.addEventListener("click", () => {
+          for (const key of Object.keys(equippedSlots)) {
+            equippedSlots[key] = "";
+          }
+          materialOverride = "";
+          activeGear = "custom";
+          syncEquipControlValues();
+          render();
+        });
+        equipQuickBtns.appendChild(clearBtn);
+
+        syncEquipControlValues();
+      }
+
+      function applyMaterialOverrideToVisual(vis, mat) {
+        if (!vis || !mat) return vis;
+        return {
+          ...vis,
+          color_rgb: mat.color_rgb,
+          trim_rgb: mat.trim_rgb,
+          metalness: mat.metalness,
+          roughness: mat.roughness,
+        };
+      }
+
+      function buildActiveGear() {
+        const weapons = GEAR_CATALOG.weapons || [];
+        const armourList = GEAR_CATALOG.armour || [];
+        const accessories = GEAR_CATALOG.accessories || [];
+        const materials = GEAR_CATALOG.materials || [];
+        const mat = materialOverride ? materials.find((m) => m.id === materialOverride) : null;
+
+        const mhEntry = equippedSlots.main_hand
+          ? weapons.find((w) => w.id === equippedSlots.main_hand)
+          : null;
+        const ohEntry = equippedSlots.off_hand && !isTwoHandedWeaponId(equippedSlots.main_hand)
+          ? weapons.find((w) => w.id === equippedSlots.off_hand)
+          : null;
+
+        let mh = mhEntry ? (ohEntry ? mhEntry.visual_1h : mhEntry.visual_2h) : null;
+        let oh = ohEntry ? ohEntry.visual_1h : null;
+
+        const armour = [];
+        for (const [slotKey] of ARMOUR_ZONE_SLOTS) {
+          const id = equippedSlots[slotKey];
+          if (!id) continue;
+          const entry = armourList.find((a) => a.id === id);
+          if (entry && entry.visual) {
+            armour.push(mat ? applyMaterialOverrideToVisual(entry.visual, mat) : entry.visual);
+          }
+        }
+
+        let cloak = null;
+        if (equippedSlots.cloak) {
+          const cEntry = accessories.find((a) => a.id === equippedSlots.cloak);
+          if (cEntry && cEntry.visual) {
+            cloak = mat ? applyMaterialOverrideToVisual(cEntry.visual, mat) : cEntry.visual;
+          }
+        }
+
+        if (mat) {
+          mh = applyMaterialOverrideToVisual(mh, mat);
+          oh = applyMaterialOverrideToVisual(oh, mat);
+        }
+
+        const preset = activeGear !== "custom" ? GEAR_OPTIONS.find((g) => g.id === activeGear) : null;
+        const label = preset
+          ? preset.label
+          : (mhEntry ? `CUSTOM (${mhEntry.name})` : (armour.length || cloak || ohEntry ? "CUSTOM" : "UNARMED"));
+
+        return {
+          id: activeGear,
+          label,
+          attack_style: mh ? mh.attack_style : null,
+          armour,
+          cloak,
+          mh,
+          oh,
+        };
       }
 
       function drawText(text, x, y, color = "#e7edf7", shadow = "#06080e", align = "left") {
@@ -288,7 +615,7 @@
           b.textContent = g.label;
           if (activeGear === g.id) b.className = "active";
           b.addEventListener("click", () => {
-            activeGear = g.id;
+            applyPresetSlots(g.id);
             render();
           });
           gearBtns.appendChild(b);
@@ -437,6 +764,11 @@
 
       function render(skipToolbar = false) {
         if (!modelsData || !window.ModelLabRenderer) return;
+        const showEquipBar = activeView !== "items" && activeView !== "env_props";
+        if (equipBar.classList.contains("hidden") === showEquipBar) {
+          equipBar.classList.toggle("hidden", !showEquipBar);
+          updateStageScale();
+        }
         if (!skipToolbar) rebuildToolbar();
         octx.clearRect(0, 0, VIRTUAL_W, VIRTUAL_H);
 
@@ -444,7 +776,7 @@
         const renderAnimMode = activeAnimMode === "pause" ? pausedAnimMode : activeAnimMode;
         const animLabel = `ANIM:${activeAnimMode.toUpperCase()} F${activeAnimFrame}(${Math.round(animProgress * 100)}%)`;
 
-        const gearObj = GEAR_OPTIONS.find((g) => g.id === activeGear) || GEAR_OPTIONS[0] || { label: "NONE" };
+        const gearObj = buildActiveGear();
         if (activeView === "env_props") {
           const allTileIds = tileModelsData
             ? [
@@ -545,6 +877,8 @@
           activeModel,
           activePose,
           activeGear,
+          equippedSlots: { ...equippedSlots },
+          materialOverride,
           animMode: activeAnimMode,
           animFrame: activeAnimFrame,
           animProgress,
@@ -568,7 +902,28 @@
             throw new Error(gearData.error || `HTTP ${gearRes.status}`);
           }
           GEAR_OPTIONS = gearData.presets || [];
-          if (!GEAR_OPTIONS.some((g) => g.id === activeGear) && GEAR_OPTIONS[0]) activeGear = GEAR_OPTIONS[0].id;
+          GEAR_CATALOG = gearData.catalog || { weapons: [], armour: [], accessories: [], materials: [] };
+          populateEquipControls();
+          if (!hasLoadedInitialGear) {
+            hasLoadedInitialGear = true;
+            if (!GEAR_OPTIONS.some((g) => g.id === activeGear) && GEAR_OPTIONS[0]) {
+              activeGear = GEAR_OPTIONS[0].id;
+            }
+            applyPresetSlots(activeGear);
+          } else {
+            const validWeapons = new Set((GEAR_CATALOG.weapons || []).map((w) => w.id));
+            const validArmour = new Set((GEAR_CATALOG.armour || []).map((a) => a.id));
+            const validAcc = new Set((GEAR_CATALOG.accessories || []).map((a) => a.id));
+            const validMats = new Set((GEAR_CATALOG.materials || []).map((m) => m.id));
+            if (equippedSlots.main_hand && !validWeapons.has(equippedSlots.main_hand)) equippedSlots.main_hand = "";
+            if (equippedSlots.off_hand && !validWeapons.has(equippedSlots.off_hand)) equippedSlots.off_hand = "";
+            for (const [slotKey] of ARMOUR_ZONE_SLOTS) {
+              if (equippedSlots[slotKey] && !validArmour.has(equippedSlots[slotKey])) equippedSlots[slotKey] = "";
+            }
+            if (equippedSlots.cloak && !validAcc.has(equippedSlots.cloak)) equippedSlots.cloak = "";
+            if (materialOverride && !validMats.has(materialOverride)) materialOverride = "";
+            syncEquipControlValues();
+          }
           const data = await res.json();
           const itemData = await itemRes.json();
           const tileData = await tileRes.json();
@@ -583,6 +938,9 @@
           }
           modelsData = data;
           tileModelsData = tileData;
+          if (window.QuaterniusAssets && window.SceneRenderer && window.SceneRenderer.getGL) {
+            await window.QuaterniusAssets.preload(window.SceneRenderer.getGL());
+          }
           window.ModelEngine.setBlueprints(data.models);
           if (data.armour_shapes) {
             window.ModelEngine.setArmourShapes(data.armour_shapes);
@@ -605,6 +963,23 @@
           errBox.style.display = "block";
         }
       }
+
+      for (const [key, sel] of Object.entries(SLOT_SELECT_MAP)) {
+        sel.addEventListener("change", () => {
+          equippedSlots[key] = sel.value;
+          if (key === "main_hand" && isTwoHandedWeaponId(sel.value)) {
+            equippedSlots.off_hand = "";
+          }
+          activeGear = "custom";
+          syncEquipControlValues();
+          render();
+        });
+      }
+      slotMaterial.addEventListener("change", () => {
+        materialOverride = slotMaterial.value;
+        syncEquipControlValues();
+        render();
+      });
 
       reloadBtn.addEventListener("click", () => loadModels());
       window.addEventListener("resize", () => {

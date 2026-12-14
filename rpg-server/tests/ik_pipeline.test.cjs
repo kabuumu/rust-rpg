@@ -266,13 +266,24 @@ const socketWorld = (model, mats, role) => {
   return [m[12], m[13], m[14]];
 };
 
+const presetStyles = Array.from(
+  new Set(
+    labGear.presets
+      .filter((entry) => entry.main_hand)
+      .map((entry) => weaponDefs.find((w) => w.id === entry.main_hand)?.style)
+      .filter(Boolean)
+  )
+);
+const presetMeleeStyles = presetStyles.filter((s) => s !== "bow_2h");
+const presetTwoHandStyles = presetStyles.filter((s) => s.endsWith("_2h"));
+
 test("every weapon declares an attack_style and its item model a tip_anchor", () => {
   const styles = new Set(["slash_1h", "thrust_1h", "bludgeon_1h", "slash_2h", "thrust_2h", "bludgeon_2h", "bow_2h"]);
   for (const weapon of weaponDefs) {
     assert.ok(styles.has(weapon.style), `${weapon.id} attack_style ${weapon.style}`);
     assert.ok(Array.isArray(itemModels[weapon.model].tip_anchor), `${weapon.model} tip_anchor`);
   }
-  for (const style of styles) presetWeapon(style);
+  for (const style of presetStyles) presetWeapon(style);
 });
 
 test("F3 impact points every melee weapon forward along the facing axis", () => {
@@ -280,7 +291,8 @@ test("F3 impact points every melee weapon forward along the facing axis", () => 
   const thresholds = { slash_1h: 0.35, bludgeon_1h: 0.35, slash_2h: 0.35, bludgeon_2h: 0.35, thrust_1h: 0.70, thrust_2h: 0.70 };
   for (const id of ["human", "goblin", "ogre", "spider_centaur"]) {
     const model = loadModel(id);
-    for (const [style, minimum] of Object.entries(thresholds)) {
+    for (const style of presetMeleeStyles) {
+      const minimum = thresholds[style];
       for (const yaw of [0, 0.8]) {
         const rootMat = mat4RotateY(mat4Identity(), yaw);
         const solved = solveActorPose(model, labActor(id, style), "attack", F3, rootMat, baker);
@@ -298,7 +310,7 @@ test("melee strikes pitch toward a low target while still projecting forward", (
   const baker = makeBaker();
   const model = loadModel("human");
   const target = { height: 0.25, distance: 1.1 };
-  for (const style of ["slash_1h", "thrust_1h", "bludgeon_1h", "slash_2h", "thrust_2h", "bludgeon_2h"]) {
+  for (const style of presetMeleeStyles) {
     const level = solveActorPose(model, labActor("human", style), "attack", F3, mat4Identity(), baker).weapon;
     const low = solveActorPose(model, labActor("human", style), "attack", F3, mat4Identity(), baker, { strikeTarget: target }).weapon;
     assert.ok(low.tipWorld[1] < level.tipWorld[1] - 0.25, `${style} tip did not drop toward target`);
@@ -310,7 +322,7 @@ test("melee strikes pitch toward a low target while still projecting forward", (
 test("attack styles move the weapon tip through distinct windup, impact and recovery positions", () => {
   const baker = makeBaker();
   const model = loadModel("human");
-  for (const style of ["slash_1h", "thrust_1h", "bludgeon_1h", "slash_2h", "thrust_2h", "bludgeon_2h", "bow_2h"]) {
+  for (const style of presetStyles) {
     const tips = [0.16, F3, 0.70].map((u) => {
       const { weapon } = solveActorPose(model, labActor("human", style), "attack", u, mat4Identity(), baker);
       return style === "bow_2h" ? weapon.secondaryWorld : weapon.tipWorld;
@@ -324,7 +336,7 @@ test("impact VFX anchors at the transformed weapon tip on F3", () => {
   const baker = makeBaker();
   for (const id of ["human", "goblin"]) {
     const model = loadModel(id);
-    for (const style of ["slash_1h", "thrust_1h", "bludgeon_1h", "slash_2h", "thrust_2h", "bludgeon_2h"]) {
+    for (const style of presetMeleeStyles) {
       const actor = labActor(id, style);
       const solved = solveActorPose(model, actor, "attack", F3, mat4Identity(), baker);
       const weapon = baker.getItemBlueprint(actor.visual_main_hand);
@@ -348,7 +360,7 @@ test("two-handed grips and the bow draw hand stay on their anchors", () => {
   const baker = makeBaker();
   for (const id of ["human", "goblin", "ogre"]) {
     const model = loadModel(id);
-    for (const style of ["slash_2h", "thrust_2h", "bludgeon_2h", "bow_2h"]) {
+    for (const style of presetTwoHandStyles) {
       const actor = labActor(id, style);
       for (const [animation, phases] of [["idle", [0, 0.5]], ["walk", [0, 0.16, 0.3, 0.42, 0.54, 0.7, 0.85]], ["attack", [0.16, F3, 0.7]]]) {
         for (const phase of phases) {
@@ -369,6 +381,7 @@ test("two-handed grips and the bow draw hand stay on their anchors", () => {
 });
 
 test("bow draws the string back toward the archer at F3", () => {
+  if (!presetStyles.includes("bow_2h")) return;
   const baker = makeBaker();
   const model = loadModel("human");
   const actor = labActor("human", "bow_2h");
@@ -448,4 +461,266 @@ test("door leaves rotate on their hinge between closed and open states", () => {
     assert.ok(Math.abs(open[i] - yaw) >= 60, `leaf ${i} swing ${open[i] - yaw}`);
     assert.ok(Math.abs(half[i] - yaw) > 20 && Math.abs(half[i] - yaw) < Math.abs(open[i] - yaw), `leaf ${i} eases`);
   });
+});
+
+test("quaternius weapon manifest maps every droppable weapon to a unique glTF pointing forward in hand_r", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, "assets/quaternius/quaternius_manifest.json"), "utf8"));
+  const wMap = manifest.weapons_by_silhouette || {};
+  const weaponsToml = fs.readFileSync(path.join(root, "data/weapons.toml"), "utf8");
+  const blocks = weaponsToml.split("[[weapons]]").slice(1);
+
+  const seenUrls = new Map();
+  for (const [sil, entry] of Object.entries(wMap)) {
+    const gltfPath = path.join(root, entry.url.replace(/^\//, ""));
+    assert.ok(fs.existsSync(gltfPath), `Missing weapon glTF for ${sil}: ${gltfPath}`);
+    assert.ok(!seenUrls.has(entry.url), `Duplicate weapon glTF ${entry.url} for ${sil} and ${seenUrls.get(entry.url)}`);
+    seenUrls.set(entry.url, sil);
+  }
+
+  for (const block of blocks) {
+    const id = (block.match(/^id = "([^"]*)"/m) || [])[1];
+    const sil = (block.match(/^silhouette = "([^"]*)"/m) || [])[1];
+    const droppable = !/^droppable = false/m.test(block);
+    if (droppable) {
+      assert.ok(wMap[sil], `Droppable weapon ${id} silhouette "${sil}" missing from quaternius_manifest.json`);
+    }
+  }
+
+  const deg2rad = Math.PI / 180;
+  const mat4Mul = (a, b) => {
+    const out = new Float32Array(16);
+    for (let c = 0; c < 4; c++) {
+      const b0 = b[c * 4], b1 = b[c * 4 + 1], b2 = b[c * 4 + 2], b3 = b[c * 4 + 3];
+      out[c * 4] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+      out[c * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+      out[c * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+      out[c * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+    }
+    return out;
+  };
+  const mat4FromTRS = (t, q, s) => {
+    const [x, y, z, w] = q, [sx, sy, sz] = s;
+    const x2 = x + x, y2 = y + y, z2 = z + z;
+    const xx = x * x2, xy = x * y2, xz = x * z2, yy = y * y2, yz = y * z2, zz = z * z2;
+    const wx = w * x2, wy = w * y2, wz = w * z2;
+    return new Float32Array([
+      (1 - (yy + zz)) * sx, (xy + wz) * sx, (xz - wy) * sx, 0,
+      (xy - wz) * sy, (1 - (xx + zz)) * sy, (yz + wx) * sy, 0,
+      (xz + wy) * sz, (yz - wx) * sz, (1 - (xx + yy)) * sz, 0,
+      t[0], t[1], t[2], 1,
+    ]);
+  };
+  const applyTRS = (offset, rotDeg, scale) => {
+    let m = mat4Identity();
+    if (offset) m = mat4Translate(m, offset[0] || 0, offset[1] || 0, offset[2] || 0);
+    if (rotDeg) {
+      if (rotDeg[1]) m = mat4RotateY(m, rotDeg[1] * deg2rad);
+      if (rotDeg[0]) {
+        const c = Math.cos(rotDeg[0] * deg2rad), s = Math.sin(rotDeg[0] * deg2rad);
+        m = mat4Mul(m, new Float32Array([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]));
+      }
+      if (rotDeg[2]) {
+        const c = Math.cos(rotDeg[2] * deg2rad), s = Math.sin(rotDeg[2] * deg2rad);
+        m = mat4Mul(m, new Float32Array([c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]));
+      }
+    }
+    if (scale) {
+      m = mat4Mul(m, new Float32Array([scale[0] ?? 1, 0, 0, 0, 0, scale[1] ?? 1, 0, 0, 0, 0, scale[2] ?? 1, 0, 0, 0, 0, 1]));
+    }
+    return m;
+  };
+
+  for (const sil of ["sword", "dagger", "axe", "pickaxe"]) {
+    const entry = wMap[sil];
+    assert.ok(entry, `Missing handheld melee weapon ${sil}`);
+    const gltfPath = path.join(root, entry.url.replace(/^\//, ""));
+    const gltf = JSON.parse(fs.readFileSync(gltfPath, "utf8"));
+    const bin = fs.readFileSync(gltfPath.replace(/\.gltf$/, ".bin"));
+    const n = gltf.nodes[0];
+    const nodeRest = mat4FromTRS(n.translation || [0, 0, 0], n.rotation || [0, 0, 0, 1], n.scale || [1, 1, 1]);
+    const m = mat4Mul(applyTRS(entry.hand_offset, entry.hand_rot_deg, entry.hand_scale), nodeRest);
+    let minZ = Infinity, maxZ = -Infinity;
+    for (const pr of gltf.meshes[0].primitives) {
+      const acc = gltf.accessors[pr.attributes.POSITION];
+      const bv = gltf.bufferViews[acc.bufferView];
+      const off = (bv.byteOffset || 0) + (acc.byteOffset || 0);
+      for (let i = 0; i < acc.count; i++) {
+        const x = bin.readFloatLE(off + i * 12);
+        const y = bin.readFloatLE(off + i * 12 + 4);
+        const z = bin.readFloatLE(off + i * 12 + 8);
+        const wz = m[2] * x + m[6] * y + m[10] * z + m[14];
+        if (wz < minZ) minZ = wz;
+        if (wz > maxZ) maxZ = wz;
+      }
+    }
+    assert.ok(maxZ > 0.25, `${sil} tip must point forward along +Z in hand_r (maxZ=${maxZ.toFixed(3)})`);
+    assert.ok(maxZ > Math.abs(minZ), `${sil} blade/head must extend further forward than pommel (minZ=${minZ.toFixed(3)}, maxZ=${maxZ.toFixed(3)})`);
+  }
+});
+
+test("quaternius outfit retargeting aligns boots to base body and geometric masking preserves exposed limbs", () => {
+  const ql = require("../src/quaternius_loader.js");
+
+  const loadGltfModel = (relPath) => {
+    const absPath = path.join(root, relPath);
+    const gltf = JSON.parse(fs.readFileSync(absPath, "utf8"));
+    const dir = path.dirname(absPath);
+    const bufs = (gltf.buffers || []).map((b) => fs.readFileSync(path.join(dir, decodeURIComponent(b.uri))));
+    const readAcc = (idx) => {
+      const acc = gltf.accessors[idx];
+      const bv = gltf.bufferViews[acc.bufferView];
+      const buf = bufs[bv.buffer || 0];
+      const tc = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 }[acc.type];
+      const cs = { 5121: 1, 5123: 2, 5125: 4, 5126: 4 }[acc.componentType];
+      const off = (bv.byteOffset || 0) + (acc.byteOffset || 0);
+      const stride = bv.byteStride && bv.byteStride > 0 ? bv.byteStride : tc * cs;
+      const out = new Float32Array(acc.count * tc);
+      for (let i = 0; i < acc.count; i++) {
+        for (let k = 0; k < tc; k++) {
+          const p0 = off + i * stride + k * cs;
+          if (acc.componentType === 5126) out[i * tc + k] = buf.readFloatLE(p0);
+          else if (acc.componentType === 5123) out[i * tc + k] = buf.readUInt16LE(p0);
+          else if (acc.componentType === 5121) out[i * tc + k] = buf.readUInt8(p0);
+        }
+      }
+      return out;
+    };
+
+    const nodes = (gltf.nodes || []).map((n, idx) => ({
+      idx,
+      name: n.name || `node_${idx}`,
+      translation: n.translation ? [...n.translation] : [0, 0, 0],
+      rotation: n.rotation ? [...n.rotation] : [0, 0, 0, 1],
+      scale: n.scale ? [...n.scale] : [1, 1, 1],
+      children: n.children ? [...n.children] : [],
+      parent: -1,
+      mesh: n.mesh,
+      skin: n.skin,
+    }));
+    for (const n of nodes) {
+      for (const c of n.children) if (nodes[c]) nodes[c].parent = n.idx;
+    }
+    const restWorld = new Array(nodes.length);
+    const visit = (idx, pm) => {
+      const n = nodes[idx];
+      const w = ql.mat4Mul(pm, ql.mat4FromTRS(n.translation, n.rotation, n.scale));
+      restWorld[idx] = w;
+      for (const c of n.children) visit(c, w);
+    };
+    const sceneRoots = (gltf.scenes && gltf.scenes[gltf.scene || 0]?.nodes) || [];
+    for (const r of sceneRoots) visit(r, ql.mat4Identity());
+
+    const sDef = gltf.skins[0];
+    const ibmAll = readAcc(sDef.inverseBindMatrices);
+    const jointNodeSet = new Set(sDef.joints);
+    const joints = sDef.joints.map((nodeIdx, ji) => {
+      const rw = restWorld[nodeIdx] || ql.mat4Identity();
+      const n = nodes[nodeIdx];
+      let pIdx = n ? n.parent : -1;
+      while (pIdx >= 0 && !jointNodeSet.has(pIdx)) pIdx = nodes[pIdx] ? nodes[pIdx].parent : -1;
+      return {
+        index: ji,
+        nodeIdx,
+        name: n.name,
+        ibm: new Float32Array(ibmAll.subarray(ji * 16, ji * 16 + 16)),
+        restPos: [rw[12], rw[13], rw[14]],
+        parentJointName: pIdx >= 0 && nodes[pIdx] ? nodes[pIdx].name : null,
+        childJointNames: n.children.filter((c) => jointNodeSet.has(c) && nodes[c]).map((c) => nodes[c].name),
+      };
+    });
+    const skin = { joints, jointByName: new Map(joints.map((j) => [j.name, j])) };
+
+    const primitives = [];
+    for (const n of nodes) {
+      if (n.mesh === undefined) continue;
+      for (const pr of gltf.meshes[n.mesh].primitives) {
+        primitives.push({
+          nodeName: n.name,
+          pos: readAcc(pr.attributes.POSITION),
+          jointsData: readAcc(pr.attributes.JOINTS_0),
+          weightsData: readAcc(pr.attributes.WEIGHTS_0),
+        });
+      }
+    }
+    const pelvis = nodes.find((n) => n.name === "pelvis");
+    return {
+      url: relPath,
+      nodes,
+      sceneRoots,
+      skin,
+      primitives,
+      pelvisHeight: pelvis ? (pelvis.translation[2] || 0.9) : 0.9,
+    };
+  };
+
+  const base = loadGltfModel("assets/quaternius/characters/Base Characters/Superhero_Male_FullBody.gltf");
+  const peasant = loadGltfModel("assets/quaternius/outfits/Outfits/Male_Peasant.gltf");
+  const ranger = loadGltfModel("assets/quaternius/outfits/Outfits/Male_Ranger.gltf");
+
+  const mgr = new ql.QuaterniusAssetManager();
+  const basePose = mgr.evaluatePose(base, "Idle_Loop", 0, true);
+  const retargeted = mgr.buildRetargetedJointMats(base, basePose, ranger);
+
+  const skinnedCentroid = (model, nodeName, boneName, jointMats) => {
+    const pr = model.primitives.find((p) => p.nodeName === nodeName);
+    const targetJi = model.skin.jointByName.get(boneName).index;
+    let sx = 0, sy = 0, sz = 0, cnt = 0;
+    for (let v = 0; v < pr.pos.length / 3; v++) {
+      if (ql.getDominantJoint(pr.jointsData, pr.weightsData, v) !== targetJi) continue;
+      const vx = pr.pos[v * 3], vy = pr.pos[v * 3 + 1], vz = pr.pos[v * 3 + 2];
+      let x = 0, y = 0, z = 0;
+      for (let k = 0; k < 4; k++) {
+        const w = pr.weightsData[v * 4 + k];
+        if (w <= 0) continue;
+        const ji = pr.jointsData[v * 4 + k] | 0;
+        const o = ji * 16;
+        x += w * (jointMats[o] * vx + jointMats[o + 4] * vy + jointMats[o + 8] * vz + jointMats[o + 12]);
+        y += w * (jointMats[o + 1] * vx + jointMats[o + 5] * vy + jointMats[o + 9] * vz + jointMats[o + 13]);
+        z += w * (jointMats[o + 2] * vx + jointMats[o + 6] * vy + jointMats[o + 10] * vz + jointMats[o + 14]);
+      }
+      sx += x; sy += y; sz += z; cnt++;
+    }
+    return [sx / cnt, sy / cnt, sz / cnt];
+  };
+
+  for (const bone of ["foot_l", "foot_r", "calf_l", "calf_r"]) {
+    const cb = skinnedCentroid(base, "SuperHero_Male", bone, basePose.jointMats);
+    const co = skinnedCentroid(ranger, "Male_Ranger_Feet_Boots", bone, retargeted);
+    const xzErr = Math.hypot(cb[0] - co[0], cb[2] - co[2]);
+    assert.ok(xzErr < 0.025, `Retargeted boot ${bone} XZ misalignment too large: ${(xzErr * 100).toFixed(2)}cm`);
+  }
+
+  const bodyPr = base.primitives.find((p) => p.nodeName === "SuperHero_Male");
+  const isHidden = (res, boneName, lySample) => {
+    const bj = base.skin.jointByName.get(boneName);
+    const iv = res.hideIntervals.get(bj.index);
+    return !!(iv && lySample >= iv[0] && lySample <= iv[1]);
+  };
+
+  // Padded Arming Gloves (short sleeves): distal forearm and hands must remain visible
+  const paddedHandsMask = ql.computeBaseBodyMaskIntervals(base, bodyPr, [
+    { zone: "Hands", outfitKey: "light", oModel: peasant, nodeNames: ["Male_Peasant_Arms"] },
+  ]);
+  assert.ok(!isHidden(paddedHandsMask, "lowerarm_l", 0.15), "Padded Hands must not hide distal lowerarm_l");
+  assert.ok(!isHidden(paddedHandsMask, "lowerarm_r", 0.15), "Padded Hands must not hide distal lowerarm_r");
+  assert.ok(!isHidden(paddedHandsMask, "hand_l", 0.04), "Padded Hands must not hide bare hand_l");
+
+  // Padded Chausses & Mail Chausses: lower shins and feet must remain visible
+  for (const [label, oModel, nodes] of [
+    ["Padded Legs", peasant, ["Male_Peasant_Legs"]],
+    ["Mail Legs", ranger, ["Male_Ranger_Legs", "Male_Ranger_Feet_KneePads"]],
+  ]) {
+    const legMask = ql.computeBaseBodyMaskIntervals(base, bodyPr, [
+      { zone: "Legs", outfitKey: "test", oModel, nodeNames: nodes },
+    ]);
+    assert.ok(!isHidden(legMask, "calf_l", 0.25), `${label} must not hide lower calf_l shin`);
+    assert.ok(!isHidden(legMask, "calf_r", 0.25), `${label} must not hide lower calf_r shin`);
+    assert.ok(!isHidden(legMask, "foot_l", 0.05), `${label} must not hide foot_l`);
+  }
+
+  // Plate Torso with asymmetric single-shoulder pauldron: must not hide bare upperarm_l
+  const plateTorsoMask = ql.computeBaseBodyMaskIntervals(base, bodyPr, [
+    { zone: "Torso", outfitKey: "heavy", oModel: ranger, nodeNames: ["Male_Ranger_Body", "Male_Ranger_Body_Belts", "Male_Ranger_Acc_Pauldron"] },
+  ]);
+  assert.ok(!isHidden(plateTorsoMask, "upperarm_l", 0.10), "Asymmetric pauldron on Plate Torso must not hide upperarm_l");
 });

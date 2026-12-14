@@ -1,0 +1,58 @@
+{
+  "id": "pickaxe",
+  "name": "Iron War Pick",
+  "scale": 1.0,
+  "rot_deg": [0, 24, -14],
+  "icon_rot_deg": [14, 22, -28],
+  "grip_offset": [0.0, 0.0, 0.0],
+  "grip_rot_deg": [64.0, 0.0, 0.0],
+  "hand_scale": 1.1,
+  "ground_rot_deg": [90.0, 0.0, 77.0],
+  "ground_scale": 0.85,
+  "mount_socket": "MainHand",
+  "materials": {
+    "grip": { "rgb": [126, 82, 48], "metalness": 0.0, "roughness": 0.85 },
+    "primary": { "rgb": [174, 182, 196], "metalness": 0.82, "roughness": 0.32 },
+    "trim": { "rgb": [196, 160, 88], "metalness": 0.74, "roughness": 0.38 }
+  },
+  "parts": [
+    {
+      "material_role": "grip",
+      "offset": [0, -0.44, 0],
+      "kind": "frustum",
+      "bottom": [0.068, 0.068],
+      "top": [0.074, 0.074],
+      "height": 0.82,
+      "sides": 6
+    },
+    {
+      "material_role": "trim",
+      "offset": [0, 0.24, 0],
+      "kind": "frustum",
+      "bottom": [0.1, 0.1],
+      "top": [0.11, 0.11],
+      "height": 0.14,
+      "sides": 6
+    },
+    {
+      "material_role": "primary",
+      "offset": [-0.06, 0.31, 0],
+      "rot_deg": [0, 0, 96],
+      "kind": "cone",
+      "base": [0.1, 0.08],
+      "height": 0.32,
+      "sides": 6
+    },
+    {
+      "material_role": "primary",
+      "offset": [0.06, 0.31, 0],
+      "rot_deg": [0, 0, -96],
+      "kind": "cone",
+      "base": [0.1, 0.08],
+      "height": 0.32,
+      "sides": 6
+    }
+  ],
+  "grip_anchor": [0.0, -0.2, 0.0],
+  "tip_anchor": [0.28, 0.31, 0.0]
+}

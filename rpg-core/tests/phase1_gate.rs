@@ -636,7 +636,7 @@ base_attack_ticks = 105
 vision_radius = 12
 ai_archetype = "TacticalSoldier"
 default_stance = "balanced"
-main_hand = "winged_spear"
+main_hand = "battle_axe"
 equipped_armour = ["steel_cuirass", "padded_gloves"]
 inventory_items = []
 color_hex = "#849952"
@@ -695,7 +695,7 @@ fn test_spider_centaur_knight_spear_plate_combat_and_loot() {
         assert_eq!(spider.footprint.w, 3);
         assert_eq!(spider.footprint.h, 3);
         assert_eq!(spider.model_id, "spider_centaur");
-        assert_eq!(spider.weapon_reach(&reg), 3);
+        assert_eq!(spider.weapon_reach(&reg), 2);
         assert!(spider.equipment.off_hand.is_some());
         assert!(spider
             .equipment
@@ -754,7 +754,7 @@ fn test_spider_centaur_knight_spear_plate_combat_and_loot() {
     assert!(state
         .ground_items
         .iter()
-        .any(|g| g.item.def_id() == "winged_spear"));
+        .any(|g| g.item.def_id() == "battle_axe"));
     assert!(state
         .ground_items
         .iter()

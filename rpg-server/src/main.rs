@@ -25,6 +25,7 @@ fn main() {
     let mut seed: u64 = 42;
     let mut port: u16 = 8765;
     let mut data_arg: Option<String> = None;
+    let mut zone_arg: String = "village".to_string();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -54,9 +55,15 @@ fn main() {
                     i += 1;
                 }
             }
+            "--zone" => {
+                if let Some(val) = args.get(i + 1) {
+                    zone_arg = val.to_ascii_lowercase();
+                    i += 1;
+                }
+            }
             other => {
                 eprintln!("Unknown argument: {other}");
-                eprintln!("Usage: rpg-server [--seed <u64>] [--port <u16>] [--data-dir <path>]");
+                eprintln!("Usage: rpg-server [--seed <u64>] [--port <u16>] [--data-dir <path>] [--zone <village|keep>]");
                 process::exit(1);
             }
         }
@@ -119,7 +126,11 @@ fn main() {
         process::exit(1);
     }
 
-    let state = GameState::new_watchtower(seed, &registry).unwrap_or_else(|err| {
+    let state = match zone_arg.as_str() {
+        "keep" => GameState::new_watchtower(seed, &registry),
+        _ => GameState::new_village(seed, &registry),
+    }
+    .unwrap_or_else(|err| {
         eprintln!("Failed to initialize game state: {err}");
         process::exit(1);
     });

@@ -1,5 +1,5 @@
 use crate::game::GameState;
-use crate::grid::TileKind;
+use crate::grid::{TileKind, ZoneId};
 
 const FNV_OFFSET: u64 = 0xcbf29ce484222325;
 const FNV_PRIME: u64 = 0x100000001b3;
@@ -39,6 +39,13 @@ pub fn state_hash(state: &GameState) -> u64 {
     mix_u64(&mut h, state.next_item_id);
     mix_u64(&mut h, state.rng.get_stream());
     mix_u64(&mut h, state.rng.get_word_pos() as u64);
+    mix_bytes(
+        &mut h,
+        &[match state.zone_id {
+            ZoneId::Keep => 0,
+            ZoneId::Village => 1,
+        }],
+    );
 
     mix_u64(&mut h, state.grid.width as u64);
     mix_u64(&mut h, state.grid.height as u64);
@@ -53,6 +60,7 @@ pub fn state_hash(state: &GameState) -> u64 {
                 mix_bytes(&mut h, &[5, u8::from(open)]);
                 mix_u64(&mut h, door_id as u64);
             }
+            TileKind::PropSolid => mix_bytes(&mut h, &[6]),
         }
     }
 

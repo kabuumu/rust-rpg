@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use rpg_core::items::{ArmourClass, HitZone};
 use rpg_core::model_schema::{
     validate_armour_shape, validate_blueprint, validate_item_model, validate_tile_model,
     ArmourShapeBlueprint, ItemModelBlueprint, ModelBlueprint, TileModelBlueprint, TileThemeDef,
@@ -10,7 +11,8 @@ use rpg_core::{AccessoryKind, ContentRegistry};
 use serde::{Deserialize, Serialize};
 
 use crate::server::{
-    armour_visual_from_inst, weapon_visual_from_inst, EquippedVisualPiece, WeaponVisual,
+    armour_visual_from_inst, cloak_visual_from_inst, weapon_visual_from_inst, EquippedVisualPiece,
+    WeaponVisual,
 };
 
 #[derive(Debug, Serialize)]
@@ -463,6 +465,8 @@ struct LabGearPresetDef {
     #[serde(default)]
     off_hand: Option<String>,
     #[serde(default)]
+    cloak: Option<String>,
+    #[serde(default)]
     armoured: bool,
 }
 
@@ -472,23 +476,88 @@ struct LabGearFile {
     presets: Vec<LabGearPresetDef>,
 }
 
+#[derive(Serialize, Clone, Default)]
+pub struct LabGearSlots {
+    pub main_hand: Option<String>,
+    pub off_hand: Option<String>,
+    pub head: Option<String>,
+    pub torso: Option<String>,
+    pub hands: Option<String>,
+    pub legs: Option<String>,
+    pub feet: Option<String>,
+    pub cloak: Option<String>,
+}
+
 #[derive(Serialize)]
 pub struct LabGearPreset {
     pub id: String,
     pub label: String,
     pub attack_style: Option<String>,
     pub armour: Vec<EquippedVisualPiece>,
+    pub cloak: Option<EquippedVisualPiece>,
     pub mh: Option<WeaponVisual>,
     pub oh: Option<WeaponVisual>,
+    pub slots: LabGearSlots,
+}
+
+#[derive(Serialize)]
+pub struct LabWeaponEntry {
+    pub id: String,
+    pub name: String,
+    pub hand_slot: String,
+    pub weapon_class: String,
+    pub default_material: String,
+    pub droppable: bool,
+    pub visual_1h: WeaponVisual,
+    pub visual_2h: WeaponVisual,
+}
+
+#[derive(Serialize)]
+pub struct LabArmourEntry {
+    pub id: String,
+    pub name: String,
+    pub zone: HitZone,
+    pub armour_class: ArmourClass,
+    pub default_material: String,
+    pub visual: EquippedVisualPiece,
+}
+
+#[derive(Serialize)]
+pub struct LabAccessoryEntry {
+    pub id: String,
+    pub name: String,
+    pub slot_kind: String,
+    pub default_material: String,
+    pub visual: Option<EquippedVisualPiece>,
+}
+
+#[derive(Serialize)]
+pub struct LabMaterialEntry {
+    pub id: String,
+    pub name: String,
+    pub color_hex: String,
+    pub color_rgb: [u8; 3],
+    pub trim_rgb: [u8; 3],
+    pub metalness: f32,
+    pub roughness: f32,
+}
+
+#[derive(Serialize)]
+pub struct LabGearCatalog {
+    pub weapons: Vec<LabWeaponEntry>,
+    pub armour: Vec<LabArmourEntry>,
+    pub accessories: Vec<LabAccessoryEntry>,
+    pub materials: Vec<LabMaterialEntry>,
 }
 
 #[derive(Serialize)]
 pub struct LabGearResponse {
     pub presets: Vec<LabGearPreset>,
+    pub catalog: LabGearCatalog,
 }
 
-/// Resolves `data/model_lab_gear.json` presets through the `ContentRegistry` so `/model-lab`
-/// renders real weapon/armour visuals without any hardcoded item IDs in the client.
+/// Resolves `data/model_lab_gear.json` presets and full item/armour/material catalogs through
+/// `ContentRegistry` so `/model-lab` renders real visuals without hardcoded item IDs.
 pub fn build_lab_gear_response(
     data_dir: &Path,
     reg: &ContentRegistry,
@@ -514,28 +583,127 @@ pub fn build_lab_gear_response(
             };
         let mh = weapon(&def.main_hand, def.off_hand.is_some())?;
         let oh = weapon(&def.off_hand, true)?;
+        let mut slots = LabGearSlots {
+            main_hand: def.main_hand.clone(),
+            off_hand: def.off_hand.clone(),
+            cloak: def.cloak.clone(),
+            ..Default::default()
+        };
         let mut armour_visuals = Vec::new();
         if def.armoured {
             for id in &file.armour {
                 let inst = reg.instantiate_armour(next_id, id, None)?;
                 next_id += 1;
-                armour_visuals.push(
-                    armour_visual_from_inst(&inst, reg)
-                        .ok_or_else(|| format!("Lab armour '{id}' has no visual"))?,
-                );
+                let piece = armour_visual_from_inst(&inst, reg)
+                    .ok_or_else(|| format!("Lab armour '{id}' has no visual"))?;
+                if let Some(arm_def) = reg.armour.get(id) {
+                    match arm_def.zone {
+                        HitZone::Head => slots.head = Some(id.clone()),
+                        HitZone::Torso => slots.torso = Some(id.clone()),
+                        HitZone::Hands => slots.hands = Some(id.clone()),
+                        HitZone::Legs => slots.legs = Some(id.clone()),
+                        HitZone::Feet => slots.feet = Some(id.clone()),
+                    }
+                }
+                armour_visuals.push(piece);
             }
         }
+        let cloak = if let Some(cloak_id) = &def.cloak {
+            let inst = reg.instantiate_accessory(next_id, cloak_id)?;
+            next_id += 1;
+            Some(
+                cloak_visual_from_inst(&inst, reg)
+                    .ok_or_else(|| format!("Lab cloak '{cloak_id}' has no visual"))?,
+            )
+        } else {
+            None
+        };
         presets.push(LabGearPreset {
             id: def.id.clone(),
             label: def.label.clone(),
             attack_style: mh.as_ref().map(|w| w.attack_style().to_string()),
             armour: armour_visuals,
+            cloak,
             mh,
             oh,
+            slots,
         });
     }
     if presets.is_empty() {
         return Err("model_lab_gear.json must define at least one preset".to_string());
     }
-    Ok(LabGearResponse { presets })
+
+    let mut weapons = Vec::with_capacity(reg.weapons.len());
+    for w in reg.weapons.values() {
+        let inst = reg.instantiate_weapon(next_id, &w.id, None)?;
+        next_id += 1;
+        let visual_1h = weapon_visual_from_inst(&inst, reg, true)
+            .ok_or_else(|| format!("Lab weapon '{}' has no 1h visual", w.id))?;
+        let visual_2h = weapon_visual_from_inst(&inst, reg, false)
+            .ok_or_else(|| format!("Lab weapon '{}' has no 2h visual", w.id))?;
+        weapons.push(LabWeaponEntry {
+            id: w.id.clone(),
+            name: w.name.clone(),
+            hand_slot: format!("{:?}", w.hand_slot),
+            weapon_class: w.weapon_class.clone(),
+            default_material: w.default_material.clone(),
+            droppable: w.droppable,
+            visual_1h,
+            visual_2h,
+        });
+    }
+
+    let mut armour = Vec::with_capacity(reg.armour.len());
+    for a in reg.armour.values() {
+        let inst = reg.instantiate_armour(next_id, &a.id, None)?;
+        next_id += 1;
+        let visual = armour_visual_from_inst(&inst, reg)
+            .ok_or_else(|| format!("Lab armour '{}' has no visual", a.id))?;
+        armour.push(LabArmourEntry {
+            id: a.id.clone(),
+            name: a.name.clone(),
+            zone: a.zone,
+            armour_class: a.armour_class,
+            default_material: a.default_material.clone(),
+            visual,
+        });
+    }
+
+    let mut accessories = Vec::with_capacity(reg.accessories.len());
+    for acc in reg.accessories.values() {
+        let inst = reg.instantiate_accessory(next_id, &acc.id)?;
+        next_id += 1;
+        let visual = cloak_visual_from_inst(&inst, reg);
+        accessories.push(LabAccessoryEntry {
+            id: acc.id.clone(),
+            name: acc.name.clone(),
+            slot_kind: format!("{:?}", acc.slot_kind),
+            default_material: acc.material_id.clone(),
+            visual,
+        });
+    }
+
+    let materials = reg
+        .materials
+        .values()
+        .map(|m| LabMaterialEntry {
+            id: m.id.clone(),
+            name: m.name.clone(),
+            color_hex: m.color_hex.clone(),
+            color_rgb: m.color_rgb,
+            trim_rgb: m.trim_rgb,
+            metalness: m.metalness,
+            roughness: m.roughness,
+        })
+        .collect();
+
+    Ok(LabGearResponse {
+        presets,
+        catalog: LabGearCatalog {
+            weapons,
+            armour,
+            accessories,
+            materials,
+        },
+    })
 }

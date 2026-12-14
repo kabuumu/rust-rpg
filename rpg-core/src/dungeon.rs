@@ -3,7 +3,7 @@ use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::actor::Actor;
-use crate::grid::{TileGrid, TileKind};
+use crate::grid::{TileGrid, TileKind, TileSurface, ZoneId, ZonePortal};
 use crate::items::{AccessoryKind, ContentRegistry, HandSlot, ItemInstance};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -300,58 +300,22 @@ pub fn generate_watchtower_slice(
     // Deterministic data-driven loot racks & chests
     let mut ground_items = Vec::new();
 
-    // Guardroom Weapon Rack (9, 19..=21): Polearm (2H), Ranged Bow, and One-Handed Spear
-    let mut two_hand_melee: Vec<&str> = reg
+    // Guardroom Weapon Rack (9, 19..=21): Tier-2 droppable melee weapons
+    let mut tier2_melee: Vec<&str> = reg
         .weapons
         .values()
         .filter(|w| {
-            w.droppable && !w.is_ranged && w.hand_slot == HandSlot::TwoHand && w.reach_tiles >= 3
+            w.droppable && !w.is_ranged && w.loot_tier >= 2 && w.hand_slot == HandSlot::MainHand
         })
         .map(|w| w.id.as_str())
         .collect();
-    two_hand_melee.sort();
-    if let Some(id) = two_hand_melee.first() {
+    tier2_melee.sort();
+    for (idx, id) in tier2_melee.into_iter().take(3).enumerate() {
         let iid = *next_item_id;
         *next_item_id += 1;
         ground_items.push(GroundItem {
             x: 9,
-            y: 19,
-            item: reg.instantiate_weapon(iid, id, None)?,
-        });
-    }
-
-    let mut ranged_weapons: Vec<&str> = reg
-        .weapons
-        .values()
-        .filter(|w| w.droppable && w.is_ranged)
-        .map(|w| w.id.as_str())
-        .collect();
-    ranged_weapons.sort();
-    if let Some(id) = ranged_weapons.first() {
-        let iid = *next_item_id;
-        *next_item_id += 1;
-        ground_items.push(GroundItem {
-            x: 9,
-            y: 20,
-            item: reg.instantiate_weapon(iid, id, None)?,
-        });
-    }
-
-    let mut one_hand_reach: Vec<&str> = reg
-        .weapons
-        .values()
-        .filter(|w| {
-            w.droppable && !w.is_ranged && w.hand_slot == HandSlot::MainHand && w.reach_tiles >= 3
-        })
-        .map(|w| w.id.as_str())
-        .collect();
-    one_hand_reach.sort();
-    if let Some(id) = one_hand_reach.first() {
-        let iid = *next_item_id;
-        *next_item_id += 1;
-        ground_items.push(GroundItem {
-            x: 9,
-            y: 21,
+            y: 19 + idx as i32,
             item: reg.instantiate_weapon(iid, id, None)?,
         });
     }
@@ -495,4 +459,196 @@ pub fn generate_watchtower_slice(
         actors,
         ground_items,
     })
+}
+
+/// Deterministically builds the Step A Starting Village Square + Explorable Cottage + Keep Gate (22×22).
+pub fn generate_village_slice(
+    reg: &ContentRegistry,
+    _rng: &mut ChaCha8Rng,
+    next_actor_id: &mut u64,
+    next_item_id: &mut u64,
+) -> Result<(GeneratedSlice, Vec<ZonePortal>), String> {
+    let w = 22u32;
+    let h = 22u32;
+    let mut grid = TileGrid::new(w, h, TileKind::Floor);
+
+    // Default outdoor surface is grass
+    for y in 0..(h as i32) {
+        for x in 0..(w as i32) {
+            grid.set_surface(x, y, TileSurface::Grass);
+        }
+    }
+
+    // Outer perimeter walls
+    for x in 0..(w as i32) {
+        grid.set(x, 0, TileKind::Wall);
+        grid.set(x, h as i32 - 1, TileKind::Wall);
+    }
+    for y in 0..(h as i32) {
+        grid.set(0, y, TileKind::Wall);
+        grid.set(w as i32 - 1, y, TileKind::Wall);
+    }
+
+    // Cobbled Village Square (x = 5..=16, y = 10..=17)
+    for y in 10..=17 {
+        for x in 5..=16 {
+            grid.set_surface(x, y, TileSurface::Cobble);
+        }
+    }
+    // Dirt lane leading north to the Keep Gate (x = 13..=15, y = 4..=9)
+    for y in 4..=9 {
+        for x in 13..=15 {
+            grid.set_surface(x, y, TileSurface::Dirt);
+        }
+    }
+    // Keep Gate stone apron (x = 14..=15, y = 2..=4)
+    for y in 2..=4 {
+        for x in 14..=15 {
+            grid.set_surface(x, y, TileSurface::KeepStone);
+        }
+    }
+
+    // Explorable Cottage: perimeter walls on x=2, x=9, y=2, y=9 for x in 2..=9, y in 2..=9
+    for x in 2..=9 {
+        grid.set(x, 2, TileKind::Wall);
+        grid.set(x, 9, TileKind::Wall);
+    }
+    for y in 2..=9 {
+        grid.set(2, y, TileKind::Wall);
+        grid.set(9, y, TileKind::Wall);
+    }
+    // 2-tile interactive hinged door at (5, 9) and (6, 9)
+    grid.set(
+        5,
+        9,
+        TileKind::LinkedDoor {
+            door_id: 101,
+            open: false,
+        },
+    );
+    grid.set(
+        6,
+        9,
+        TileKind::LinkedDoor {
+            door_id: 101,
+            open: false,
+        },
+    );
+    grid.set_surface(5, 9, TileSurface::WoodFloor);
+    grid.set_surface(6, 9, TileSurface::WoodFloor);
+
+    // Cottage interior (x = 3..=8, y = 3..=8)
+    for y in 3..=8 {
+        for x in 3..=8 {
+            grid.set_building_id(x, y, Some(1));
+            grid.set_surface(x, y, TileSurface::WoodFloor);
+        }
+    }
+
+    // Solid interior cottage furniture (PropSolid, building_id = Some(1))
+    for &(fx, fy) in &[
+        (3, 3),
+        (4, 3),
+        (3, 4),
+        (4, 4), // Bed
+        (6, 3),
+        (7, 3), // Table
+        (6, 4), // Chair
+        (8, 4), // Chest
+    ] {
+        grid.set(fx, fy, TileKind::PropSolid);
+    }
+
+    // Stone Keep Gate on north edge of square
+    for &(wx, wy) in &[(12, 2), (13, 2), (16, 2), (17, 2)] {
+        grid.set(wx, wy, TileKind::Wall);
+        grid.set_surface(wx, wy, TileSurface::KeepStone);
+    }
+    for x in 12..=17 {
+        grid.set(x, 1, TileKind::Wall);
+        grid.set_surface(x, 1, TileSurface::KeepStone);
+    }
+    for &(ax, ay) in &[(14, 2), (15, 2), (14, 3), (15, 3)] {
+        grid.set(ax, ay, TileKind::Floor);
+        grid.set_surface(ax, ay, TileSurface::KeepStone);
+    }
+
+    // Village framing props & perimeter nature (all non-walkable PropSolid)
+    // SW wooden fence run
+    for x in 2..=7 {
+        grid.set(x, 17, TileKind::PropSolid);
+    }
+    // East wooden fence run
+    for y in 10..=15 {
+        grid.set(18, y, TileKind::PropSolid);
+    }
+    // Wagon
+    for y in 15..=16 {
+        for x in 15..=17 {
+            grid.set(x, y, TileKind::PropSolid);
+        }
+    }
+    // Barrels & crates
+    for &(px, py) in &[(10, 7), (10, 8), (14, 17), (17, 14)] {
+        grid.set(px, py, TileKind::PropSolid);
+    }
+    // Perimeter trees, bushes, and rocks
+    for &(nx, ny) in &[
+        (1, 5),
+        (1, 13),
+        (1, 18),
+        (2, 11),
+        (2, 19),
+        (5, 19),
+        (9, 19),
+        (10, 3),
+        (11, 2),
+        (11, 19),
+        (13, 19),
+        (17, 19),
+        (18, 2),
+        (18, 4),
+        (18, 7),
+        (18, 18),
+        (19, 8),
+        (19, 13),
+        (19, 17),
+    ] {
+        grid.set(nx, ny, TileKind::PropSolid);
+    }
+
+    // Player spawn on open cobbled square
+    let mut actors = Vec::new();
+    let player_def = reg
+        .first_creature_by_role("player")
+        .ok_or_else(|| "No creature with role 'player' in creatures.toml".to_string())?;
+    let pid = *next_actor_id;
+    *next_actor_id += 1;
+    actors.push(Actor::from_creature_def(
+        pid,
+        player_def,
+        10,
+        13,
+        next_item_id,
+        reg,
+    )?);
+
+    let portals = vec![ZonePortal {
+        x: 14,
+        y: 2,
+        w: 2,
+        h: 2,
+        target_zone: ZoneId::Keep,
+        target_spawn: (6, 22),
+        label: "Keep Gate".to_string(),
+    }];
+
+    Ok((
+        GeneratedSlice {
+            grid,
+            actors,
+            ground_items: Vec::new(),
+        },
+        portals,
+    ))
 }

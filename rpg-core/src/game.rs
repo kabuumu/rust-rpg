@@ -11,10 +11,10 @@ use crate::actor::{
 };
 use crate::ai::next_footprint_step;
 use crate::combat::{compute_ogre_telegraph_tiles, resolve_attack, AttackOutcome};
-use crate::dungeon::{generate_watchtower_slice, GroundItem};
+use crate::dungeon::{generate_village_slice, generate_watchtower_slice, GroundItem};
 use crate::equipment::{EquipSlot, Equipment, PaperdollSlot};
 use crate::fov::{compute_footprint_fov, has_line_of_sight};
-use crate::grid::{Footprint, TileGrid, TileKind};
+use crate::grid::{Footprint, TileGrid, TileKind, ZoneId, ZonePortal};
 use crate::items::{AiArchetype, ContentRegistry, ItemKind, RegionMeta};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -196,6 +196,18 @@ pub enum DecalKind {
 }
 
 #[derive(Debug, Clone)]
+pub struct ZoneSnapshot {
+    pub region: RegionMeta,
+    pub grid: TileGrid,
+    pub visible: Vec<bool>,
+    pub explored: Vec<bool>,
+    pub actors: Vec<Actor>,
+    pub ground_items: Vec<GroundItem>,
+    pub decals: BTreeMap<(i32, i32), DecalKind>,
+    pub portals: Vec<ZonePortal>,
+}
+
+#[derive(Debug, Clone)]
 pub struct GameState {
     pub seed: u64,
     pub turn: u64,
@@ -204,6 +216,7 @@ pub struct GameState {
     pub next_actor_id: u64,
     pub next_item_id: u64,
     pub rng: ChaCha8Rng,
+    pub zone_id: ZoneId,
     pub region: RegionMeta,
     pub grid: TileGrid,
     pub visible: Vec<bool>,
@@ -211,10 +224,24 @@ pub struct GameState {
     pub actors: Vec<Actor>,
     pub ground_items: Vec<GroundItem>,
     pub decals: BTreeMap<(i32, i32), DecalKind>,
+    pub portals: Vec<ZonePortal>,
+    pub cached_zones: BTreeMap<ZoneId, ZoneSnapshot>,
     pub event_history: Vec<GameEvent>,
 }
 
 impl GameState {
+    fn keep_return_portals() -> Vec<ZonePortal> {
+        vec![ZonePortal {
+            x: 1,
+            y: 22,
+            w: 2,
+            h: 2,
+            target_zone: ZoneId::Village,
+            target_spawn: (14, 5),
+            label: "Village Gate".to_string(),
+        }]
+    }
+
     pub fn new_watchtower(seed: u64, reg: &ContentRegistry) -> Result<Self, String> {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
         let mut next_actor_id = 1u64;
@@ -231,6 +258,7 @@ impl GameState {
             next_actor_id,
             next_item_id,
             rng,
+            zone_id: ZoneId::Keep,
             region: RegionMeta::default(),
             grid: slice.grid,
             visible: vec![false; total],
@@ -238,10 +266,138 @@ impl GameState {
             actors: slice.actors,
             ground_items: slice.ground_items,
             decals: BTreeMap::new(),
+            portals: Self::keep_return_portals(),
+            cached_zones: BTreeMap::new(),
             event_history: Vec::new(),
         };
         state.recompute_fov();
         Ok(state)
+    }
+
+    pub fn new_village(seed: u64, reg: &ContentRegistry) -> Result<Self, String> {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let mut next_actor_id = 1u64;
+        let mut next_item_id = 1u64;
+        let (slice, portals) =
+            generate_village_slice(reg, &mut rng, &mut next_actor_id, &mut next_item_id)?;
+        let total = (slice.grid.width * slice.grid.height) as usize;
+
+        let mut state = Self {
+            seed,
+            turn: 1,
+            world_tick: 0,
+            last_action_ticks: 0,
+            next_actor_id,
+            next_item_id,
+            rng,
+            zone_id: ZoneId::Village,
+            region: RegionMeta {
+                region_name: "Oakhaven Village Square".to_string(),
+                ..RegionMeta::default()
+            },
+            grid: slice.grid,
+            visible: vec![false; total],
+            explored: vec![false; total],
+            actors: slice.actors,
+            ground_items: slice.ground_items,
+            decals: BTreeMap::new(),
+            portals,
+            cached_zones: BTreeMap::new(),
+            event_history: Vec::new(),
+        };
+        state.recompute_fov();
+        Ok(state)
+    }
+
+    pub fn transition_to_zone(
+        &mut self,
+        target: ZoneId,
+        spawn: (i32, i32),
+        reg: &ContentRegistry,
+    ) -> Result<(), String> {
+        if self.zone_id == target {
+            return Ok(());
+        }
+        let Some(p_pos) = self.player_idx() else {
+            return Err("No player actor to transition".to_string());
+        };
+        let mut player = self.actors.remove(p_pos);
+        player.footprint.x = spawn.0;
+        player.footprint.y = spawn.1;
+        player.action_from = None;
+        player.action_target = None;
+        player.action_kind = ActorActionKind::Idle;
+
+        let departing = ZoneSnapshot {
+            region: self.region.clone(),
+            grid: self.grid.clone(),
+            visible: self.visible.clone(),
+            explored: self.explored.clone(),
+            actors: std::mem::take(&mut self.actors),
+            ground_items: std::mem::take(&mut self.ground_items),
+            decals: std::mem::take(&mut self.decals),
+            portals: std::mem::take(&mut self.portals),
+        };
+        self.cached_zones.insert(self.zone_id, departing);
+
+        if let Some(snap) = self.cached_zones.remove(&target) {
+            self.zone_id = target;
+            self.region = snap.region;
+            self.grid = snap.grid;
+            self.visible = snap.visible;
+            self.explored = snap.explored;
+            self.actors = snap.actors;
+            self.ground_items = snap.ground_items;
+            self.decals = snap.decals;
+            self.portals = snap.portals;
+        } else {
+            match target {
+                ZoneId::Keep => {
+                    let slice = generate_watchtower_slice(
+                        reg,
+                        &mut self.rng,
+                        &mut self.next_actor_id,
+                        &mut self.next_item_id,
+                    )?;
+                    let total = (slice.grid.width * slice.grid.height) as usize;
+                    self.zone_id = ZoneId::Keep;
+                    self.region = RegionMeta::default();
+                    self.grid = slice.grid;
+                    self.visible = vec![false; total];
+                    self.explored = vec![false; total];
+                    self.actors = slice.actors.into_iter().filter(|a| !a.is_player).collect();
+                    self.ground_items = slice.ground_items;
+                    self.decals = BTreeMap::new();
+                    self.portals = Self::keep_return_portals();
+                }
+                ZoneId::Village => {
+                    let (slice, portals) = generate_village_slice(
+                        reg,
+                        &mut self.rng,
+                        &mut self.next_actor_id,
+                        &mut self.next_item_id,
+                    )?;
+                    let total = (slice.grid.width * slice.grid.height) as usize;
+                    self.zone_id = ZoneId::Village;
+                    self.region = RegionMeta {
+                        region_name: "Oakhaven Village Square".to_string(),
+                        ..RegionMeta::default()
+                    };
+                    self.grid = slice.grid;
+                    self.visible = vec![false; total];
+                    self.explored = vec![false; total];
+                    self.actors = slice.actors.into_iter().filter(|a| !a.is_player).collect();
+                    self.ground_items = slice.ground_items;
+                    self.decals = BTreeMap::new();
+                    self.portals = portals;
+                }
+            }
+        }
+
+        player.next_act_tick = self.world_tick;
+        self.actors.insert(0, player);
+        self.recompute_fov();
+        Ok(())
     }
 
     pub fn player(&self) -> Option<&Actor> {
@@ -511,6 +667,25 @@ pub fn step_action(
                     tick: now,
                     message: "Path blocked.".into(),
                 });
+            }
+            if delta_t > 0 {
+                let cur_fp = state.actors[p_idx].footprint;
+                if let Some(portal) = state
+                    .portals
+                    .iter()
+                    .find(|pt| cur_fp.overlaps(pt.footprint()))
+                    .cloned()
+                {
+                    if state
+                        .transition_to_zone(portal.target_zone, portal.target_spawn, reg)
+                        .is_ok()
+                    {
+                        events.push(GameEvent::Info {
+                            tick: now,
+                            message: format!("Entered {}.", state.region.region_name),
+                        });
+                    }
+                }
             }
         }
         PlayerAction::Attack { target_id } => {

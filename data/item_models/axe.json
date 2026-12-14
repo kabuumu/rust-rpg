@@ -1,0 +1,50 @@
+{
+  "id": "axe",
+  "name": "Bearded Battle Axe",
+  "scale": 1.0,
+  "rot_deg": [0, 24, -14],
+  "icon_rot_deg": [14, 22, -28],
+  "grip_offset": [0.0, 0.0, 0.0],
+  "grip_rot_deg": [68.0, 0.0, 0.0],
+  "hand_scale": 1.1,
+  "ground_rot_deg": [90.0, 0.0, 77.0],
+  "ground_scale": 0.85,
+  "mount_socket": "MainHand",
+  "materials": {
+    "grip": { "rgb": [126, 82, 48], "metalness": 0.0, "roughness": 0.85 },
+    "blade": { "rgb": [196, 206, 218], "metalness": 0.86, "roughness": 0.26 },
+    "trim": { "rgb": [196, 160, 88], "metalness": 0.74, "roughness": 0.38 }
+  },
+  "parts": [
+    {
+      "material_role": "grip",
+      "offset": [0, -0.42, 0],
+      "kind": "frustum",
+      "bottom": [0.068, 0.068],
+      "top": [0.074, 0.074],
+      "height": 0.78,
+      "sides": 6
+    },
+    {
+      "material_role": "trim",
+      "offset": [0, 0.24, 0],
+      "kind": "frustum",
+      "bottom": [0.095, 0.095],
+      "top": [0.105, 0.105],
+      "height": 0.16,
+      "sides": 6
+    },
+    {
+      "material_role": "blade",
+      "offset": [0.14, 0.24, 0],
+      "rot_deg": [0, 0, -90],
+      "kind": "frustum",
+      "bottom": [0.12, 0.04],
+      "top": [0.24, 0.02],
+      "height": 0.26,
+      "sides": 4
+    }
+  ],
+  "grip_anchor": [0.0, -0.22, 0.0],
+  "tip_anchor": [0.24, 0.26, 0.0]
+}

@@ -3,11 +3,8 @@
   "presets": [
     { "id": "sword_shield", "label": "Sword + Shield", "main_hand": "arming_sword", "off_hand": "heater_shield", "armoured": true },
     { "id": "dagger", "label": "Dagger", "main_hand": "rondel_dagger", "armoured": true },
-    { "id": "warhammer_shield", "label": "Warhammer + Shield", "main_hand": "raven_warhammer", "off_hand": "heater_shield", "armoured": true },
-    { "id": "halberd_2h", "label": "Halberd (2H)", "main_hand": "poleaxe_halberd", "armoured": true },
-    { "id": "winged_spear", "label": "Winged Spear (2H)", "main_hand": "winged_spear", "armoured": true },
-    { "id": "club_2h", "label": "Heavy Club (2H)", "main_hand": "ogre_greatclub", "armoured": true },
-    { "id": "bow_2h", "label": "Bow (2H)", "main_hand": "yew_longbow", "armoured": true },
+    { "id": "battle_axe", "label": "Battle Axe + Shield", "main_hand": "battle_axe", "off_hand": "heater_shield", "armoured": true },
+    { "id": "war_pick", "label": "War Pick + Shield", "main_hand": "raven_warhammer", "off_hand": "heater_shield", "armoured": true },
     { "id": "unarmed", "label": "Unarmed", "armoured": false }
   ]
 }
