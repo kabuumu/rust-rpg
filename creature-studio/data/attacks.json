@@ -1,0 +1,145 @@
+[
+  {
+    "id": "slash_1h",
+    "name": "1H Slash",
+    "effector": "manipulation",
+    "two_handed": false,
+    "keyframes": [
+      { "p": 0.0, "target_offset_rel": [0.18, 0.12, 0.25], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 },
+      { "p": 0.22, "target_offset_rel": [0.38, 0.35, -0.05], "wrist_pitch_deg": -28.0, "wrist_yaw_deg": 35.0, "spine_twist_deg": 24.0, "spine_pitch_deg": -8.0, "jaw_open_deg": 10.0, "lunge_z": -0.06 },
+      { "p": 0.45, "target_offset_rel": [-0.18, 0.06, 0.56], "wrist_pitch_deg": 14.0, "wrist_yaw_deg": -12.0, "spine_twist_deg": -28.0, "spine_pitch_deg": 12.0, "jaw_open_deg": 18.0, "lunge_z": 0.16 },
+      { "p": 0.72, "target_offset_rel": [-0.26, -0.04, 0.36], "wrist_pitch_deg": 10.0, "wrist_yaw_deg": -15.0, "spine_twist_deg": -14.0, "spine_pitch_deg": 6.0, "jaw_open_deg": 5.0, "lunge_z": 0.08 },
+      { "p": 1.0, "target_offset_rel": [0.18, 0.12, 0.25], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 }
+    ]
+  },
+  {
+    "id": "thrust_1h",
+    "name": "1H Thrust",
+    "effector": "manipulation",
+    "two_handed": false,
+    "keyframes": [
+      { "p": 0.0, "target_offset_rel": [0.16, 0.08, 0.22], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 },
+      { "p": 0.22, "target_offset_rel": [0.24, 0.14, -0.14], "wrist_pitch_deg": 5.0, "wrist_yaw_deg": 8.0, "spine_twist_deg": 20.0, "spine_pitch_deg": -6.0, "jaw_open_deg": 8.0, "lunge_z": -0.08 },
+      { "p": 0.45, "target_offset_rel": [0.06, 0.14, 0.62], "wrist_pitch_deg": 10.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": -22.0, "spine_pitch_deg": 14.0, "jaw_open_deg": 15.0, "lunge_z": 0.2 },
+      { "p": 0.72, "target_offset_rel": [0.12, 0.1, 0.35], "wrist_pitch_deg": 6.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": -8.0, "spine_pitch_deg": 5.0, "jaw_open_deg": 4.0, "lunge_z": 0.08 },
+      { "p": 1.0, "target_offset_rel": [0.16, 0.08, 0.22], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 }
+    ]
+  },
+  {
+    "id": "bludgeon_1h",
+    "name": "1H Bludgeon",
+    "effector": "manipulation",
+    "two_handed": false,
+    "keyframes": [
+      { "p": 0.0, "target_offset_rel": [0.18, 0.12, 0.24], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 },
+      { "p": 0.25, "target_offset_rel": [0.22, 0.48, -0.06], "wrist_pitch_deg": -34.0, "wrist_yaw_deg": 12.0, "spine_twist_deg": 18.0, "spine_pitch_deg": -14.0, "jaw_open_deg": 14.0, "lunge_z": -0.05 },
+      { "p": 0.45, "target_offset_rel": [0.02, -0.02, 0.56], "wrist_pitch_deg": 16.0, "wrist_yaw_deg": -6.0, "spine_twist_deg": -20.0, "spine_pitch_deg": 18.0, "jaw_open_deg": 20.0, "lunge_z": 0.15 },
+      { "p": 0.72, "target_offset_rel": [0.08, 0.02, 0.36], "wrist_pitch_deg": 12.0, "wrist_yaw_deg": -4.0, "spine_twist_deg": -10.0, "spine_pitch_deg": 8.0, "jaw_open_deg": 6.0, "lunge_z": 0.06 },
+      { "p": 1.0, "target_offset_rel": [0.18, 0.12, 0.24], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 }
+    ]
+  },
+  {
+    "id": "slash_2h",
+    "name": "2H Slash",
+    "effector": "manipulation",
+    "two_handed": true,
+    "keyframes": [
+      { "p": 0.0, "target_offset_rel": [0.12, 0.12, 0.28], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 },
+      { "p": 0.24, "target_offset_rel": [0.34, 0.36, 0.02], "wrist_pitch_deg": -26.0, "wrist_yaw_deg": 30.0, "spine_twist_deg": 28.0, "spine_pitch_deg": -10.0, "jaw_open_deg": 12.0, "lunge_z": -0.06 },
+      { "p": 0.45, "target_offset_rel": [-0.08, 0.08, 0.36], "wrist_pitch_deg": 14.0, "wrist_yaw_deg": -8.0, "spine_twist_deg": -10.0, "spine_pitch_deg": 10.0, "jaw_open_deg": 22.0, "lunge_z": 0.14 },
+      { "p": 0.74, "target_offset_rel": [-0.18, 0.02, 0.36], "wrist_pitch_deg": 10.0, "wrist_yaw_deg": -10.0, "spine_twist_deg": -14.0, "spine_pitch_deg": 6.0, "jaw_open_deg": 6.0, "lunge_z": 0.08 },
+      { "p": 1.0, "target_offset_rel": [0.12, 0.12, 0.28], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 }
+    ]
+  },
+  {
+    "id": "thrust_2h",
+    "name": "2H Thrust",
+    "effector": "manipulation",
+    "two_handed": true,
+    "keyframes": [
+      { "p": 0.0, "target_offset_rel": [0.14, 0.06, 0.26], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 },
+      { "p": 0.22, "target_offset_rel": [0.22, 0.1, -0.12], "wrist_pitch_deg": 6.0, "wrist_yaw_deg": 8.0, "spine_twist_deg": 22.0, "spine_pitch_deg": -6.0, "jaw_open_deg": 10.0, "lunge_z": -0.08 },
+      { "p": 0.45, "target_offset_rel": [-0.08, 0.10, 0.42], "wrist_pitch_deg": 10.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": -10.0, "spine_pitch_deg": 10.0, "jaw_open_deg": 18.0, "lunge_z": 0.16 },
+      { "p": 0.74, "target_offset_rel": [0.1, 0.08, 0.36], "wrist_pitch_deg": 6.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": -8.0, "spine_pitch_deg": 6.0, "jaw_open_deg": 5.0, "lunge_z": 0.08 },
+      { "p": 1.0, "target_offset_rel": [0.14, 0.06, 0.26], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 }
+    ]
+  },
+  {
+    "id": "bludgeon_2h",
+    "name": "2H Overhead Slam",
+    "effector": "manipulation",
+    "two_handed": true,
+    "keyframes": [
+      { "p": 0.0, "target_offset_rel": [0.14, 0.1, 0.26], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 },
+      { "p": 0.25, "target_offset_rel": [0.06, 0.52, -0.05], "wrist_pitch_deg": -35.0, "wrist_yaw_deg": 5.0, "spine_twist_deg": 14.0, "spine_pitch_deg": -18.0, "jaw_open_deg": 24.0, "lunge_z": -0.06 },
+      { "p": 0.45, "target_offset_rel": [-0.08, 0.04, 0.38], "wrist_pitch_deg": 16.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": -8.0, "spine_pitch_deg": 14.0, "jaw_open_deg": 32.0, "lunge_z": 0.14 },
+      { "p": 0.74, "target_offset_rel": [0.06, 0.02, 0.34], "wrist_pitch_deg": 10.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": -6.0, "spine_pitch_deg": 8.0, "jaw_open_deg": 10.0, "lunge_z": 0.06 },
+      { "p": 1.0, "target_offset_rel": [0.14, 0.1, 0.26], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 }
+    ]
+  },
+  {
+    "id": "bow_2h",
+    "name": "2H Bow Loose",
+    "effector": "manipulation",
+    "two_handed": true,
+    "keyframes": [
+      { "p": 0.0, "target_offset_rel": [-0.14, 0.22, 0.46], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": -18.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 },
+      { "p": 0.32, "target_offset_rel": [-0.14, 0.26, 0.52], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": -24.0, "spine_pitch_deg": -2.0, "jaw_open_deg": 0.0, "lunge_z": -0.04 },
+      { "p": 0.45, "target_offset_rel": [-0.14, 0.26, 0.54], "wrist_pitch_deg": 2.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": -24.0, "spine_pitch_deg": 2.0, "jaw_open_deg": 5.0, "lunge_z": 0.0 },
+      { "p": 0.72, "target_offset_rel": [-0.14, 0.24, 0.48], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": -16.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 },
+      { "p": 1.0, "target_offset_rel": [-0.14, 0.22, 0.46], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": -18.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 }
+    ]
+  },
+  {
+    "id": "unarmed_strike",
+    "name": "Unarmed Strike",
+    "effector": "manipulation",
+    "two_handed": false,
+    "keyframes": [
+      { "p": 0.0, "target_offset_rel": [0.16, 0.14, 0.22], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 },
+      { "p": 0.2, "target_offset_rel": [0.22, 0.16, -0.08], "wrist_pitch_deg": -8.0, "wrist_yaw_deg": 10.0, "spine_twist_deg": 24.0, "spine_pitch_deg": -4.0, "jaw_open_deg": 8.0, "lunge_z": -0.06 },
+      { "p": 0.45, "target_offset_rel": [0.02, 0.18, 0.58], "wrist_pitch_deg": 10.0, "wrist_yaw_deg": -6.0, "spine_twist_deg": -28.0, "spine_pitch_deg": 12.0, "jaw_open_deg": 16.0, "lunge_z": 0.18 },
+      { "p": 0.72, "target_offset_rel": [0.1, 0.14, 0.34], "wrist_pitch_deg": 4.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": -10.0, "spine_pitch_deg": 4.0, "jaw_open_deg": 4.0, "lunge_z": 0.06 },
+      { "p": 1.0, "target_offset_rel": [0.16, 0.14, 0.22], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 0.0, "lunge_z": 0.0 }
+    ]
+  },
+  {
+    "id": "bite_lunge",
+    "name": "Bite Lunge",
+    "effector": "head",
+    "two_handed": false,
+    "keyframes": [
+      { "p": 0.0, "target_offset_rel": [0.0, 0.0, 0.0], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 4.0, "lunge_z": 0.0 },
+      { "p": 0.22, "target_offset_rel": [0.0, 0.08, -0.14], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": -16.0, "jaw_open_deg": 42.0, "lunge_z": -0.12 },
+      { "p": 0.45, "target_offset_rel": [0.0, -0.04, 0.42], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 24.0, "jaw_open_deg": 4.0, "lunge_z": 0.32 },
+      { "p": 0.72, "target_offset_rel": [0.0, 0.02, 0.18], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 8.0, "jaw_open_deg": 10.0, "lunge_z": 0.12 },
+      { "p": 1.0, "target_offset_rel": [0.0, 0.0, 0.0], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 4.0, "lunge_z": 0.0 }
+    ]
+  },
+  {
+    "id": "claw_swipe",
+    "name": "Claw Swipe",
+    "effector": "front_locomotion",
+    "two_handed": false,
+    "keyframes": [
+      { "p": 0.0, "target_offset_rel": [0.0, 0.0, 0.0], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 4.0, "lunge_z": 0.0 },
+      { "p": 0.24, "target_offset_rel": [0.22, 0.45, 0.05], "wrist_pitch_deg": -20.0, "wrist_yaw_deg": 18.0, "spine_twist_deg": 18.0, "spine_pitch_deg": -14.0, "jaw_open_deg": 28.0, "lunge_z": -0.06 },
+      { "p": 0.45, "target_offset_rel": [-0.14, 0.18, 0.48], "wrist_pitch_deg": 18.0, "wrist_yaw_deg": -16.0, "spine_twist_deg": -22.0, "spine_pitch_deg": 12.0, "jaw_open_deg": 32.0, "lunge_z": 0.18 },
+      { "p": 0.72, "target_offset_rel": [-0.06, 0.08, 0.22], "wrist_pitch_deg": 8.0, "wrist_yaw_deg": -6.0, "spine_twist_deg": -8.0, "spine_pitch_deg": 4.0, "jaw_open_deg": 10.0, "lunge_z": 0.06 },
+      { "p": 1.0, "target_offset_rel": [0.0, 0.0, 0.0], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 4.0, "lunge_z": 0.0 }
+    ]
+  },
+  {
+    "id": "tail_whip",
+    "name": "Tail Whip",
+    "effector": "rear_spine",
+    "two_handed": false,
+    "keyframes": [
+      { "p": 0.0, "target_offset_rel": [0.0, 0.0, 0.0], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 4.0, "lunge_z": 0.0 },
+      { "p": 0.22, "target_offset_rel": [-0.36, 0.1, -0.1], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": -38.0, "spine_pitch_deg": -6.0, "jaw_open_deg": 18.0, "lunge_z": -0.05 },
+      { "p": 0.45, "target_offset_rel": [0.46, 0.22, 0.42], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 48.0, "spine_pitch_deg": 10.0, "jaw_open_deg": 24.0, "lunge_z": 0.16 },
+      { "p": 0.72, "target_offset_rel": [0.22, 0.08, 0.16], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 18.0, "spine_pitch_deg": 4.0, "jaw_open_deg": 8.0, "lunge_z": 0.05 },
+      { "p": 1.0, "target_offset_rel": [0.0, 0.0, 0.0], "wrist_pitch_deg": 0.0, "wrist_yaw_deg": 0.0, "spine_twist_deg": 0.0, "spine_pitch_deg": 0.0, "jaw_open_deg": 4.0, "lunge_z": 0.0 }
+    ]
+  }
+]

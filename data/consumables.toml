@@ -1,0 +1,29 @@
+[[consumables]]
+id = "linen_bandage"
+name = "Linen Bandage"
+description = "Clean quilted strip that binds open cuts, halting bleeding and restoring minor vitality."
+default_material = "linen"
+use_ticks = 60
+heal_hp = 18
+restore_stamina = 0
+stops_bleeding = true
+weight_g = 90
+loot_tier = 1
+silhouette = "bandage"
+grid_w = 1
+grid_h = 1
+
+[[consumables]]
+id = "apothecary_tonic"
+name = "Apothecary Tonic"
+description = "Bitter frontier herbal draught restoring substantial vitality and combat breath."
+default_material = "leather"
+use_ticks = 80
+heal_hp = 40
+restore_stamina = 20
+stops_bleeding = false
+weight_g = 240
+loot_tier = 2
+silhouette = "tonic"
+grid_w = 1
+grid_h = 1

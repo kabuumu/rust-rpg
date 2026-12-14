@@ -1,0 +1,16 @@
+{
+  "id": "quilted",
+  "name": "Quilted Gambeson",
+  "scale": 1.0,
+  "rot_deg": [8, -20, 0],
+  "materials": {
+    "primary": { "rgb": [168, 152, 126], "metalness": 0.0, "roughness": 0.88 },
+    "trim": { "rgb": [112, 82, 54], "metalness": 0.05, "roughness": 0.8 }
+  },
+  "parts": [
+    { "material_role": "primary", "offset": [0, 0.04, 0], "kind": "frustum", "bottom": [0.36, 0.22], "top": [0.42, 0.24], "height": 0.56, "sides": 4 },
+    { "material_role": "primary", "offset": [-0.26, 0.16, 0], "rot_deg": [0, 0, -24], "mirror_x": true, "kind": "frustum", "bottom": [0.11, 0.11], "top": [0.13, 0.13], "height": 0.28, "sides": 4 },
+    { "material_role": "trim", "offset": [0, -0.02, 0.01], "kind": "frustum", "bottom": [0.38, 0.24], "top": [0.38, 0.24], "height": 0.07, "sides": 4 },
+    { "material_role": "trim", "offset": [0, 0.34, 0], "kind": "frustum", "bottom": [0.22, 0.18], "top": [0.20, 0.16], "height": 0.08, "sides": 6 }
+  ]
+}

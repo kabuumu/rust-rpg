@@ -1,0 +1,100 @@
+[
+  {
+    "label": "Biped Leg",
+    "template": {
+      "spine_index": 0,
+      "mirrored": true,
+      "role": "locomotion",
+      "attach_offset": [0.12, -0.02, 0.0],
+      "splay_deg": 5.0,
+      "segments": [
+        { "length": 0.44, "radius_start": 0.085, "radius_end": 0.062, "rest_pitch_deg": -82.0, "bend_dir": [0.0, 0.0, 1.0], "min_deg": -120.0, "max_deg": 120.0 },
+        { "length": 0.44, "radius_start": 0.06, "radius_end": 0.042, "rest_pitch_deg": -98.0, "bend_dir": [0.0, 0.0, 1.0], "min_deg": 5.0, "max_deg": 150.0 }
+      ],
+      "end_effector": { "length": 0.22, "width": 0.1, "height": 0.06, "align_to_ground": true, "socket_pair": null },
+      "membrane": null
+    }
+  },
+  {
+    "label": "Front Leg",
+    "template": {
+      "spine_index": 2,
+      "mirrored": true,
+      "role": "locomotion",
+      "attach_offset": [0.18, -0.05, 0.02],
+      "splay_deg": 6.0,
+      "segments": [
+        { "length": 0.36, "radius_start": 0.09, "radius_end": 0.068, "rest_pitch_deg": -104.0, "bend_dir": [0.0, 0.0, -1.0], "min_deg": -115.0, "max_deg": 115.0 },
+        { "length": 0.36, "radius_start": 0.066, "radius_end": 0.05, "rest_pitch_deg": -76.0, "bend_dir": [0.0, 0.0, -1.0], "min_deg": 5.0, "max_deg": 145.0 }
+      ],
+      "end_effector": { "length": 0.18, "width": 0.11, "height": 0.06, "align_to_ground": true, "socket_pair": null },
+      "membrane": null
+    }
+  },
+  {
+    "label": "Digitigrade Leg",
+    "template": {
+      "spine_index": 0,
+      "mirrored": true,
+      "role": "locomotion",
+      "attach_offset": [0.13, -0.04, 0.02],
+      "splay_deg": 4.0,
+      "segments": [
+        { "length": 0.28, "radius_start": 0.075, "radius_end": 0.052, "rest_pitch_deg": -72.0, "bend_dir": [0.0, 0.0, 1.0], "min_deg": -115.0, "max_deg": 115.0 },
+        { "length": 0.27, "radius_start": 0.05, "radius_end": 0.035, "rest_pitch_deg": -112.0, "bend_dir": [0.0, 0.0, -1.0], "min_deg": -130.0, "max_deg": 130.0 },
+        { "length": 0.18, "radius_start": 0.034, "radius_end": 0.028, "rest_pitch_deg": -82.0, "bend_dir": [0.0, 0.0, 1.0], "min_deg": -120.0, "max_deg": 120.0 }
+      ],
+      "end_effector": { "length": 0.14, "width": 0.08, "height": 0.05, "align_to_ground": true, "socket_pair": null },
+      "membrane": null
+    }
+  },
+  {
+    "label": "Arachnid Leg",
+    "template": {
+      "spine_index": 1,
+      "mirrored": true,
+      "role": "locomotion",
+      "attach_offset": [0.22, -0.02, 0.0],
+      "splay_deg": 75.0,
+      "segments": [
+        { "length": 0.48, "radius_start": 0.06, "radius_end": 0.044, "rest_pitch_deg": 45.0, "bend_dir": [0.0, 1.0, 0.0], "min_deg": -110.0, "max_deg": 110.0 },
+        { "length": 0.62, "radius_start": 0.044, "radius_end": 0.025, "rest_pitch_deg": -65.0, "bend_dir": [0.0, 1.0, 0.0], "min_deg": 5.0, "max_deg": 160.0 }
+      ],
+      "end_effector": { "length": 0.09, "width": 0.06, "height": 0.05, "align_to_ground": false, "socket_pair": null },
+      "membrane": null
+    }
+  },
+  {
+    "label": "Arm",
+    "template": {
+      "spine_index": 2,
+      "mirrored": true,
+      "role": "manipulation",
+      "attach_offset": [0.22, 0.08, 0.0],
+      "splay_deg": 20.0,
+      "segments": [
+        { "length": 0.31, "radius_start": 0.06, "radius_end": 0.046, "rest_pitch_deg": -102.0, "bend_dir": [0.0, 0.0, -1.0], "min_deg": -135.0, "max_deg": 135.0 },
+        { "length": 0.29, "radius_start": 0.046, "radius_end": 0.036, "rest_pitch_deg": -62.0, "bend_dir": [0.0, 0.0, -1.0], "min_deg": 5.0, "max_deg": 150.0 }
+      ],
+      "end_effector": { "length": 0.12, "width": 0.075, "height": 0.05, "align_to_ground": false, "socket_pair": ["MainHand", "OffHand"] },
+      "membrane": null
+    }
+  },
+  {
+    "label": "Wing",
+    "template": {
+      "spine_index": 2,
+      "mirrored": true,
+      "role": "wing",
+      "attach_offset": [0.16, 0.08, -0.1],
+      "splay_deg": 82.0,
+      "segments": [
+        { "length": 0.42, "radius_start": 0.045, "radius_end": 0.034, "rest_pitch_deg": 34.0, "bend_dir": [0.0, 1.0, 0.0], "min_deg": -70.0, "max_deg": 70.0 },
+        { "length": 0.5, "radius_start": 0.034, "radius_end": 0.022, "rest_pitch_deg": 12.0, "bend_dir": [0.0, 1.0, 0.0], "min_deg": -90.0, "max_deg": 90.0 },
+        { "length": 0.45, "radius_start": 0.022, "radius_end": 0.012, "rest_pitch_deg": -18.0, "bend_dir": [0.0, 1.0, 0.0], "min_deg": -90.0, "max_deg": 90.0 }
+      ],
+      "end_effector": { "length": 0.1, "width": 0.03, "height": 0.03, "align_to_ground": false, "socket_pair": null },
+      "membrane": { "chord_scale": 0.85, "color_role": "accent" }
+    }
+  }
+]

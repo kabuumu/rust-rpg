@@ -1,0 +1,16 @@
+{
+  "id": "mail_links",
+  "name": "Mail Hauberk",
+  "scale": 1.0,
+  "rot_deg": [8, -20, 0],
+  "materials": {
+    "primary": { "rgb": [148, 156, 170], "metalness": 0.72, "roughness": 0.42 },
+    "trim": { "rgb": [108, 78, 52], "metalness": 0.1, "roughness": 0.75 }
+  },
+  "parts": [
+    { "material_role": "primary", "offset": [0, -0.02, 0], "kind": "frustum", "bottom": [0.42, 0.22], "top": [0.44, 0.24], "height": 0.66, "sides": 6 },
+    { "material_role": "primary", "offset": [-0.27, 0.14, 0], "rot_deg": [0, 0, -26], "mirror_x": true, "kind": "frustum", "bottom": [0.11, 0.11], "top": [0.13, 0.13], "height": 0.26, "sides": 6 },
+    { "material_role": "trim", "offset": [0, 0.32, 0], "kind": "frustum", "bottom": [0.24, 0.18], "top": [0.22, 0.16], "height": 0.06, "sides": 6 },
+    { "material_role": "trim", "offset": [0, -0.04, 0], "kind": "frustum", "bottom": [0.44, 0.24], "top": [0.44, 0.24], "height": 0.06, "sides": 6 }
+  ]
+}

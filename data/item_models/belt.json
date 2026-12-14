@@ -1,0 +1,21 @@
+{
+  "id": "belt",
+  "name": "Buckled Belt",
+  "scale": 1.0,
+  "rot_deg": [18, -14, 0],
+  "icon_rot_deg": [20, -10, 0],
+  "materials": {
+    "primary": { "rgb": [184, 118, 60], "metalness": 0.0, "roughness": 0.78 },
+    "pouch": { "rgb": [112, 70, 40], "metalness": 0.0, "roughness": 0.85 },
+    "trim": { "rgb": [236, 206, 110], "metalness": 0.92, "roughness": 0.22 }
+  },
+  "parts": [
+    { "material_role": "primary", "offset": [0, 0, 0], "rot_deg": [0, 0, 90], "kind": "frustum", "bottom": [0.26, 0.08], "top": [0.26, 0.08], "height": 1.05, "sides": 4 },
+    { "material_role": "pouch", "offset": [-0.32, -0.05, 0.07], "kind": "frustum", "bottom": [0.22, 0.12], "top": [0.20, 0.11], "height": 0.22, "sides": 4 },
+    { "material_role": "pouch", "offset": [0.30, -0.05, 0.07], "kind": "frustum", "bottom": [0.22, 0.12], "top": [0.20, 0.11], "height": 0.22, "sides": 4 },
+    { "material_role": "trim", "offset": [0, 0, 0.06], "kind": "frustum", "bottom": [0.46, 0.14], "top": [0.42, 0.14], "height": 0.36, "sides": 4 },
+    { "material_role": "primary", "offset": [0, 0, 0.12], "kind": "frustum", "bottom": [0.16, 0.06], "top": [0.16, 0.06], "height": 0.14, "sides": 4 },
+    { "material_role": "trim", "offset": [-0.32, 0.07, 0.1], "kind": "ellipsoid", "radii": [0.04, 0.03, 0.03], "segments": 6 },
+    { "material_role": "trim", "offset": [0.30, 0.07, 0.1], "kind": "ellipsoid", "radii": [0.04, 0.03, 0.03], "segments": 6 }
+  ]
+}

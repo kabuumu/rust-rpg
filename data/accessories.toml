@@ -1,0 +1,179 @@
+# Data-driven accessories: Cloak, Neck, Belt, Ring (either ring slot) and Focus.
+# Every modifier defaults to 0 so new trinkets need no Rust changes.
+
+[[accessories]]
+id = "traveler_cloak"
+name = "Traveler's Cloak"
+description = "Thick woollen mantle that muffles footsteps and snags grazing blades."
+slot_kind = "Cloak"
+material_id = "wool"
+silhouette = "cloak"
+icon_model_id = "cloak"
+grid_w = 2
+grid_h = 2
+weight_kg = 1.2
+equip_ticks = 80
+loot_tier = 1
+slash_res = 1
+noise_delta = -3
+
+[[accessories]]
+id = "heraldic_mantle"
+name = "Heraldic Mantle"
+description = "Weighty trimmed mantle whose drape helps its wearer keep their footing."
+slot_kind = "Cloak"
+material_id = "wool"
+silhouette = "cloak"
+icon_model_id = "surcoat"
+grid_w = 2
+grid_h = 2
+weight_kg = 1.0
+equip_ticks = 90
+loot_tier = 2
+pierce_res = 0
+stagger_resist_pct = 25
+
+[[accessories]]
+id = "apothecary_belt"
+name = "Apothecary Belt"
+description = "Buckled leather belt with stoppered pouches for bandages and tonics."
+slot_kind = "Belt"
+material_id = "leather"
+silhouette = "belt"
+icon_model_id = "belt"
+grid_w = 2
+grid_h = 1
+weight_kg = 0.6
+equip_ticks = 70
+loot_tier = 1
+max_stamina_bonus = 5
+consumable_tick_reduction = 20
+
+[[accessories]]
+id = "iron_girdle"
+name = "Iron Girdle"
+description = "Riveted iron waist band that braces the back and eases the burden of heavy kit."
+slot_kind = "Belt"
+material_id = "iron"
+silhouette = "belt"
+icon_model_id = "belt"
+grid_w = 2
+grid_h = 1
+weight_kg = 1.4
+equip_ticks = 90
+loot_tier = 2
+speed_bonus = 3
+blunt_res = 1
+
+[[accessories]]
+id = "silver_ward_amulet"
+name = "Silver Ward Amulet"
+description = "Engraved frontier talisman that staunches wounds and turns aside harm."
+slot_kind = "Neck"
+material_id = "silver"
+silhouette = "amulet"
+icon_model_id = "amulet"
+grid_w = 1
+grid_h = 1
+weight_kg = 0.12
+equip_ticks = 60
+loot_tier = 2
+slash_res = 1
+pierce_res = 1
+blunt_res = 1
+bleed_resist_pct = 50
+
+[[accessories]]
+id = "bone_talisman"
+name = "Bone Talisman"
+description = "Carved hunter's charm said to lend its wearer a tougher constitution."
+slot_kind = "Neck"
+material_id = "bone_hide"
+silhouette = "amulet"
+icon_model_id = "amulet"
+grid_w = 1
+grid_h = 1
+weight_kg = 0.1
+equip_ticks = 60
+loot_tier = 1
+max_hp_bonus = 10
+
+[[accessories]]
+id = "iron_signet_ring"
+name = "Watchwarden Signet Ring"
+description = "Stamped garrison band that steadies the hand and lends a little endurance."
+slot_kind = "Ring"
+material_id = "iron"
+silhouette = "ring"
+icon_model_id = "ring"
+grid_w = 1
+grid_h = 1
+weight_kg = 0.035
+equip_ticks = 60
+loot_tier = 1
+max_stamina_bonus = 5
+slash_res = 1
+blunt_res = 1
+
+[[accessories]]
+id = "quicksilver_band"
+name = "Quicksilver Band"
+description = "Fluid silver ring that quickens every stride."
+slot_kind = "Ring"
+material_id = "silver"
+silhouette = "ring"
+icon_model_id = "ring"
+grid_w = 1
+grid_h = 1
+weight_kg = 0.03
+equip_ticks = 60
+loot_tier = 2
+speed_bonus = 6
+
+[[accessories]]
+id = "bloodstone_ring"
+name = "Bloodstone Ring"
+description = "Red-gemmed ring that fortifies the body and clots wounds."
+slot_kind = "Ring"
+material_id = "bronze"
+silhouette = "ring"
+icon_model_id = "ring"
+grid_w = 1
+grid_h = 1
+weight_kg = 0.04
+equip_ticks = 60
+loot_tier = 2
+max_hp_bonus = 8
+bleed_resist_pct = 25
+
+[[accessories]]
+id = "oath_reliquary"
+name = "Sun-Oath Reliquary"
+description = "Silvered focus etched with archaic contract sigils; steadies the bearer and glows softly."
+slot_kind = "Focus"
+material_id = "silver"
+silhouette = "focus"
+icon_model_id = "focus"
+grid_w = 1
+grid_h = 1
+weight_kg = 0.28
+equip_ticks = 70
+loot_tier = 3
+stagger_resist_pct = 15
+light_radius_bonus = 1.5
+magic_hook = { power_source = "Divine", contract_tag = "sun_oath", resonance_power = 1 }
+
+[[accessories]]
+id = "brass_lantern_charm"
+name = "Brass Lantern Charm"
+description = "Tiny glowing lantern on a chain that expands the bearer's pool of light."
+slot_kind = "Focus"
+material_id = "bronze"
+silhouette = "lantern_charm"
+icon_model_id = "lantern_charm"
+grid_w = 1
+grid_h = 1
+weight_kg = 0.15
+equip_ticks = 60
+loot_tier = 2
+light_radius_bonus = 2.5

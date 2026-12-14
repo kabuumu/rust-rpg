@@ -1,0 +1,15 @@
+{
+  "id": "boots",
+  "name": "Turnshoes / Sabatons",
+  "scale": 1.0,
+  "rot_deg": [12, -26, 0],
+  "materials": {
+    "primary": { "rgb": [126, 84, 52], "metalness": 0.1, "roughness": 0.75 },
+    "trim": { "rgb": [82, 56, 36], "metalness": 0.05, "roughness": 0.85 }
+  },
+  "parts": [
+    { "material_role": "primary", "offset": [-0.13, 0.04, 0], "mirror_x": true, "kind": "frustum", "bottom": [0.16, 0.18], "top": [0.18, 0.20], "height": 0.38, "sides": 4 },
+    { "material_role": "primary", "offset": [-0.13, -0.14, 0.08], "mirror_x": true, "kind": "frustum", "bottom": [0.17, 0.30], "top": [0.15, 0.24], "height": 0.12, "sides": 4 },
+    { "material_role": "trim", "offset": [-0.13, -0.21, 0.06], "mirror_x": true, "kind": "frustum", "bottom": [0.18, 0.32], "top": [0.18, 0.32], "height": 0.04, "sides": 4 }
+  ]
+}

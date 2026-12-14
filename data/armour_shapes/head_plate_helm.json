@@ -1,0 +1,114 @@
+{
+  "id": "head_plate_helm",
+  "zone": "Head",
+  "armour_class": "plate",
+  "silhouettes": [
+    "helm_open",
+    "beveled_plate"
+  ],
+  "inflate_scale": 1.0,
+  "parts": [
+    {
+      "material_role": "primary",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        0.14,
+        0.0
+      ],
+      "kind": "ellipsoid",
+      "radii": [
+        0.54,
+        0.44,
+        0.56
+      ],
+      "segments": 8
+    },
+    {
+      "material_role": "highlight",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        0.4,
+        -0.02
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.18,
+        0.88
+      ],
+      "top": [
+        0.1,
+        0.68
+      ],
+      "height": 0.24,
+      "sides": 4
+    },
+    {
+      "material_role": "trim",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        0.04,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        1.14,
+        1.16
+      ],
+      "top": [
+        1.1,
+        1.12
+      ],
+      "height": 0.12,
+      "sides": 6
+    },
+    {
+      "material_role": "primary",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        -0.08,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        1.56,
+        1.56
+      ],
+      "top": [
+        1.14,
+        1.16
+      ],
+      "height": 0.18,
+      "sides": 6
+    },
+    {
+      "material_role": "primary",
+      "armour_segment": "tip",
+      "offset": [
+        0.44,
+        -0.36,
+        -0.04
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -8.0
+      ],
+      "mirror_x": true,
+      "kind": "frustum",
+      "bottom": [
+        0.22,
+        0.46
+      ],
+      "top": [
+        0.26,
+        0.52
+      ],
+      "height": 0.32,
+      "sides": 4
+    }
+  ]
+}

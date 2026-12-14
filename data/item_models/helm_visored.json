@@ -1,0 +1,15 @@
+{
+  "id": "helm_visored",
+  "name": "Visored Barbute",
+  "scale": 1.0,
+  "rot_deg": [10, -24, 0],
+  "materials": {
+    "primary": { "rgb": [196, 204, 218], "metalness": 0.9, "roughness": 0.22 },
+    "trim": { "rgb": [182, 148, 76], "metalness": 0.78, "roughness": 0.35 }
+  },
+  "parts": [
+    { "material_role": "primary", "offset": [0, 0.04, 0], "kind": "frustum", "bottom": [0.34, 0.36], "top": [0.32, 0.34], "height": 0.42, "sides": 6 },
+    { "material_role": "primary", "offset": [0, 0.26, 0], "kind": "cone", "base": [0.30, 0.32], "height": 0.14, "sides": 6 },
+    { "material_role": "trim", "offset": [0, 0.02, 0.19], "kind": "cone", "base": [0.16, 0.16], "height": 0.16, "sides": 4 }
+  ]
+}

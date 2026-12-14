@@ -1,0 +1,15 @@
+{
+  "id": "hood",
+  "name": "Arming Hood / Coif",
+  "scale": 1.0,
+  "rot_deg": [10, -22, 0],
+  "materials": {
+    "primary": { "rgb": [152, 134, 108], "metalness": 0.0, "roughness": 0.88 },
+    "trim": { "rgb": [116, 94, 68], "metalness": 0.0, "roughness": 0.85 }
+  },
+  "parts": [
+    { "material_role": "primary", "offset": [0, 0.08, -0.02], "kind": "ellipsoid", "radii": [0.22, 0.24, 0.24], "segments": 6 },
+    { "material_role": "primary", "offset": [0, -0.14, 0], "kind": "frustum", "bottom": [0.46, 0.36], "top": [0.34, 0.30], "height": 0.22, "sides": 6 },
+    { "material_role": "trim", "offset": [0, 0.08, 0.14], "kind": "frustum", "bottom": [0.26, 0.10], "top": [0.24, 0.10], "height": 0.24, "sides": 4 }
+  ]
+}

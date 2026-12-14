@@ -1,0 +1,476 @@
+{
+  "id": "ogre",
+  "name": "Ironclad Hill Ogre",
+  "footprint": [4, 4],
+  "scale": 1.15,
+  "showcase_group": "abominations",
+  "showcase_order": 4,
+  "materials": {
+    "skin": {
+      "rgb": [112, 136, 94],
+      "metalness": 0.0,
+      "roughness": 0.8
+    },
+    "skin_dark": {
+      "rgb": [82, 102, 68],
+      "metalness": 0.0,
+      "roughness": 0.85
+    },
+    "loincloth": {
+      "rgb": [82, 92, 66],
+      "metalness": 0.0,
+      "roughness": 0.9
+    },
+    "horn": {
+      "rgb": [215, 202, 172],
+      "metalness": 0.05,
+      "roughness": 0.5
+    },
+    "eye": {
+      "rgb": [245, 178, 56],
+      "metalness": 0.15,
+      "roughness": 0.25
+    }
+  },
+  "bones": [
+    {
+      "id": "pelvis",
+      "parent": null,
+      "offset": [0.0, 0.92, 0.0],
+      "rot_deg": [0.0, 0.0, 0.0]
+    },
+    {
+      "id": "torso",
+      "armour_segment": "core",
+      "parent": "pelvis",
+      "offset": [0.0, 0.06, 0.0],
+      "rot_deg": [20.0, 0.0, 0.0],
+      "armour_zone": "Torso",
+      "armour_bounds": [0.96, 0.94, 0.66],
+      "armour_offset": [0.0, 0.46, 0.0],
+      "joint": {
+        "type": "ball",
+        "swing_x": [-45.0, 45.0],
+        "swing_z": [-35.0, 35.0],
+        "twist_y": [-50.0, 50.0]
+      }
+    },
+    {
+      "id": "cloak_mount",
+      "parent": "torso",
+      "offset": [0.0, 0.88, -0.34],
+      "rot_deg": [-10.0, 0.0, 0.0],
+      "socket": "Cloak"
+    },
+    {
+      "id": "head",
+      "armour_segment": "tip",
+      "parent": "torso",
+      "offset": [0.0, 0.96, 0.2],
+      "rot_deg": [-12.0, 0.0, 0.0],
+      "armour_zone": "Head",
+      "armour_bounds": [0.46, 0.44, 0.46],
+      "armour_offset": [0.0, 0.22, 0.0],
+      "joint": {
+        "type": "ball",
+        "swing_x": [-45.0, 45.0],
+        "swing_z": [-35.0, 35.0],
+        "twist_y": [-50.0, 50.0]
+      }
+    },
+    {
+      "id": "upper_arm_l",
+      "armour_segment": "upper",
+      "parent": "torso",
+      "offset": [0.6, 0.82, 0.02],
+      "rot_deg": [-16.0, 0.0, -12.0],
+      "mirror_x": true,
+      "armour_zone": "Torso",
+      "armour_attach": "sleeve",
+      "armour_bounds": [0.3,0.46,0.3],
+      "armour_offset": [0.0,-0.23,0.0],
+      "joint": {
+        "type": "ball",
+        "swing_x": [-105.0, 105.0],
+        "swing_z": [-100.0, 100.0],
+        "twist_y": [-75.0, 75.0]
+      }
+    },
+    {
+      "id": "forearm_l",
+      "armour_offset": [0.0,-0.21,0.0],
+      "armour_bounds": [0.24,0.42,0.24],
+      "armour_segment": "lower",
+      "armour_attach": "sleeve",
+      "armour_zone": "Torso",
+      "parent": "upper_arm_l",
+      "offset": [0.0, -0.46, 0.0],
+      "rot_deg": [-14.0, 0.0, 0.0],
+      "mirror_x": true,
+      "joint": {
+        "type": "hinge",
+        "axis": [1.0, 0.0, 0.0],
+        "min_deg": -135.0,
+        "max_deg": 0.0
+      }
+    },
+    {
+      "id": "hand_l",
+      "armour_segment": "tip",
+      "parent": "forearm_l",
+      "offset": [0.0, -0.42, 0.0],
+      "rot_deg": [0.0, 0.0, 0.0],
+      "mirror_x": true,
+      "armour_zone": "Hands",
+      "armour_bounds": [0.24, 0.22, 0.24],
+      "armour_offset": [0.0, -0.08, 0.0],
+      "socket": "OffHand",
+      "mirror_socket": "MainHand",
+      "joint": {
+        "type": "ball",
+        "swing_x": [-50.0, 50.0],
+        "swing_z": [-45.0, 45.0],
+        "twist_y": [-60.0, 60.0]
+      }
+    },
+    {
+      "id": "thigh_l",
+      "armour_segment": "upper",
+      "parent": "pelvis",
+      "offset": [0.26, 0.0, 0.0],
+      "rot_deg": [0.0, 0.0, 0.0],
+      "mirror_x": true,
+      "armour_zone": "Legs",
+      "armour_bounds": [0.34,0.44,0.34],
+      "armour_offset": [0.0,-0.22,0.0],
+      "joint": {
+        "type": "ball",
+        "swing_x": [-105.0, 105.0],
+        "swing_z": [-100.0, 100.0],
+        "twist_y": [-75.0, 75.0]
+      }
+    },
+    {
+      "id": "shin_l",
+      "armour_offset": [0.0,-0.21,0.0],
+      "armour_bounds": [0.26,0.42,0.26],
+      "armour_segment": "lower",
+      "armour_zone": "Legs",
+      "parent": "thigh_l",
+      "offset": [0.0, -0.44, 0.0],
+      "rot_deg": [0.0, 0.0, 0.0],
+      "mirror_x": true,
+      "joint": {
+        "type": "hinge",
+        "axis": [1.0, 0.0, 0.0],
+        "min_deg": 0.0,
+        "max_deg": 135.0
+      }
+    },
+    {
+      "id": "foot_l",
+      "armour_segment": "tip",
+      "parent": "shin_l",
+      "offset": [0.0, -0.42, 0.06],
+      "rot_deg": [0.0, 0.0, 0.0],
+      "mirror_x": true,
+      "armour_zone": "Feet",
+      "armour_bounds": [0.3, 0.16, 0.42],
+      "armour_offset": [0.0, -0.04, 0.04],
+      "joint": {
+        "type": "hinge",
+        "axis": [1.0, 0.0, 0.0],
+        "min_deg": -65.0,
+        "max_deg": 65.0
+      }
+    }
+  ],
+  "parts": [
+    {
+      "bone": "pelvis",
+      "material": "loincloth",
+      "offset": [0.0, -0.08, 0.0],
+      "kind": "frustum",
+      "bottom": [0.74, 0.54],
+      "top": [0.78, 0.56],
+      "height": 0.24,
+      "sides": 6
+    },
+    {
+      "bone": "torso",
+      "material": "skin",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.76, 0.54],
+      "top": [0.98, 0.66],
+      "height": 0.94,
+      "sides": 6
+    },
+    {
+      "bone": "torso",
+      "material": "skin_dark",
+      "offset": [0.0, 0.64, 0.04],
+      "kind": "ellipsoid",
+      "radii": [0.52, 0.3, 0.36],
+      "segments": 6
+    },
+    {
+      "bone": "head",
+      "material": "skin",
+      "offset": [0.0, 0.2, 0.0],
+      "kind": "ellipsoid",
+      "radii": [0.22, 0.21, 0.22],
+      "segments": 6
+    },
+    {
+      "bone": "head",
+      "material": "skin_dark",
+      "offset": [0.0, 0.26, 0.18],
+      "kind": "frustum",
+      "bottom": [0.3, 0.1],
+      "top": [0.32, 0.1],
+      "height": 0.08,
+      "sides": 4
+    },
+    {
+      "bone": "head",
+      "material": "eye",
+      "offset": [0.09, 0.22, 0.19],
+      "mirror_x": true,
+      "kind": "ellipsoid",
+      "radii": [0.04, 0.03, 0.03],
+      "segments": 4
+    },
+    {
+      "bone": "head",
+      "material": "horn",
+      "offset": [0.23, 0.2, 0.04],
+      "rot_deg": [12.0, 0.0, -54.0],
+      "mirror_x": true,
+      "kind": "cone",
+      "base": [0.09, 0.09],
+      "height": 0.28,
+      "sides": 4
+    },
+    {
+      "bone": "upper_arm_l",
+      "material": "skin",
+      "offset": [0.0, -0.46, 0.0],
+      "mirror_x": true,
+      "kind": "frustum",
+      "bottom": [0.23, 0.23],
+      "top": [0.28, 0.28],
+      "height": 0.48,
+      "sides": 6
+    },
+    {
+      "bone": "forearm_l",
+      "material": "skin_dark",
+      "offset": [0.0, -0.42, 0.0],
+      "mirror_x": true,
+      "kind": "frustum",
+      "bottom": [0.2, 0.2],
+      "top": [0.23, 0.23],
+      "height": 0.44,
+      "sides": 6
+    },
+    {
+      "bone": "hand_l",
+      "material": "skin_dark",
+      "offset": [0.0, -0.08, 0.0],
+      "mirror_x": true,
+      "kind": "ellipsoid",
+      "radii": [0.11, 0.11, 0.11],
+      "segments": 4
+    },
+    {
+      "bone": "thigh_l",
+      "material": "loincloth",
+      "offset": [0.0, -0.44, 0.0],
+      "mirror_x": true,
+      "kind": "frustum",
+      "bottom": [0.26, 0.26],
+      "top": [0.32, 0.32],
+      "height": 0.46,
+      "sides": 6
+    },
+    {
+      "bone": "shin_l",
+      "material": "skin_dark",
+      "offset": [0.0, -0.42, 0.0],
+      "mirror_x": true,
+      "kind": "frustum",
+      "bottom": [0.22, 0.22],
+      "top": [0.26, 0.26],
+      "height": 0.44,
+      "sides": 6
+    },
+    {
+      "bone": "foot_l",
+      "material": "skin_dark",
+      "offset": [0.0, -0.1, 0.04],
+      "mirror_x": true,
+      "kind": "frustum",
+      "bottom": [0.26, 0.38],
+      "top": [0.23, 0.32],
+      "height": 0.12,
+      "sides": 4
+    },
+    {
+      "bone": "upper_arm_l",
+      "material": "skin",
+      "offset": [0.0, 0.0, 0.0],
+      "mirror_x": true,
+      "kind": "ellipsoid",
+      "radii": [0.11475000000000002, 0.11475000000000002, 0.11475000000000002],
+      "segments": 6
+    },
+    {
+      "bone": "forearm_l",
+      "material": "skin_dark",
+      "offset": [0.0, 0.0, 0.0],
+      "mirror_x": true,
+      "kind": "ellipsoid",
+      "radii": [0.085, 0.085, 0.085],
+      "segments": 6
+    },
+    {
+      "bone": "hand_l",
+      "material": "skin_dark",
+      "offset": [0.0, 0.0, 0.0],
+      "mirror_x": true,
+      "kind": "ellipsoid",
+      "radii": [0.085, 0.085, 0.085],
+      "segments": 6
+    },
+    {
+      "bone": "thigh_l",
+      "material": "loincloth",
+      "offset": [0.0, 0.0, 0.0],
+      "mirror_x": true,
+      "kind": "ellipsoid",
+      "radii": [0.11475000000000002, 0.11475000000000002, 0.11475000000000002],
+      "segments": 6
+    },
+    {
+      "bone": "shin_l",
+      "material": "skin_dark",
+      "offset": [0.0, 0.0, 0.0],
+      "mirror_x": true,
+      "kind": "ellipsoid",
+      "radii": [0.085, 0.085, 0.085],
+      "segments": 6
+    },
+    {
+      "bone": "foot_l",
+      "material": "skin_dark",
+      "offset": [0.0, 0.0, 0.0],
+      "mirror_x": true,
+      "kind": "ellipsoid",
+      "radii": [0.085, 0.085, 0.085],
+      "segments": 6
+    }
+  ],
+  "poses": {
+    "idle": {
+      "bones": {}
+    },
+    "walk_a": {
+      "root_offset": [0.0, 0.02, 0.0],
+      "bones": {
+        "thigh_l": [-20.0, 0.0, 0.0],
+        "thigh_r": [18.0, 0.0, 0.0],
+        "upper_arm_l": [14.0, 0.0, -12.0],
+        "upper_arm_r": [-22.0, 0.0, 12.0]
+      }
+    },
+    "walk_b": {
+      "root_offset": [0.0, 0.02, 0.0],
+      "bones": {
+        "thigh_l": [18.0, 0.0, 0.0],
+        "thigh_r": [-20.0, 0.0, 0.0],
+        "upper_arm_l": [-22.0, 0.0, -12.0],
+        "upper_arm_r": [14.0, 0.0, 12.0]
+      }
+    },
+    "windup": {
+      "bones": {
+        "torso": [-12.0, -14.0, 0.0],
+        "upper_arm_r": [-135.0, 0.0, 14.0],
+        "upper_arm_l": [-105.0, 0.0, -14.0]
+      }
+    },
+    "attack": {
+      "bones": {
+        "torso": [36.0, 20.0, 0.0],
+        "upper_arm_r": [-25.0, 0.0, 8.0],
+        "upper_arm_l": [-15.0, 0.0, -22.0]
+      }
+    },
+    "stagger": {
+      "bones": {
+        "torso": [-12.0, 0.0, 0.0],
+        "upper_arm_l": [-20.0, 0.0, -30.0],
+        "upper_arm_r": [-20.0, 0.0, 30.0]
+      }
+    },
+    "dead": {
+      "root_offset": [0.0, -0.78, 0.0],
+      "bones": {
+        "pelvis": [-86.0, 0.0, 0.0]
+      }
+    }
+  },
+  "ik_chains": [
+    {
+      "id": "arm_left",
+      "role": "arm",
+      "side": "left",
+      "root": "upper_arm_l",
+      "mid": "forearm_l",
+      "tip": "hand_l",
+      "pole_hint": [0.35, -0.2, -1.0],
+      "phase": 0.5,
+      "stride_scale": 1.0,
+      "lift_scale": 1.0,
+      "socket_role": "OffHand"
+    },
+    {
+      "id": "arm_right",
+      "role": "arm",
+      "side": "right",
+      "root": "upper_arm_r",
+      "mid": "forearm_r",
+      "tip": "hand_r",
+      "pole_hint": [-0.35, -0.2, -1.0],
+      "phase": 0.0,
+      "stride_scale": 1.0,
+      "lift_scale": 1.0,
+      "socket_role": "MainHand"
+    },
+    {
+      "id": "leg_left",
+      "role": "leg",
+      "side": "left",
+      "root": "thigh_l",
+      "mid": "shin_l",
+      "tip": "foot_l",
+      "pole_hint": [0.0, 0.0, 1.0],
+      "phase": 0.0,
+      "stride_scale": 1.15,
+      "lift_scale": 1.1
+    },
+    {
+      "id": "leg_right",
+      "role": "leg",
+      "side": "right",
+      "root": "thigh_r",
+      "mid": "shin_r",
+      "tip": "foot_r",
+      "pole_hint": [0.0, 0.0, 1.0],
+      "phase": 0.5,
+      "stride_scale": 1.15,
+      "lift_scale": 1.1
+    }
+  ]
+}

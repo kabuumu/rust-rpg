@@ -1,0 +1,40 @@
+{
+  "id": "wall_masonry",
+  "name": "Masonry Wall",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "env",
+  "showcase_group": "tiles",
+  "showcase_order": 2,
+  "cull_adjacent_same_state": true,
+  "shade_variation": { "amount": 12, "ao_per_wall": 0.0, "min_ao": 1.0 },
+  "default_state": "full",
+  "states": {
+    "full": { "height": 1.65 },
+    "cutaway": {
+      "height": 0.36,
+      "material_overrides": { "top": "cutaway_cap" }
+    }
+  },
+  "materials": {
+    "side": { "rgb": [96, 104, 120], "metalness": 0.04, "roughness": 0.88 },
+    "top": { "rgb": [150, 156, 170], "metalness": 0.04, "roughness": 0.85 },
+    "cutaway_cap": { "rgb": [64, 70, 86], "metalness": 0.04, "roughness": 0.9 }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.0, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "side",
+      "top_material": "top",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [1.0, 1.0],
+      "top": [1.0, 1.0],
+      "height": 1.0,
+      "sides": 4
+    }
+  ]
+}

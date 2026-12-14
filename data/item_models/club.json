@@ -1,0 +1,145 @@
+{
+  "id": "club",
+  "name": "Ironbound Greatclub",
+  "scale": 1.0,
+  "rot_deg": [
+    0,
+    22,
+    -12
+  ],
+  "icon_rot_deg": [
+    12,
+    22,
+    -24
+  ],
+  "grip_offset": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "grip_rot_deg": [
+    -60.0,
+    45.0,
+    45.0
+  ],
+  "hand_scale": 1.45,
+  "ground_rot_deg": [
+    90.0,
+    0.0,
+    77.0
+  ],
+  "ground_scale": 0.95,
+  "materials": {
+    "primary": {
+      "rgb": [
+        124,
+        86,
+        52
+      ],
+      "metalness": 0.0,
+      "roughness": 0.9
+    },
+    "trim": {
+      "rgb": [
+        162,
+        170,
+        182
+      ],
+      "metalness": 0.78,
+      "roughness": 0.4
+    }
+  },
+  "parts": [
+    {
+      "material_role": "primary",
+      "offset": [
+        0,
+        -0.38,
+        0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.07,
+        0.07
+      ],
+      "top": [
+        0.09,
+        0.09
+      ],
+      "height": 0.4,
+      "sides": 6
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        0,
+        0.0,
+        0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.09,
+        0.09
+      ],
+      "top": [
+        0.19,
+        0.19
+      ],
+      "height": 0.64,
+      "sides": 6
+    },
+    {
+      "material_role": "trim",
+      "offset": [
+        0,
+        0.22,
+        0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.145,
+        0.145
+      ],
+      "top": [
+        0.155,
+        0.155
+      ],
+      "height": 0.075,
+      "sides": 6
+    },
+    {
+      "material_role": "trim",
+      "offset": [
+        0,
+        0.44,
+        0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.185,
+        0.185
+      ],
+      "top": [
+        0.195,
+        0.195
+      ],
+      "height": 0.08,
+      "sides": 6
+    }
+  ],
+  "grip_anchor": [
+    0.0,
+    -0.18,
+    0.0
+  ],
+  "offhand_grip_anchor": [
+    0.0,
+    -0.38,
+    0.0
+  ],
+  "tip_anchor": [
+    0.0,
+    0.6,
+    0.0
+  ]
+}

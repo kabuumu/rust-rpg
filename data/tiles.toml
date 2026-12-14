@@ -1,0 +1,48 @@
+theme_id = "stone_watchtower"
+theme_name = "Ruined Stone Watchtower"
+
+[tiles.Floor]
+tile_model_id = "floor_flagstone"
+
+[tiles.Wall]
+tile_model_id = "wall_masonry"
+
+[tiles.Pillar]
+tile_model_id = "pillar_stone"
+
+[tiles.Grate1x1]
+tile_model_id = "grate_iron"
+
+[tiles.LinkedDoor]
+tile_model_id = "door_double_wood"
+
+[tiles.Brazier]
+tile_model_id = "brazier_iron"
+
+[tiles.Rubble]
+tile_model_id = "rubble_stone"
+
+[tiles.Blood]
+tile_model_id = "decal_blood"
+
+[tiles.Scorch]
+tile_model_id = "decal_scorch"
+
+# Decorative Undercroft Breach showcase props (placed in open tiles away from pillars/spawns)
+[[props]]
+x = 18
+y = 48
+tile_model_id = "crystal_obelisk"
+yaw_deg = 15.0
+
+[[props]]
+x = 26
+y = 56
+tile_model_id = "eldritch_spire"
+yaw_deg = -20.0
+
+[[props]]
+x = 10
+y = 56
+tile_model_id = "bone_altar"
+yaw_deg = 0.0

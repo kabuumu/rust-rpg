@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Procedural Creature Creator &amp; Animation Studio</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div class="brand">CREATURE STUDIO <span class="badge">3D</span></div>
+      <div class="toolbar-group">
+        <label>Preset <select id="presetSelect"></select></label>
+        <button id="btnRandomize">Randomize</button>
+        <button id="btnReset">Reset</button>
+      </div>
+      <div class="toolbar-group">
+        <button id="btnExportSpec">Export Spec</button>
+        <button id="btnExportBlueprint">Export RPG Blueprint</button>
+        <label class="file-btn">Import Spec<input id="fileImportSpec" type="file" accept=".json" hidden /></label>
+      </div>
+      <div id="compileStatus" class="status-pill">Ready</div>
+    </header>
+
+    <main id="workspace">
+      <div id="viewportWrap">
+        <canvas id="glCanvas"></canvas>
+        <div id="camBar">
+          <button data-cam="3/4">3/4</button>
+          <button data-cam="front">Front</button>
+          <button data-cam="side">Side</button>
+          <button data-cam="back">Back</button>
+          <button data-cam="top">Top</button>
+          <span class="sep"></span>
+          <label><input type="checkbox" id="ovSkeleton" /> Skeleton</label>
+          <label><input type="checkbox" id="ovIk" /> IK</label>
+          <label><input type="checkbox" id="ovRibbon" checked /> Ribbon</label>
+          <label><input type="checkbox" id="ovWire" /> Wire</label>
+          <label><input type="checkbox" id="ovClay" /> Matte Clay</label>
+          <span class="sep"></span>
+          <label>Sculpt
+            <select id="sculptQuality">
+              <option value="36">Fast 36</option>
+              <option value="48" selected>Balanced 48</option>
+              <option value="60">Fine 60</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <aside id="inspector">
+        <details open>
+          <summary>Spine Chain</summary>
+          <div id="spinePanel" class="panel-body"></div>
+        </details>
+        <details>
+          <summary>Head &amp; Features</summary>
+          <div id="headPanel" class="panel-body"></div>
+        </details>
+        <details>
+          <summary>Limb Chains</summary>
+          <div id="limbPanel" class="panel-body"></div>
+        </details>
+        <details open>
+          <summary>Combat &amp; Gear</summary>
+          <div id="combatPanel" class="panel-body"></div>
+        </details>
+      </aside>
+    </main>
+
+    <footer id="transport">
+      <div class="clip-buttons">
+        <button class="clip-btn active" data-clip="idle">Idle</button>
+        <button class="clip-btn" data-clip="walk">Walk</button>
+        <button class="clip-btn" data-clip="run">Run</button>
+        <button class="clip-btn" data-clip="attack">Attack</button>
+        <button class="clip-btn" data-clip="stagger">Stagger</button>
+      </div>
+      <button id="btnPlayPause">Pause</button>
+      <label class="scrubber-wrap">Phase <input id="phaseSlider" type="range" min="0" max="1" step="0.005" value="0" /><span id="phaseLabel">0%</span></label>
+      <label class="speed-wrap">Speed <input id="speedSlider" type="range" min="0.1" max="2.0" step="0.05" value="1.0" /><span id="speedLabel">1.0x</span></label>
+    </footer>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

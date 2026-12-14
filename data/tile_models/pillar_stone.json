@@ -1,0 +1,48 @@
+{
+  "id": "pillar_stone",
+  "name": "Stone Pillar",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "env",
+  "showcase_group": "tiles",
+  "showcase_order": 3,
+  "materials": {
+    "plinth": { "rgb": [82, 88, 102], "metalness": 0.05, "roughness": 0.85 },
+    "shaft": { "rgb": [96, 104, 118], "metalness": 0.06, "roughness": 0.82 }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.008, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "plinth",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.84, 0.84],
+      "top": [0.78, 0.78],
+      "height": 0.22,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "shaft",
+      "offset": [0.0, 0.22, 0.0],
+      "kind": "frustum",
+      "bottom": [0.64, 0.64],
+      "top": [0.60, 0.60],
+      "height": 1.48,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "plinth",
+      "offset": [0.0, 1.70, 0.0],
+      "kind": "frustum",
+      "bottom": [0.76, 0.76],
+      "top": [0.82, 0.82],
+      "height": 0.20,
+      "sides": 6
+    }
+  ]
+}

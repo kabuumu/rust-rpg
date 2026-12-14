@@ -1,0 +1,43 @@
+{
+  "id": "buckler",
+  "name": "Iron Buckler",
+  "scale": 1.0,
+  "rot_deg": [10, -24, 0],
+  "grip_offset": [0.0, 0.0, 0.0],
+  "grip_rot_deg": [0.0, -20.0, 0.0],
+  "hand_scale": 0.95,
+  "ground_rot_deg": [90.0, 0.0, 0.0],
+  "ground_scale": 0.78,
+  "materials": {
+    "primary": {
+      "rgb": [156, 164, 178],
+      "metalness": 0.82,
+      "roughness": 0.32
+    },
+    "trim": {
+      "rgb": [182, 148, 82],
+      "metalness": 0.72,
+      "roughness": 0.38
+    }
+  },
+  "parts": [
+    {
+      "material_role": "primary",
+      "offset": [0, 0, 0],
+      "rot_deg": [90, 0, 0],
+      "kind": "frustum",
+      "bottom": [0.34, 0.34],
+      "top": [0.3, 0.3],
+      "height": 0.06,
+      "sides": 6
+    },
+    {
+      "material_role": "trim",
+      "offset": [0, 0, 0.04],
+      "kind": "ellipsoid",
+      "radii": [0.1, 0.1, 0.07],
+      "segments": 6
+    }
+  ],
+  "grip_anchor": [0.0, 0.0, -0.05]
+}

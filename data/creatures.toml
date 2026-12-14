@@ -1,0 +1,293 @@
+[[creatures]]
+id = "frontier_mercenary"
+name = "Frontier Sellsword"
+role = "player"
+faction = "player"
+footprint_w = 2
+footprint_h = 2
+max_hp = 100
+max_stamina = 75
+base_speed = 100
+base_move_ticks = 55
+base_attack_ticks = 90
+vision_radius = 16
+ai_archetype = "PlayerControlled"
+default_stance = "balanced"
+main_hand = "arming_sword"
+off_hand = "heater_shield"
+equipped_armour = ["padded_coif", "linen_gambeson", "padded_chausses", "padded_gloves", "leather_boots"]
+equipped_accessories = ["traveler_cloak"]
+inventory_items = ["rondel_dagger", "raven_warhammer", "linen_bandage", "linen_bandage", "apothecary_tonic", "apothecary_belt", "iron_signet_ring", "brass_lantern_charm"]
+color_hex = "#4fa3e3"
+model_id = "human"
+model_scale = 1.0
+
+[creatures.palette_overrides]
+tunic = [66, 118, 178]
+skin = [204, 158, 126]
+eye = [235, 228, 185]
+
+[[creatures]]
+id = "plague_rat"
+name = "Cellar Plague Rat"
+role = "vermin"
+faction = "vermin"
+footprint_w = 1
+footprint_h = 1
+max_hp = 14
+max_stamina = 30
+base_speed = 146
+base_move_ticks = 50
+base_attack_ticks = 60
+vision_radius = 12
+ai_archetype = "VerminFlanker"
+default_stance = "gap_seeker"
+main_hand = "rat_fangs"
+equipped_armour = []
+inventory_items = []
+color_hex = "#a87e5c"
+model_id = "rat"
+model_scale = 1.0
+
+[creatures.palette_overrides]
+fur = [132, 102, 82]
+nose = [188, 126, 122]
+eye = [225, 64, 52]
+
+[[creatures]]
+id = "bandit_skirmisher"
+name = "Bandit Skirmisher"
+role = "skirmisher"
+faction = "bandits"
+footprint_w = 2
+footprint_h = 2
+max_hp = 34
+max_stamina = 50
+base_speed = 96
+base_move_ticks = 55
+base_attack_ticks = 90
+vision_radius = 14
+ai_archetype = "TacticalSoldier"
+default_stance = "balanced"
+main_hand = "bandit_shortsword"
+off_hand = "heater_shield"
+equipped_armour = ["linen_gambeson", "padded_coif", "padded_chausses", "leather_boots"]
+equipped_accessories = []
+inventory_items = ["iron_signet_ring", "linen_bandage"]
+color_hex = "#d66853"
+model_id = "human"
+model_scale = 0.98
+
+[creatures.palette_overrides]
+tunic = [178, 72, 58]
+skin = [188, 144, 114]
+eye = [230, 215, 170]
+
+[[creatures]]
+id = "bandit_captain"
+name = "Armoured Bandit Captain"
+role = "captain"
+faction = "bandits"
+footprint_w = 2
+footprint_h = 2
+max_hp = 68
+max_stamina = 60
+base_speed = 95
+base_move_ticks = 58
+base_attack_ticks = 95
+vision_radius = 14
+ai_archetype = "TacticalSoldier"
+default_stance = "overhead_heavy"
+main_hand = "poleaxe_halberd"
+equipped_armour = ["kettle_helm", "steel_cuirass", "plate_gauntlets", "mail_chausses", "sabatons"]
+equipped_accessories = ["heraldic_mantle"]
+inventory_items = ["mail_hauberk", "silver_ward_amulet", "apothecary_tonic"]
+color_hex = "#c94a38"
+model_id = "human"
+model_scale = 1.07
+
+[creatures.palette_overrides]
+tunic = [156, 42, 38]
+skin = [182, 134, 104]
+eye = [238, 200, 140]
+
+[[creatures]]
+id = "hill_ogre"
+name = "Ironclad Hill Ogre"
+role = "boss"
+faction = "monsters"
+footprint_w = 4
+footprint_h = 4
+max_hp = 140
+max_stamina = 90
+base_speed = 68
+base_move_ticks = 75
+base_attack_ticks = 145
+vision_radius = 15
+ai_archetype = "TelegraphedBrute"
+default_stance = "overhead_heavy"
+main_hand = "ogre_greatclub"
+equipped_armour = ["padded_chausses", "steel_cuirass"]
+equipped_accessories = []
+inventory_items = ["steel_greaves", "oath_reliquary"]
+color_hex = "#69a653"
+model_id = "ogre"
+model_scale = 1.0
+
+[creatures.palette_overrides]
+skin = [112, 136, 94]
+loincloth = [82, 92, 66]
+eye = [245, 178, 56]
+
+[[creatures]]
+id = "goblin_skirmisher"
+name = "Goblin Skirmisher"
+role = "goblin"
+faction = "monsters"
+footprint_w = 2
+footprint_h = 2
+max_hp = 26
+max_stamina = 55
+base_speed = 112
+base_move_ticks = 52
+base_attack_ticks = 80
+vision_radius = 14
+ai_archetype = "VerminFlanker"
+default_stance = "balanced"
+main_hand = "goblin_shiv"
+off_hand = "heater_shield"
+equipped_armour = ["linen_gambeson", "leather_boots"]
+inventory_items = []
+color_hex = "#70924e"
+model_id = "goblin"
+model_scale = 1.0
+
+[creatures.palette_overrides]
+skin = [112, 146, 78]
+eye = [245, 198, 58]
+
+[[creatures]]
+id = "war_hound"
+name = "Feral War-Hound"
+role = "hound"
+faction = "monsters"
+footprint_w = 2
+footprint_h = 2
+max_hp = 28
+max_stamina = 65
+base_speed = 124
+base_move_ticks = 48
+base_attack_ticks = 70
+vision_radius = 15
+ai_archetype = "VerminFlanker"
+default_stance = "gap_seeker"
+main_hand = "hound_jaws"
+equipped_armour = []
+inventory_items = []
+color_hex = "#8c6444"
+model_id = "dog"
+model_scale = 1.0
+
+[creatures.palette_overrides]
+fur = [128, 86, 56]
+fur_belly = [178, 148, 114]
+
+[[creatures]]
+id = "grizzly_bear"
+name = "Frontier Grizzly"
+role = "bear"
+faction = "monsters"
+footprint_w = 3
+footprint_h = 3
+max_hp = 115
+max_stamina = 85
+base_speed = 86
+base_move_ticks = 64
+base_attack_ticks = 115
+vision_radius = 14
+ai_archetype = "TelegraphedBrute"
+default_stance = "overhead_heavy"
+main_hand = "bear_claws"
+equipped_armour = []
+inventory_items = []
+color_hex = "#6e472b"
+model_id = "bear"
+model_scale = 1.0
+
+[creatures.palette_overrides]
+fur = [104, 66, 40]
+fur_dark = [64, 40, 26]
+
+[[creatures]]
+id = "spider_centaur_knight"
+name = "Drider Lance-Knight"
+role = "spider_knight"
+faction = "monsters"
+footprint_w = 3
+footprint_h = 3
+max_hp = 128
+max_stamina = 90
+base_speed = 92
+base_move_ticks = 60
+base_attack_ticks = 105
+vision_radius = 15
+ai_archetype = "TacticalSoldier"
+default_stance = "balanced"
+main_hand = "winged_spear"
+off_hand = "heater_shield"
+equipped_armour = ["kettle_helm", "steel_cuirass", "plate_gauntlets"]
+equipped_accessories = []
+inventory_items = ["silver_ward_amulet"]
+color_hex = "#7a52a8"
+model_id = "spider_centaur"
+model_scale = 1.0
+
+[creatures.palette_overrides]
+chitin = [38, 34, 48]
+drow_skin = [108, 100, 130]
+
+[[creatures]]
+id = "serpent_guard"
+name = "Naga Spear-Guard"
+role = "serpent_guard"
+faction = "monsters"
+footprint_w = 3
+footprint_h = 3
+max_hp = 104
+max_stamina = 80
+base_speed = 96
+base_move_ticks = 58
+base_attack_ticks = 105
+vision_radius = 14
+ai_archetype = "TacticalSoldier"
+default_stance = "shield_wall"
+main_hand = "winged_spear"
+off_hand = "heater_shield"
+equipped_armour = ["steel_cuirass"]
+equipped_accessories = []
+inventory_items = []
+color_hex = "#3e764c"
+model_id = "serpent_kin"
+model_scale = 1.0
+
+[[creatures]]
+id = "stone_gargoyle"
+name = "Obsidian Gargoyle"
+role = "gargoyle"
+faction = "monsters"
+footprint_w = 2
+footprint_h = 2
+max_hp = 82
+max_stamina = 75
+base_speed = 106
+base_move_ticks = 54
+base_attack_ticks = 95
+vision_radius = 15
+ai_archetype = "TacticalSoldier"
+default_stance = "overhead_heavy"
+main_hand = "raven_warhammer"
+equipped_armour = ["kettle_helm"]
+inventory_items = []
+color_hex = "#6c7280"
+model_id = "winged_gargoyle"
+model_scale = 1.0

@@ -1,0 +1,61 @@
+{
+  "id": "grate_iron",
+  "name": "Iron Grate",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "showcase_group": "tiles",
+  "showcase_order": 4,
+  "materials": {
+    "stone": { "rgb": [76, 84, 96], "metalness": 0.05, "roughness": 0.85 },
+    "iron": { "rgb": [152, 164, 182], "metalness": 0.88, "roughness": 0.35 }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.008, 0.0] },
+    { "id": "jamb_l", "parent": "root", "offset": [-0.43, 0.0, 0.0], "mirror_x": true }
+  ],
+  "parts": [
+    {
+      "bone": "jamb_l",
+      "material": "stone",
+      "mirror_x": true,
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.14, 0.86],
+      "top": [0.14, 0.86],
+      "height": 1.25,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "stone",
+      "offset": [0.0, 1.25, 0.0],
+      "kind": "frustum",
+      "bottom": [0.98, 0.88],
+      "top": [0.98, 0.88],
+      "height": 0.22,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "iron",
+      "offset": [-0.22, 0.0, 0.0],
+      "mirror_x": true,
+      "kind": "frustum",
+      "bottom": [0.08, 0.08],
+      "top": [0.08, 0.08],
+      "height": 1.25,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "iron",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.08, 0.08],
+      "top": [0.08, 0.08],
+      "height": 1.25,
+      "sides": 4
+    }
+  ]
+}

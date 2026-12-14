@@ -1,0 +1,47 @@
+{
+  "id": "hands_mail_mittens",
+  "zone": "Hands",
+  "armour_class": "mail",
+  "silhouettes": [
+    "mail_links"
+  ],
+  "inflate_scale": 1.0,
+  "parts": [
+    {
+      "material_role": "primary",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        -0.06,
+        0.02
+      ],
+      "kind": "ellipsoid",
+      "radii": [
+        0.55,
+        0.48,
+        0.55
+      ],
+      "segments": 6
+    },
+    {
+      "material_role": "accent",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        0.24,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        1.04,
+        1.04
+      ],
+      "top": [
+        1.08,
+        1.08
+      ],
+      "height": 0.14,
+      "sides": 6
+    }
+  ]
+}

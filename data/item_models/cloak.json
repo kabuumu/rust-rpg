@@ -1,0 +1,15 @@
+{
+  "id": "cloak",
+  "name": "Frontier Cloak",
+  "scale": 1.0,
+  "rot_deg": [10, -24, 0],
+  "materials": {
+    "primary": { "rgb": [86, 108, 82], "metalness": 0.0, "roughness": 0.9 },
+    "trim": { "rgb": [182, 152, 86], "metalness": 0.72, "roughness": 0.38 }
+  },
+  "parts": [
+    { "material_role": "primary", "offset": [0, -0.02, -0.04], "rot_deg": [-10, 0, 0], "kind": "frustum", "bottom": [0.56, 0.22], "top": [0.32, 0.18], "height": 0.76, "sides": 4 },
+    { "material_role": "primary", "offset": [0, 0.36, 0.02], "kind": "frustum", "bottom": [0.36, 0.24], "top": [0.28, 0.20], "height": 0.14, "sides": 6 },
+    { "material_role": "trim", "offset": [0, 0.32, 0.13], "kind": "ellipsoid", "radii": [0.06, 0.06, 0.04], "segments": 6 }
+  ]
+}

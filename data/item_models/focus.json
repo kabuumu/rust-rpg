@@ -1,0 +1,23 @@
+{
+  "id": "focus",
+  "name": "Oath Reliquary",
+  "scale": 1.0,
+  "rot_deg": [12, -24, 0],
+  "materials": {
+    "primary": { "rgb": [212, 182, 92], "metalness": 0.88, "roughness": 0.25 },
+    "trim": { "rgb": [120, 218, 255], "metalness": 0.2, "roughness": 0.25, "emissive": 0.9, "pulse_hz": 1.5 }
+  },
+  "parts": [
+    { "material_role": "primary", "offset": [0, -0.14, 0], "kind": "frustum", "bottom": [0.24, 0.20], "top": [0.20, 0.18], "height": 0.16, "sides": 6 },
+    { "material_role": "primary", "offset": [0, 0.08, 0], "kind": "frustum", "bottom": [0.22, 0.18], "top": [0.16, 0.14], "height": 0.26, "sides": 6 },
+    { "material_role": "trim", "offset": [0, 0.10, 0.09], "kind": "ellipsoid", "radii": [0.08, 0.10, 0.05], "segments": 6 },
+    { "material_role": "primary", "offset": [0, 0.28, 0], "kind": "cone", "base": [0.14, 0.14], "height": 0.16, "sides": 4 }
+  ],
+  "light_emitter": {
+    "radius": 4.5,
+    "rgb": [120, 200, 255],
+    "offset": [0.0, 0.2, 0.0],
+    "flicker": 0.05,
+    "pulse_hz": 1.5
+  }
+}

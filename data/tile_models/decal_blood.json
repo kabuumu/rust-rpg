@@ -1,0 +1,38 @@
+{
+  "id": "decal_blood",
+  "name": "Blood Splat",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "env",
+  "showcase_group": "tiles",
+  "showcase_order": 8,
+  "materials": {
+    "blood": { "rgb": [146, 24, 28], "metalness": 0.05, "roughness": 0.35 },
+    "blood_dark": { "rgb": [108, 16, 20], "metalness": 0.05, "roughness": 0.4 }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.012, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "blood",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.62, 0.56],
+      "top": [0.58, 0.52],
+      "height": 0.004,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "blood_dark",
+      "offset": [0.22, 0.002, -0.18],
+      "kind": "frustum",
+      "bottom": [0.22, 0.20],
+      "top": [0.20, 0.18],
+      "height": 0.004,
+      "sides": 6
+    }
+  ]
+}

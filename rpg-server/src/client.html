@@ -1,0 +1,2159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Frontier RPG — 428×240 Tactical Pixel Edition</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #06080d;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .retro-stage {
+      position: relative;
+      background: #07090e;
+      box-shadow: 0 0 0 2px #1a2130, 0 18px 50px rgba(0, 0, 0, 0.85);
+      overflow: hidden;
+    }
+    .retro-stage canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+    #hudCanvas {
+      pointer-events: none;
+    }
+    #hitLayer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .hit-btn {
+      position: absolute;
+      background: transparent;
+      border: none;
+      padding: 0;
+      margin: 0;
+      cursor: pointer;
+      pointer-events: auto;
+      outline: none;
+    }
+    .hit-btn:focus-visible {
+      outline: 1px solid rgba(242, 193, 78, 0.7);
+    }
+    .hit-backdrop {
+      position: absolute;
+      inset: 0;
+      background: transparent;
+      pointer-events: auto;
+    }
+    .retro-stage.custom-cursor,
+    .retro-stage.custom-cursor * {
+      cursor: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="retroStage" class="retro-stage">
+    <canvas id="gameCanvas"></canvas>
+    <canvas id="hudCanvas" width="428" height="240"></canvas>
+    <div id="hitLayer"></div>
+  </div>
+
+  <script src="/sprite_baker.js"></script>
+  <script>
+    (() => {
+      "use strict";
+
+      const VIRTUAL_W = 428;
+      const VIRTUAL_H = 240;
+      const ZOOM_ORDER = ["Close", "Medium", "Wide"];
+      const FACINGS_8 = [
+        [0, -1], [1, -1], [1, 0], [1, 1],
+        [0, 1], [-1, 1], [-1, 0], [-1, -1],
+      ];
+
+      // Crisp 4x6 bitmap pixel font (each glyph is 6 rows of 4-bit bitmasks)
+      const FONT_4X6 = {
+        " ": [0,0,0,0,0,0],
+        "A": [6,9,15,9,9,0], "B": [14,9,14,9,14,0], "C": [7,8,8,8,7,0],
+        "D": [14,9,9,9,14,0], "E": [15,8,14,8,15,0], "F": [15,8,14,8,8,0],
+        "G": [7,8,11,9,7,0], "H": [9,9,15,9,9,0], "I": [14,4,4,4,14,0],
+        "J": [1,1,1,9,6,0], "K": [9,10,12,10,9,0], "L": [8,8,8,8,15,0],
+        "M": [9,15,15,9,9,0], "N": [9,13,11,9,9,0], "O": [6,9,9,9,6,0],
+        "P": [14,9,14,8,8,0], "Q": [6,9,9,11,7,0], "R": [14,9,14,10,9,0],
+        "S": [7,8,6,1,14,0], "T": [15,4,4,4,4,0], "U": [9,9,9,9,6,0],
+        "V": [9,9,9,6,6,0], "W": [9,9,15,15,9,0], "X": [9,9,6,9,9,0],
+        "Y": [9,9,6,4,4,0], "Z": [15,2,4,8,15,0],
+        "0": [6,11,13,9,6,0], "1": [4,12,4,4,14,0], "2": [14,1,6,8,15,0],
+        "3": [14,1,6,1,14,0], "4": [9,9,15,1,1,0], "5": [15,8,14,1,14,0],
+        "6": [7,8,14,9,6,0], "7": [15,1,2,4,4,0], "8": [6,9,6,9,6,0],
+        "9": [6,9,7,1,14,0],
+        ":": [0,4,0,4,0,0], ".": [0,0,0,0,4,0], ",": [0,0,0,4,8,0],
+        "!": [4,4,4,0,4,0], "?": [6,9,2,0,4,0], "-": [0,0,14,0,0,0],
+        "+": [0,4,14,4,0,0], "/": [1,2,4,8,0,0], "(": [2,4,4,4,2,0],
+        ")": [8,4,4,4,8,0], "[": [6,4,4,4,6,0], "]": [6,2,2,2,6,0],
+        "%": [9,2,4,9,0,0], "'": [4,4,0,0,0,0], "&": [6,9,6,10,7,0],
+        "*": [0,10,4,10,0,0], "_": [0,0,0,0,15,0], "<": [2,4,8,4,2,0],
+        ">": [8,4,2,4,8,0], "=": [0,14,0,14,0,0], "#": [10,15,10,15,10,0],
+      };
+
+      const ZONES = ["Head", "Torso", "Hands", "Legs", "Feet"];
+      const CLASS_SHORT = { padded: "PADDED", leather: "LEATHER", mail: "MAIL", plate: "PLATE" };
+
+      const retroStage = document.getElementById("retroStage");
+      const gameCanvas = document.getElementById("gameCanvas");
+      const hudCanvas = document.getElementById("hudCanvas");
+      const hudCtx = hudCanvas.getContext("2d");
+      const hitLayer = document.getElementById("hitLayer");
+      hudCtx.imageSmoothingEnabled = false;
+
+      let state = null;
+      let eventLog = [];
+      let zoomPreset = "Medium";
+      let pixelScale = 3;
+      let userScaleOverride = (() => {
+        try {
+          const v = localStorage.getItem("frontier_rpg_scale_mode");
+          return v === "INT" || v === "FILL" ? v : null;
+        } catch (_) {
+          return null;
+        }
+      })();
+      let scaleMode = "INT";
+      let displayWidth = VIRTUAL_W * 3;
+      let displayHeight = VIRTUAL_H * 3;
+      let hoverTile = null;
+      let mouseVirtual = null; // { vx, vy }
+      let mouseIntent = null;
+      let lastIntentKey = "";
+      let displayTick = 0;
+      let playbackTimeline = null;
+      let floatingPopups = [];
+      let modalMode = null; // null | "paperdoll" | "log"
+      let dollFacingIdx = 4; // front-facing default
+      let invScroll = 0;
+      let dragState = null; // { source, item, sourceSlot, originX, originY, startVx, startVy, active }
+      let hoverGearTarget = null; // { kind: "pack"|"slot"|"ground", item, slot }
+      let camX = 0;
+      let camZ = 0;
+      let camInit = false;
+      let busy = false;
+      let lastHitLayoutKey = "";
+      let hitButtons = [];
+
+      function updateStageScale() {
+        const intS = Math.max(1, Math.floor(Math.min(window.innerWidth / VIRTUAL_W, window.innerHeight / VIRTUAL_H)));
+        const intArea = (VIRTUAL_W * intS) * (VIRTUAL_H * intS);
+        const vpArea = Math.max(1, window.innerWidth * window.innerHeight);
+        const wastedFrac = 1.0 - intArea / vpArea;
+        scaleMode = userScaleOverride || ((intS >= 3 && wastedFrac <= 0.35) ? "INT" : "FILL");
+
+        if (scaleMode === "INT") {
+          pixelScale = intS;
+          displayWidth = VIRTUAL_W * intS;
+          displayHeight = VIRTUAL_H * intS;
+        } else {
+          const fillScale = Math.max(1, Math.min((window.innerWidth * 0.98) / VIRTUAL_W, (window.innerHeight * 0.98) / VIRTUAL_H));
+          displayWidth = Math.round(VIRTUAL_W * fillScale);
+          displayHeight = Math.round(VIRTUAL_H * fillScale);
+          pixelScale = Math.max(2, Math.ceil(fillScale));
+        }
+
+        retroStage.style.width = `${displayWidth}px`;
+        retroStage.style.height = `${displayHeight}px`;
+        retroStage.setAttribute("data-virtual-width", String(VIRTUAL_W));
+        retroStage.setAttribute("data-virtual-height", String(VIRTUAL_H));
+        retroStage.setAttribute("data-pixel-scale", String(pixelScale));
+        retroStage.setAttribute("data-scale-mode", scaleMode);
+        retroStage.setAttribute("data-display-width", String(displayWidth));
+        retroStage.setAttribute("data-display-height", String(displayHeight));
+        retroStage.setAttribute("data-exact-integer-upscale", String(scaleMode === "INT"));
+        retroStage.setAttribute("data-full-screen-pixel-hud", "true");
+
+        if (window.__SPRITE_BAKER_STATUS) {
+          window.__SPRITE_BAKER_STATUS.scaleMode = scaleMode;
+          window.__SPRITE_BAKER_STATUS.displayWidth = displayWidth;
+          window.__SPRITE_BAKER_STATUS.displayHeight = displayHeight;
+          window.__SPRITE_BAKER_STATUS.inventoryCellPx = CELL_PX;
+          window.__SPRITE_BAKER_STATUS.exactIntegerUpscale = scaleMode === "INT";
+        }
+      }
+
+      function toggleScaleMode() {
+        scaleMode = scaleMode === "INT" ? "FILL" : "INT";
+        userScaleOverride = scaleMode;
+        try {
+          localStorage.setItem("frontier_rpg_scale_mode", scaleMode);
+        } catch (_) {}
+        updateStageScale();
+        renderScene();
+        refreshMouseIntent(true);
+        renderHud();
+      }
+
+      function toggleFullscreen() {
+        if (!document.fullscreenElement) {
+          if (document.documentElement.requestFullscreen) {
+            document.documentElement.requestFullscreen().catch(() => {});
+          }
+        } else if (document.exitFullscreen) {
+          document.exitFullscreen().catch(() => {});
+        }
+      }
+
+      function drawText(text, x, y, color = "#e7edf7", shadow = "#080b11", align = "left") {
+        const str = String(text || "").toUpperCase();
+        const totalW = str.length * 5 - 1;
+        let sx = Math.round(x);
+        if (align === "center") sx = Math.round(x - totalW * 0.5);
+        else if (align === "right") sx = Math.round(x - totalW);
+        const sy = Math.round(y);
+
+        const drawPass = (ox, oy, col) => {
+          hudCtx.fillStyle = col;
+          for (let i = 0; i < str.length; i++) {
+            const glyph = FONT_4X6[str[i]] || FONT_4X6[" "];
+            const gx = sx + i * 5 + ox;
+            for (let r = 0; r < 6; r++) {
+              const bits = glyph[r];
+              if (!bits) continue;
+              for (let c = 0; c < 4; c++) {
+                if (bits & (8 >> c)) {
+                  hudCtx.fillRect(gx + c, sy + r + oy, 1, 1);
+                }
+              }
+            }
+          }
+        };
+
+        if (shadow) drawPass(1, 1, shadow);
+        drawPass(0, 0, color);
+      }
+
+      function drawPanel(x, y, w, h, bg = "rgba(11, 15, 24, 0.90)", border = "#4e5c78", hi = "#7689ae") {
+        x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
+        hudCtx.fillStyle = bg;
+        hudCtx.fillRect(x, y, w, h);
+        hudCtx.fillStyle = "#080a10";
+        hudCtx.fillRect(x, y, w, 1);
+        hudCtx.fillRect(x, y + h - 1, w, 1);
+        hudCtx.fillRect(x, y, 1, h);
+        hudCtx.fillRect(x + w - 1, y, 1, h);
+        hudCtx.fillStyle = border;
+        hudCtx.fillRect(x + 1, y + 1, w - 2, 1);
+        hudCtx.fillRect(x + 1, y + h - 2, w - 2, 1);
+        hudCtx.fillRect(x + 1, y + 1, 1, h - 2);
+        hudCtx.fillRect(x + w - 2, y + 1, 1, h - 2);
+        if (hi) {
+          hudCtx.fillStyle = hi;
+          hudCtx.fillRect(x + 2, y + 2, w - 4, 1);
+        }
+      }
+
+      function drawButton(id, x, y, w, h, label, opts = {}) {
+        const active = !!opts.active;
+        const bg = opts.bg || (active ? "#2d2514" : "#151c2b");
+        const border = opts.border || (active ? "#f2c14e" : "#4b5a78");
+        const hi = opts.hi || (active ? "#ffe08a" : "#6b7ea4");
+        const txtCol = opts.color || (active ? "#ffe08a" : "#dce4f2");
+        drawPanel(x, y, w, h, bg, border, hi);
+        drawText(label, x + Math.floor(w / 2), y + Math.floor((h - 5) / 2), txtCol, "#080b11", "center");
+        hitButtons.push({ id, x, y, w, h, onClick: opts.onClick });
+      }
+
+      function drawBar(x, y, w, h, val, maxVal, fillCol, backCol = "#1a1f2b") {
+        x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
+        hudCtx.fillStyle = "#080a10";
+        hudCtx.fillRect(x, y, w, h);
+        hudCtx.fillStyle = backCol;
+        hudCtx.fillRect(x + 1, y + 1, w - 2, h - 2);
+        const pct = maxVal > 0 ? Math.max(0, Math.min(1, val / maxVal)) : 0;
+        const fw = Math.round((w - 2) * pct);
+        if (fw > 0) {
+          hudCtx.fillStyle = fillCol;
+          hudCtx.fillRect(x + 1, y + 1, fw, h - 2);
+        }
+      }
+
+      function syncHitLayer(layoutKey) {
+        if (layoutKey === lastHitLayoutKey) return;
+        lastHitLayoutKey = layoutKey;
+        hitLayer.innerHTML = "";
+        if (modalMode && modalMode !== "paperdoll") {
+          const back = document.createElement("div");
+          back.className = "hit-backdrop";
+          back.addEventListener("click", (e) => {
+            if (e.target === back) {
+              if (dragState) return;
+              modalMode = null;
+              renderHud();
+            }
+          });
+          hitLayer.appendChild(back);
+        }
+        for (const btn of hitButtons) {
+          const el = document.createElement("button");
+          el.className = "hit-btn";
+          el.setAttribute("aria-label", btn.id);
+          el.style.left = `${(btn.x / VIRTUAL_W) * 100}%`;
+          el.style.top = `${(btn.y / VIRTUAL_H) * 100}%`;
+          el.style.width = `${(btn.w / VIRTUAL_W) * 100}%`;
+          el.style.height = `${(btn.h / VIRTUAL_H) * 100}%`;
+          const btnId = btn.id;
+          el.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const liveBtn = hitButtons.find((b) => b.id === btnId);
+            if (liveBtn && liveBtn.onClick) liveBtn.onClick();
+          });
+          hitLayer.appendChild(el);
+        }
+      }
+
+      function getPlayer() {
+        return state ? state.actors.find((a) => a.is_player) : null;
+      }
+
+      function fitLabel(str, maxChars) {
+        const s = String(str || "");
+        if (s.length <= maxChars) return s;
+        if (maxChars <= 2) return s.slice(0, maxChars);
+        return s.slice(0, maxChars - 1) + ".";
+      }
+
+      function useQuickHeal() {
+        if (!state || !state.player_alive) return;
+        const p = getPlayer();
+        if (!p || !Array.isArray(p.inventory)) return;
+        const consumables = p.inventory.filter((it) => it.kind === "Consumable");
+        if (consumables.length === 0) {
+          eventLog.unshift("NO HEALING ITEMS IN PACK.");
+          renderHud();
+          return;
+        }
+        let chosen = null;
+        if (p.bleed_turns > 0) {
+          chosen = consumables.find((c) => c.stops_bleeding);
+        }
+        if (!chosen) {
+          const missingHp = (p.max_hp || 100) - (p.hp || 0);
+          const sorted = [...consumables].sort((a, b) => (a.heal_hp || 0) - (b.heal_hp || 0));
+          chosen = missingHp <= 22 ? sorted[0] : sorted[sorted.length - 1];
+        }
+        if (chosen) {
+          sendAction({ type: "UseItem", item_id: chosen.instance_id });
+        }
+      }
+
+      function describeEvent(ev) {
+        if (!ev) return "";
+        if (typeof ev === "string") return ev;
+        if (ev.message) return ev.message;
+        const p = getPlayer();
+        switch (ev.type) {
+          case "AttackResolved": {
+            const dmg = ev.outcome ? ev.outcome.total_damage : (ev.damage ?? 0);
+            const blk = ev.outcome && ev.outcome.blocked ? " BLK" : "";
+            const att = p && ev.attacker_id === p.id ? "YOU" : fitLabel(ev.attacker_name || "FOE", 12);
+            const def = p && ev.defender_id === p.id ? "YOU" : fitLabel(ev.defender_name || "FOE", 12);
+            return `${att} -> ${def} ${dmg}DMG${blk}`;
+          }
+          case "ActorMoved":
+            return `${ev.actor_name || "ACTOR"} MOVED`;
+          case "ActorDied":
+            return `${ev.name || ev.actor_name || "FOE"} SLAIN!`;
+          case "ItemPickedUp":
+            return `TOOK ${ev.item_name || "ITEM"}`;
+          case "ItemEquipped":
+            return `EQUIPPED ${ev.item_name || "ITEM"}`;
+          case "ItemUnequipped":
+            return `REMOVED ${ev.item_name || "ITEM"}`;
+          case "ItemDropped":
+            return `DROPPED ${ev.item_name || "ITEM"}`;
+          case "ItemUsed": {
+            const parts = [];
+            if (ev.hp_restored > 0) parts.push(`+${ev.hp_restored}HP`);
+            if (ev.stamina_restored > 0) parts.push(`+${ev.stamina_restored}ST`);
+            if (ev.bleed_cured) parts.push("BLEED CURED");
+            const suffix = parts.length ? ` (${parts.join(" ")})` : "";
+            return `USED ${ev.item_name || "ITEM"}${suffix}`;
+          }
+          case "Rested": {
+            const parts = [];
+            if (ev.hp_restored > 0) parts.push(`+${ev.hp_restored}HP`);
+            if (ev.stamina_restored > 0) parts.push(`+${ev.stamina_restored}ST`);
+            if (ev.bleed_cured) parts.push("BLEED CURED");
+            return parts.length ? `RESTED (${parts.join(" ")})` : "CAUGHT BREATH";
+          }
+          case "DoorToggled":
+            return ev.open ? "DOOR OPENED" : "DOOR CLOSED";
+          case "StanceChanged":
+          case "StanceSwitched":
+            return `STANCE: ${ev.stance_name || ev.stance_id || "SWITCHED"}`;
+          case "TelegraphStarted":
+            return `${ev.actor_name || "FOE"} WINDS UP!`;
+          case "TelegraphExecuted":
+            return `${ev.actor_name || "FOE"} SWEEP (${ev.hits || 0} HIT)`;
+          default:
+            return ev.type || "";
+        }
+      }
+
+      function ingestEvents(events) {
+        if (!Array.isArray(events)) return;
+        for (const ev of events) {
+          const msg = describeEvent(ev);
+          if (msg) {
+            eventLog.unshift(msg.slice(0, 62));
+            if (eventLog.length > 40) eventLog.length = 40;
+          }
+        }
+      }
+
+      function renderHud() {
+        hudCtx.clearRect(0, 0, VIRTUAL_W, VIRTUAL_H);
+        hitButtons = [];
+        if (!state) return;
+
+        const p = getPlayer();
+        const hp = p ? p.hp : 0;
+        const maxHp = p ? p.max_hp : 1;
+        const stm = p ? p.stamina : 0;
+        const maxStm = p ? p.max_stamina : 1;
+        const spd = p ? Math.round(p.effective_speed) : 100;
+        const arc = p && p.equipment && typeof p.equipment.arcane_interference === "number"
+          ? Math.round(p.equipment.arcane_interference)
+          : 0;
+        const timeNum = parseFloat(String(state.world_time_secs || "0"));
+        const timeSec = Number.isFinite(timeNum) ? `${timeNum.toFixed(1)}S` : "0.0S";
+        const visHostiles = new Set(
+          (state.initiative_queue || [])
+            .filter((entry) => !entry.is_player)
+            .map((entry) => entry.actor_id)
+        ).size;
+        let statusTag = state.can_rest ? "SAFE" : `FOE:${visHostiles}`;
+        let statusCol = state.can_rest ? "#7ef0b0" : "#f09080";
+        if (p && p.bleed_turns > 0) {
+          statusTag = `BLD:${p.bleed_turns}`;
+          statusCol = "#ff7066";
+        }
+
+        if (modalMode === "paperdoll" && p) {
+          drawPaperDollModal(p);
+        } else {
+          // Floating combat damage popups (pixel-locked to worldToVirtual with dark backing pill)
+          if (floatingPopups.length > 0 && window.SceneRenderer && window.SceneRenderer.worldToVirtual) {
+            const nowMs = performance.now();
+            floatingPopups = floatingPopups.filter((fp) => nowMs - fp.startMs < fp.durationMs);
+            for (const fp of floatingPopups) {
+              const pRatio = (nowMs - fp.startMs) / fp.durationMs;
+              const pt = window.SceneRenderer.worldToVirtual(fp.wx, fp.wy + pRatio * 0.75, fp.wz);
+              if (pt) {
+                const tx = Math.round(pt.vx);
+                const ty = Math.round(pt.vy);
+                const pw = Math.max(18, String(fp.text).length * 5 + 6);
+                drawPanel(Math.round(tx - pw * 0.5), ty - 2, pw, 10, "rgba(10, 14, 22, 0.90)", "#3a4763");
+                drawText(fp.text, tx, ty, fp.color, "#06080e", "center");
+              }
+            }
+          }
+
+          // --- TOP HUD BAR (y: 3..20) ---
+          drawPanel(3, 3, 238, 17, "rgba(10, 14, 22, 0.88)", "#42506b", "#64789c");
+          drawText("HP", 7, 9, "#e67367");
+          drawBar(18, 8, 30, 7, hp, maxHp, "#c9443a");
+          drawText(`${hp}/${maxHp}`, 33, 9, "#f5f7fa", "#080b11", "center");
+
+          drawText("ST", 52, 9, "#6fd48c");
+          drawBar(63, 8, 28, 7, stm, maxStm, "#3a9c5a");
+          drawText(`${stm}/${maxStm}`, 77, 9, "#f5f7fa", "#080b11", "center");
+
+          drawText(`SPD:${spd}`, 95, 9, "#9ec2ff");
+          drawText(`ARC:${arc}%`, 132, 9, "#c49eff");
+          drawText(`T:${timeSec}`, 170, 9, "#f2c14e");
+          drawText(statusTag, 238, 9, statusCol, "#080b11", "right");
+
+          // Top-right action buttons
+          drawButton("gear", 243, 3, 40, 17, "[I]GEAR", {
+            active: modalMode === "paperdoll",
+            onClick: () => { modalMode = modalMode === "paperdoll" ? null : "paperdoll"; renderHud(); },
+          });
+          drawButton("log", 285, 3, 35, 17, "[L]LOG", {
+            active: modalMode === "log",
+            onClick: () => { modalMode = modalMode === "log" ? null : "log"; renderHud(); },
+          });
+          drawButton("zoom", 322, 3, 31, 17, `Z:${zoomPreset.slice(0, 3)}`, {
+            onClick: () => {
+              const idx = (ZOOM_ORDER.indexOf(zoomPreset) + 1) % ZOOM_ORDER.length;
+              zoomPreset = ZOOM_ORDER[idx];
+              renderScene();
+              renderHud();
+            },
+          });
+          drawButton("scale-mode", 355, 3, 26, 17, scaleMode, {
+            active: scaleMode === "FILL",
+            onClick: () => toggleScaleMode(),
+          });
+          drawButton("fullscreen", 383, 3, 20, 17, "[F]", {
+            active: !!document.fullscreenElement,
+            onClick: () => toggleFullscreen(),
+          });
+          drawButton("new", 405, 3, 20, 17, "NEW", {
+            onClick: () => resetGame(Math.floor(Math.random() * 9000) + 100),
+          });
+
+          // --- HOVER TARGET CHIP (y: 23..36) ---
+          if (hoverTile && !modalMode) {
+            const ov = buildAnimOverrides();
+            const dispActors = getDisplayActors();
+            const actor = dispActors.find((a) => {
+              const visAlive = ov[a.id] && ov[a.id].alive !== undefined ? ov[a.id].alive : a.alive;
+              return visAlive && hoverTile.x >= a.x && hoverTile.x < a.x + a.w && hoverTile.y >= a.y && hoverTile.y < a.y + a.h;
+            });
+            const idx = hoverTile.y * state.width + hoverTile.x;
+            const tile = state.tiles[idx];
+            const holdPre = playbackTimeline && playbackTimeline.pendingImpacts.some((imp) => !imp.triggered);
+            const gItems = holdPre ? playbackTimeline.preGroundItems : (state.ground_items || []);
+            const gItem = gItems.find((g) => g.x === hoverTile.x && g.y === hoverTile.y);
+            let chipTxt = "";
+            let chipCol = "#dce4f2";
+            if (actor && !actor.is_player) {
+              const dx = p ? Math.max(0, actor.x - (p.x + p.w - 1), p.x - (actor.x + actor.w - 1)) : 99;
+              const dy = p ? Math.max(0, actor.y - (p.y + p.h - 1), p.y - (actor.y + actor.h - 1)) : 99;
+              const dist = Math.max(dx, dy);
+              const inReach = p && dist <= p.weapon_reach;
+              const dirTag = mouseIntent && mouseIntent.kind === "attack" && mouseIntent.screenDir ? ` ${mouseIntent.screenDir}` : "";
+              chipTxt = `${actor.name} HP:${actor.hp}/${actor.max_hp} ${inReach ? `[ATK${dirTag}]` : `D:${dist}`}`;
+              chipCol = inReach ? "#ff8575" : "#f09080";
+            } else if (tile && typeof tile === "object" && tile.LinkedDoor) {
+              chipTxt = tile.LinkedDoor.open ? "DOOR [OPEN]" : "DOOR [CLOSED]";
+              chipCol = "#f2c14e";
+            } else if (gItem) {
+              chipTxt = `LOOT: ${gItem.item.name}`;
+              chipCol = "#f7d47c";
+            } else if (mouseIntent && mouseIntent.kind === "move") {
+              chipTxt = `MOVE ${mouseIntent.screenDir || ""}${mouseIntent.nudged ? " (NUDGE)" : ""}`;
+              chipCol = "#7ef0b0";
+            } else if (mouseIntent && mouseIntent.kind === "blocked") {
+              chipTxt = `BLOCKED ${mouseIntent.screenDir || ""}`;
+              chipCol = "#e67367";
+            } else if (mouseIntent && mouseIntent.kind === "wait") {
+              chipTxt = "WAIT [SPACE]";
+              chipCol = "#f2c14e";
+            }
+            if (chipTxt) {
+              const cw = Math.min(260, chipTxt.length * 5 + 12);
+              drawPanel(3, 23, cw, 13, "rgba(10, 14, 22, 0.88)", "#566788", null);
+              drawText(chipTxt, 9, 27, chipCol);
+            }
+          }
+
+          // --- BOTTOM HUD BAR (y: 218..237) ---
+          const stances = state.stances || [];
+          let bx = 3;
+          for (let i = 0; i < Math.min(5, stances.length); i++) {
+            const st = stances[i];
+            const isCur = p && p.stance_id === st.id;
+            const shortName = st.name.slice(0, 3);
+            drawButton(`stance-${st.id}`, bx, 219, 31, 18, `${i + 1}:${shortName}`, {
+              active: isCur,
+              onClick: () => sendAction({ type: "SwitchStance", stance_id: st.id }),
+            });
+            bx += 33;
+          }
+          drawButton("wait", bx, 219, 26, 18, "WAIT", {
+            onClick: () => sendAction({ type: "Wait" }),
+          });
+          bx += 28;
+
+          const nearbyLoot = p ? (state.ground_items || []).some(
+            (g) => Math.max(Math.max(0, g.x - (p.x + p.w - 1), p.x - g.x), Math.max(0, g.y - (p.y + p.h - 1), p.y - g.y)) <= 1
+          ) : false;
+          drawButton("grab", bx, 219, 26, 18, "GRAB", {
+            active: nearbyLoot,
+            onClick: () => sendAction({ type: "PickupNearby" }),
+          });
+          bx += 28;
+
+          const healItems = p && Array.isArray(p.inventory) ? p.inventory.filter((it) => it.kind === "Consumable") : [];
+          const healCount = healItems.length;
+          const healUseful = healCount > 0 && p && (p.hp < p.max_hp || p.bleed_turns > 0);
+          drawButton("heal", bx, 219, 34, 18, `H:${healCount}`, {
+            active: healUseful,
+            color: healCount === 0 ? "#556078" : undefined,
+            onClick: () => useQuickHeal(),
+          });
+          bx += 36;
+
+          const canRest = !!state.can_rest;
+          const restUseful = canRest && p && (p.hp < Math.floor(p.max_hp * 0.75) || p.stamina < p.max_stamina || p.bleed_turns > 0);
+          drawButton("rest", bx, 219, 34, 18, "R:RST", {
+            active: restUseful,
+            color: !canRest ? "#556078" : undefined,
+            onClick: () => sendAction({ type: "Rest" }),
+          });
+          bx += 36;
+
+          const tickerW = VIRTUAL_W - bx - 3;
+          drawPanel(bx, 219, tickerW, 18, "rgba(10, 14, 22, 0.88)", "#42506b", "#64789c");
+          const lastMsg = eventLog[0] || "WASD MOVE  1-5 STANCE  H HEAL  R REST";
+          const maxChars = Math.floor((tickerW - 10) / 5);
+          drawText(lastMsg.slice(0, maxChars), bx + 5, 225, "#cfd9ea");
+
+          if (modalMode === "log") {
+            drawLogModal();
+          }
+
+          // --- DEATH BANNER ---
+          if (!state.player_alive) {
+            drawPanel(124, 90, 180, 56, "rgba(22, 8, 10, 0.94)", "#b83b3b", "#e36868");
+            drawText("YOU HAVE FALLEN", 214, 102, "#ff9185", "#080b11", "center");
+            drawButton("restart", 164, 118, 100, 18, "[R] RESTART", {
+              active: true,
+              onClick: () => resetGame(state.seed),
+            });
+          }
+        }
+
+        const key = `${modalMode || "none"}|${scaleMode}|${hitButtons.map((b) => `${b.id}@${b.x},${b.y},${b.w},${b.h}`).join("|")}`;
+        syncHitLayer(key);
+
+        window.__INVENTORY_STATUS = {
+          graphical: true,
+          fullScreen: true,
+          cellPx: CELL_PX,
+          groundTrayCells: `${GROUND_COLS}x${GROUND_ROWS}`,
+          bakedItemIcons: window.ItemIconBaker ? window.ItemIconBaker.status.bakedCount : 0,
+          gridW: p && p.inventory_grid ? p.inventory_grid.width : 10,
+          gridH: p && p.inventory_grid ? p.inventory_grid.height : 7,
+          availableZones: p && p.paperdoll_profile ? p.paperdoll_profile.available_zones : [],
+          draggingItemId: dragState ? dragState.item.instance_id : null,
+        };
+
+        if (mouseVirtual) {
+          drawPixelCursor(mouseVirtual.vx, mouseVirtual.vy, mouseIntent);
+        }
+      }
+
+      function drawGlyphPixels(cx, cy, rows, palette, xform) {
+        const h = rows.length;
+        const w = rows[0].length;
+        const halfX = Math.floor(w / 2);
+        const halfY = Math.floor(h / 2);
+        for (let r = 0; r < h; r++) {
+          for (let c = 0; c < w; c++) {
+            const ch = rows[r][c];
+            if (ch === ".") continue;
+            const col = palette[ch];
+            if (!col) continue;
+            let lx = c - halfX;
+            let ly = r - halfY;
+            if (xform) {
+              const pt = xform(lx, ly);
+              lx = pt[0];
+              ly = pt[1];
+            }
+            hudCtx.fillStyle = col;
+            hudCtx.fillRect(cx + lx, cy + ly, 1, 1);
+          }
+        }
+      }
+
+      function dirTransform(dir) {
+        switch (dir) {
+          case "E":  return (x, y) => [x, y];
+          case "W":  return (x, y) => [-x, y];
+          case "S":  return (x, y) => [-y, x];
+          case "N":  return (x, y) => [y, -x];
+          case "NE": return (x, y) => [x, y];
+          case "NW": return (x, y) => [-x, y];
+          case "SE": return (x, y) => [x, -y];
+          case "SW": return (x, y) => [-x, -y];
+          default:   return (x, y) => [x, y];
+        }
+      }
+
+      const ARROW_CARD_E = [
+        ".....##....",
+        ".....#W#...",
+        ".....#GW#..",
+        ".#####GGW#.",
+        ".#SSGGGGW#.",
+        ".#GGGGGGW#.",
+        ".#SSGGGGW#.",
+        ".#####GGW#.",
+        ".....#GW#..",
+        ".....#W#...",
+        ".....##....",
+      ];
+      const ARROW_DIAG_NE = [
+        "....#######",
+        "....#GGGGW#",
+        ".....#SSGW#",
+        "......#SGW#",
+        ".....#SSGW#",
+        "....#SSGGW#",
+        "...#SSG##W#",
+        "..#SSG#..##",
+        ".#SSG#.....",
+        ".#SG#......",
+        "..##.......",
+      ];
+      const SWORD_CARD_E = [
+        ".............",
+        ".............",
+        "......##.....",
+        ".....#BB#....",
+        ".#####BB###..",
+        "#PBB#WRRRRR#.",
+        "#PBB#WWWWWW#.",
+        "#PBB#WRRRRR#.",
+        ".#####BB###..",
+        ".....#BB#....",
+        "......##.....",
+        ".............",
+        ".............",
+      ];
+      const SWORD_DIAG_NE = [
+        ".........####",
+        "........#RWW#",
+        ".......#RWRW#",
+        "......#RWR#..",
+        "..##.#RWR#...",
+        ".#BB#RWR#....",
+        "..#B#WR#.....",
+        "..#P#B#......",
+        ".#PP##B#.....",
+        ".#P#..##.....",
+        "..#..........",
+        ".............",
+        ".............",
+      ];
+      const GLYPH_DOOR = [
+        "...####....",
+        "..#BBBB#...",
+        ".#B####B#..",
+        ".#B#..#B#..",
+        ".#B####B#..",
+        "..#BBBB#...",
+        "...#BB#....",
+        "...#BB###..",
+        "...#BB#B#..",
+        "...#BB###..",
+        "....##.....",
+      ];
+      const GLYPH_PICKUP = [
+        "....###....",
+        "...#BBB#...",
+        "..#B#.#B#..",
+        ".#GGGGGGG#.",
+        ".#GWWWWWG#.",
+        ".#GGGGGGG#.",
+        ".#GGBBBGG#.",
+        ".#GGGGGGG#.",
+        ".#GSSSSSG#.",
+        "..#######..",
+        "...........",
+      ];
+      const GLYPH_WAIT = [
+        ".#########.",
+        ".#BBBBBBB#.",
+        "..#WDDDW#..",
+        "...#WDW#...",
+        "....#W#....",
+        "....#B#....",
+        "...#W#W#...",
+        "..#WBBBW#..",
+        ".#BBBBBBB#.",
+        ".#########.",
+        "...........",
+      ];
+      const GLYPH_BLOCKED = [
+        ".##.....##.",
+        "#RR#...#RR#",
+        "#RRR#.#RRR#",
+        ".#RRR#RRR#.",
+        "..#RRRRR#..",
+        "...#RRR#...",
+        "..#RRRRR#..",
+        ".#RRR#RRR#.",
+        "#RRR#.#RRR#",
+        "#RR#...#RR#",
+        ".##.....##.",
+      ];
+      const GLYPH_UI = [
+        ".##........",
+        ".#W#.......",
+        ".#WW#......",
+        ".#WWW#.....",
+        ".#WWWW#....",
+        ".#WWWWW#...",
+        ".#WWWWWW#..",
+        ".#WWWBB##..",
+        ".#WW#B#....",
+        ".#W#.#B#...",
+        "..#...#....",
+      ];
+
+      function drawPixelCursor(vx, vy, intent) {
+        const cx = Math.max(0, Math.min(VIRTUAL_W - 1, Math.round(vx)));
+        const cy = Math.max(0, Math.min(VIRTUAL_H - 1, Math.round(vy)));
+        const kind = (intent && intent.kind) || "ui";
+        const dir = (intent && intent.screenDir) || "E";
+        const pal = {
+          "#": "#080b11",
+          "W": "#f4f7fc",
+          "G": "#7ef0b0",
+          "S": "#4da87a",
+          "R": "#e85d4a",
+          "B": "#f2c14e",
+          "P": "#c97b32",
+          "D": "#d9c89e",
+        };
+        if (kind === "move") {
+          const isDiag = dir.length === 2;
+          drawGlyphPixels(cx, cy, isDiag ? ARROW_DIAG_NE : ARROW_CARD_E, pal, dirTransform(dir));
+        } else if (kind === "attack") {
+          const isDiag = dir.length === 2;
+          drawGlyphPixels(cx, cy, isDiag ? SWORD_DIAG_NE : SWORD_CARD_E, pal, dirTransform(dir));
+        } else if (kind === "door") {
+          drawGlyphPixels(cx, cy, GLYPH_DOOR, pal, null);
+        } else if (kind === "pickup") {
+          drawGlyphPixels(cx, cy, GLYPH_PICKUP, pal, null);
+        } else if (kind === "wait") {
+          drawGlyphPixels(cx, cy, GLYPH_WAIT, pal, null);
+        } else if (kind === "blocked") {
+          drawGlyphPixels(cx, cy, GLYPH_BLOCKED, pal, null);
+        } else {
+          drawGlyphPixels(cx + 4, cy + 4, GLYPH_UI, pal, null);
+        }
+      }
+
+      const CELL_PX = 20;
+      const PACK_X = 220;
+      const PACK_Y = 24;
+      const GROUND_X = 220;
+      const GROUND_Y = 176;
+      const GROUND_COLS = 10;
+      const GROUND_ROWS = 3;
+      const GROUND_W = GROUND_COLS * CELL_PX;
+      const GROUND_H = GROUND_ROWS * CELL_PX;
+      const ALCOVE_RECT = { x: 58, y: 56, w: 96, h: 108 };
+      const PAPERDOLL_SLOTS = [
+        { id: "MainHand", label: "MAIN", kind: "socket", socket: "MainHand", eqKey: "main_hand", x: 8, y: 22, w: 36, h: 66 },
+        { id: "Hands", label: "HANDS", kind: "zone", zone: "Hands", x: 8, y: 92, w: 36, h: 34 },
+        { id: "Focus", label: "FOC", kind: "socket", socket: "Focus", eqKey: "focus", accSlot: "Focus", x: 8, y: 130, w: 18, h: 18 },
+        { id: "RingLeft", label: "RL", kind: "socket", socket: "RingLeft", eqKey: "ring_left", accSlot: "RingLeft", x: 26, y: 130, w: 18, h: 18 },
+        { id: "Neck", label: "NK", kind: "socket", socket: "Neck", eqKey: "neck", accSlot: "Neck", x: 48, y: 22, w: 18, h: 18 },
+        { id: "Head", label: "HEAD", kind: "zone", zone: "Head", x: 69, y: 20, w: 36, h: 34 },
+        { id: "Cloak", label: "CLOAK", kind: "socket", socket: "Cloak", eqKey: "cloak", accSlot: "Cloak", x: 108, y: 20, w: 36, h: 34 },
+        { id: "Legs", label: "LEGS", kind: "zone", zone: "Legs", x: 69, y: 168, w: 36, h: 34 },
+        { id: "Feet", label: "FEET", kind: "zone", zone: "Feet", x: 108, y: 168, w: 36, h: 34 },
+        { id: "OffHand", label: "OFF", kind: "socket", socket: "OffHand", eqKey: "off_hand", x: 168, y: 22, w: 36, h: 66 },
+        { id: "Torso", label: "TORSO", kind: "zone", zone: "Torso", x: 168, y: 92, w: 36, h: 52 },
+        { id: "Belt", label: "BELT", kind: "socket", socket: "Belt", eqKey: "belt", accSlot: "Belt", x: 168, y: 148, w: 36, h: 18 },
+        { id: "RingRight", label: "RR", kind: "socket", socket: "RingRight", eqKey: "ring_right", accSlot: "RingRight", x: 168, y: 170, w: 18, h: 18 },
+      ];
+
+      function getVisiblePaperdollSlots(p) {
+        const prof = (p && p.paperdoll_profile) || {};
+        const zones = new Set(prof.available_zones || ZONES);
+        const sockets = new Set(prof.available_sockets || ["MainHand", "OffHand", "Cloak", "Neck", "Belt", "RingLeft", "RingRight", "Focus"]);
+        return PAPERDOLL_SLOTS.filter((s) => (s.kind === "zone" ? zones.has(s.zone) : sockets.has(s.socket)));
+      }
+
+      function getSlotDisplayItem(p, slot) {
+        const eq = (p && p.equipment) || {};
+        if (slot.kind === "socket") {
+          return eq[slot.eqKey] || null;
+        }
+        const pieces = eq.armour_pieces || [];
+        return pieces.find((a) => a.zone === slot.zone) || null;
+      }
+
+      function toPaperdollSlotAction(slot) {
+        if (slot.kind === "socket") {
+          if (slot.socket === "MainHand") return { kind: "MainHand" };
+          if (slot.socket === "OffHand") return { kind: "OffHand" };
+          return { kind: "Accessory", slot: slot.accSlot };
+        }
+        return { kind: "Armour", zone: slot.zone };
+      }
+
+      function isItemAllowedInSlot(item, slot, p) {
+        if (!item || !Array.isArray(item.allowed_slots)) return false;
+        const prof = (p && p.paperdoll_profile) || {};
+        if (slot.kind === "zone") {
+          if (Array.isArray(prof.available_zones) && !prof.available_zones.includes(slot.zone)) return false;
+          return item.allowed_slots.some((s) => s.kind === "Armour" && s.zone === slot.zone);
+        }
+        if (Array.isArray(prof.available_sockets) && !prof.available_sockets.includes(slot.socket)) return false;
+        if (slot.socket === "MainHand") return item.allowed_slots.some((s) => s.kind === "MainHand");
+        if (slot.socket === "OffHand") return item.allowed_slots.some((s) => s.kind === "OffHand");
+        return item.allowed_slots.some((s) => s.kind === "Accessory" && s.slot === slot.accSlot);
+      }
+
+      function getNearbyGroundItems(p) {
+        if (!p || !state) return [];
+        return (state.ground_items || []).filter(
+          (g) => Math.max(Math.max(0, g.x - (p.x + p.w - 1), p.x - g.x), Math.max(0, g.y - (p.y + p.h - 1), p.y - g.y)) <= 1
+        );
+      }
+
+      function drawItemIconInBox(it, bx, by, bw, bh) {
+        if (!it || !window.ItemIconBaker) return;
+        const targetW = Math.max(10, Math.round(bw));
+        const targetH = Math.max(10, Math.round(bh));
+        const spr = window.ItemIconBaker.getIcon(it, CELL_PX, targetW, targetH);
+        if (!spr || spr.width <= 0 || spr.height <= 0) return;
+        const dx = Math.round(bx + (bw - spr.width) * 0.5);
+        const dy = Math.round(by + (bh - spr.height) * 0.5);
+        hudCtx.drawImage(spr, 0, 0, spr.width, spr.height, dx, dy, spr.width, spr.height);
+      }
+
+      function getCategoryTint(it) {
+        if (!it) return "#1c2230";
+        if (it.kind === "Consumable") return "#2d1d24";
+        if (it.kind === "Weapon") return "#232a3a";
+        if (it.kind === "Accessory") return "#2b251c";
+        return "#212838";
+      }
+
+      function getPackedGroundItems(p) {
+        const gItems = getNearbyGroundItems(p);
+        const occ = Array.from({ length: GROUND_ROWS }, () => Array(GROUND_COLS).fill(false));
+        const packed = [];
+        const fitsAt = (x, y, w, h) => {
+          if (x + w > GROUND_COLS || y + h > GROUND_ROWS) return false;
+          for (let dy = 0; dy < h; dy++) {
+            for (let dx = 0; dx < w; dx++) {
+              if (occ[y + dy][x + dx]) return false;
+            }
+          }
+          return true;
+        };
+        const markAt = (x, y, w, h) => {
+          for (let dy = 0; dy < h; dy++) {
+            for (let dx = 0; dx < w; dx++) {
+              occ[y + dy][x + dx] = true;
+            }
+          }
+        };
+        for (const g of gItems) {
+          const tw = Math.min(GROUND_COLS, Math.max(1, g.item.grid_w || 1));
+          const th = Math.min(GROUND_ROWS, Math.max(1, g.item.grid_h || 1));
+          let placed = null;
+          for (let gy = 0; gy <= GROUND_ROWS - th && !placed; gy++) {
+            for (let gx = 0; gx <= GROUND_COLS - tw && !placed; gx++) {
+              if (fitsAt(gx, gy, tw, th)) {
+                markAt(gx, gy, tw, th);
+                placed = {
+                  x: GROUND_X + gx * CELL_PX,
+                  y: GROUND_Y + gy * CELL_PX,
+                  w: tw * CELL_PX - 1,
+                  h: th * CELL_PX - 1,
+                  gx,
+                  gy,
+                  gw: tw,
+                  gh: th,
+                  item: g.item,
+                };
+              }
+            }
+          }
+          if (placed) packed.push(placed);
+        }
+        return packed;
+      }
+
+      function hitTestGearModal(vx, vy, p) {
+        const slots = getVisiblePaperdollSlots(p);
+        for (const s of slots) {
+          if (vx >= s.x && vx < s.x + s.w && vy >= s.y && vy < s.y + s.h) {
+            return { kind: "slot", slot: s, item: getSlotDisplayItem(p, s) };
+          }
+        }
+        if (vx >= ALCOVE_RECT.x && vx < ALCOVE_RECT.x + ALCOVE_RECT.w && vy >= ALCOVE_RECT.y && vy < ALCOVE_RECT.y + ALCOVE_RECT.h) {
+          return { kind: "alcove" };
+        }
+        const grid = p.inventory_grid || { width: 10, height: 7, placements: [] };
+        const gwPx = grid.width * CELL_PX;
+        const ghPx = grid.height * CELL_PX;
+        if (vx >= PACK_X && vx < PACK_X + gwPx && vy >= PACK_Y && vy < PACK_Y + ghPx) {
+          const gx = Math.floor((vx - PACK_X) / CELL_PX);
+          const gy = Math.floor((vy - PACK_Y) / CELL_PX);
+          const placed = (grid.placements || []).find(
+            (pl) => gx >= pl.x && gx < pl.x + pl.w && gy >= pl.y && gy < pl.y + pl.h
+          );
+          return { kind: "pack", gx, gy, placement: placed || null, item: placed ? placed.item : null };
+        }
+        if (vx >= GROUND_X && vx < GROUND_X + GROUND_W && vy >= GROUND_Y && vy < GROUND_Y + GROUND_H) {
+          const packed = getPackedGroundItems(p);
+          for (let i = 0; i < packed.length; i++) {
+            const r = packed[i];
+            if (vx >= r.x && vx < r.x + r.w && vy >= r.y && vy < r.y + r.h) {
+              return { kind: "ground", groundIdx: i, item: r.item };
+            }
+          }
+          return { kind: "ground", groundIdx: -1, item: null };
+        }
+        return null;
+      }
+
+      function computeGridPreview(grid, item, targetGx, targetGy, ignoreId) {
+        const iw = Math.max(1, item.grid_w || 1);
+        const ih = Math.max(1, item.grid_h || 1);
+        const px = Math.max(0, Math.min(grid.width - iw, targetGx - Math.floor(iw * 0.5)));
+        const py = Math.max(0, Math.min(grid.height - ih, targetGy - Math.floor(ih * 0.5)));
+        if (px < 0 || py < 0 || px + iw > grid.width || py + ih > grid.height) {
+          return { px, py, iw, ih, status: "blocked" };
+        }
+        const overlaps = [];
+        for (const pl of (grid.placements || [])) {
+          if (pl.item.instance_id === ignoreId) continue;
+          const ov = px < pl.x + pl.w && px + iw > pl.x && py < pl.y + pl.h && py + ih > pl.y;
+          if (ov) overlaps.push(pl);
+        }
+        if (overlaps.length === 0) return { px, py, iw, ih, status: "valid" };
+        if (overlaps.length === 1 && dragState && dragState.source === "pack") {
+          return { px, py, iw, ih, status: "swap", swapTarget: overlaps[0] };
+        }
+        return { px, py, iw, ih, status: "blocked" };
+      }
+
+      function drawRecessedCell(x, y, size) {
+        hudCtx.fillStyle = "#11151f";
+        hudCtx.fillRect(x, y, size, size);
+        hudCtx.fillStyle = "#1c2230";
+        hudCtx.fillRect(x + 1, y + 1, size - 2, size - 2);
+      }
+
+      function drawFloatingTooltip(p, hoveredHit) {
+        if (dragState || !hoveredHit) return;
+        if (!hoveredHit.item) return;
+
+        const lines = [];
+        const it = hoveredHit.item;
+        lines.push({ text: fitLabel(it.name, 34), col: "#f2c14e" });
+        const sz = `${it.grid_w || 1}X${it.grid_h || 1}`;
+        const mat = fitLabel(it.material_name || "", 12);
+        const wt = `${((it.weight_g || 0) / 1000).toFixed(1)}KG`;
+        lines.push({ text: `${sz} ${mat} ${wt}`, col: "#9ec2ff" });
+        if (it.kind === "Weapon") {
+          lines.push({ text: `SL:${it.slash_dmg || 0} PI:${it.pierce_dmg || 0} BL:${it.blunt_dmg || 0}`, col: "#e7edf7" });
+          lines.push({ text: `RCH:${it.reach_tiles || 1} ${it.hand_slot || ""} SWP:${it.equip_ticks || 0}T`, col: "#7ef09c" });
+        } else if (it.kind === "Consumable") {
+          lines.push({ text: `HEAL:+${it.heal_hp || 0} STM:+${it.restore_stamina || 0}`, col: "#7ef09c" });
+          lines.push({ text: `${it.stops_bleeding ? "STOPS BLEED " : ""}USE:${it.use_ticks || 60}T`, col: "#f09080" });
+        } else if (it.kind === "Accessory") {
+          lines.push({ text: `${String(it.slot_kind || "ACC").toUpperCase()} ACCESSORY`, col: "#e7edf7" });
+          const m = it.mods || {};
+          const sgn = (v) => (v > 0 ? `+${v}` : `${v}`);
+          const parts = [];
+          if (m.max_hp_bonus) parts.push(`HP${sgn(m.max_hp_bonus)}`);
+          if (m.max_stamina_bonus) parts.push(`ST${sgn(m.max_stamina_bonus)}`);
+          if (m.speed_bonus) parts.push(`SPD${sgn(m.speed_bonus)}`);
+          if (m.slash_res || m.pierce_res || m.blunt_res) parts.push(`WARD ${m.slash_res}/${m.pierce_res}/${m.blunt_res}`);
+          if (m.bleed_resist_pct) parts.push(`BLEED-${m.bleed_resist_pct}%`);
+          if (m.stagger_resist_pct) parts.push(`STAG-${m.stagger_resist_pct}%`);
+          if (m.consumable_tick_reduction) parts.push(`USE-${m.consumable_tick_reduction}T`);
+          if (m.arcane_interference) parts.push(`ARC${sgn(m.arcane_interference)}`);
+          if (m.light_radius_bonus) parts.push(`LIGHT+${m.light_radius_bonus}`);
+          if (m.noise_delta) parts.push(`NOISE${sgn(m.noise_delta)}`);
+          for (let i = 0; i < parts.length; i += 3) {
+            lines.push({ text: parts.slice(i, i + 3).join(" "), col: "#a8d4ff" });
+          }
+          lines.push({ text: `EQP:${it.equip_ticks || 0}T`, col: "#cfd9ea" });
+        } else {
+          const cls = CLASS_SHORT[it.armour_class] || "";
+          lines.push({ text: `${cls} ${fitLabel(String(it.zone || "").toUpperCase(), 12)}`, col: "#e7edf7" });
+          lines.push({
+            text: `SL:${it.slash_res} PI:${it.pierce_res} BL:${it.blunt_res} COV:${it.coverage || 0}%`,
+            col: "#a8d4ff",
+          });
+          lines.push({ text: `SHOCK:${Math.round((it.blunt_transmission || 0) * 100)}%`, col: "#f09080" });
+          lines.push({ text: `DUR:${it.durability}/${it.max_durability} EQP:${it.equip_ticks || 0}T`, col: "#cfd9ea" });
+        }
+        lines.push({ text: "DRAG MOVE/EQ  R-CLICK QUICK", col: "#7c8ca8" });
+
+        const tw = 192;
+        const th = 10 + lines.length * 10;
+        const onRight = !mouseVirtual || mouseVirtual.vx < 214;
+        const tx = onRight ? 224 : 12;
+        const anchorY = mouseVirtual ? Math.round(mouseVirtual.vy - th * 0.5) : 40;
+        const ty = Math.max(18, Math.min(VIRTUAL_H - th - 4, anchorY));
+
+        drawPanel(tx, ty, tw, th, "rgba(10, 14, 24, 0.96)", "#6e82a8", "#9ab2de");
+        for (let i = 0; i < lines.length; i++) {
+          drawText(lines[i].text, tx + 6, ty + 6 + i * 10, lines[i].col);
+        }
+      }
+
+      function drawPaperDollModal(p) {
+        // Full-screen 428x240 Arcanum-style backdrop
+        hudCtx.fillStyle = "#080b12";
+        hudCtx.fillRect(0, 0, VIRTUAL_W, VIRTUAL_H);
+        drawPanel(0, 15, 214, 225, "#0d121d", "#3c4b68", null);
+        drawPanel(214, 15, 214, 225, "#0d121d", "#3c4b68", null);
+
+        // Slim Top Header Strip (y = 0..14)
+        drawPanel(0, 0, VIRTUAL_W, 15, "#101624", "#465778", "#6f86b2");
+        drawText("EQUIPMENT & PACK", 5, 5, "#f2c14e");
+
+        const eqObj = p.equipment || {};
+        const rawEnc = (eqObj.encumbrance || "Light").toUpperCase();
+        const encShort = rawEnc === "OVERBURDENED" ? "OVER" : rawEnc;
+        const arcPct = Math.round(eqObj.arcane_interference || 0);
+        drawText(`SPD:${Math.round(p.effective_speed)} ENC:${encShort} ARC:${arcPct}%`, 104, 5, "#9ec2ff", "#080b11");
+
+        drawButton("scale-mode-gear", 336, 2, 24, 11, scaleMode, {
+          active: scaleMode === "FILL",
+          onClick: () => toggleScaleMode(),
+        });
+        drawButton("fullscreen-gear", 362, 2, 16, 11, "F", {
+          active: !!document.fullscreenElement,
+          onClick: () => toggleFullscreen(),
+        });
+        drawButton("close-doll", 380, 2, 45, 11, "[X]CLOSE", {
+          onClick: () => { dragState = null; modalMode = null; renderHud(); },
+        });
+
+        // Left Pane: Generous Graphical Paperdoll Alcove + Enlarged Anatomical Slots
+        drawPanel(ALCOVE_RECT.x, ALCOVE_RECT.y, ALCOVE_RECT.w, ALCOVE_RECT.h, "#111622", "#475776", "#6b80a8");
+        if (dragState && mouseVirtual && vxInRect(mouseVirtual.vx, mouseVirtual.vy, ALCOVE_RECT) && dragState.item.kind === "Armour") {
+          hudCtx.strokeStyle = "#f2c14e";
+          hudCtx.strokeRect(ALCOVE_RECT.x + 1.5, ALCOVE_RECT.y + 1.5, ALCOVE_RECT.w - 3, ALCOVE_RECT.h - 3);
+        }
+        if (window.SpriteBaker) {
+          try {
+            const f = FACINGS_8[dollFacingIdx];
+            const spr = window.SpriteBaker.bake(p, 0, {
+              res: 92,
+              facingOverride: f,
+              poseOverride: "idle",
+            });
+            if (spr && spr.width > 0 && spr.height > 0) {
+              hudCtx.drawImage(spr, ALCOVE_RECT.x + 2, ALCOVE_RECT.y + 3, 92, 92);
+            }
+          } catch (err) {
+            console.error("Paper doll portrait render failed:", err);
+          }
+        }
+        drawButton("rot-l", 60, 150, 18, 11, "<", {
+          onClick: () => { dollFacingIdx = (dollFacingIdx + 7) % 8; renderHud(); },
+        });
+        drawButton("rot-r", 134, 150, 18, 11, ">", {
+          onClick: () => { dollFacingIdx = (dollFacingIdx + 1) % 8; renderHud(); },
+        });
+
+        // Anatomical Paperdoll Slots
+        const slots = getVisiblePaperdollSlots(p);
+        const hoveredHit = mouseVirtual ? hitTestGearModal(mouseVirtual.vx, mouseVirtual.vy, p) : null;
+        for (const s of slots) {
+          const dispItem = getSlotDisplayItem(p, s);
+          const isDragOrigin = dragState && dragState.source === "slot" && dragState.sourceSlot && dragState.sourceSlot.id === s.id;
+          const isCompat = dragState && isItemAllowedInSlot(dragState.item, s, p);
+          const isHovered = hoveredHit && hoveredHit.kind === "slot" && hoveredHit.slot.id === s.id;
+
+          let border = dispItem ? "#5c7096" : "#303c54";
+          let bg = dispItem ? getCategoryTint(dispItem) : "#1c2230";
+          if (isCompat) border = "#f2c14e";
+          if (isHovered) border = "#8cb8ff";
+          drawPanel(s.x, s.y, s.w, s.h, bg, border, isCompat ? "#ffe08a" : null);
+          if (!dispItem) {
+            hudCtx.fillStyle = "#11151f";
+            hudCtx.fillRect(s.x + 2, s.y + 2, s.w - 4, 1);
+            hudCtx.fillRect(s.x + 2, s.y + 2, 1, s.h - 4);
+            drawText(s.label, s.x + Math.floor(s.w * 0.5), s.y + Math.floor(s.h * 0.5) - 3, "#4d5d7a", null, "center");
+          } else if (!isDragOrigin) {
+            const iconH = s.h - 4;
+            drawItemIconInBox(dispItem, s.x + 2, s.y + 2, s.w - 4, iconH);
+          }
+        }
+
+        // Footer stats (y = 204..236)
+        drawPanel(4, 203, 206, 33, "#0b0f18", "#33425e", null);
+        drawText(`HP:${p.hp}/${p.max_hp} ST:${p.stamina}/${p.max_stamina} SPD:${Math.round(p.effective_speed)}`, 8, 206, "#e7edf7");
+        drawText(`RCH:${p.weapon_reach} PEN:${Math.round(p.armour_speed_penalty || 0)} ${fitLabel(p.stance_name, 14)}`, 8, 213, "#f2c14e");
+        const zs = (eqObj.zone_summaries || []).filter((z) => z.item_name);
+        const avg = (k) => (zs.length ? Math.round(zs.reduce((a, z) => a + (z[k] || 0), 0) / zs.length) : 0);
+        const tor = (eqObj.zone_summaries || []).find((z) => z.zone === "Torso");
+        const acc = eqObj.accessory_totals || {};
+        const bonus = [];
+        if (acc.max_hp_bonus) bonus.push(`HP+${acc.max_hp_bonus}`);
+        if (acc.max_stamina_bonus) bonus.push(`ST+${acc.max_stamina_bonus}`);
+        if (acc.speed_bonus) bonus.push(`SPD+${acc.speed_bonus}`);
+        if (acc.bleed_resist_pct) bonus.push(`BLD-${acc.bleed_resist_pct}%`);
+        if (acc.light_radius_bonus) bonus.push(`LT+${acc.light_radius_bonus}`);
+        if (acc.consumable_tick_reduction) bonus.push(`USE-${acc.consumable_tick_reduction}`);
+        drawText(`AVG S/P/B:${avg("slash_res")}/${avg("pierce_res")}/${avg("blunt_res")} TOR:${tor ? tor.slash_res + "/" + tor.pierce_res + "/" + tor.blunt_res : "-"}`, 8, 220, "#a8d4ff");
+        drawText(bonus.length ? fitLabel(bonus.join(" "), 40) : "NO ACCESSORY BONUS", 8, 227, bonus.length ? "#7ef09c" : "#4d5d7a");
+
+        // Right Pane: Large Spatial Backpack Grid (10x7 @ 20px = 200x140)
+        const grid = p.inventory_grid || { width: 10, height: 7, placements: [] };
+        drawText(`PACK ${grid.width}X${grid.height}`, PACK_X, 17, "#9eb0ce");
+        const gwPx = grid.width * CELL_PX;
+        const ghPx = grid.height * CELL_PX;
+        drawPanel(PACK_X - 1, PACK_Y - 1, gwPx + 2, ghPx + 2, "#0d111a", "#435372", null);
+        for (let gy = 0; gy < grid.height; gy++) {
+          for (let gx = 0; gx < grid.width; gx++) {
+            drawRecessedCell(PACK_X + gx * CELL_PX, PACK_Y + gy * CELL_PX, CELL_PX - 1);
+          }
+        }
+
+        for (const pl of (grid.placements || [])) {
+          const isOrigin = dragState && dragState.source === "pack" && dragState.item.instance_id === pl.item.instance_id;
+          const bx = PACK_X + pl.x * CELL_PX;
+          const by = PACK_Y + pl.y * CELL_PX;
+          const bw = pl.w * CELL_PX - 1;
+          const bh = pl.h * CELL_PX - 1;
+          const isHov = hoveredHit && hoveredHit.kind === "pack" && hoveredHit.item && hoveredHit.item.instance_id === pl.item.instance_id;
+          drawPanel(bx, by, bw, bh, isOrigin ? "#141925" : getCategoryTint(pl.item), isHov ? "#8cb8ff" : "#586c91", null);
+          if (!isOrigin) {
+            drawItemIconInBox(pl.item, bx + 1, by + 1, bw - 2, bh - 2);
+          }
+        }
+
+        // Backpack placement preview while dragging
+        if (dragState && hoveredHit && hoveredHit.kind === "pack") {
+          const prev = computeGridPreview(grid, dragState.item, hoveredHit.gx, hoveredHit.gy, dragState.item.instance_id);
+          const rx = PACK_X + prev.px * CELL_PX;
+          const ry = PACK_Y + prev.py * CELL_PX;
+          const rw = prev.iw * CELL_PX - 1;
+          const rh = prev.ih * CELL_PX - 1;
+          hudCtx.fillStyle = prev.status === "valid"
+            ? "rgba(80, 220, 120, 0.28)"
+            : prev.status === "swap"
+              ? "rgba(242, 193, 78, 0.28)"
+              : "rgba(220, 70, 70, 0.30)";
+          hudCtx.fillRect(rx, ry, rw, rh);
+          hudCtx.strokeStyle = prev.status === "valid" ? "#50dc78" : prev.status === "swap" ? "#f2c14e" : "#dc4646";
+          hudCtx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+        }
+
+        // Right Pane: Ground Loot Tray (10x3 @ 20px = 200x60)
+        const nearbyGround = getNearbyGroundItems(p);
+        drawText(`GROUND (${nearbyGround.length})`, GROUND_X, 168, "#9eb0ce");
+        drawButton("grab-ground", 382, 165, 38, 10, "GRAB", {
+          active: nearbyGround.length > 0,
+          onClick: () => sendAction({ type: "PickupNearby" }),
+        });
+        const groundDropHov = dragState && hoveredHit && hoveredHit.kind === "ground";
+        drawPanel(GROUND_X - 1, GROUND_Y - 1, GROUND_W + 2, GROUND_H + 2, "#0d111a", groundDropHov ? "#5ce1e6" : "#435372", null);
+        for (let gy = 0; gy < GROUND_ROWS; gy++) {
+          for (let gx = 0; gx < GROUND_COLS; gx++) {
+            drawRecessedCell(GROUND_X + gx * CELL_PX, GROUND_Y + gy * CELL_PX, CELL_PX - 1);
+          }
+        }
+        if (groundDropHov) {
+          hudCtx.fillStyle = "rgba(92, 225, 230, 0.16)";
+          hudCtx.fillRect(GROUND_X, GROUND_Y, GROUND_W, GROUND_H);
+          drawText("DROP TO GROUND", GROUND_X + Math.floor(GROUND_W * 0.5), GROUND_Y + 27, "#5ce1e6", "#080b11", "center");
+        } else {
+          const packedGround = getPackedGroundItems(p);
+          if (packedGround.length === 0) {
+            drawText("NO NEARBY LOOT", GROUND_X + Math.floor(GROUND_W * 0.5), GROUND_Y + 27, "#4d5d7a", null, "center");
+          } else {
+            packedGround.forEach((g, idx) => {
+              const isHov = hoveredHit && hoveredHit.kind === "ground" && hoveredHit.groundIdx === idx;
+              const isOrig = dragState && dragState.source === "ground" && dragState.item.instance_id === g.item.instance_id;
+              drawPanel(g.x, g.y, g.w, g.h, isOrig ? "#141925" : getCategoryTint(g.item), isHov ? "#8cb8ff" : "#586c91", null);
+              if (!isOrig) {
+                drawItemIconInBox(g.item, g.x + 1, g.y + 1, g.w - 2, g.h - 2);
+              }
+            });
+          }
+        }
+
+        // Floating Hover Tooltip (opposite side from cursor)
+        drawFloatingTooltip(p, hoveredHit);
+
+        // Floating dragged item icon under cursor
+        if (dragState && mouseVirtual) {
+          const iw = (dragState.item.grid_w || 1) * CELL_PX;
+          const ih = (dragState.item.grid_h || 1) * CELL_PX;
+          const fx = Math.round(mouseVirtual.vx - iw * 0.5);
+          const fy = Math.round(mouseVirtual.vy - ih * 0.5);
+          drawPanel(fx, fy, iw, ih, "rgba(35, 42, 58, 0.90)", "#f2c14e", null);
+          drawItemIconInBox(dragState.item, fx + 1, fy + 1, iw - 2, ih - 2);
+        }
+      }
+
+      function vxInRect(vx, vy, r) {
+        return vx >= r.x && vx < r.x + r.w && vy >= r.y && vy < r.y + r.h;
+      }
+
+      function beginGearDrag(hit, vx, vy) {
+        if (!hit || !hit.item) return;
+        dragState = {
+          source: hit.kind,
+          item: hit.item,
+          sourceSlot: hit.slot || null,
+          startVx: vx,
+          startVy: vy,
+          moved: false,
+        };
+        renderHud();
+      }
+
+      function commitGearDrop(hit, p) {
+        if (!dragState) return;
+        const d = dragState;
+        dragState = null;
+
+        if (!hit) {
+          renderHud();
+          return;
+        }
+
+        if (hit.kind === "ground") {
+          if (d.source !== "ground") {
+            sendAction({ type: "DropEquippedOrPackItem", item_id: d.item.instance_id });
+          } else {
+            renderHud();
+          }
+          return;
+        }
+
+        if (hit.kind === "alcove") {
+          if (d.source !== "slot" && d.item.kind !== "Consumable") {
+            sendAction({ type: "EquipItemToSlot", item_id: d.item.instance_id, target_slot: null });
+          } else {
+            renderHud();
+          }
+          return;
+        }
+
+        if (hit.kind === "slot") {
+          if (d.source === "slot" && d.sourceSlot && d.sourceSlot.id === hit.slot.id) {
+            renderHud();
+            return;
+          }
+          if (isItemAllowedInSlot(d.item, hit.slot, p)) {
+            sendAction({
+              type: "EquipItemToSlot",
+              item_id: d.item.instance_id,
+              target_slot: toPaperdollSlotAction(hit.slot),
+            });
+          } else {
+            renderHud();
+          }
+          return;
+        }
+
+        if (hit.kind === "pack") {
+          const grid = p.inventory_grid || { width: 10, height: 7, placements: [] };
+          const prev = computeGridPreview(grid, d.item, hit.gx, hit.gy, d.item.instance_id);
+          if (d.source === "pack") {
+            if (prev.status === "valid" || prev.status === "swap") {
+              sendAction({ type: "MoveInventoryItem", item_id: d.item.instance_id, to_x: prev.px, to_y: prev.py });
+            } else {
+              renderHud();
+            }
+          } else if (d.source === "slot") {
+            const srcSlot = toPaperdollSlotAction(d.sourceSlot, d.item);
+            if (prev.status === "valid") {
+              sendAction({ type: "UnequipSlotToGrid", source_slot: srcSlot, to_x: prev.px, to_y: prev.py });
+            } else {
+              sendAction({ type: "UnequipSlotToGrid", source_slot: srcSlot, to_x: null, to_y: null });
+            }
+          } else if (d.source === "ground") {
+            if (prev.status === "valid") {
+              sendAction({ type: "PickupItemToGrid", item_id: d.item.instance_id, to_x: prev.px, to_y: prev.py });
+            } else {
+              sendAction({ type: "PickupItem", instance_id: d.item.instance_id });
+            }
+          }
+        }
+      }
+
+      function drawLogModal() {
+        drawPanel(36, 26, 356, 186, "rgba(10, 14, 22, 0.95)", "#5a6b8c", "#8ca2cc");
+        drawText("COMBAT & EXPLORATION CHRONICLE", 44, 32, "#f2c14e");
+        drawButton("close-log", 368, 29, 16, 12, "X", {
+          onClick: () => { modalMode = null; renderHud(); },
+        });
+        const maxRows = 18;
+        for (let i = 0; i < Math.min(maxRows, eventLog.length); i++) {
+          drawText(`> ${eventLog[i].slice(0, 64)}`, 44, 46 + i * 9, i === 0 ? "#ffe08a" : "#cfd9ea");
+        }
+      }
+
+      function buildAnimOverrides() {
+        const overrides = {};
+        if (!playbackTimeline) return overrides;
+        for (const imp of playbackTimeline.pendingImpacts) {
+          if (displayTick < imp.impactTick) {
+            overrides[imp.defenderId] = {
+              hp: imp.preHp,
+              alive: imp.preAlive,
+            };
+          } else if (displayTick <= imp.impactTick + 28) {
+            const cur = overrides[imp.defenderId] || {};
+            cur.staggerProgress = (displayTick - imp.impactTick) / 28;
+            overrides[imp.defenderId] = cur;
+          }
+        }
+        return overrides;
+      }
+
+      function updateAnimStatus() {
+        if (!state) return;
+        const frozen = !playbackTimeline;
+        const dTick = Math.round(displayTick * 10) / 10;
+        window.__ANIM_STATUS = {
+          worldTick: state.world_tick,
+          displayTick: dTick,
+          isPlaying: !frozen,
+          frozen,
+          actorCount: (state.actors || []).length,
+        };
+        gameCanvas.setAttribute("data-world-tick", String(state.world_tick));
+        gameCanvas.setAttribute("data-display-tick", String(dTick));
+        gameCanvas.setAttribute("data-frozen", String(frozen));
+      }
+
+      function getDisplayActors() {
+        if (!state) return [];
+        const base = state.actors || [];
+        if (!playbackTimeline || !playbackTimeline.preActors) return base;
+        const holdIds = new Set(
+          playbackTimeline.pendingImpacts
+            .filter((imp) => !imp.triggered && imp.preAlive)
+            .map((imp) => imp.defenderId)
+        );
+        if (holdIds.size === 0) return base;
+        const present = new Set(base.map((a) => a.id));
+        const merged = [...base];
+        for (const pa of playbackTimeline.preActors) {
+          if (holdIds.has(pa.id) && !present.has(pa.id)) {
+            merged.push(pa);
+          }
+        }
+        return merged;
+      }
+
+      function renderScene() {
+        if (!state || !window.SceneRenderer) return;
+        const holdPreImpact = playbackTimeline && playbackTimeline.pendingImpacts.some((imp) => !imp.triggered);
+        const renderState = holdPreImpact
+          ? {
+              ...state,
+              actors: getDisplayActors(),
+              decals: playbackTimeline.preDecals,
+              ground_items: playbackTimeline.preGroundItems,
+            }
+          : state;
+        window.SceneRenderer.render(gameCanvas, renderState, {
+          camX,
+          camZ,
+          zoomPreset,
+          pixelScale,
+          hoverTile,
+          displayTick,
+          animOverrides: buildAnimOverrides(),
+          mouseIntent,
+        });
+        updateAnimStatus();
+      }
+
+      const OCT_DIRS = [[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];
+
+      function canPlaceFootprint(fp) {
+        if (!state) return false;
+        if (fp.x < 0 || fp.y < 0 || fp.x + fp.w > state.width || fp.y + fp.h > state.height) return false;
+        for (let dy = 0; dy < fp.h; dy++) {
+          for (let dx = 0; dx < fp.w; dx++) {
+            const t = state.tiles[(fp.y + dy) * state.width + (fp.x + dx)];
+            if (t === "Wall" || t === "Pillar") return false;
+            if (t && typeof t === "object" && t.LinkedDoor && !t.LinkedDoor.open) return false;
+            if (t === "Grate1x1" && (fp.w > 1 || fp.h > 1)) return false;
+          }
+        }
+        for (const a of (state.actors || [])) {
+          if (!a.alive || a.is_player) continue;
+          if (fp.x < a.x + a.w && fp.x + fp.w > a.x && fp.y < a.y + a.h && fp.y + fp.h > a.y) return false;
+        }
+        return true;
+      }
+
+      function computeScreenDir(px, pz, tx, tz) {
+        if (!window.SceneRenderer || !window.SceneRenderer.worldToVirtual) return "E";
+        const p0 = window.SceneRenderer.worldToVirtual(px, 0, pz);
+        const p1 = window.SceneRenderer.worldToVirtual(tx, 0, tz);
+        if (!p0 || !p1) return "E";
+        const sdx = p1.vx - p0.vx;
+        const sdy = p1.vy - p0.vy;
+        if (Math.hypot(sdx, sdy) < 0.001) return "";
+        const oct = ((Math.round(Math.atan2(sdy, sdx) / (Math.PI / 4)) % 8) + 8) % 8;
+        return ["E", "SE", "S", "SW", "W", "NW", "N", "NE"][oct];
+      }
+
+      function resolveMouseIntent(vx, vy) {
+        if (!state || !window.SceneRenderer || modalMode || vy <= 21 || vy >= 218 || !state.player_alive) {
+          return { kind: "ui", dx: 0, dy: 0, screenDir: "", action: null, label: "" };
+        }
+        const w = window.SceneRenderer.pickWorldVirtual ? window.SceneRenderer.pickWorldVirtual(vx, vy) : null;
+        const p = getPlayer();
+        if (!w || !p) {
+          return { kind: "ui", dx: 0, dy: 0, screenDir: "", action: null, label: "" };
+        }
+        const tx = w.tx, ty = w.ty;
+        const px = p.x + p.w * 0.5;
+        const pz = p.y + p.h * 0.5;
+
+        // 1. Enemy target check (footprint OR 3D torso screen hit-test)
+        let enemy = (state.actors || []).find(
+          (a) => !a.is_player && a.alive && tx >= a.x && tx < a.x + a.w && ty >= a.y && ty < a.y + a.h
+        );
+        if (!enemy && window.SceneRenderer.worldToVirtual) {
+          let bestDist = 14;
+          for (const a of (state.actors || [])) {
+            if (a.is_player || !a.alive) continue;
+            if (!state.visible || !state.visible[a.y * state.width + a.x]) continue;
+            const pt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, 0.75, a.y + a.h * 0.5);
+            if (pt) {
+              const d = Math.hypot(pt.vx - vx, pt.vy - vy);
+              if (d < bestDist) {
+                bestDist = d;
+                enemy = a;
+              }
+            }
+          }
+        }
+        if (enemy) {
+          const ex = Math.max(0, enemy.x - (p.x + p.w - 1), p.x - (enemy.x + enemy.w - 1));
+          const ey = Math.max(0, enemy.y - (p.y + p.h - 1), p.y - (enemy.y + enemy.h - 1));
+          if (Math.max(ex, ey) <= p.weapon_reach) {
+            const ecx = enemy.x + enemy.w * 0.5;
+            const ecz = enemy.y + enemy.h * 0.5;
+            const oct = ((Math.round(Math.atan2(ecz - pz, ecx - px) / (Math.PI / 4)) % 8) + 8) % 8;
+            const [dx, dy] = OCT_DIRS[oct];
+            return {
+              kind: "attack",
+              target: enemy,
+              tile: { x: enemy.x, y: enemy.y },
+              dx,
+              dy,
+              screenDir: computeScreenDir(px, pz, ecx, ecz),
+              action: { type: "Attack", target_id: enemy.id },
+              label: "ATTACK",
+            };
+          }
+        }
+
+        // 2. Adjacent LinkedDoor
+        if (tx >= 0 && ty >= 0 && tx < state.width && ty < state.height) {
+          const tile = state.tiles[ty * state.width + tx];
+          if (tile && typeof tile === "object" && tile.LinkedDoor) {
+            const dxD = Math.max(0, tx - (p.x + p.w - 1), p.x - tx);
+            const dyD = Math.max(0, ty - (p.y + p.h - 1), p.y - ty);
+            if (Math.max(dxD, dyD) <= 1) {
+              return {
+                kind: "door",
+                tile: { x: tx, y: ty },
+                open: tile.LinkedDoor.open,
+                dx: Math.sign(tx + 0.5 - px),
+                dy: Math.sign(ty + 0.5 - pz),
+                screenDir: computeScreenDir(px, pz, tx + 0.5, ty + 0.5),
+                action: { type: "ToggleDoor", door_id: tile.LinkedDoor.door_id },
+                label: tile.LinkedDoor.open ? "CLOSE" : "OPEN",
+              };
+            }
+          }
+        }
+
+        // 3. Adjacent Ground Item
+        const gItem = (state.ground_items || []).find((g) => g.x === tx && g.y === ty);
+        if (gItem) {
+          const dxG = Math.max(0, tx - (p.x + p.w - 1), p.x - tx);
+          const dyG = Math.max(0, ty - (p.y + p.h - 1), p.y - ty);
+          if (Math.max(dxG, dyG) <= 1) {
+            return {
+              kind: "pickup",
+              tile: { x: tx, y: ty },
+              item: gItem,
+              dx: Math.sign(tx + 0.5 - px),
+              dy: Math.sign(ty + 0.5 - pz),
+              screenDir: computeScreenDir(px, pz, tx + 0.5, ty + 0.5),
+              action: { type: "PickupItem", instance_id: gItem.item.instance_id },
+              label: "TAKE",
+            };
+          }
+        }
+
+        // 4. Hovering Self -> Wait
+        if (tx >= p.x && tx < p.x + p.w && ty >= p.y && ty < p.y + p.h) {
+          return {
+            kind: "wait",
+            tile: { x: tx, y: ty },
+            dx: 0,
+            dy: 0,
+            screenDir: "",
+            action: { type: "Wait" },
+            label: "WAIT",
+          };
+        }
+
+        // 5. Exact 8-way isometric movement
+        const ang = Math.atan2(w.wz - pz, w.wx - px);
+        const oct = ((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8;
+        const [dx, dy] = OCT_DIRS[oct];
+        const screenDir = computeScreenDir(px, pz, px + dx, pz + dy);
+        const dest = { x: p.x + dx, y: p.y + dy, w: p.w, h: p.h };
+
+        const bumpEnemy = (state.actors || []).find(
+          (a) => !a.is_player && a.alive && dest.x < a.x + a.w && dest.x + dest.w > a.x && dest.y < a.y + a.h && dest.y + dest.h > a.y
+        );
+        if (bumpEnemy) {
+          return {
+            kind: "attack",
+            target: bumpEnemy,
+            tile: { x: tx, y: ty },
+            dx,
+            dy,
+            screenDir,
+            action: { type: "Attack", target_id: bumpEnemy.id },
+            label: "ATTACK",
+          };
+        }
+
+        for (let oy = 0; oy < dest.h; oy++) {
+          for (let ox = 0; ox < dest.w; ox++) {
+            const cx = dest.x + ox, cy = dest.y + oy;
+            if (cx >= 0 && cy >= 0 && cx < state.width && cy < state.height) {
+              const ct = state.tiles[cy * state.width + cx];
+              if (ct && typeof ct === "object" && ct.LinkedDoor && !ct.LinkedDoor.open) {
+                return {
+                  kind: "door",
+                  tile: { x: cx, y: cy },
+                  open: false,
+                  dx,
+                  dy,
+                  screenDir,
+                  action: { type: "Move", dx, dy },
+                  label: "OPEN",
+                };
+              }
+            }
+          }
+        }
+
+        if (canPlaceFootprint(dest)) {
+          return {
+            kind: "move",
+            tile: { x: tx, y: ty },
+            dx,
+            dy,
+            dest,
+            screenDir,
+            action: { type: "Move", dx, dy },
+            label: "MOVE",
+          };
+        }
+
+        if (dx === 0 || dy === 0) {
+          for (const shift of [-1, 1]) {
+            const nudged = dx !== 0
+              ? { x: dest.x, y: dest.y + shift, w: dest.w, h: dest.h }
+              : { x: dest.x + shift, y: dest.y, w: dest.w, h: dest.h };
+            if (canPlaceFootprint(nudged)) {
+              return {
+                kind: "move",
+                tile: { x: tx, y: ty },
+                dx,
+                dy,
+                dest: nudged,
+                nudged: true,
+                screenDir,
+                action: { type: "Move", dx, dy },
+                label: "MOVE",
+              };
+            }
+          }
+        }
+
+        return {
+          kind: "blocked",
+          tile: { x: tx, y: ty },
+          dx,
+          dy,
+          dest,
+          screenDir,
+          action: null,
+          label: "BLOCKED",
+        };
+      }
+
+      function updateCursorStatus(intent) {
+        const k = (intent && intent.kind) || "none";
+        const dir = (intent && intent.screenDir) || "";
+        const dx = (intent && intent.dx) || 0;
+        const dy = (intent && intent.dy) || 0;
+        window.__CURSOR_STATUS = { kind: k, screenDir: dir, dx, dy, label: (intent && intent.label) || "" };
+        gameCanvas.setAttribute("data-cursor-kind", k);
+        gameCanvas.setAttribute("data-cursor-dir", dir);
+        gameCanvas.setAttribute("data-cursor-dx", String(dx));
+        gameCanvas.setAttribute("data-cursor-dy", String(dy));
+      }
+
+      function refreshMouseIntent(forceScene) {
+        if (!mouseVirtual) {
+          mouseIntent = null;
+          hoverTile = null;
+          updateCursorStatus(null);
+          if (forceScene) renderScene();
+          return;
+        }
+        const nextIntent = resolveMouseIntent(mouseVirtual.vx, mouseVirtual.vy);
+        const picked = window.SceneRenderer && window.SceneRenderer.pickTileVirtual
+          ? window.SceneRenderer.pickTileVirtual(mouseVirtual.vx, mouseVirtual.vy)
+          : null;
+        hoverTile = (nextIntent.kind !== "ui" && picked) ? picked : null;
+        mouseIntent = nextIntent;
+        updateCursorStatus(nextIntent);
+        const intentKey = `${nextIntent.kind}:${nextIntent.dx}:${nextIntent.dy}:${nextIntent.screenDir}:${nextIntent.dest ? `${nextIntent.dest.x},${nextIntent.dest.y}` : ""}:${nextIntent.target ? nextIntent.target.id : ""}:${hoverTile ? `${hoverTile.x},${hoverTile.y}` : ""}`;
+        if (forceScene || intentKey !== lastIntentKey) {
+          lastIntentKey = intentKey;
+          renderScene();
+        }
+      }
+
+      async function fetchState() {
+        const [modelsRes, itemModelsRes, tileModelsRes, stateRes] = await Promise.all([
+          fetch("/api/models"),
+          fetch("/api/item_models"),
+          fetch("/api/tile_models"),
+          fetch("/api/state"),
+        ]);
+        const modelsData = await modelsRes.json();
+        if (modelsData && modelsData.models && window.ModelEngine) {
+          window.ModelEngine.setBlueprints(modelsData.models);
+          if (modelsData.armour_shapes) {
+            window.ModelEngine.setArmourShapes(modelsData.armour_shapes);
+          }
+        }
+        const itemModelsData = await itemModelsRes.json();
+        if (itemModelsData && itemModelsData.item_models && window.ItemIconBaker) {
+          window.ItemIconBaker.register(itemModelsData.item_models);
+        }
+        const tileModelsData = await tileModelsRes.json();
+        if (tileModelsData && tileModelsData.tile_models && window.TileModelEngine) {
+          window.TileModelEngine.register(
+            tileModelsData.tile_models,
+            tileModelsData.theme,
+            tileModelsData.tiles_group,
+            tileModelsData.weird_props_group,
+            tileModelsData.all_ids
+          );
+        }
+        state = await stateRes.json();
+        displayTick = state.world_tick || 0;
+        playbackTimeline = null;
+        floatingPopups = [];
+        const p = getPlayer();
+        if (p && !camInit) {
+          camX = p.x + p.w * 0.5;
+          camZ = p.y + p.h * 0.5;
+          camInit = true;
+        }
+        renderScene();
+        refreshMouseIntent(true);
+        renderHud();
+      }
+
+      async function sendAction(action) {
+        if (busy) return;
+        busy = true;
+        const preSnapshot = {};
+        const preActors = state ? (state.actors || []) : [];
+        const preDecals = state ? (state.decals || []) : [];
+        const preGroundItems = state ? (state.ground_items || []) : [];
+        const prePlayer = getPlayer();
+        const preInvIds = new Set(
+          prePlayer && Array.isArray(prePlayer.inventory)
+            ? prePlayer.inventory.map((it) => it.instance_id)
+            : []
+        );
+        if (state && Array.isArray(state.actors)) {
+          for (const a of state.actors) {
+            preSnapshot[a.id] = { hp: a.hp, alive: a.alive, x: a.x, y: a.y, w: a.w, h: a.h };
+          }
+        }
+        try {
+          const res = await fetch("/api/action", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(action),
+          });
+          const data = await res.json();
+          const prevTick = typeof data.prev_world_tick === "number"
+            ? data.prev_world_tick
+            : (state ? state.world_tick : 0);
+          if (data.state) state = data.state;
+          if (data.events) ingestEvents(data.events);
+
+          if (modalMode === "paperdoll" && (action.type === "UnequipItem" || action.type === "EquipItem")) {
+            const postPlayer = getPlayer();
+            const postInv = postPlayer && Array.isArray(postPlayer.inventory) ? postPlayer.inventory : [];
+            let newIdx = -1;
+            for (let i = 0; i < postInv.length; i++) {
+              if (!preInvIds.has(postInv[i].instance_id)) {
+                newIdx = i;
+              }
+            }
+            if (newIdx >= 0) {
+              if (newIdx >= invScroll + 7) {
+                invScroll = newIdx - 6;
+              } else if (newIdx < invScroll) {
+                invScroll = newIdx;
+              }
+            }
+          }
+
+          const pendingImpacts = [];
+          for (const ev of (data.events || [])) {
+            if (ev && ev.type === "AttackResolved") {
+              const pre = preSnapshot[ev.defender_id] || { hp: 1, alive: true, x: 0, y: 0, w: 1, h: 1 };
+              pendingImpacts.push({
+                defenderId: ev.defender_id,
+                impactTick: ev.impact_tick || (ev.tick + 1),
+                preHp: pre.hp,
+                preAlive: pre.alive,
+                damage: ev.outcome ? ev.outcome.total_damage : 0,
+                wx: pre.x + pre.w * 0.5,
+                wy: 1.35,
+                wz: pre.y + pre.h * 0.5,
+                triggered: false,
+              });
+            }
+          }
+
+          if (state && state.world_tick > prevTick) {
+            const span = state.world_tick - prevTick;
+            playbackTimeline = {
+              startTick: prevTick,
+              endTick: state.world_tick,
+              ticksPerMs: Math.max(0.115, span / 1350),
+              lastMs: performance.now(),
+              hitstopUntil: 0,
+              pendingImpacts,
+              preActors,
+              preDecals,
+              preGroundItems,
+            };
+            displayTick = prevTick;
+          } else {
+            playbackTimeline = null;
+            displayTick = state ? state.world_tick : 0;
+          }
+
+          renderScene();
+          refreshMouseIntent(true);
+          renderHud();
+        } finally {
+          busy = false;
+        }
+      }
+
+      async function resetGame(seed) {
+        if (busy) return;
+        busy = true;
+        try {
+          const res = await fetch("/api/reset", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ seed }),
+          });
+          const data = await res.json();
+          state = data.state || data;
+          eventLog = ["DESCENDED INTO THE KEEP."];
+          modalMode = null;
+          camInit = false;
+          const p = getPlayer();
+          if (p) {
+            camX = p.x + p.w * 0.5;
+            camZ = p.y + p.h * 0.5;
+            camInit = true;
+          }
+          renderScene();
+          renderHud();
+        } finally {
+          busy = false;
+        }
+      }
+
+      function clientToVirtual(clientX, clientY) {
+        const rect = retroStage.getBoundingClientRect();
+        return {
+          vx: ((clientX - rect.left) / rect.width) * VIRTUAL_W,
+          vy: ((clientY - rect.top) / rect.height) * VIRTUAL_H,
+        };
+      }
+
+      retroStage.addEventListener("mousemove", (e) => {
+        if (!state || !window.SceneRenderer) return;
+        mouseVirtual = clientToVirtual(e.clientX, e.clientY);
+        if (dragState && Math.hypot(mouseVirtual.vx - dragState.startVx, mouseVirtual.vy - dragState.startVy) > 2.5) {
+          dragState.moved = true;
+        }
+        retroStage.classList.add("custom-cursor");
+        refreshMouseIntent(false);
+        renderHud();
+      });
+
+      retroStage.addEventListener("mousedown", (e) => {
+        if (modalMode !== "paperdoll" || e.button !== 0 || !state) return;
+        if (e.target && e.target.classList && e.target.classList.contains("hit-btn")) return;
+        const p = getPlayer();
+        if (!p) return;
+        const { vx, vy } = clientToVirtual(e.clientX, e.clientY);
+        mouseVirtual = { vx, vy };
+        const hit = hitTestGearModal(vx, vy, p);
+        if (dragState) {
+          commitGearDrop(hit, p);
+        } else if (hit && hit.item) {
+          beginGearDrag(hit, vx, vy);
+        }
+      });
+
+      retroStage.addEventListener("mouseup", (e) => {
+        if (modalMode !== "paperdoll" || e.button !== 0 || !dragState || !state) return;
+        if (!dragState.moved) return; // keep click-to-lift active for click-pick / click-place
+        const p = getPlayer();
+        if (!p) return;
+        const { vx, vy } = clientToVirtual(e.clientX, e.clientY);
+        mouseVirtual = { vx, vy };
+        const hit = hitTestGearModal(vx, vy, p);
+        commitGearDrop(hit, p);
+      });
+
+      retroStage.addEventListener("contextmenu", (e) => {
+        if (modalMode !== "paperdoll" || !state) return;
+        e.preventDefault();
+        const p = getPlayer();
+        if (!p) return;
+        if (dragState) {
+          dragState = null;
+          renderHud();
+          return;
+        }
+        const { vx, vy } = clientToVirtual(e.clientX, e.clientY);
+        const hit = hitTestGearModal(vx, vy, p);
+        if (!hit || !hit.item) return;
+        if (hit.kind === "pack") {
+          if (hit.item.kind === "Consumable") {
+            sendAction({ type: "UseItem", item_id: hit.item.instance_id });
+          } else {
+            sendAction({ type: "EquipItemToSlot", item_id: hit.item.instance_id, target_slot: null });
+          }
+        } else if (hit.kind === "ground") {
+          if (hit.item.kind === "Consumable") {
+            sendAction({ type: "PickupItem", instance_id: hit.item.instance_id });
+          } else {
+            sendAction({ type: "EquipItemToSlot", item_id: hit.item.instance_id, target_slot: null });
+          }
+        } else if (hit.kind === "slot") {
+          const srcSlot = toPaperdollSlotAction(hit.slot, hit.item);
+          sendAction({ type: "UnequipSlotToGrid", source_slot: srcSlot, to_x: null, to_y: null });
+        }
+      });
+
+      retroStage.addEventListener("mouseleave", () => {
+        mouseVirtual = null;
+        mouseIntent = null;
+        hoverTile = null;
+        lastIntentKey = "";
+        retroStage.classList.remove("custom-cursor");
+        updateCursorStatus(null);
+        renderScene();
+        renderHud();
+      });
+
+      retroStage.addEventListener("click", (e) => {
+        if (!state || !window.SceneRenderer || modalMode || !state.player_alive) return;
+        const { vx, vy } = clientToVirtual(e.clientX, e.clientY);
+        if (vy <= 21 || vy >= 218) return;
+        const intent = resolveMouseIntent(vx, vy);
+        if (intent && intent.action) {
+          sendAction(intent.action);
+        }
+      });
+
+      window.addEventListener("keydown", (e) => {
+        const k = e.key;
+        if (k === "Escape") {
+          if (dragState) { dragState = null; renderHud(); return; }
+          if (modalMode) { modalMode = null; renderHud(); }
+          return;
+        }
+        if (k === "f" || k === "F") {
+          toggleFullscreen();
+          return;
+        }
+        if (k === "v" || k === "V") {
+          toggleScaleMode();
+          return;
+        }
+        if (k === "i" || k === "I") {
+          dragState = null;
+          modalMode = modalMode === "paperdoll" ? null : "paperdoll";
+          renderHud();
+          return;
+        }
+        if (k === "l" || k === "L") {
+          modalMode = modalMode === "log" ? null : "log";
+          renderHud();
+          return;
+        }
+        if (k === "z" || k === "Z") {
+          const idx = (ZOOM_ORDER.indexOf(zoomPreset) + 1) % ZOOM_ORDER.length;
+          zoomPreset = ZOOM_ORDER[idx];
+          renderScene();
+          renderHud();
+          return;
+        }
+        if ((k === "r" || k === "R") && state && !state.player_alive) {
+          resetGame(state.seed);
+          return;
+        }
+        if (modalMode) return;
+        if (!state || !state.player_alive) return;
+
+        const moveMap = {
+          w: [0, -1], W: [0, -1], ArrowUp: [0, -1], "8": [0, -1],
+          s: [0, 1], S: [0, 1], ArrowDown: [0, 1], "2": [0, 1],
+          a: [-1, 0], A: [-1, 0], ArrowLeft: [-1, 0], "4": [-1, 0],
+          d: [1, 0], D: [1, 0], ArrowRight: [1, 0], "6": [1, 0],
+          q: [-1, -1], Q: [-1, -1], "7": [-1, -1],
+          e: [1, -1], E: [1, -1], "9": [1, -1],
+          x: [-1, 1], X: [-1, 1],
+          c: [1, 1], C: [1, 1],
+          "1": null, "3": null, "5": null,
+        };
+        if (k >= "1" && k <= "5" && state.stances && state.stances[Number(k) - 1]) {
+          sendAction({ type: "SwitchStance", stance_id: state.stances[Number(k) - 1].id });
+          return;
+        }
+        if (moveMap[k]) {
+          e.preventDefault();
+          const [dx, dy] = moveMap[k];
+          sendAction({ type: "Move", dx, dy });
+          return;
+        }
+        if (k === "." || k === " ") {
+          e.preventDefault();
+          sendAction({ type: "Wait" });
+          return;
+        }
+        if (k === "h" || k === "H") {
+          useQuickHeal();
+          return;
+        }
+        if (k === "r" || k === "R") {
+          sendAction({ type: "Rest" });
+          return;
+        }
+        if (k === "g" || k === "G" || k === ",") {
+          sendAction({ type: "PickupNearby" });
+        }
+      });
+
+      window.addEventListener("resize", () => {
+        updateStageScale();
+        renderScene();
+        refreshMouseIntent(true);
+        renderHud();
+      });
+
+      document.addEventListener("fullscreenchange", () => {
+        updateStageScale();
+        renderScene();
+        refreshMouseIntent(true);
+        renderHud();
+      });
+
+      // Tick-synchronized playback & camera follow loop (freezes completely on player turn)
+      function tickCamera(nowMs) {
+        let needsRender = false;
+        let needsHud = false;
+
+        if (playbackTimeline && state) {
+          const dt = Math.min(50, Math.max(0, nowMs - playbackTimeline.lastMs));
+          playbackTimeline.lastMs = nowMs;
+          if (nowMs >= playbackTimeline.hitstopUntil) {
+            displayTick = Math.min(playbackTimeline.endTick, displayTick + dt * playbackTimeline.ticksPerMs);
+            for (const imp of playbackTimeline.pendingImpacts) {
+              if (!imp.triggered && displayTick >= imp.impactTick) {
+                imp.triggered = true;
+                playbackTimeline.hitstopUntil = nowMs + 45;
+                floatingPopups.push({
+                  wx: imp.wx,
+                  wy: imp.wy,
+                  wz: imp.wz,
+                  text: imp.damage > 0 ? `-${imp.damage}` : "DEFLECT",
+                  color: imp.damage > 0 ? "#ff6b57" : "#a8c0e0",
+                  startMs: nowMs,
+                  durationMs: 700,
+                });
+              }
+            }
+          }
+          needsRender = true;
+          needsHud = floatingPopups.length > 0;
+          if (displayTick >= playbackTimeline.endTick) {
+            displayTick = playbackTimeline.endTick;
+            playbackTimeline = null;
+            needsHud = true;
+          }
+        } else if (floatingPopups.length > 0) {
+          needsHud = true;
+        }
+
+        const p = getPlayer();
+        if (p) {
+          const tx = p.x + p.w * 0.5;
+          const tz = p.y + p.h * 0.5;
+          const dx = tx - camX;
+          const dz = tz - camZ;
+          if (Math.abs(dx) > 0.005 || Math.abs(dz) > 0.005) {
+            camX += dx * 0.24;
+            camZ += dz * 0.24;
+            needsRender = true;
+          }
+        }
+
+        if (window.SceneRenderer && window.SceneRenderer.isAnimating && window.SceneRenderer.isAnimating()) {
+          needsRender = true;
+        }
+
+        if (needsRender) {
+          renderScene();
+          if (mouseVirtual && !playbackTimeline) refreshMouseIntent(false);
+        }
+        if (needsHud) renderHud();
+        requestAnimationFrame(tickCamera);
+      }
+
+      updateStageScale();
+      fetchState().then(() => {
+        eventLog = ["DESCENDED INTO THE KEEP."];
+        updateStageScale();
+        renderHud();
+        requestAnimationFrame(tickCamera);
+      });
+    })();
+  </script>
+</body>
+</html>

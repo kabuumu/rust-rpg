@@ -1,0 +1,175 @@
+{
+  "id": "torso_mail_hauberk",
+  "zone": "Torso",
+  "armour_class": "mail",
+  "silhouettes": [
+    "mail_links"
+  ],
+  "inflate_scale": 1.0,
+  "parts": [
+    {
+      "material_role": "primary",
+      "armour_segment": "core",
+      "offset": [
+        0.0,
+        -0.34,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.92,
+        0.92
+      ],
+      "top": [
+        1.02,
+        1.0
+      ],
+      "height": 0.82,
+      "sides": 6
+    },
+    {
+      "material_role": "primary",
+      "armour_segment": "core",
+      "offset": [
+        0.0,
+        -0.74,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        1.14,
+        1.1
+      ],
+      "top": [
+        0.92,
+        0.92
+      ],
+      "height": 0.42,
+      "sides": 6
+    },
+    {
+      "material_role": "trim",
+      "armour_segment": "core",
+      "offset": [
+        0.0,
+        -0.76,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        1.16,
+        1.12
+      ],
+      "top": [
+        1.14,
+        1.1
+      ],
+      "height": 0.06,
+      "sides": 6
+    },
+    {
+      "material_role": "accent",
+      "armour_segment": "core",
+      "offset": [
+        0.0,
+        -0.32,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.96,
+        0.96
+      ],
+      "top": [
+        0.96,
+        0.96
+      ],
+      "height": 0.1,
+      "sides": 6
+    },
+    {
+      "material_role": "primary",
+      "armour_segment": "upper",
+      "offset": [
+        0.0,
+        -0.5,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.92,
+        0.92
+      ],
+      "top": [
+        1.04,
+        1.04
+      ],
+      "height": 1.0,
+      "sides": 6,
+      "attach": "sleeve"
+    },
+    {
+      "material_role": "trim",
+      "armour_segment": "upper",
+      "offset": [
+        0.0,
+        -0.44,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.98,
+        0.98
+      ],
+      "top": [
+        0.94,
+        0.94
+      ],
+      "height": 0.08,
+      "sides": 6,
+      "attach": "sleeve"
+    },
+    {
+      "material_role": "primary",
+      "armour_segment": "lower",
+      "offset": [
+        0.0,
+        -0.5,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.92,
+        0.92
+      ],
+      "top": [
+        1.04,
+        1.04
+      ],
+      "height": 1.0,
+      "sides": 6,
+      "attach": "sleeve"
+    },
+    {
+      "material_role": "trim",
+      "armour_segment": "lower",
+      "offset": [
+        0.0,
+        0.44,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.98,
+        0.98
+      ],
+      "top": [
+        0.94,
+        0.94
+      ],
+      "height": 0.08,
+      "sides": 6,
+      "attach": "sleeve"
+    }
+  ]
+}

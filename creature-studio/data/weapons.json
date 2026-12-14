@@ -1,0 +1,147 @@
+[
+  {
+    "id": "unarmed",
+    "name": "Unarmed",
+    "attack_id": "unarmed_strike",
+    "mount_socket": "MainHand",
+    "grip_anchor": [0.0, 0.0, 0.0],
+    "offhand_grip_anchor": null,
+    "tip_anchor": [0.0, 0.12, 0.0],
+    "grip_offset": [0.0, 0.0, 0.0],
+    "grip_rot_deg": [77.0, 0.0, 0.0],
+    "parts": [],
+    "offhand_shield": null
+  },
+  {
+    "id": "arming_sword_shield",
+    "name": "Arming Sword + Shield",
+    "attack_id": "slash_1h",
+    "mount_socket": "MainHand",
+    "grip_anchor": [0.0, 0.1, 0.0],
+    "offhand_grip_anchor": null,
+    "tip_anchor": [0.0, 0.92, 0.0],
+    "grip_offset": [0.0, 0.0, 0.02],
+    "grip_rot_deg": [77.0, 0.0, 0.0],
+    "parts": [
+      { "kind": "tapered_capsule", "start": [0.0, 0.0, 0.0], "end": [0.0, 0.2, 0.0], "radius_start": 0.018, "radius_end": 0.018, "aspect_x": 1.0, "color": "#5c3c24" },
+      { "kind": "ellipsoid", "center": [0.0, -0.01, 0.0], "radii": [0.028, 0.028, 0.028], "rot_deg": [0.0, 0.0, 0.0], "color": "#b8964c" },
+      { "kind": "ellipsoid", "center": [0.0, 0.21, 0.0], "radii": [0.11, 0.016, 0.022], "rot_deg": [0.0, 0.0, 0.0], "color": "#b8964c" },
+      { "kind": "tapered_capsule", "start": [0.0, 0.22, 0.0], "end": [0.0, 0.92, 0.0], "radius_start": 0.032, "radius_end": 0.012, "aspect_x": 0.35, "color": "#c9d2db" }
+    ],
+    "offhand_shield": {
+      "grip_anchor": [0.0, 0.0, -0.04],
+      "parts": [
+        { "kind": "ellipsoid", "center": [0.0, 0.0, 0.02], "radii": [0.22, 0.28, 0.03], "rot_deg": [0.0, 0.0, 0.0], "color": "#4f6278" },
+        { "kind": "ellipsoid", "center": [0.0, 0.0, 0.05], "radii": [0.06, 0.06, 0.03], "rot_deg": [0.0, 0.0, 0.0], "color": "#c49a45" }
+      ]
+    }
+  },
+  {
+    "id": "dagger",
+    "name": "Dagger",
+    "attack_id": "thrust_1h",
+    "mount_socket": "MainHand",
+    "grip_anchor": [0.0, 0.08, 0.0],
+    "offhand_grip_anchor": null,
+    "tip_anchor": [0.0, 0.46, 0.0],
+    "grip_offset": [0.0, 0.0, 0.02],
+    "grip_rot_deg": [77.0, 0.0, 0.0],
+    "parts": [
+      { "kind": "tapered_capsule", "start": [0.0, 0.0, 0.0], "end": [0.0, 0.14, 0.0], "radius_start": 0.016, "radius_end": 0.016, "aspect_x": 1.0, "color": "#4a3322" },
+      { "kind": "ellipsoid", "center": [0.0, 0.15, 0.0], "radii": [0.07, 0.014, 0.018], "rot_deg": [0.0, 0.0, 0.0], "color": "#9e8648" },
+      { "kind": "tapered_capsule", "start": [0.0, 0.16, 0.0], "end": [0.0, 0.46, 0.0], "radius_start": 0.024, "radius_end": 0.006, "aspect_x": 0.35, "color": "#d4dde6" }
+    ],
+    "offhand_shield": null
+  },
+  {
+    "id": "warhammer_shield",
+    "name": "Warhammer + Shield",
+    "attack_id": "bludgeon_1h",
+    "mount_socket": "MainHand",
+    "grip_anchor": [0.0, 0.14, 0.0],
+    "offhand_grip_anchor": null,
+    "tip_anchor": [0.0, 0.68, 0.08],
+    "grip_offset": [0.0, 0.0, 0.02],
+    "grip_rot_deg": [77.0, 0.0, 0.0],
+    "parts": [
+      { "kind": "tapered_capsule", "start": [0.0, 0.0, 0.0], "end": [0.0, 0.72, 0.0], "radius_start": 0.02, "radius_end": 0.022, "aspect_x": 1.0, "color": "#5e4129" },
+      { "kind": "tapered_capsule", "start": [0.0, 0.66, -0.11], "end": [0.0, 0.66, 0.12], "radius_start": 0.055, "radius_end": 0.065, "aspect_x": 0.85, "color": "#8f9aa6" }
+    ],
+    "offhand_shield": {
+      "grip_anchor": [0.0, 0.0, -0.04],
+      "parts": [
+        { "kind": "ellipsoid", "center": [0.0, 0.0, 0.02], "radii": [0.24, 0.24, 0.03], "rot_deg": [0.0, 0.0, 0.0], "color": "#614231" },
+        { "kind": "ellipsoid", "center": [0.0, 0.0, 0.05], "radii": [0.07, 0.07, 0.03], "rot_deg": [0.0, 0.0, 0.0], "color": "#9fa8b2" }
+      ]
+    }
+  },
+  {
+    "id": "halberd_2h",
+    "name": "Halberd (2H)",
+    "attack_id": "slash_2h",
+    "mount_socket": "MainHand",
+    "grip_anchor": [0.0, 0.42, 0.0],
+    "offhand_grip_anchor": [0.0, 0.18, 0.0],
+    "tip_anchor": [0.0, 1.56, 0.06],
+    "grip_offset": [0.0, 0.0, 0.02],
+    "grip_rot_deg": [77.0, 0.0, 0.0],
+    "parts": [
+      { "kind": "tapered_capsule", "start": [0.0, 0.0, 0.0], "end": [0.0, 1.38, 0.0], "radius_start": 0.02, "radius_end": 0.022, "aspect_x": 1.0, "color": "#5e4028" },
+      { "kind": "tapered_capsule", "start": [0.0, 1.34, 0.0], "end": [0.0, 1.62, 0.0], "radius_start": 0.026, "radius_end": 0.006, "aspect_x": 0.4, "color": "#cad4de" },
+      { "kind": "ellipsoid", "center": [0.0, 1.32, 0.09], "radii": [0.014, 0.13, 0.1], "rot_deg": [0.0, 0.0, 0.0], "color": "#b7c2cc" }
+    ],
+    "offhand_shield": null
+  },
+  {
+    "id": "winged_spear_2h",
+    "name": "Winged Spear (2H)",
+    "attack_id": "thrust_2h",
+    "mount_socket": "MainHand",
+    "grip_anchor": [0.0, 0.44, 0.0],
+    "offhand_grip_anchor": [0.0, 0.18, 0.0],
+    "tip_anchor": [0.0, 1.64, 0.0],
+    "grip_offset": [0.0, 0.0, 0.02],
+    "grip_rot_deg": [77.0, 0.0, 0.0],
+    "parts": [
+      { "kind": "tapered_capsule", "start": [0.0, 0.0, 0.0], "end": [0.0, 1.36, 0.0], "radius_start": 0.018, "radius_end": 0.02, "aspect_x": 1.0, "color": "#6b482c" },
+      { "kind": "ellipsoid", "center": [0.0, 1.34, 0.0], "radii": [0.075, 0.022, 0.018], "rot_deg": [0.0, 0.0, 0.0], "color": "#b39148" },
+      { "kind": "tapered_capsule", "start": [0.0, 1.36, 0.0], "end": [0.0, 1.66, 0.0], "radius_start": 0.028, "radius_end": 0.006, "aspect_x": 0.35, "color": "#d4dee8" }
+    ],
+    "offhand_shield": null
+  },
+  {
+    "id": "heavy_club_2h",
+    "name": "Heavy Club (2H)",
+    "attack_id": "bludgeon_2h",
+    "mount_socket": "MainHand",
+    "grip_anchor": [0.0, 0.3, 0.0],
+    "offhand_grip_anchor": [0.0, 0.1, 0.0],
+    "tip_anchor": [0.0, 1.12, 0.0],
+    "grip_offset": [0.0, 0.0, 0.02],
+    "grip_rot_deg": [77.0, 0.0, 0.0],
+    "parts": [
+      { "kind": "tapered_capsule", "start": [0.0, 0.0, 0.0], "end": [0.0, 1.14, 0.0], "radius_start": 0.024, "radius_end": 0.088, "aspect_x": 1.0, "color": "#63452d" },
+      { "kind": "ellipsoid", "center": [0.0, 0.96, 0.0], "radii": [0.095, 0.095, 0.095], "rot_deg": [0.0, 0.0, 0.0], "color": "#7c858e" }
+    ],
+    "offhand_shield": null
+  },
+  {
+    "id": "bow_2h",
+    "name": "Bow (2H)",
+    "attack_id": "bow_2h",
+    "mount_socket": "OffHand",
+    "grip_anchor": [0.0, 0.0, 0.0],
+    "offhand_grip_anchor": [0.0, 0.0, -0.32],
+    "tip_anchor": [0.0, 0.0, 0.24],
+    "grip_offset": [0.0, 0.0, 0.02],
+    "grip_rot_deg": [0.0, 0.0, 0.0],
+    "parts": [
+      { "kind": "tapered_capsule", "start": [0.0, 0.0, 0.02], "end": [0.0, 0.56, -0.14], "radius_start": 0.022, "radius_end": 0.012, "aspect_x": 1.0, "color": "#7d5533" },
+      { "kind": "tapered_capsule", "start": [0.0, 0.0, 0.02], "end": [0.0, -0.56, -0.14], "radius_start": 0.022, "radius_end": 0.012, "aspect_x": 1.0, "color": "#7d5533" },
+      { "kind": "tapered_capsule", "start": [0.0, 0.56, -0.14], "end": [0.0, 0.0, -0.32], "radius_start": 0.004, "radius_end": 0.004, "aspect_x": 1.0, "color": "#e3dccb" },
+      { "kind": "tapered_capsule", "start": [0.0, -0.56, -0.14], "end": [0.0, 0.0, -0.32], "radius_start": 0.004, "radius_end": 0.004, "aspect_x": 1.0, "color": "#e3dccb" },
+      { "kind": "tapered_capsule", "start": [0.0, 0.02, -0.32], "end": [0.0, 0.02, 0.24], "radius_start": 0.007, "radius_end": 0.007, "aspect_x": 1.0, "color": "#c9b382" }
+    ],
+    "offhand_shield": null
+  }
+]

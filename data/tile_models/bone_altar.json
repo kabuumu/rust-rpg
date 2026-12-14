@@ -1,0 +1,94 @@
+{
+  "id": "bone_altar",
+  "name": "Ossuary Candle Altar",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "showcase_group": "weird_props",
+  "showcase_order": 3,
+  "materials": {
+    "obsidian": { "rgb": [54, 56, 68], "metalness": 0.18, "roughness": 0.65 },
+    "bone": { "rgb": [218, 208, 184], "metalness": 0.0, "roughness": 0.72 },
+    "wax": { "rgb": [196, 174, 138], "metalness": 0.0, "roughness": 0.8 },
+    "ember": { "rgb": [255, 118, 42], "metalness": 0.0, "roughness": 0.3, "emissive": 1.0, "flicker": 0.14, "pulse_hz": 2.6 },
+    "candle_flame": { "rgb": [255, 206, 88], "metalness": 0.0, "roughness": 0.3, "emissive": 1.0, "flicker": 0.18, "pulse_hz": 3.5 }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.008, 0.0] },
+    { "id": "candle_l", "parent": "root", "offset": [-0.26, 0.64, 0.12], "mirror_x": true },
+    {
+      "id": "flame_l",
+      "parent": "candle_l",
+      "offset": [0.0, 0.22, 0.0],
+      "mirror_x": true,
+      "oscillate": { "axis": "scale_y", "amp": 0.18, "hz": 3.2, "phase": 0.5 }
+    }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "obsidian",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.84, 0.74],
+      "top": [0.68, 0.58],
+      "height": 0.56,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "obsidian",
+      "offset": [0.0, 0.56, 0.0],
+      "kind": "frustum",
+      "bottom": [0.86, 0.76],
+      "top": [0.86, 0.76],
+      "height": 0.08,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "bone",
+      "offset": [0.0, 0.78, -0.04],
+      "kind": "ellipsoid",
+      "radii": [0.16, 0.16, 0.18],
+      "segments": 6
+    },
+    {
+      "bone": "root",
+      "material": "ember",
+      "offset": [-0.06, 0.79, 0.12],
+      "mirror_x": true,
+      "kind": "ellipsoid",
+      "radii": [0.035, 0.03, 0.03],
+      "segments": 4
+    },
+    {
+      "bone": "candle_l",
+      "material": "wax",
+      "mirror_x": true,
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.08, 0.08],
+      "top": [0.07, 0.07],
+      "height": 0.22,
+      "sides": 6
+    },
+    {
+      "bone": "flame_l",
+      "material": "candle_flame",
+      "mirror_x": true,
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "cone",
+      "base": [0.06, 0.06],
+      "height": 0.14,
+      "sides": 4
+    }
+  ],
+  "light_emitter": {
+    "radius": 5.8,
+    "rgb": [255, 176, 88],
+    "offset": [0.0, 1.0, 0.0],
+    "flicker": 0.12,
+    "pulse_hz": 3.2
+  }
+}

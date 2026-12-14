@@ -1,0 +1,46 @@
+{
+  "id": "serpent_kin",
+  "name": "Serpent-Kin",
+  "scale": 1.05,
+  "spine": [
+    { "length": 0.36, "pitch_deg": 0.0, "radius_x": 0.06, "radius_y": 0.06, "ground_contact": true, "flexibility": 0.95 },
+    { "length": 0.38, "pitch_deg": 0.0, "radius_x": 0.1, "radius_y": 0.1, "ground_contact": true, "flexibility": 0.85 },
+    { "length": 0.38, "pitch_deg": 0.0, "radius_x": 0.14, "radius_y": 0.13, "ground_contact": true, "flexibility": 0.75 },
+    { "length": 0.36, "pitch_deg": 4.0, "radius_x": 0.16, "radius_y": 0.15, "ground_contact": true, "flexibility": 0.65 },
+    { "length": 0.32, "pitch_deg": 18.0, "radius_x": 0.17, "radius_y": 0.15, "ground_contact": true, "flexibility": 0.5 },
+    { "length": 0.28, "pitch_deg": 62.0, "radius_x": 0.18, "radius_y": 0.14, "ground_contact": false, "flexibility": 0.45 },
+    { "length": 0.24, "pitch_deg": 82.0, "radius_x": 0.2, "radius_y": 0.14, "ground_contact": false, "flexibility": 0.4 },
+    { "length": 0.13, "pitch_deg": 84.0, "radius_x": 0.09, "radius_y": 0.09, "ground_contact": false, "flexibility": 0.55 }
+  ],
+  "head": {
+    "cranium": { "width": 0.21, "height": 0.19, "depth": 0.25, "pitch_deg": -4.0, "brow_scale": 1.2 },
+    "snout": { "enabled": true, "length": 0.18, "width": 0.13, "height": 0.1, "taper": 0.55, "pitch_deg": -5.0, "hinged_jaw": true },
+    "eyes": { "offset_x": 0.065, "offset_y": 0.032, "offset_z": 0.1, "radius": 0.02 },
+    "attachments": [
+      { "shape": "fin", "pos": [0.0, 0.06, -0.02], "rot_deg": [-42.0, 0.0, 0.0], "length": 0.2, "base_radius": 0.07, "tip_radius": 0.01, "curve_deg": -15.0, "mirrored": false },
+      { "shape": "fin", "pos": [0.1, 0.02, -0.04], "rot_deg": [-20.0, -55.0, 45.0], "length": 0.16, "base_radius": 0.055, "tip_radius": 0.01, "curve_deg": 0.0, "mirrored": true }
+    ]
+  },
+  "limb_chains": [
+    {
+      "spine_index": 6,
+      "mirrored": true,
+      "role": "manipulation",
+      "attach_offset": [0.21, 0.08, 0.02],
+      "splay_deg": 20.0,
+      "segments": [
+        { "length": 0.3, "radius_start": 0.06, "radius_end": 0.046, "rest_pitch_deg": -100.0, "bend_dir": [0.0, 0.0, -1.0], "min_deg": -135.0, "max_deg": 135.0 },
+        { "length": 0.28, "radius_start": 0.046, "radius_end": 0.035, "rest_pitch_deg": -60.0, "bend_dir": [0.0, 0.0, -1.0], "min_deg": 5.0, "max_deg": 150.0 }
+      ],
+      "end_effector": { "length": 0.12, "width": 0.075, "height": 0.05, "align_to_ground": false, "socket_pair": ["MainHand", "OffHand"] },
+      "membrane": null
+    }
+  ],
+  "default_attack_id": "tail_whip",
+  "palette": {
+    "primary": "#2f6b55",
+    "secondary": "#7ab88f",
+    "accent": "#d4a64a",
+    "eye": "#ffcf40"
+  }
+}

@@ -1,0 +1,208 @@
+{
+  "id": "warhammer",
+  "name": "Raven's-Beak Warhammer",
+  "scale": 1.0,
+  "rot_deg": [
+    0,
+    24,
+    -14
+  ],
+  "icon_rot_deg": [
+    14,
+    22,
+    -28
+  ],
+  "grip_offset": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "grip_rot_deg": [
+    58.0,
+    0.0,
+    0.0
+  ],
+  "hand_scale": 1.15,
+  "ground_rot_deg": [
+    90.0,
+    0.0,
+    77.0
+  ],
+  "ground_scale": 0.85,
+  "materials": {
+    "grip": {
+      "rgb": [
+        126,
+        82,
+        48
+      ],
+      "metalness": 0.0,
+      "roughness": 0.85
+    },
+    "primary": {
+      "rgb": [
+        174,
+        182,
+        196
+      ],
+      "metalness": 0.82,
+      "roughness": 0.32
+    },
+    "trim": {
+      "rgb": [
+        196,
+        160,
+        88
+      ],
+      "metalness": 0.74,
+      "roughness": 0.38
+    }
+  },
+  "parts": [
+    {
+      "material_role": "trim",
+      "offset": [
+        0,
+        -0.48,
+        0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.088,
+        0.088
+      ],
+      "top": [
+        0.076,
+        0.076
+      ],
+      "height": 0.07,
+      "sides": 6
+    },
+    {
+      "material_role": "grip",
+      "offset": [
+        0,
+        -0.41,
+        0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.07,
+        0.07
+      ],
+      "top": [
+        0.076,
+        0.076
+      ],
+      "height": 0.65,
+      "sides": 6
+    },
+    {
+      "material_role": "trim",
+      "offset": [
+        0,
+        0.11,
+        0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.092,
+        0.092
+      ],
+      "top": [
+        0.11,
+        0.11
+      ],
+      "height": 0.13,
+      "sides": 6
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        0,
+        0.23,
+        0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.17,
+        0.14
+      ],
+      "top": [
+        0.17,
+        0.14
+      ],
+      "height": 0.16,
+      "sides": 4
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        -0.07,
+        0.31,
+        0
+      ],
+      "rot_deg": [
+        0,
+        0,
+        90
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.115,
+        0.115
+      ],
+      "top": [
+        0.165,
+        0.165
+      ],
+      "height": 0.2,
+      "sides": 4
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        0.07,
+        0.32,
+        0
+      ],
+      "rot_deg": [
+        0,
+        0,
+        -104
+      ],
+      "kind": "cone",
+      "base": [
+        0.135,
+        0.1
+      ],
+      "height": 0.32,
+      "sides": 6
+    },
+    {
+      "material_role": "trim",
+      "offset": [
+        0,
+        0.39,
+        0
+      ],
+      "kind": "cone",
+      "base": [
+        0.1,
+        0.09
+      ],
+      "height": 0.2,
+      "sides": 6
+    }
+  ],
+  "grip_anchor": [
+    0.0,
+    -0.18,
+    0.0
+  ],
+  "tip_anchor": [
+    -0.26,
+    0.31,
+    0.0
+  ]
+}

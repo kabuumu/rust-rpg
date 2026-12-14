@@ -1,0 +1,340 @@
+{
+  "id": "door_double_wood",
+  "name": "Oak Double Door",
+  "footprint": [
+    2,
+    1
+  ],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "showcase_group": "tiles",
+  "showcase_order": 5,
+  "default_state": "closed",
+  "states": {
+    "closed": {
+      "pose": "closed"
+    },
+    "open": {
+      "pose": "open"
+    }
+  },
+  "materials": {
+    "jamb": {
+      "rgb": [
+        88,
+        94,
+        108
+      ],
+      "metalness": 0.1,
+      "roughness": 0.85
+    },
+    "wood": {
+      "rgb": [
+        142,
+        92,
+        52
+      ],
+      "metalness": 0.08,
+      "roughness": 0.8
+    },
+    "iron": {
+      "rgb": [
+        152,
+        160,
+        174
+      ],
+      "metalness": 0.85,
+      "roughness": 0.35
+    },
+    "brass": {
+      "rgb": [
+        222,
+        184,
+        96
+      ],
+      "metalness": 0.85,
+      "roughness": 0.3
+    }
+  },
+  "bones": [
+    {
+      "id": "root",
+      "parent": null,
+      "offset": [
+        0.0,
+        0.008,
+        0.0
+      ]
+    },
+    {
+      "id": "leaf_l",
+      "parent": "root",
+      "offset": [
+        -0.96,
+        0.0,
+        0.0
+      ],
+      "joint": {
+        "type": "hinge",
+        "axis": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "min_deg": -110.0,
+        "max_deg": 110.0
+      }
+    },
+    {
+      "id": "leaf_r",
+      "parent": "root",
+      "offset": [
+        0.96,
+        0.0,
+        0.0
+      ],
+      "joint": {
+        "type": "hinge",
+        "axis": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "min_deg": -110.0,
+        "max_deg": 110.0
+      }
+    }
+  ],
+  "parts": [
+    {
+      "bone": "leaf_l",
+      "material": "jamb",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.08,
+        0.24
+      ],
+      "top": [
+        0.08,
+        0.24
+      ],
+      "height": 1.44,
+      "sides": 4
+    },
+    {
+      "bone": "leaf_l",
+      "material": "wood",
+      "offset": [
+        0.47,
+        0.0,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.94,
+        0.14
+      ],
+      "top": [
+        0.94,
+        0.14
+      ],
+      "height": 1.38,
+      "sides": 4
+    },
+    {
+      "bone": "leaf_l",
+      "material": "iron",
+      "offset": [
+        0.47,
+        0.35,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.92,
+        0.18
+      ],
+      "top": [
+        0.92,
+        0.18
+      ],
+      "height": 0.11,
+      "sides": 4
+    },
+    {
+      "bone": "leaf_l",
+      "material": "iron",
+      "offset": [
+        0.47,
+        0.98,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.92,
+        0.18
+      ],
+      "top": [
+        0.92,
+        0.18
+      ],
+      "height": 0.11,
+      "sides": 4
+    },
+    {
+      "bone": "leaf_l",
+      "material": "brass",
+      "offset": [
+        0.82,
+        0.68,
+        0.1
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.08,
+        0.06
+      ],
+      "top": [
+        0.08,
+        0.06
+      ],
+      "height": 0.14,
+      "sides": 4
+    },
+    {
+      "bone": "leaf_r",
+      "material": "jamb",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.08,
+        0.24
+      ],
+      "top": [
+        0.08,
+        0.24
+      ],
+      "height": 1.44,
+      "sides": 4
+    },
+    {
+      "bone": "leaf_r",
+      "material": "wood",
+      "offset": [
+        -0.47,
+        0.0,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.94,
+        0.14
+      ],
+      "top": [
+        0.94,
+        0.14
+      ],
+      "height": 1.38,
+      "sides": 4
+    },
+    {
+      "bone": "leaf_r",
+      "material": "iron",
+      "offset": [
+        -0.47,
+        0.35,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.92,
+        0.18
+      ],
+      "top": [
+        0.92,
+        0.18
+      ],
+      "height": 0.11,
+      "sides": 4
+    },
+    {
+      "bone": "leaf_r",
+      "material": "iron",
+      "offset": [
+        -0.47,
+        0.98,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.92,
+        0.18
+      ],
+      "top": [
+        0.92,
+        0.18
+      ],
+      "height": 0.11,
+      "sides": 4
+    },
+    {
+      "bone": "leaf_r",
+      "material": "brass",
+      "offset": [
+        -0.82,
+        0.68,
+        0.1
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.08,
+        0.06
+      ],
+      "top": [
+        0.08,
+        0.06
+      ],
+      "height": 0.14,
+      "sides": 4
+    }
+  ],
+  "poses": {
+    "closed": {
+      "bones": {
+        "leaf_l": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "leaf_r": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "open": {
+      "bones": {
+        "leaf_l": [
+          0.0,
+          105.0,
+          0.0
+        ],
+        "leaf_r": [
+          0.0,
+          -105.0,
+          0.0
+        ]
+      }
+    }
+  }
+}

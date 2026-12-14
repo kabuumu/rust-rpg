@@ -1,0 +1,67 @@
+{
+  "id": "head_mail_coif",
+  "zone": "Head",
+  "armour_class": "mail",
+  "silhouettes": [
+    "mail_links"
+  ],
+  "inflate_scale": 1.0,
+  "parts": [
+    {
+      "material_role": "primary",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        0.06,
+        -0.02
+      ],
+      "kind": "ellipsoid",
+      "radii": [
+        0.55,
+        0.52,
+        0.57
+      ],
+      "segments": 8
+    },
+    {
+      "material_role": "trim",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        0.06,
+        0.02
+      ],
+      "kind": "frustum",
+      "bottom": [
+        1.08,
+        1.1
+      ],
+      "top": [
+        1.06,
+        1.08
+      ],
+      "height": 0.08,
+      "sides": 6
+    },
+    {
+      "material_role": "primary",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        -0.52,
+        -0.04
+      ],
+      "kind": "frustum",
+      "bottom": [
+        1.34,
+        1.24
+      ],
+      "top": [
+        1.04,
+        1.02
+      ],
+      "height": 0.36,
+      "sides": 6
+    }
+  ]
+}

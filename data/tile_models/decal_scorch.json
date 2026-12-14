@@ -1,0 +1,38 @@
+{
+  "id": "decal_scorch",
+  "name": "Scorch Mark",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "env",
+  "showcase_group": "tiles",
+  "showcase_order": 9,
+  "materials": {
+    "soot": { "rgb": [34, 28, 24], "metalness": 0.0, "roughness": 0.95 },
+    "ash": { "rgb": [56, 52, 48], "metalness": 0.0, "roughness": 0.92 }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.012, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "soot",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.64, 0.60],
+      "top": [0.60, 0.56],
+      "height": 0.004,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "ash",
+      "offset": [-0.14, 0.002, 0.12],
+      "kind": "frustum",
+      "bottom": [0.28, 0.24],
+      "top": [0.24, 0.20],
+      "height": 0.004,
+      "sides": 6
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "id": "feet_leather_boots",
+  "zone": "Feet",
+  "armour_class": "leather",
+  "silhouettes": [
+    "boots"
+  ],
+  "inflate_scale": 1.0,
+  "parts": [
+    {
+      "material_role": "primary",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        -0.16,
+        0.02
+      ],
+      "kind": "ellipsoid",
+      "radii": [
+        0.52,
+        0.34,
+        0.5
+      ],
+      "segments": 6
+    },
+    {
+      "material_role": "trim",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        0.06,
+        -0.14
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.92,
+        0.62
+      ],
+      "top": [
+        1.04,
+        0.68
+      ],
+      "height": 0.54,
+      "sides": 6
+    },
+    {
+      "material_role": "accent",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        -0.46,
+        0.04
+      ],
+      "kind": "frustum",
+      "bottom": [
+        1.02,
+        0.96
+      ],
+      "top": [
+        0.98,
+        0.92
+      ],
+      "height": 0.18,
+      "sides": 4
+    }
+  ]
+}

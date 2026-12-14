@@ -1,0 +1,5 @@
+target/
+.playwright-mcp/
+.DS_Store
+assets/quaternius/
+

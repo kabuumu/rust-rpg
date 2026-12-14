@@ -1,0 +1,129 @@
+{
+  "id": "legs_plate_greaves",
+  "zone": "Legs",
+  "armour_class": "plate",
+  "silhouettes": [
+    "beveled_plate"
+  ],
+  "inflate_scale": 1.0,
+  "parts": [
+    {
+      "material_role": "primary",
+      "armour_segment": "upper",
+      "offset": [
+        0.0,
+        -0.5,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.92,
+        0.92
+      ],
+      "top": [
+        1.08,
+        1.08
+      ],
+      "height": 1.0,
+      "sides": 6
+    },
+    {
+      "material_role": "primary",
+      "armour_segment": "upper",
+      "offset": [
+        0.0,
+        -0.4,
+        0.08
+      ],
+      "kind": "ellipsoid",
+      "radii": [
+        0.56,
+        0.1,
+        0.6
+      ],
+      "segments": 6
+    },
+    {
+      "material_role": "highlight",
+      "armour_segment": "upper",
+      "offset": [
+        0.48,
+        -0.02,
+        0.04
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "mirror_on_right_bone": true,
+      "kind": "cone",
+      "base": [
+        0.36,
+        0.36
+      ],
+      "height": 0.24,
+      "sides": 4
+    },
+    {
+      "material_role": "primary",
+      "armour_segment": "lower",
+      "offset": [
+        0.0,
+        -0.5,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.94,
+        0.98
+      ],
+      "top": [
+        1.04,
+        1.04
+      ],
+      "height": 1.0,
+      "sides": 6
+    },
+    {
+      "material_role": "highlight",
+      "armour_segment": "lower",
+      "offset": [
+        0.0,
+        -0.4,
+        0.36
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.22,
+        0.24
+      ],
+      "top": [
+        0.28,
+        0.28
+      ],
+      "height": 0.8,
+      "sides": 4
+    },
+    {
+      "material_role": "trim",
+      "armour_segment": "lower",
+      "offset": [
+        0.0,
+        0.44,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.84,
+        0.86
+      ],
+      "top": [
+        0.82,
+        0.84
+      ],
+      "height": 0.06,
+      "sides": 6
+    }
+  ]
+}

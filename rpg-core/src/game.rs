@@ -1,0 +1,1767 @@
+use std::collections::BTreeMap;
+
+use rand::SeedableRng;
+use rand_chacha::ChaCha8Rng;
+use serde::{Deserialize, Serialize};
+
+use crate::actor::{
+    Actor, ActorActionKind, TelegraphedAttack, BASE_DOOR_TICKS, BASE_DROP_TICKS, BASE_IDLE_TICKS,
+    BASE_OGRE_RECOVERY_TICKS, BASE_OGRE_WINDUP_TICKS, BASE_PICKUP_TICKS, BASE_REST_TICKS,
+    BASE_STANCE_TICKS,
+};
+use crate::ai::next_footprint_step;
+use crate::combat::{compute_ogre_telegraph_tiles, resolve_attack, AttackOutcome};
+use crate::dungeon::{generate_watchtower_slice, GroundItem};
+use crate::equipment::{EquipSlot, Equipment, PaperdollSlot};
+use crate::fov::{compute_footprint_fov, has_line_of_sight};
+use crate::grid::{Footprint, TileGrid, TileKind};
+use crate::items::{AiArchetype, ContentRegistry, ItemKind, RegionMeta};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum PlayerAction {
+    Move {
+        dx: i32,
+        dy: i32,
+    },
+    Attack {
+        target_id: u64,
+    },
+    ToggleDoor {
+        door_id: Option<u32>,
+    },
+    SwitchStance {
+        stance_id: String,
+    },
+    PickupItem {
+        instance_id: u64,
+    },
+    PickupNearby,
+    EquipItem {
+        instance_id: u64,
+        slot: Option<EquipSlot>,
+    },
+    UnequipItem {
+        instance_id: u64,
+    },
+    DropItem {
+        instance_id: u64,
+    },
+    UseItem {
+        #[serde(alias = "instance_id")]
+        item_id: u64,
+    },
+    MoveInventoryItem {
+        item_id: u64,
+        to_x: u8,
+        to_y: u8,
+    },
+    EquipItemToSlot {
+        item_id: u64,
+        target_slot: Option<PaperdollSlot>,
+    },
+    UnequipSlotToGrid {
+        source_slot: PaperdollSlot,
+        to_x: Option<u8>,
+        to_y: Option<u8>,
+    },
+    PickupItemToGrid {
+        item_id: u64,
+        to_x: u8,
+        to_y: u8,
+    },
+    DropEquippedOrPackItem {
+        item_id: u64,
+    },
+    Rest,
+    Wait,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum GameEvent {
+    Moved {
+        tick: u64,
+        actor_id: u64,
+        from_x: i32,
+        from_y: i32,
+        x: i32,
+        y: i32,
+        duration_ticks: u64,
+        nudged: bool,
+    },
+    AttackResolved {
+        tick: u64,
+        attacker_id: u64,
+        attacker_name: String,
+        defender_id: u64,
+        defender_name: String,
+        weapon_name: String,
+        duration_ticks: u64,
+        impact_tick: u64,
+        outcome: AttackOutcome,
+    },
+    ActorDied {
+        tick: u64,
+        actor_id: u64,
+        actor_name: String,
+        dropped_count: usize,
+    },
+    DoorToggled {
+        tick: u64,
+        door_id: u32,
+        open: bool,
+    },
+    StanceSwitched {
+        tick: u64,
+        actor_id: u64,
+        stance_id: String,
+        stance_name: String,
+    },
+    ItemPickedUp {
+        tick: u64,
+        instance_id: u64,
+        item_name: String,
+    },
+    ItemEquipped {
+        tick: u64,
+        instance_id: u64,
+        item_name: String,
+    },
+    ItemUnequipped {
+        tick: u64,
+        instance_id: u64,
+        item_name: String,
+    },
+    ItemDropped {
+        tick: u64,
+        instance_id: u64,
+        item_name: String,
+    },
+    ItemUsed {
+        tick: u64,
+        instance_id: u64,
+        item_name: String,
+        hp_restored: i32,
+        stamina_restored: i32,
+        bleed_cured: bool,
+    },
+    Rested {
+        tick: u64,
+        hp_restored: i32,
+        stamina_restored: i32,
+        bleed_cured: bool,
+        duration_ticks: u64,
+    },
+    TelegraphStarted {
+        tick: u64,
+        actor_id: u64,
+        actor_name: String,
+        attack_name: String,
+        tile_count: usize,
+        executes_at_tick: u64,
+    },
+    TelegraphExecuted {
+        tick: u64,
+        actor_id: u64,
+        actor_name: String,
+        attack_name: String,
+        hits: usize,
+    },
+    Info {
+        tick: u64,
+        message: String,
+    },
+    Error {
+        tick: u64,
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InitiativeEntry {
+    pub label: String,
+    pub actor_id: u64,
+    pub is_player: bool,
+    pub is_telegraph: bool,
+    pub ticks_until: u64,
+    pub footprint_size: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum DecalKind {
+    Blood = 1,
+    Scorch = 2,
+}
+
+#[derive(Debug, Clone)]
+pub struct GameState {
+    pub seed: u64,
+    pub turn: u64,
+    pub world_tick: u64,
+    pub last_action_ticks: u64,
+    pub next_actor_id: u64,
+    pub next_item_id: u64,
+    pub rng: ChaCha8Rng,
+    pub region: RegionMeta,
+    pub grid: TileGrid,
+    pub visible: Vec<bool>,
+    pub explored: Vec<bool>,
+    pub actors: Vec<Actor>,
+    pub ground_items: Vec<GroundItem>,
+    pub decals: BTreeMap<(i32, i32), DecalKind>,
+    pub event_history: Vec<GameEvent>,
+}
+
+impl GameState {
+    pub fn new_watchtower(seed: u64, reg: &ContentRegistry) -> Result<Self, String> {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let mut next_actor_id = 1u64;
+        let mut next_item_id = 1u64;
+        let slice =
+            generate_watchtower_slice(reg, &mut rng, &mut next_actor_id, &mut next_item_id)?;
+        let total = (slice.grid.width * slice.grid.height) as usize;
+
+        let mut state = Self {
+            seed,
+            turn: 1,
+            world_tick: 0,
+            last_action_ticks: 0,
+            next_actor_id,
+            next_item_id,
+            rng,
+            region: RegionMeta::default(),
+            grid: slice.grid,
+            visible: vec![false; total],
+            explored: vec![false; total],
+            actors: slice.actors,
+            ground_items: slice.ground_items,
+            decals: BTreeMap::new(),
+            event_history: Vec::new(),
+        };
+        state.recompute_fov();
+        Ok(state)
+    }
+
+    pub fn player(&self) -> Option<&Actor> {
+        self.actors.iter().find(|a| a.is_player)
+    }
+
+    pub fn player_idx(&self) -> Option<usize> {
+        self.actors.iter().position(|a| a.is_player)
+    }
+
+    pub fn is_footprint_visible(&self, fp: Footprint) -> bool {
+        fp.tiles()
+            .into_iter()
+            .any(|(x, y)| self.grid.idx(x, y).is_some_and(|idx| self.visible[idx]))
+    }
+
+    pub fn recompute_fov(&mut self) {
+        if let Some(p) = self.player() {
+            let vis = compute_footprint_fov(&self.grid, p.footprint, p.vision_radius);
+            for (i, &v) in vis.iter().enumerate() {
+                self.visible[i] = v;
+                if v {
+                    self.explored[i] = true;
+                }
+            }
+        }
+    }
+
+    pub fn is_footprint_free(&self, fp: Footprint, ignore_actor_id: Option<u64>) -> bool {
+        !self
+            .actors
+            .iter()
+            .any(|a| a.is_alive() && Some(a.id) != ignore_actor_id && a.footprint.overlaps(fp))
+    }
+
+    pub fn living_footprints(&self) -> Vec<Footprint> {
+        self.actors
+            .iter()
+            .filter(|a| a.is_alive())
+            .map(|a| a.footprint)
+            .collect()
+    }
+
+    /// Returns true when the player is alive and no living hostile is visible in FOV or immediate hearing/LOS aggro range.
+    pub fn can_player_rest(&self) -> bool {
+        let Some(p) = self.player() else {
+            return false;
+        };
+        if !p.is_alive() {
+            return false;
+        }
+        !self.actors.iter().any(|a| {
+            a.is_alive()
+                && a.id != p.id
+                && a.is_hostile_to(p)
+                && (self.is_footprint_visible(a.footprint)
+                    || (a.footprint.edge_distance(p.footprint) <= 8
+                        && has_line_of_sight(&self.grid, p.footprint, a.footprint)))
+        })
+    }
+
+    /// Projects the chronological initiative queue for visible actors and active telegraphs.
+    pub fn initiative_queue(
+        &self,
+        reg: &ContentRegistry,
+        max_entries: usize,
+    ) -> Vec<InitiativeEntry> {
+        let mut raw: Vec<(u64, bool, bool, u64, InitiativeEntry)> = Vec::new();
+        for a in &self.actors {
+            if !a.is_alive() {
+                continue;
+            }
+            if !a.is_player && !self.is_footprint_visible(a.footprint) {
+                continue;
+            }
+            let fp_size = format!("{}×{}", a.footprint.w, a.footprint.h);
+
+            if let Some(tel) = &a.telegraph {
+                let t_until = tel.executes_at_tick.saturating_sub(self.world_tick);
+                raw.push((
+                    tel.executes_at_tick,
+                    true,
+                    a.is_player,
+                    a.id,
+                    InitiativeEntry {
+                        label: tel.attack_name.clone(),
+                        actor_id: a.id,
+                        is_player: false,
+                        is_telegraph: true,
+                        ticks_until: t_until,
+                        footprint_size: fp_size.clone(),
+                    },
+                ));
+            } else {
+                let t_until = a.next_act_tick.saturating_sub(self.world_tick);
+                raw.push((
+                    a.next_act_tick,
+                    false,
+                    a.is_player,
+                    a.id,
+                    InitiativeEntry {
+                        label: if a.is_player {
+                            "YOU".to_string()
+                        } else {
+                            a.name.clone()
+                        },
+                        actor_id: a.id,
+                        is_player: a.is_player,
+                        is_telegraph: false,
+                        ticks_until: t_until,
+                        footprint_size: fp_size.clone(),
+                    },
+                ));
+
+                // Project second action for fast visible actors so tempo differences are clear
+                if !a.is_player {
+                    let est_step = a.move_ticks(1, 0, false, reg).min(a.attack_ticks(reg));
+                    let second_tick = a.next_act_tick + est_step;
+                    raw.push((
+                        second_tick,
+                        false,
+                        false,
+                        a.id,
+                        InitiativeEntry {
+                            label: a.name.clone(),
+                            actor_id: a.id,
+                            is_player: false,
+                            is_telegraph: false,
+                            ticks_until: second_tick.saturating_sub(self.world_tick),
+                            footprint_size: fp_size,
+                        },
+                    ));
+                }
+            }
+        }
+
+        raw.sort_by_key(|(tick, is_tel, is_p, id, _)| (*tick, !*is_tel, !*is_p, *id));
+        raw.into_iter()
+            .take(max_entries)
+            .map(|(_, _, _, _, entry)| entry)
+            .collect()
+    }
+}
+
+/// Pure headless simulation step: `(GameState, PlayerAction) -> Vec<GameEvent>`.
+pub fn step_action(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    action: PlayerAction,
+) -> Vec<GameEvent> {
+    let mut events = Vec::new();
+    let Some(p_idx) = state.player_idx() else {
+        events.push(GameEvent::Error {
+            tick: state.world_tick,
+            message: "No player actor in state".into(),
+        });
+        return events;
+    };
+    if !state.actors[p_idx].is_alive() {
+        let already_fallen = matches!(
+            state.event_history.last(),
+            Some(GameEvent::Error { message, .. }) if message.starts_with("You have fallen")
+        );
+        if !already_fallen {
+            let err = GameEvent::Error {
+                tick: state.world_tick,
+                message: "You have fallen. Start a new run to try again.".into(),
+            };
+            state.event_history.push(err.clone());
+            events.push(err);
+        }
+        return events;
+    }
+
+    let now = state.world_tick;
+    let mut delta_t: u64 = 0;
+    let mut is_resting = false;
+
+    match action {
+        PlayerAction::Move { dx, dy } => {
+            let dx = dx.clamp(-1, 1);
+            let dy = dy.clamp(-1, 1);
+            if dx == 0 && dy == 0 {
+                return events;
+            }
+            let p_id = state.actors[p_idx].id;
+            let p_fp = state.actors[p_idx].footprint;
+            state.actors[p_idx].facing = (dx, dy);
+
+            let dest = p_fp.shifted(dx, dy);
+
+            if let Some(target_idx) = state.actors.iter().position(|a| {
+                a.is_alive()
+                    && a.id != p_id
+                    && a.is_hostile_to(&state.actors[p_idx])
+                    && a.footprint.overlaps(dest)
+            }) {
+                let target_id = state.actors[target_idx].id;
+                delta_t = execute_player_attack(state, reg, p_idx, target_id, &mut events);
+            } else if let Some(door_id) = closed_door_on_footprint(&state.grid, dest) {
+                let fps = state.living_footprints();
+                if let Ok(open) = state.grid.toggle_linked_door(door_id, &fps) {
+                    events.push(GameEvent::DoorToggled {
+                        tick: now,
+                        door_id,
+                        open,
+                    });
+                    delta_t = state.actors[p_idx].scale_ticks(BASE_DOOR_TICKS, 1.0, reg);
+                    record_actor_action(
+                        &mut state.actors[p_idx],
+                        ActorActionKind::Interact,
+                        now,
+                        delta_t,
+                        None,
+                        None,
+                    );
+                }
+            } else if state.grid.can_place_footprint(dest)
+                && state.is_footprint_free(dest, Some(p_id))
+            {
+                state.actors[p_idx].footprint = dest;
+                delta_t = state.actors[p_idx].move_ticks(dx, dy, false, reg);
+                record_actor_action(
+                    &mut state.actors[p_idx],
+                    ActorActionKind::Move,
+                    now,
+                    delta_t,
+                    Some((p_fp.x, p_fp.y)),
+                    None,
+                );
+                events.push(GameEvent::Moved {
+                    tick: now,
+                    actor_id: p_id,
+                    from_x: p_fp.x,
+                    from_y: p_fp.y,
+                    x: dest.x,
+                    y: dest.y,
+                    duration_ticks: delta_t,
+                    nudged: false,
+                });
+            } else if let Some(nudged) = state
+                .grid
+                .try_auto_nudge(p_fp, dx, dy, |fp| state.is_footprint_free(fp, Some(p_id)))
+            {
+                state.actors[p_idx].footprint = nudged;
+                delta_t = state.actors[p_idx].move_ticks(dx, dy, true, reg);
+                record_actor_action(
+                    &mut state.actors[p_idx],
+                    ActorActionKind::Move,
+                    now,
+                    delta_t,
+                    Some((p_fp.x, p_fp.y)),
+                    None,
+                );
+                events.push(GameEvent::Moved {
+                    tick: now,
+                    actor_id: p_id,
+                    from_x: p_fp.x,
+                    from_y: p_fp.y,
+                    x: nudged.x,
+                    y: nudged.y,
+                    duration_ticks: delta_t,
+                    nudged: true,
+                });
+            } else {
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: "Path blocked.".into(),
+                });
+            }
+        }
+        PlayerAction::Attack { target_id } => {
+            delta_t = execute_player_attack(state, reg, p_idx, target_id, &mut events);
+        }
+        PlayerAction::ToggleDoor { door_id } => {
+            let p_fp = state.actors[p_idx].footprint;
+            let resolved_id = door_id.or_else(|| state.grid.adjacent_door_id(p_fp));
+            match resolved_id {
+                Some(id) => {
+                    let fps = state.living_footprints();
+                    match state.grid.toggle_linked_door(id, &fps) {
+                        Ok(open) => {
+                            events.push(GameEvent::DoorToggled {
+                                tick: now,
+                                door_id: id,
+                                open,
+                            });
+                            delta_t = state.actors[p_idx].scale_ticks(BASE_DOOR_TICKS, 1.0, reg);
+                            record_actor_action(
+                                &mut state.actors[p_idx],
+                                ActorActionKind::Interact,
+                                now,
+                                delta_t,
+                                None,
+                                None,
+                            );
+                        }
+                        Err(msg) => events.push(GameEvent::Error {
+                            tick: now,
+                            message: msg,
+                        }),
+                    }
+                }
+                None => events.push(GameEvent::Info {
+                    tick: now,
+                    message: "No adjacent linked door to toggle.".into(),
+                }),
+            }
+        }
+        PlayerAction::SwitchStance { stance_id } => {
+            if let Some(st) = reg.stances.get(&stance_id) {
+                state.actors[p_idx].stance_id = st.id.clone();
+                events.push(GameEvent::StanceSwitched {
+                    tick: now,
+                    actor_id: state.actors[p_idx].id,
+                    stance_id: st.id.clone(),
+                    stance_name: st.name.clone(),
+                });
+                delta_t = state.actors[p_idx].scale_ticks(BASE_STANCE_TICKS, 1.0, reg);
+                record_actor_action(
+                    &mut state.actors[p_idx],
+                    ActorActionKind::Stance,
+                    now,
+                    delta_t,
+                    None,
+                    None,
+                );
+            } else {
+                events.push(GameEvent::Error {
+                    tick: now,
+                    message: format!("Unknown stance '{stance_id}'"),
+                });
+            }
+        }
+        PlayerAction::PickupItem { instance_id } => {
+            let p_fp = state.actors[p_idx].footprint;
+            if let Some(pos) = state.ground_items.iter().position(|g| {
+                g.item.instance_id == instance_id
+                    && Footprint::new(g.x, g.y, 1, 1).edge_distance(p_fp) <= 1
+            }) {
+                let (w, h) = state.ground_items[pos].item.grid_size(reg);
+                if state.actors[p_idx].inventory.find_first_fit(w, h).is_some() {
+                    let g = state.ground_items.remove(pos);
+                    let name = g.item.display_name(reg);
+                    let _ = state.actors[p_idx].inventory.auto_place_item(g.item, reg);
+                    events.push(GameEvent::ItemPickedUp {
+                        tick: now,
+                        instance_id,
+                        item_name: name,
+                    });
+                    delta_t = state.actors[p_idx].scale_ticks(BASE_PICKUP_TICKS, 1.0, reg);
+                    record_actor_action(
+                        &mut state.actors[p_idx],
+                        ActorActionKind::Interact,
+                        now,
+                        delta_t,
+                        None,
+                        None,
+                    );
+                } else {
+                    events.push(GameEvent::Error {
+                        tick: now,
+                        message: "Backpack grid is full.".into(),
+                    });
+                }
+            } else {
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: "Item is out of reach.".into(),
+                });
+            }
+        }
+        PlayerAction::PickupNearby => {
+            let p_fp = state.actors[p_idx].footprint;
+            let mut picked = 0usize;
+            let mut idx = 0usize;
+            while idx < state.ground_items.len() {
+                let g = &state.ground_items[idx];
+                if Footprint::new(g.x, g.y, 1, 1).edge_distance(p_fp) <= 1 {
+                    let (w, h) = g.item.grid_size(reg);
+                    if state.actors[p_idx].inventory.find_first_fit(w, h).is_some() {
+                        let removed = state.ground_items.remove(idx);
+                        let iid = removed.item.instance_id;
+                        let name = removed.item.display_name(reg);
+                        let _ = state.actors[p_idx]
+                            .inventory
+                            .auto_place_item(removed.item, reg);
+                        events.push(GameEvent::ItemPickedUp {
+                            tick: now,
+                            instance_id: iid,
+                            item_name: name,
+                        });
+                        picked += 1;
+                    } else {
+                        idx += 1;
+                    }
+                } else {
+                    idx += 1;
+                }
+            }
+            if picked > 0 {
+                delta_t = state.actors[p_idx].scale_ticks(BASE_PICKUP_TICKS, 1.0, reg);
+                record_actor_action(
+                    &mut state.actors[p_idx],
+                    ActorActionKind::Interact,
+                    now,
+                    delta_t,
+                    None,
+                    None,
+                );
+            } else {
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: "No loot within reach (or pack full).".into(),
+                });
+            }
+        }
+        PlayerAction::EquipItem { instance_id, slot } => {
+            if let Some(placed) = state.actors[p_idx].inventory.get_item(instance_id).cloned() {
+                let item = placed.item;
+                if let Err(msg) = Equipment::validate_for_anatomy(
+                    &item,
+                    None,
+                    &state.actors[p_idx].available_zones,
+                    &state.actors[p_idx].available_sockets,
+                    reg,
+                ) {
+                    events.push(GameEvent::Error {
+                        tick: now,
+                        message: msg,
+                    });
+                } else {
+                    let saved_eq = state.actors[p_idx].equipment.clone();
+                    let saved_inv = state.actors[p_idx].inventory.clone();
+                    let _ = state.actors[p_idx].inventory.remove_item(instance_id);
+                    let name = item.display_name(reg);
+                    let base_equip = item.equip_ticks(reg);
+                    match state.actors[p_idx].equipment.equip_item(item, slot, reg) {
+                        Ok(displaced) => {
+                            let mut all_fit = true;
+                            for d in displaced {
+                                if state.actors[p_idx]
+                                    .inventory
+                                    .auto_place_item(d, reg)
+                                    .is_err()
+                                {
+                                    all_fit = false;
+                                    break;
+                                }
+                            }
+                            if all_fit {
+                                events.push(GameEvent::ItemEquipped {
+                                    tick: now,
+                                    instance_id,
+                                    item_name: name,
+                                });
+                                delta_t = state.actors[p_idx].scale_ticks(base_equip, 1.0, reg);
+                                record_actor_action(
+                                    &mut state.actors[p_idx],
+                                    ActorActionKind::Equip,
+                                    now,
+                                    delta_t,
+                                    None,
+                                    None,
+                                );
+                            } else {
+                                state.actors[p_idx].equipment = saved_eq;
+                                state.actors[p_idx].inventory = saved_inv;
+                                events.push(GameEvent::Error {
+                                    tick: now,
+                                    message: "Not enough space in backpack for displaced gear."
+                                        .into(),
+                                });
+                            }
+                        }
+                        Err(msg) => {
+                            state.actors[p_idx].equipment = saved_eq;
+                            state.actors[p_idx].inventory = saved_inv;
+                            events.push(GameEvent::Error {
+                                tick: now,
+                                message: msg,
+                            });
+                        }
+                    }
+                }
+            } else {
+                events.push(GameEvent::Error {
+                    tick: now,
+                    message: "Item not found in backpack.".into(),
+                });
+            }
+        }
+        PlayerAction::UnequipItem { instance_id } => {
+            let saved_eq = state.actors[p_idx].equipment.clone();
+            if let Some(item) = state.actors[p_idx].equipment.unequip_by_id(instance_id) {
+                let name = item.display_name(reg);
+                let base_equip = item.equip_ticks(reg);
+                if state.actors[p_idx]
+                    .inventory
+                    .auto_place_item(item, reg)
+                    .is_ok()
+                {
+                    events.push(GameEvent::ItemUnequipped {
+                        tick: now,
+                        instance_id,
+                        item_name: name,
+                    });
+                    delta_t = state.actors[p_idx].scale_ticks(base_equip, 1.0, reg);
+                    record_actor_action(
+                        &mut state.actors[p_idx],
+                        ActorActionKind::Equip,
+                        now,
+                        delta_t,
+                        None,
+                        None,
+                    );
+                } else {
+                    state.actors[p_idx].equipment = saved_eq;
+                    events.push(GameEvent::Error {
+                        tick: now,
+                        message: "Backpack grid is full.".into(),
+                    });
+                }
+            } else {
+                events.push(GameEvent::Error {
+                    tick: now,
+                    message: "Equipped item not found.".into(),
+                });
+            }
+        }
+        PlayerAction::DropItem { instance_id } => {
+            let p_fp = state.actors[p_idx].footprint;
+            let removed = state.actors[p_idx]
+                .inventory
+                .remove_item(instance_id)
+                .or_else(|| state.actors[p_idx].equipment.unequip_by_id(instance_id));
+
+            if let Some(item) = removed {
+                let name = item.display_name(reg);
+                state.ground_items.push(GroundItem {
+                    x: p_fp.x,
+                    y: p_fp.y,
+                    item,
+                });
+                events.push(GameEvent::ItemDropped {
+                    tick: now,
+                    instance_id,
+                    item_name: name,
+                });
+                delta_t = state.actors[p_idx].scale_ticks(BASE_DROP_TICKS, 1.0, reg);
+                record_actor_action(
+                    &mut state.actors[p_idx],
+                    ActorActionKind::Equip,
+                    now,
+                    delta_t,
+                    None,
+                    None,
+                );
+            } else {
+                events.push(GameEvent::Error {
+                    tick: now,
+                    message: "Item not found to drop.".into(),
+                });
+            }
+        }
+        PlayerAction::UseItem { item_id } => {
+            if let Some(placed) = state.actors[p_idx].inventory.get_item(item_id).cloned() {
+                let item = placed.item;
+                if let ItemKind::Consumable(def_id) = &item.kind {
+                    if let Some(def) = reg.consumables.get(def_id).cloned() {
+                        state.actors[p_idx].inventory.remove_item(item_id);
+                        let item_name = item.display_name(reg);
+                        let p = &mut state.actors[p_idx];
+                        let prev_hp = p.hp;
+                        let prev_stm = p.stamina;
+                        let was_bleeding = p.bleed_turns > 0;
+                        p.hp = (p.hp + def.heal_hp).min(p.max_hp);
+                        p.stamina = (p.stamina + def.restore_stamina).min(p.max_stamina);
+                        let bleed_cured = def.stops_bleeding && was_bleeding;
+                        if def.stops_bleeding {
+                            p.bleed_turns = 0;
+                        }
+                        let hp_restored = (p.hp - prev_hp).max(0);
+                        let stamina_restored = (p.stamina - prev_stm).max(0);
+                        let reduction = p.equipment.accessory_totals(reg).consumable_tick_reduction;
+                        let use_ticks = def.use_ticks.saturating_sub(reduction).max(10);
+                        delta_t = p.scale_ticks(use_ticks, 1.0, reg);
+                        record_actor_action(
+                            &mut state.actors[p_idx],
+                            ActorActionKind::Interact,
+                            now,
+                            delta_t,
+                            None,
+                            None,
+                        );
+                        events.push(GameEvent::ItemUsed {
+                            tick: now,
+                            instance_id: item_id,
+                            item_name,
+                            hp_restored,
+                            stamina_restored,
+                            bleed_cured,
+                        });
+                    } else {
+                        events.push(GameEvent::Error {
+                            tick: now,
+                            message: format!("Unknown consumable '{def_id}'."),
+                        });
+                    }
+                } else {
+                    events.push(GameEvent::Error {
+                        tick: now,
+                        message: "That item cannot be consumed.".into(),
+                    });
+                }
+            } else {
+                events.push(GameEvent::Error {
+                    tick: now,
+                    message: "Consumable not found in backpack.".into(),
+                });
+            }
+        }
+        PlayerAction::MoveInventoryItem {
+            item_id,
+            to_x,
+            to_y,
+        } => {
+            if let Err(msg) = state.actors[p_idx]
+                .inventory
+                .move_or_swap_item(item_id, to_x, to_y)
+            {
+                events.push(GameEvent::Error {
+                    tick: now,
+                    message: msg,
+                });
+            }
+        }
+        PlayerAction::EquipItemToSlot {
+            item_id,
+            target_slot,
+        } => {
+            let p_fp = state.actors[p_idx].footprint;
+            let from_pack = state.actors[p_idx]
+                .inventory
+                .get_item(item_id)
+                .cloned()
+                .map(|p| p.item);
+            let ground_pos = if from_pack.is_none() {
+                state.ground_items.iter().position(|g| {
+                    g.item.instance_id == item_id
+                        && Footprint::new(g.x, g.y, 1, 1).edge_distance(p_fp) <= 1
+                })
+            } else {
+                None
+            };
+            let candidate = from_pack
+                .clone()
+                .or_else(|| ground_pos.map(|pos| state.ground_items[pos].item.clone()));
+
+            if let Some(item) = candidate {
+                if let Err(msg) = Equipment::validate_for_anatomy(
+                    &item,
+                    target_slot,
+                    &state.actors[p_idx].available_zones,
+                    &state.actors[p_idx].available_sockets,
+                    reg,
+                ) {
+                    events.push(GameEvent::Error {
+                        tick: now,
+                        message: msg,
+                    });
+                } else {
+                    let saved_eq = state.actors[p_idx].equipment.clone();
+                    let saved_inv = state.actors[p_idx].inventory.clone();
+                    if from_pack.is_some() {
+                        state.actors[p_idx].inventory.remove_item(item_id);
+                    }
+                    let name = item.display_name(reg);
+                    let base_equip = item.equip_ticks(reg);
+                    let pref_slot = target_slot.map(|s| s.to_equip_slot());
+                    match state.actors[p_idx]
+                        .equipment
+                        .equip_item(item, pref_slot, reg)
+                    {
+                        Ok(displaced) => {
+                            let mut all_fit = true;
+                            for d in displaced {
+                                if state.actors[p_idx]
+                                    .inventory
+                                    .auto_place_item(d, reg)
+                                    .is_err()
+                                {
+                                    all_fit = false;
+                                    break;
+                                }
+                            }
+                            if all_fit {
+                                if let Some(gpos) = ground_pos {
+                                    state.ground_items.remove(gpos);
+                                }
+                                events.push(GameEvent::ItemEquipped {
+                                    tick: now,
+                                    instance_id: item_id,
+                                    item_name: name,
+                                });
+                                delta_t = state.actors[p_idx].scale_ticks(base_equip, 1.0, reg);
+                                record_actor_action(
+                                    &mut state.actors[p_idx],
+                                    ActorActionKind::Equip,
+                                    now,
+                                    delta_t,
+                                    None,
+                                    None,
+                                );
+                            } else {
+                                state.actors[p_idx].equipment = saved_eq;
+                                state.actors[p_idx].inventory = saved_inv;
+                                events.push(GameEvent::Error {
+                                    tick: now,
+                                    message: "Not enough space in backpack for displaced gear."
+                                        .into(),
+                                });
+                            }
+                        }
+                        Err(msg) => {
+                            state.actors[p_idx].equipment = saved_eq;
+                            state.actors[p_idx].inventory = saved_inv;
+                            events.push(GameEvent::Error {
+                                tick: now,
+                                message: msg,
+                            });
+                        }
+                    }
+                }
+            } else {
+                events.push(GameEvent::Error {
+                    tick: now,
+                    message: "Item not found in backpack or nearby ground.".into(),
+                });
+            }
+        }
+        PlayerAction::UnequipSlotToGrid {
+            source_slot,
+            to_x,
+            to_y,
+        } => {
+            let saved_eq = state.actors[p_idx].equipment.clone();
+            if let Some(item) = state.actors[p_idx].equipment.unequip_slot(source_slot) {
+                let iid = item.instance_id;
+                let name = item.display_name(reg);
+                let base_equip = item.equip_ticks(reg);
+                let place_res = match (to_x, to_y) {
+                    (Some(x), Some(y)) => state.actors[p_idx].inventory.place_item(item, x, y, reg),
+                    _ => state.actors[p_idx]
+                        .inventory
+                        .auto_place_item(item, reg)
+                        .map(|_| ()),
+                };
+                if let Err(msg) = place_res {
+                    state.actors[p_idx].equipment = saved_eq;
+                    events.push(GameEvent::Error {
+                        tick: now,
+                        message: msg,
+                    });
+                } else {
+                    events.push(GameEvent::ItemUnequipped {
+                        tick: now,
+                        instance_id: iid,
+                        item_name: name,
+                    });
+                    delta_t = state.actors[p_idx].scale_ticks(base_equip, 1.0, reg);
+                    record_actor_action(
+                        &mut state.actors[p_idx],
+                        ActorActionKind::Equip,
+                        now,
+                        delta_t,
+                        None,
+                        None,
+                    );
+                }
+            } else {
+                events.push(GameEvent::Error {
+                    tick: now,
+                    message: "No equipped item in that slot.".into(),
+                });
+            }
+        }
+        PlayerAction::PickupItemToGrid {
+            item_id,
+            to_x,
+            to_y,
+        } => {
+            let p_fp = state.actors[p_idx].footprint;
+            if let Some(pos) = state.ground_items.iter().position(|g| {
+                g.item.instance_id == item_id
+                    && Footprint::new(g.x, g.y, 1, 1).edge_distance(p_fp) <= 1
+            }) {
+                let (w, h) = state.ground_items[pos].item.grid_size(reg);
+                if state.actors[p_idx]
+                    .inventory
+                    .can_place(to_x, to_y, w, h, None)
+                {
+                    let g = state.ground_items.remove(pos);
+                    let name = g.item.display_name(reg);
+                    let _ = state.actors[p_idx]
+                        .inventory
+                        .place_item(g.item, to_x, to_y, reg);
+                    events.push(GameEvent::ItemPickedUp {
+                        tick: now,
+                        instance_id: item_id,
+                        item_name: name,
+                    });
+                    delta_t = state.actors[p_idx].scale_ticks(BASE_PICKUP_TICKS, 1.0, reg);
+                    record_actor_action(
+                        &mut state.actors[p_idx],
+                        ActorActionKind::Interact,
+                        now,
+                        delta_t,
+                        None,
+                        None,
+                    );
+                } else {
+                    events.push(GameEvent::Error {
+                        tick: now,
+                        message: "Target backpack cells are occupied or out of bounds.".into(),
+                    });
+                }
+            } else {
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: "Item is out of reach.".into(),
+                });
+            }
+        }
+        PlayerAction::DropEquippedOrPackItem { item_id } => {
+            let p_fp = state.actors[p_idx].footprint;
+            let removed = state.actors[p_idx]
+                .inventory
+                .remove_item(item_id)
+                .or_else(|| state.actors[p_idx].equipment.unequip_by_id(item_id));
+            if let Some(item) = removed {
+                let name = item.display_name(reg);
+                state.ground_items.push(GroundItem {
+                    x: p_fp.x,
+                    y: p_fp.y,
+                    item,
+                });
+                events.push(GameEvent::ItemDropped {
+                    tick: now,
+                    instance_id: item_id,
+                    item_name: name,
+                });
+                delta_t = state.actors[p_idx].scale_ticks(25, 1.0, reg);
+                record_actor_action(
+                    &mut state.actors[p_idx],
+                    ActorActionKind::Equip,
+                    now,
+                    delta_t,
+                    None,
+                    None,
+                );
+            } else {
+                events.push(GameEvent::Error {
+                    tick: now,
+                    message: "Item not found to drop.".into(),
+                });
+            }
+        }
+        PlayerAction::Rest => {
+            if !state.can_player_rest() {
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: "Cannot rest with hostiles in sight!".into(),
+                });
+            } else {
+                let p = &mut state.actors[p_idx];
+                let prev_hp = p.hp;
+                let prev_stm = p.stamina;
+                let bleed_cured = p.bleed_turns > 0;
+                p.bleed_turns = 0;
+                let rest_cap = (p.max_hp * 3) / 4;
+                if p.hp < rest_cap {
+                    p.hp = rest_cap;
+                }
+                p.stamina = p.max_stamina;
+                let hp_restored = (p.hp - prev_hp).max(0);
+                let stamina_restored = (p.stamina - prev_stm).max(0);
+                delta_t = BASE_REST_TICKS;
+                is_resting = true;
+                record_actor_action(p, ActorActionKind::Wait, now, delta_t, None, None);
+                events.push(GameEvent::Rested {
+                    tick: now,
+                    hp_restored,
+                    stamina_restored,
+                    bleed_cured,
+                    duration_ticks: delta_t,
+                });
+            }
+        }
+        PlayerAction::Wait => {
+            let p = &mut state.actors[p_idx];
+            p.stamina = (p.stamina + 10).min(p.max_stamina);
+            delta_t = p.wait_ticks();
+            record_actor_action(p, ActorActionKind::Wait, now, delta_t, None, None);
+            events.push(GameEvent::Info {
+                tick: now,
+                message: "You catch your breath and watch the tempo.".into(),
+            });
+        }
+    }
+
+    state.actors[p_idx].refresh_derived_stats(reg);
+
+    if delta_t > 0 {
+        state.turn += 1;
+        state.last_action_ticks = delta_t;
+        let mut player_next = now + delta_t;
+        state.actors[p_idx].next_act_tick = player_next;
+
+        // Discrete-event chronological timeline loop
+        loop {
+            let Some(p_cur) = state.player() else {
+                break;
+            };
+            if !p_cur.is_alive() {
+                break;
+            }
+
+            // Find living non-player actor with smallest (next_act_tick, id) <= player_next
+            let next_npc = state
+                .actors
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| a.is_alive() && !a.is_player && a.next_act_tick <= player_next)
+                .min_by_key(|(_, a)| (a.next_act_tick, a.id))
+                .map(|(idx, a)| (idx, a.next_act_tick));
+
+            let Some((npc_idx, npc_tick)) = next_npc else {
+                break;
+            };
+
+            if npc_tick > state.world_tick {
+                state.world_tick = npc_tick;
+            }
+
+            // Advance continuous status effects up to state.world_tick for this actor
+            advance_actor_statuses(state, reg, npc_idx, state.world_tick, &mut events);
+            if !state.actors[npc_idx].is_alive() {
+                continue;
+            }
+
+            let Some(cur_p_idx) = state.player_idx() else {
+                break;
+            };
+            if !state.actors[cur_p_idx].is_alive() {
+                break;
+            }
+            // Also ensure player status effects are up-to-date before NPC strikes
+            advance_actor_statuses(state, reg, cur_p_idx, state.world_tick, &mut events);
+            if !state.actors[cur_p_idx].is_alive() {
+                break;
+            }
+
+            let npc_delta = run_single_ai_step(state, reg, npc_idx, cur_p_idx, &mut events);
+            state.actors[npc_idx].next_act_tick = state.world_tick + npc_delta.max(10);
+
+            if is_resting {
+                let p_fp = state.actors[cur_p_idx].footprint;
+                let p_vis = state.actors[cur_p_idx].vision_radius;
+                let a_fp = state.actors[npc_idx].footprint;
+                if state.actors[npc_idx].is_alive()
+                    && state.actors[npc_idx].is_hostile_to(&state.actors[cur_p_idx])
+                    && a_fp.edge_distance(p_fp) <= p_vis
+                    && has_line_of_sight(&state.grid, p_fp, a_fp)
+                {
+                    player_next = state.world_tick;
+                    state.actors[cur_p_idx].next_act_tick = player_next;
+                    events.push(GameEvent::Info {
+                        tick: state.world_tick,
+                        message: "Your rest is interrupted by a nearby hostile!".into(),
+                    });
+                    break;
+                }
+            }
+        }
+
+        // Advance world_tick to player's next_act_tick if player survived
+        if state.player().is_some_and(|p| p.is_alive()) {
+            state.world_tick = state.world_tick.max(player_next);
+            let mut ids: Vec<u64> = state
+                .actors
+                .iter()
+                .filter(|a| a.is_alive())
+                .map(|a| a.id)
+                .collect();
+            ids.sort();
+            for aid in ids {
+                if let Some(idx) = state.actors.iter().position(|a| a.id == aid) {
+                    advance_actor_statuses(state, reg, idx, state.world_tick, &mut events);
+                }
+            }
+        }
+
+        state.recompute_fov();
+    }
+
+    state.event_history.extend(events.iter().cloned());
+    if state.event_history.len() > 200 {
+        let excess = state.event_history.len() - 200;
+        state.event_history.drain(0..excess);
+    }
+
+    events
+}
+
+/// Evaluates continuous status effects (Bleed, Stamina regen, Stagger decay) strictly per 100 world ticks (1.00s).
+fn advance_actor_statuses(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    idx: usize,
+    target_tick: u64,
+    events: &mut Vec<GameEvent>,
+) {
+    while state.actors[idx].is_alive()
+        && target_tick.saturating_sub(state.actors[idx].last_status_tick) >= 100
+    {
+        state.actors[idx].last_status_tick += 100;
+        let tick = state.actors[idx].last_status_tick;
+
+        if state.actors[idx].stagger_turns > 0 {
+            state.actors[idx].stagger_turns -= 1;
+        }
+
+        if state.actors[idx].bleed_turns > 0 {
+            state.actors[idx].bleed_turns -= 1;
+            state.actors[idx].hp = (state.actors[idx].hp - 1).max(0);
+            let fp = state.actors[idx].footprint;
+            state.decals.insert((fp.x, fp.y), DecalKind::Blood);
+            if !state.actors[idx].is_alive() {
+                handle_actor_death(state, reg, idx, tick, events);
+                break;
+            }
+        }
+
+        let max_s = state.actors[idx].max_stamina;
+        state.actors[idx].stamina = (state.actors[idx].stamina + 4).min(max_s);
+    }
+}
+
+fn closed_door_on_footprint(grid: &TileGrid, fp: Footprint) -> Option<u32> {
+    for (tx, ty) in fp.tiles() {
+        if let Some(TileKind::LinkedDoor {
+            door_id,
+            open: false,
+        }) = grid.get(tx, ty)
+        {
+            return Some(door_id);
+        }
+    }
+    None
+}
+
+fn execute_player_attack(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    p_idx: usize,
+    target_id: u64,
+    events: &mut Vec<GameEvent>,
+) -> u64 {
+    let now = state.world_tick;
+    let Some(t_idx) = state
+        .actors
+        .iter()
+        .position(|a| a.id == target_id && a.is_alive())
+    else {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "Target is no longer alive.".into(),
+        });
+        return 0;
+    };
+    let p_fp = state.actors[p_idx].footprint;
+    let t_fp = state.actors[t_idx].footprint;
+    let (pcx, pcy) = p_fp.center_f32();
+    let (tcx, tcy) = t_fp.center_f32();
+    let fdx = (tcx - pcx).round() as i32;
+    let fdy = (tcy - pcy).round() as i32;
+    if fdx != 0 || fdy != 0 {
+        state.actors[p_idx].facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
+    }
+    let dist = p_fp.edge_distance(t_fp);
+
+    let Some(weapon) = state.actors[p_idx].equipment.main_weapon_def(reg).cloned() else {
+        events.push(GameEvent::Error {
+            tick: now,
+            message: "No main-hand weapon equipped.".into(),
+        });
+        return 0;
+    };
+
+    if dist > weapon.reach_tiles {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!(
+                "Target is out of reach (dist {}, weapon reach {}).",
+                dist, weapon.reach_tiles
+            ),
+        });
+        return 0;
+    }
+
+    if weapon.is_ranged && !has_line_of_sight(&state.grid, p_fp, t_fp) {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "No clear line of sight to target.".into(),
+        });
+        return 0;
+    }
+
+    let stance = state.actors[p_idx].stance_def(reg).cloned();
+    let stam_cost = ((weapon.stamina_cost as f32)
+        * stance.as_ref().map(|s| s.stamina_mult).unwrap_or(1.0)
+        + state.actors[p_idx].equipment.stamina_penalty(reg) as f32)
+        .round() as i32;
+
+    if state.actors[p_idx].stamina < stam_cost {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "Too exhausted! Wait or switch to a lighter stance.".into(),
+        });
+        return 0;
+    }
+    state.actors[p_idx].stamina -= stam_cost;
+    state.actors[p_idx].last_attack_tick = Some(now);
+
+    let is_sweep = stance.as_ref().is_some_and(|s| s.sweep_arc);
+    let mut target_indices = vec![t_idx];
+    if is_sweep && !weapon.is_ranged {
+        for (idx, a) in state.actors.iter().enumerate() {
+            if idx != t_idx
+                && idx != p_idx
+                && a.is_alive()
+                && a.is_hostile_to(&state.actors[p_idx])
+                && p_fp.edge_distance(a.footprint) <= weapon.reach_tiles
+            {
+                target_indices.push(idx);
+            }
+        }
+    }
+
+    let duration_ticks = state.actors[p_idx].attack_ticks(reg);
+    let impact_tick = calc_impact_tick(now, duration_ticks);
+    let mut first_target_center: Option<(f32, f32)> = None;
+
+    for idx in target_indices {
+        let attacker_snapshot = state.actors[p_idx].clone();
+        let def_stance = state.actors[idx].stance_def(reg).cloned();
+        let outcome = resolve_attack(
+            &attacker_snapshot,
+            &mut state.actors[idx],
+            &weapon,
+            stance.as_ref(),
+            def_stance.as_ref(),
+            false,
+            reg,
+            &mut state.rng,
+        );
+        let defender_id = state.actors[idx].id;
+        let defender_name = state.actors[idx].name.clone();
+        let dfp = state.actors[idx].footprint;
+        if first_target_center.is_none() {
+            first_target_center = Some((
+                dfp.x as f32 + dfp.w as f32 * 0.5,
+                dfp.y as f32 + dfp.h as f32 * 0.5,
+            ));
+        }
+        if outcome.total_damage >= 3 {
+            state.decals.insert((dfp.x, dfp.y), DecalKind::Blood);
+        }
+        events.push(GameEvent::AttackResolved {
+            tick: now,
+            attacker_id: attacker_snapshot.id,
+            attacker_name: attacker_snapshot.name,
+            defender_id,
+            defender_name,
+            weapon_name: weapon.name.clone(),
+            duration_ticks,
+            impact_tick,
+            outcome,
+        });
+        if !state.actors[idx].is_alive() {
+            handle_actor_death(state, reg, idx, now, events);
+        }
+    }
+
+    record_actor_action(
+        &mut state.actors[p_idx],
+        ActorActionKind::Attack,
+        now,
+        duration_ticks,
+        None,
+        first_target_center,
+    );
+    duration_ticks
+}
+
+/// Computes the exact tick at which melee/weapon contact occurs (`42%` into the action).
+fn calc_impact_tick(start_tick: u64, duration_ticks: u64) -> u64 {
+    start_tick + ((duration_ticks as f32 * 0.42).round() as u64).max(1)
+}
+
+/// Records an actor's active animation span so the frontend can scrub/freeze at `world_tick`.
+fn record_actor_action(
+    actor: &mut Actor,
+    kind: ActorActionKind,
+    start_tick: u64,
+    duration_ticks: u64,
+    from: Option<(i32, i32)>,
+    target: Option<(f32, f32)>,
+) {
+    actor.action_kind = kind;
+    actor.action_start_tick = start_tick;
+    actor.action_end_tick = start_tick + duration_ticks.max(1);
+    actor.action_from = from;
+    actor.action_target = target;
+}
+
+fn handle_actor_death(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    idx: usize,
+    tick: u64,
+    events: &mut Vec<GameEvent>,
+) {
+    let actor = &mut state.actors[idx];
+    actor.telegraph = None;
+    let actor_id = actor.id;
+    let actor_name = actor.name.clone();
+    let drop_x = actor.footprint.x;
+    let drop_y = actor.footprint.y;
+
+    let mut drops = Vec::new();
+    for item in actor.equipment.take_all_items() {
+        let droppable = match &item.kind {
+            crate::items::ItemKind::Weapon(id) => reg.weapons.get(id).is_some_and(|w| w.droppable),
+            crate::items::ItemKind::Armour(_)
+            | crate::items::ItemKind::Accessory(_)
+            | crate::items::ItemKind::Consumable(_) => true,
+        };
+        if droppable {
+            drops.push(item);
+        }
+    }
+    drops.append(&mut actor.inventory.take_all_items());
+
+    let dropped_count = drops.len();
+    for item in drops {
+        state.ground_items.push(GroundItem {
+            x: drop_x,
+            y: drop_y,
+            item,
+        });
+    }
+
+    events.push(GameEvent::ActorDied {
+        tick,
+        actor_id,
+        actor_name,
+        dropped_count,
+    });
+}
+
+fn run_single_ai_step(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    a_idx: usize,
+    p_idx: usize,
+    events: &mut Vec<GameEvent>,
+) -> u64 {
+    let now = state.world_tick;
+    let ai_type = state.actors[a_idx].ai_archetype;
+    let a_fp = state.actors[a_idx].footprint;
+    let p_fp = state.actors[p_idx].footprint;
+    let dist = a_fp.edge_distance(p_fp);
+    let vision = state.actors[a_idx].vision_radius;
+
+    // Resolve pending telegraphed brute sweep on exact scheduled tick
+    if let Some(tel) = state.actors[a_idx].telegraph.take() {
+        let rec_ticks = state.actors[a_idx].scale_ticks(BASE_OGRE_RECOVERY_TICKS, 1.0, reg);
+        let impact_tick = calc_impact_tick(now, rec_ticks);
+        let mut hits = 0usize;
+        if let Some(weapon) = state.actors[a_idx].equipment.main_weapon_def(reg).cloned() {
+            let p_overlaps = tel
+                .target_tiles
+                .iter()
+                .any(|&(tx, ty)| state.actors[p_idx].footprint.contains(tx, ty));
+            if p_overlaps {
+                hits += 1;
+                let attacker_snap = state.actors[a_idx].clone();
+                let att_stance = attacker_snap.stance_def(reg).cloned();
+                let def_stance = state.actors[p_idx].stance_def(reg).cloned();
+                let outcome = resolve_attack(
+                    &attacker_snap,
+                    &mut state.actors[p_idx],
+                    &weapon,
+                    att_stance.as_ref(),
+                    def_stance.as_ref(),
+                    false,
+                    reg,
+                    &mut state.rng,
+                );
+                events.push(GameEvent::AttackResolved {
+                    tick: now,
+                    attacker_id: attacker_snap.id,
+                    attacker_name: attacker_snap.name,
+                    defender_id: state.actors[p_idx].id,
+                    defender_name: state.actors[p_idx].name.clone(),
+                    weapon_name: tel.attack_name.clone(),
+                    duration_ticks: rec_ticks,
+                    impact_tick,
+                    outcome,
+                });
+            }
+        }
+        for &(tx, ty) in &tel.target_tiles {
+            state.decals.insert((tx, ty), DecalKind::Scorch);
+        }
+        events.push(GameEvent::TelegraphExecuted {
+            tick: now,
+            actor_id: state.actors[a_idx].id,
+            actor_name: state.actors[a_idx].name.clone(),
+            attack_name: tel.attack_name,
+            hits,
+        });
+        state.actors[a_idx].last_attack_tick = Some(now);
+        let p_center = (
+            p_fp.x as f32 + p_fp.w as f32 * 0.5,
+            p_fp.y as f32 + p_fp.h as f32 * 0.5,
+        );
+        record_actor_action(
+            &mut state.actors[a_idx],
+            ActorActionKind::Attack,
+            now,
+            rec_ticks,
+            None,
+            Some(p_center),
+        );
+        return rec_ticks;
+    }
+
+    // Perception check
+    if dist > vision || !has_line_of_sight(&state.grid, a_fp, p_fp) {
+        if !(ai_type == AiArchetype::VerminFlanker && dist <= 14) {
+            let idle_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
+            record_actor_action(
+                &mut state.actors[a_idx],
+                ActorActionKind::Idle,
+                now,
+                idle_ticks,
+                None,
+                None,
+            );
+            return idle_ticks;
+        }
+    }
+
+    let reach = state.actors[a_idx].weapon_reach(reg);
+
+    // TelegraphedBrute winds up a visible multi-tile smash scheduled at exact tick
+    if ai_type == AiArchetype::TelegraphedBrute && dist <= reach + 1 {
+        let target_tiles = compute_ogre_telegraph_tiles(&state.grid, a_fp, p_fp, reach);
+        if !target_tiles.is_empty() {
+            let tile_count = target_tiles.len();
+            let weapon_name = state.actors[a_idx]
+                .equipment
+                .main_weapon_def(reg)
+                .map(|w| w.name.as_str())
+                .unwrap_or("Heavy");
+            let attack_name = format!("{weapon_name} Sweep");
+            let executes_at_tick = now + BASE_OGRE_WINDUP_TICKS;
+            state.actors[a_idx].telegraph = Some(TelegraphedAttack {
+                attack_name: attack_name.clone(),
+                target_tiles,
+                raw_blunt: 28,
+                stagger_power: 30,
+                executes_at_tick,
+            });
+            events.push(GameEvent::TelegraphStarted {
+                tick: now,
+                actor_id: state.actors[a_idx].id,
+                actor_name: state.actors[a_idx].name.clone(),
+                attack_name,
+                tile_count,
+                executes_at_tick,
+            });
+            let p_center = (
+                p_fp.x as f32 + p_fp.w as f32 * 0.5,
+                p_fp.y as f32 + p_fp.h as f32 * 0.5,
+            );
+            record_actor_action(
+                &mut state.actors[a_idx],
+                ActorActionKind::Windup,
+                now,
+                BASE_OGRE_WINDUP_TICKS,
+                None,
+                Some(p_center),
+            );
+            return BASE_OGRE_WINDUP_TICKS;
+        }
+    }
+
+    // TacticalSoldier defensive stance switch when wounded (data-driven by block_bonus)
+    if ai_type == AiArchetype::TacticalSoldier {
+        let hp_ratio = state.actors[a_idx].hp as f32 / state.actors[a_idx].max_hp.max(1) as f32;
+        if hp_ratio < 0.45 && state.actors[a_idx].equipment.off_hand.is_some() {
+            if let Some(def_stance) = reg
+                .ordered_stances()
+                .into_iter()
+                .max_by(|a, b| a.block_bonus.total_cmp(&b.block_bonus))
+            {
+                if def_stance.block_bonus > 0.15 && state.actors[a_idx].stance_id != def_stance.id {
+                    state.actors[a_idx].stance_id = def_stance.id.clone();
+                }
+            }
+        }
+    }
+
+    // Standard melee attack if in reach
+    if dist <= reach {
+        if let Some(weapon) = state.actors[a_idx].equipment.main_weapon_def(reg).cloned() {
+            let attacker_snap = state.actors[a_idx].clone();
+            let att_stance = attacker_snap.stance_def(reg).cloned();
+            let def_stance = state.actors[p_idx].stance_def(reg).cloned();
+            let flanking = ai_type == AiArchetype::VerminFlanker
+                && state
+                    .actors
+                    .iter()
+                    .filter(|a| {
+                        a.is_alive() && !a.is_player && a.footprint.edge_distance(p_fp) <= 2
+                    })
+                    .count()
+                    >= 2;
+            let outcome = resolve_attack(
+                &attacker_snap,
+                &mut state.actors[p_idx],
+                &weapon,
+                att_stance.as_ref(),
+                def_stance.as_ref(),
+                flanking,
+                reg,
+                &mut state.rng,
+            );
+            let atk_ticks = state.actors[a_idx].attack_ticks(reg);
+            let impact_tick = calc_impact_tick(now, atk_ticks);
+            events.push(GameEvent::AttackResolved {
+                tick: now,
+                attacker_id: attacker_snap.id,
+                attacker_name: attacker_snap.name,
+                defender_id: state.actors[p_idx].id,
+                defender_name: state.actors[p_idx].name.clone(),
+                weapon_name: weapon.name.clone(),
+                duration_ticks: atk_ticks,
+                impact_tick,
+                outcome,
+            });
+            state.actors[a_idx].last_attack_tick = Some(now);
+            let p_center = (
+                p_fp.x as f32 + p_fp.w as f32 * 0.5,
+                p_fp.y as f32 + p_fp.h as f32 * 0.5,
+            );
+            record_actor_action(
+                &mut state.actors[a_idx],
+                ActorActionKind::Attack,
+                now,
+                atk_ticks,
+                None,
+                Some(p_center),
+            );
+            return atk_ticks;
+        }
+    }
+
+    // Footprint-aware A* steering toward player
+    let aid = state.actors[a_idx].id;
+    if let Some((dx, dy)) = next_footprint_step(&state.grid, aid, a_fp, p_fp, &state.actors) {
+        let next_fp = a_fp.shifted(dx, dy);
+        if state.grid.can_place_footprint(next_fp) && state.is_footprint_free(next_fp, Some(aid)) {
+            state.actors[a_idx].footprint = next_fp;
+            state.actors[a_idx].facing = (dx, dy);
+            let mv_ticks = state.actors[a_idx].move_ticks(dx, dy, false, reg);
+            record_actor_action(
+                &mut state.actors[a_idx],
+                ActorActionKind::Move,
+                now,
+                mv_ticks,
+                Some((a_fp.x, a_fp.y)),
+                None,
+            );
+            events.push(GameEvent::Moved {
+                tick: now,
+                actor_id: aid,
+                from_x: a_fp.x,
+                from_y: a_fp.y,
+                x: next_fp.x,
+                y: next_fp.y,
+                duration_ticks: mv_ticks,
+                nudged: false,
+            });
+            return mv_ticks;
+        }
+    }
+
+    let idle_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
+    record_actor_action(
+        &mut state.actors[a_idx],
+        ActorActionKind::Idle,
+        now,
+        idle_ticks,
+        None,
+        None,
+    );
+    idle_ticks
+}

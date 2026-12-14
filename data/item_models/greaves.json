@@ -1,0 +1,15 @@
+{
+  "id": "greaves",
+  "name": "Steel Greaves",
+  "scale": 1.0,
+  "rot_deg": [8, -22, 0],
+  "materials": {
+    "primary": { "rgb": [196, 206, 220], "metalness": 0.9, "roughness": 0.22 },
+    "trim": { "rgb": [184, 148, 76], "metalness": 0.78, "roughness": 0.35 }
+  },
+  "parts": [
+    { "material_role": "primary", "offset": [-0.12, 0.14, 0], "mirror_x": true, "kind": "frustum", "bottom": [0.17, 0.18], "top": [0.20, 0.21], "height": 0.34, "sides": 6 },
+    { "material_role": "trim", "offset": [-0.12, -0.02, 0.03], "mirror_x": true, "kind": "ellipsoid", "radii": [0.10, 0.08, 0.09], "segments": 6 },
+    { "material_role": "primary", "offset": [-0.12, -0.24, 0], "mirror_x": true, "kind": "frustum", "bottom": [0.13, 0.14], "top": [0.17, 0.18], "height": 0.36, "sides": 6 }
+  ]
+}

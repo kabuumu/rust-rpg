@@ -1,0 +1,209 @@
+{
+  "id": "bow",
+  "name": "Yew Longbow",
+  "scale": 1.0,
+  "rot_deg": [
+    0,
+    26,
+    -8
+  ],
+  "icon_rot_deg": [
+    10,
+    24,
+    -24
+  ],
+  "grip_offset": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "grip_rot_deg": [
+    0.0,
+    0.0,
+    -90.0
+  ],
+  "hand_scale": 1.25,
+  "ground_rot_deg": [
+    90.0,
+    0.0,
+    15.0
+  ],
+  "ground_scale": 0.85,
+  "materials": {
+    "primary": {
+      "rgb": [
+        158,
+        106,
+        58
+      ],
+      "metalness": 0.0,
+      "roughness": 0.75
+    },
+    "trim": {
+      "rgb": [
+        222,
+        210,
+        184
+      ],
+      "metalness": 0.0,
+      "roughness": 0.9
+    },
+    "grip": {
+      "rgb": [
+        92,
+        60,
+        38
+      ],
+      "metalness": 0.0,
+      "roughness": 0.85
+    }
+  },
+  "parts": [
+    {
+      "material_role": "grip",
+      "offset": [
+        0.06,
+        -0.1,
+        0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.082,
+        0.082
+      ],
+      "top": [
+        0.082,
+        0.082
+      ],
+      "height": 0.2,
+      "sides": 6
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        0.06,
+        0.09,
+        0
+      ],
+      "rot_deg": [
+        0,
+        0,
+        16
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.084,
+        0.074
+      ],
+      "top": [
+        0.07,
+        0.062
+      ],
+      "height": 0.24,
+      "sides": 6
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        -0.006,
+        0.31,
+        0
+      ],
+      "rot_deg": [
+        0,
+        0,
+        34
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.07,
+        0.062
+      ],
+      "top": [
+        0.052,
+        0.048
+      ],
+      "height": 0.25,
+      "sides": 6
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        0.06,
+        -0.09,
+        0
+      ],
+      "rot_deg": [
+        0,
+        0,
+        164
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.084,
+        0.074
+      ],
+      "top": [
+        0.07,
+        0.062
+      ],
+      "height": 0.24,
+      "sides": 6
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        -0.006,
+        -0.31,
+        0
+      ],
+      "rot_deg": [
+        0,
+        0,
+        146
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.07,
+        0.062
+      ],
+      "top": [
+        0.052,
+        0.048
+      ],
+      "height": 0.25,
+      "sides": 6
+    }
+  ],
+  "grip_anchor": [
+    0.06,
+    0.0,
+    0.0
+  ],
+  "offhand_grip_anchor": [
+    -0.145,
+    0.0,
+    0.0
+  ],
+  "mount_socket": "OffHand",
+  "tip_anchor": [
+    0.14,
+    0.0,
+    0.0
+  ],
+  "bowstring": {
+    "top": [
+      -0.145,
+      0.51,
+      0.0
+    ],
+    "bottom": [
+      -0.145,
+      -0.51,
+      0.0
+    ],
+    "radius": 0.016,
+    "max_draw": 0.3,
+    "material_role": "trim"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "id": "lantern_charm",
+  "name": "Brass Lantern Charm",
+  "scale": 1.0,
+  "rot_deg": [12, -24, 0],
+  "icon_rot_deg": [14, -22, 0],
+  "materials": {
+    "primary": { "rgb": [214, 168, 70], "metalness": 0.85, "roughness": 0.28 },
+    "glass": { "rgb": [255, 214, 120], "metalness": 0.1, "roughness": 0.2, "emissive": 1.0, "pulse_hz": 1.2 }
+  },
+  "parts": [
+    { "material_role": "primary", "offset": [0, -0.24, 0], "kind": "frustum", "bottom": [0.26, 0.26], "top": [0.22, 0.22], "height": 0.08, "sides": 6 },
+    { "material_role": "glass", "offset": [0, -0.02, 0], "kind": "frustum", "bottom": [0.20, 0.20], "top": [0.24, 0.24], "height": 0.36, "sides": 6 },
+    { "material_role": "primary", "offset": [0, 0.22, 0], "kind": "cone", "base": [0.28, 0.28], "height": 0.14, "sides": 6 },
+    { "material_role": "primary", "offset": [0, 0.34, 0], "rot_deg": [90, 0, 0], "kind": "frustum", "bottom": [0.14, 0.14], "top": [0.14, 0.14], "height": 0.04, "sides": 6 }
+  ],
+  "light_emitter": {
+    "radius": 4.5,
+    "rgb": [255, 200, 110],
+    "offset": [0.0, 0.0, 0.0],
+    "flicker": 0.12,
+    "pulse_hz": 1.2
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "id": "crystal_obelisk",
+  "name": "Arcane Crystal Obelisk",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "showcase_group": "weird_props",
+  "showcase_order": 1,
+  "materials": {
+    "basalt": { "rgb": [52, 58, 76], "metalness": 0.12, "roughness": 0.8 },
+    "rune_trim": { "rgb": [116, 178, 212], "metalness": 0.55, "roughness": 0.4, "emissive": 0.65, "pulse_hz": 1.2 },
+    "crystal": { "rgb": [96, 224, 255], "metalness": 0.25, "roughness": 0.2, "emissive": 0.95, "flicker": 0.05, "pulse_hz": 1.4 },
+    "violet_core": { "rgb": [174, 118, 255], "metalness": 0.15, "roughness": 0.25, "emissive": 1.0, "pulse_hz": 1.8 }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.008, 0.0] },
+    {
+      "id": "monolith",
+      "parent": "root",
+      "offset": [0.0, 0.48, 0.0],
+      "oscillate": { "axis": "y", "amp": 0.10, "hz": 0.9, "phase": 0.0 }
+    },
+    {
+      "id": "orbit_l",
+      "parent": "monolith",
+      "offset": [-0.30, 0.45, 0.0],
+      "mirror_x": true,
+      "oscillate": { "axis": "y", "amp": 0.08, "hz": 1.5, "phase": 1.2 }
+    }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "basalt",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.78, 0.78],
+      "top": [0.62, 0.62],
+      "height": 0.26,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "rune_trim",
+      "offset": [0.0, 0.26, 0.0],
+      "kind": "frustum",
+      "bottom": [0.58, 0.58],
+      "top": [0.50, 0.50],
+      "height": 0.08,
+      "sides": 6
+    },
+    {
+      "bone": "monolith",
+      "material": "crystal",
+      "offset": [0.0, 0.0, 0.0],
+      "rot_deg": [180.0, 0.0, 0.0],
+      "kind": "cone",
+      "base": [0.34, 0.34],
+      "height": 0.24,
+      "sides": 6
+    },
+    {
+      "bone": "monolith",
+      "material": "crystal",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.34, 0.34],
+      "top": [0.26, 0.26],
+      "height": 0.72,
+      "sides": 6
+    },
+    {
+      "bone": "monolith",
+      "material": "violet_core",
+      "offset": [0.0, 0.72, 0.0],
+      "kind": "cone",
+      "base": [0.26, 0.26],
+      "height": 0.42,
+      "sides": 6
+    },
+    {
+      "bone": "orbit_l",
+      "material": "violet_core",
+      "mirror_x": true,
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "cone",
+      "base": [0.10, 0.10],
+      "height": 0.26,
+      "sides": 4
+    }
+  ],
+  "light_emitter": {
+    "radius": 6.5,
+    "rgb": [110, 215, 255],
+    "offset": [0.0, 1.2, 0.0],
+    "flicker": 0.06,
+    "pulse_hz": 1.2
+  }
+}

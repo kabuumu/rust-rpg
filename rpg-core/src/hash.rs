@@ -1,0 +1,127 @@
+use crate::game::GameState;
+use crate::grid::TileKind;
+
+const FNV_OFFSET: u64 = 0xcbf29ce484222325;
+const FNV_PRIME: u64 = 0x100000001b3;
+
+#[inline]
+fn mix_bytes(h: &mut u64, bytes: &[u8]) {
+    for &b in bytes {
+        *h ^= b as u64;
+        *h = h.wrapping_mul(FNV_PRIME);
+    }
+}
+
+#[inline]
+fn mix_u64(h: &mut u64, v: u64) {
+    mix_bytes(h, &v.to_le_bytes());
+}
+
+#[inline]
+fn mix_i32(h: &mut u64, v: i32) {
+    mix_bytes(h, &v.to_le_bytes());
+}
+
+#[inline]
+fn mix_str(h: &mut u64, s: &str) {
+    mix_u64(h, s.len() as u64);
+    mix_bytes(h, s.as_bytes());
+}
+
+/// Canonical 64-bit FNV-1a state hash for deterministic replay verification.
+pub fn state_hash(state: &GameState) -> u64 {
+    let mut h = FNV_OFFSET;
+    mix_u64(&mut h, state.seed);
+    mix_u64(&mut h, state.turn);
+    mix_u64(&mut h, state.world_tick);
+    mix_u64(&mut h, state.last_action_ticks);
+    mix_u64(&mut h, state.next_actor_id);
+    mix_u64(&mut h, state.next_item_id);
+    mix_u64(&mut h, state.rng.get_stream());
+    mix_u64(&mut h, state.rng.get_word_pos() as u64);
+
+    mix_u64(&mut h, state.grid.width as u64);
+    mix_u64(&mut h, state.grid.height as u64);
+    for tile in &state.grid.tiles {
+        match *tile {
+            TileKind::Floor => mix_bytes(&mut h, &[0]),
+            TileKind::Wall => mix_bytes(&mut h, &[1]),
+            TileKind::Grate1x1 => mix_bytes(&mut h, &[2]),
+            TileKind::Pillar => mix_bytes(&mut h, &[3]),
+            TileKind::Rubble => mix_bytes(&mut h, &[4]),
+            TileKind::LinkedDoor { door_id, open } => {
+                mix_bytes(&mut h, &[5, u8::from(open)]);
+                mix_u64(&mut h, door_id as u64);
+            }
+        }
+    }
+
+    let mut actor_indices: Vec<usize> = (0..state.actors.len()).collect();
+    actor_indices.sort_by_key(|&i| state.actors[i].id);
+    mix_u64(&mut h, actor_indices.len() as u64);
+    for idx in actor_indices {
+        let a = &state.actors[idx];
+        mix_u64(&mut h, a.id);
+        mix_str(&mut h, &a.def_id);
+        mix_i32(&mut h, a.footprint.x);
+        mix_i32(&mut h, a.footprint.y);
+        mix_u64(&mut h, a.footprint.w as u64);
+        mix_u64(&mut h, a.footprint.h as u64);
+        mix_i32(&mut h, a.hp);
+        mix_i32(&mut h, a.stamina);
+        mix_u64(&mut h, a.next_act_tick);
+        mix_u64(&mut h, a.last_status_tick);
+        mix_u64(&mut h, a.last_attack_tick.unwrap_or(u64::MAX));
+        mix_str(&mut h, &a.stance_id);
+        mix_u64(&mut h, a.stagger_turns as u64);
+        mix_u64(&mut h, a.bleed_turns as u64);
+        if let Some(tel) = &a.telegraph {
+            mix_bytes(&mut h, &[1]);
+            mix_u64(&mut h, tel.executes_at_tick);
+            mix_u64(&mut h, tel.target_tiles.len() as u64);
+            for &(tx, ty) in &tel.target_tiles {
+                mix_i32(&mut h, tx);
+                mix_i32(&mut h, ty);
+            }
+        } else {
+            mix_bytes(&mut h, &[0]);
+        }
+
+        let mut eq_items = a.equipment.all_items();
+        eq_items.sort_by_key(|i| i.instance_id);
+        mix_u64(&mut h, eq_items.len() as u64);
+        for it in eq_items {
+            mix_u64(&mut h, it.instance_id);
+            mix_i32(&mut h, it.durability);
+        }
+
+        mix_bytes(&mut h, &[a.inventory.width, a.inventory.height]);
+        let mut inv_placements: Vec<_> = a.inventory.placements.iter().collect();
+        inv_placements.sort_by_key(|p| p.item.instance_id);
+        mix_u64(&mut h, inv_placements.len() as u64);
+        for p in inv_placements {
+            mix_u64(&mut h, p.item.instance_id);
+            mix_bytes(&mut h, &[p.x, p.y, p.w, p.h]);
+            mix_i32(&mut h, p.item.durability);
+        }
+    }
+
+    let mut g_indices: Vec<usize> = (0..state.ground_items.len()).collect();
+    g_indices.sort_by_key(|&i| state.ground_items[i].item.instance_id);
+    mix_u64(&mut h, g_indices.len() as u64);
+    for idx in g_indices {
+        let g = &state.ground_items[idx];
+        mix_i32(&mut h, g.x);
+        mix_i32(&mut h, g.y);
+        mix_u64(&mut h, g.item.instance_id);
+    }
+
+    mix_u64(&mut h, state.decals.len() as u64);
+    for (&(dx, dy), &kind) in &state.decals {
+        mix_i32(&mut h, dx);
+        mix_i32(&mut h, dy);
+        mix_bytes(&mut h, &[kind as u8]);
+    }
+
+    h
+}

@@ -1,0 +1,1175 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::model_schema::{from_json_str, validate_blueprint, ModelBlueprint, TileThemeDef};
+
+/// Phase 2 typed power-source hook for procedural magic contracts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PowerSource {
+    Divine,
+    Demonic,
+    Arcane,
+    Nature,
+}
+
+/// Phase 2 typed item enchantment/contract hook (unused mechanically in Phase 1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ItemMagicHook {
+    pub power_source: PowerSource,
+    pub contract_tag: String,
+    pub resonance_power: i32,
+}
+
+/// Phase 2 typed actor magic contract/corruption hook.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ActorMagicState {
+    pub active_contracts: Vec<String>,
+    pub corruption: i32,
+    pub oath_fidelity: i32,
+}
+
+/// Phase 3 typed overmap region metadata hook (fixed danger band, no global level scaling).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegionMeta {
+    pub region_id: String,
+    pub region_name: String,
+    pub danger_band: u8,
+    pub world_x: i32,
+    pub world_y: i32,
+}
+
+impl Default for RegionMeta {
+    fn default() -> Self {
+        Self {
+            region_id: "watchtower_slice".to_string(),
+            region_name: "Ruined Watchtower & Breached Bailey".to_string(),
+            danger_band: 1,
+            world_x: 0,
+            world_y: 0,
+        }
+    }
+}
+
+/// Phase 4 typed faction standing hook for emergent quests & NPCs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FactionStanding {
+    pub faction_id: String,
+    pub disposition: i32,
+}
+
+/// The 5 single-slot body armour zones (each holds at most one armour item).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum HitZone {
+    Head,
+    Torso,
+    Hands,
+    Legs,
+    Feet,
+}
+
+impl HitZone {
+    pub const ALL: [HitZone; 5] = [
+        HitZone::Head,
+        HitZone::Torso,
+        HitZone::Hands,
+        HitZone::Legs,
+        HitZone::Feet,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            HitZone::Head => "Head",
+            HitZone::Torso => "Torso",
+            HitZone::Hands => "Hands",
+            HitZone::Legs => "Legs",
+            HitZone::Feet => "Feet",
+        }
+    }
+}
+
+/// Material family of an armour piece, used for tooltips, combat-log clarity and armour-shape lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArmourClass {
+    Padded,
+    Leather,
+    Mail,
+    Plate,
+}
+
+impl ArmourClass {
+    pub fn label(self) -> &'static str {
+        match self {
+            ArmourClass::Padded => "Padded",
+            ArmourClass::Leather => "Leather",
+            ArmourClass::Mail => "Mail",
+            ArmourClass::Plate => "Plate",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum AccessoryKind {
+    Cloak,
+    Neck,
+    Belt,
+    Ring,
+    Focus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum HandSlot {
+    MainHand,
+    OffHand,
+    TwoHand,
+}
+
+/// Declarative procedural attack-animation profile of a weapon (presentation hint; no combat stats).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum AttackStyle {
+    #[serde(rename = "slash_1h")]
+    Slash1h,
+    #[serde(rename = "thrust_1h")]
+    Thrust1h,
+    #[serde(rename = "bludgeon_1h")]
+    Bludgeon1h,
+    #[serde(rename = "slash_2h")]
+    Slash2h,
+    #[serde(rename = "thrust_2h")]
+    Thrust2h,
+    #[serde(rename = "bludgeon_2h")]
+    Bludgeon2h,
+    #[serde(rename = "bow_2h")]
+    Bow2h,
+}
+
+impl AttackStyle {
+    pub const ALL: [AttackStyle; 7] = [
+        AttackStyle::Slash1h,
+        AttackStyle::Thrust1h,
+        AttackStyle::Bludgeon1h,
+        AttackStyle::Slash2h,
+        AttackStyle::Thrust2h,
+        AttackStyle::Bludgeon2h,
+        AttackStyle::Bow2h,
+    ];
+
+    pub fn is_two_handed(self) -> bool {
+        matches!(
+            self,
+            AttackStyle::Slash2h
+                | AttackStyle::Thrust2h
+                | AttackStyle::Bludgeon2h
+                | AttackStyle::Bow2h
+        )
+    }
+
+    /// Melee `*_2h` profiles fall back to their one-handed counterpart when the off hand is occupied.
+    pub fn resolved(self, off_hand_occupied: bool) -> AttackStyle {
+        if !off_hand_occupied {
+            return self;
+        }
+        match self {
+            AttackStyle::Slash2h => AttackStyle::Slash1h,
+            AttackStyle::Thrust2h => AttackStyle::Thrust1h,
+            AttackStyle::Bludgeon2h => AttackStyle::Bludgeon1h,
+            other => other,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AttackStyle::Slash1h => "slash_1h",
+            AttackStyle::Thrust1h => "thrust_1h",
+            AttackStyle::Bludgeon1h => "bludgeon_1h",
+            AttackStyle::Slash2h => "slash_2h",
+            AttackStyle::Thrust2h => "thrust_2h",
+            AttackStyle::Bludgeon2h => "bludgeon_2h",
+            AttackStyle::Bow2h => "bow_2h",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum EquipSocket {
+    MainHand,
+    OffHand,
+    Cloak,
+    Neck,
+    Belt,
+    RingLeft,
+    RingRight,
+    Focus,
+}
+
+impl EquipSocket {
+    pub const ALL: [EquipSocket; 8] = [
+        EquipSocket::MainHand,
+        EquipSocket::OffHand,
+        EquipSocket::Cloak,
+        EquipSocket::Neck,
+        EquipSocket::Belt,
+        EquipSocket::RingLeft,
+        EquipSocket::RingRight,
+        EquipSocket::Focus,
+    ];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum AiArchetype {
+    PlayerControlled,
+    VerminFlanker,
+    TacticalSoldier,
+    TelegraphedBrute,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MaterialDef {
+    pub id: String,
+    pub name: String,
+    pub density: f32,
+    pub slash_mult: f32,
+    pub pierce_mult: f32,
+    pub blunt_mult: f32,
+    pub rigidity: f32,
+    pub durability_mult: f32,
+    pub noise_mult: f32,
+    pub arcane_interference: f32,
+    pub color_hex: String,
+    #[serde(default = "default_color_rgb")]
+    pub color_rgb: [u8; 3],
+    #[serde(default = "default_trim_rgb")]
+    pub trim_rgb: [u8; 3],
+    #[serde(default)]
+    pub metalness: f32,
+    #[serde(default = "default_roughness")]
+    pub roughness: f32,
+}
+
+fn default_color_rgb() -> [u8; 3] {
+    [160, 165, 175]
+}
+fn default_trim_rgb() -> [u8; 3] {
+    [110, 95, 78]
+}
+fn default_roughness() -> f32 {
+    0.65
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArmourDef {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub default_material: String,
+    pub zone: HitZone,
+    pub armour_class: ArmourClass,
+    pub base_slash_res: f32,
+    pub base_pierce_res: f32,
+    pub base_blunt_res: f32,
+    pub coverage: f32,
+    /// Fraction of residual blunt force converted into inward shock; `0.0` means the piece cushions blunt hits.
+    #[serde(default)]
+    pub blunt_transmission: f32,
+    pub base_weight_g: u32,
+    pub base_durability: i32,
+    pub base_noise: i32,
+    pub stamina_penalty: i32,
+    pub equip_ticks: u32,
+    pub speed_penalty: i32,
+    pub loot_tier: u8,
+    #[serde(default = "default_armour_silhouette")]
+    pub silhouette: String,
+    #[serde(default = "default_grid_1")]
+    pub grid_w: u8,
+    #[serde(default = "default_grid_1")]
+    pub grid_h: u8,
+    #[serde(default)]
+    pub icon_model_id: Option<String>,
+}
+
+fn default_armour_silhouette() -> String {
+    "quilted".to_string()
+}
+
+fn default_grid_1() -> u8 {
+    1
+}
+
+/// Data-driven accessory (cloak, neck, belt, ring, focus). Every modifier defaults to zero.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccessoryDef {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub slot_kind: AccessoryKind,
+    pub material_id: String,
+    pub silhouette: String,
+    pub loot_tier: u8,
+    #[serde(default = "default_grid_1")]
+    pub grid_w: u8,
+    #[serde(default = "default_grid_1")]
+    pub grid_h: u8,
+    #[serde(default)]
+    pub weight_kg: f32,
+    #[serde(default)]
+    pub equip_ticks: u32,
+    #[serde(default)]
+    pub icon_model_id: Option<String>,
+    #[serde(default)]
+    pub max_hp_bonus: i32,
+    #[serde(default)]
+    pub max_stamina_bonus: i32,
+    #[serde(default)]
+    pub speed_bonus: i32,
+    #[serde(default)]
+    pub slash_res: i32,
+    #[serde(default)]
+    pub pierce_res: i32,
+    #[serde(default)]
+    pub blunt_res: i32,
+    #[serde(default)]
+    pub bleed_resist_pct: u8,
+    #[serde(default)]
+    pub stagger_resist_pct: u8,
+    #[serde(default)]
+    pub consumable_tick_reduction: u32,
+    #[serde(default)]
+    pub arcane_interference: i32,
+    #[serde(default)]
+    pub light_radius_bonus: f32,
+    #[serde(default)]
+    pub noise_delta: i32,
+    #[serde(default)]
+    pub magic_hook: Option<ItemMagicHook>,
+}
+
+/// Summed accessory modifiers (per item or across all worn accessories).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct AccessoryTotals {
+    pub max_hp_bonus: i32,
+    pub max_stamina_bonus: i32,
+    pub speed_bonus: i32,
+    pub slash_res: i32,
+    pub pierce_res: i32,
+    pub blunt_res: i32,
+    pub bleed_resist_pct: u32,
+    pub stagger_resist_pct: u32,
+    pub consumable_tick_reduction: u32,
+    pub arcane_interference: i32,
+    pub light_radius_bonus: f32,
+    pub noise_delta: i32,
+}
+
+impl AccessoryTotals {
+    pub fn add_def(&mut self, d: &AccessoryDef) {
+        self.max_hp_bonus += d.max_hp_bonus;
+        self.max_stamina_bonus += d.max_stamina_bonus;
+        self.speed_bonus += d.speed_bonus;
+        self.slash_res += d.slash_res;
+        self.pierce_res += d.pierce_res;
+        self.blunt_res += d.blunt_res;
+        self.bleed_resist_pct = (self.bleed_resist_pct + d.bleed_resist_pct as u32).min(90);
+        self.stagger_resist_pct = (self.stagger_resist_pct + d.stagger_resist_pct as u32).min(90);
+        self.consumable_tick_reduction += d.consumable_tick_reduction;
+        self.arcane_interference += d.arcane_interference;
+        self.light_radius_bonus += d.light_radius_bonus;
+        self.noise_delta += d.noise_delta;
+    }
+}
+
+impl AccessoryDef {
+    pub fn modifiers(&self) -> AccessoryTotals {
+        let mut t = AccessoryTotals::default();
+        t.add_def(self);
+        t
+    }
+}
+
+fn default_pack_w() -> u8 {
+    10
+}
+
+fn default_pack_h() -> u8 {
+    7
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WeaponDef {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub default_material: String,
+    pub hand_slot: HandSlot,
+    pub weapon_class: String,
+    pub attack_style: AttackStyle,
+    pub reach_tiles: u32,
+    pub attack_ticks: u32,
+    pub swap_ticks: u32,
+    pub stamina_cost: i32,
+    pub slash_dmg: i32,
+    pub pierce_dmg: i32,
+    pub blunt_dmg: i32,
+    pub gap_find_bonus: f32,
+    pub stagger_power: i32,
+    pub block_chance: f32,
+    pub block_mitigation: f32,
+    pub is_ranged: bool,
+    pub can_sweep: bool,
+    pub weight_g: u32,
+    pub base_durability: i32,
+    pub droppable: bool,
+    pub loot_tier: u8,
+    #[serde(default = "default_weapon_silhouette")]
+    pub silhouette: String,
+    #[serde(default = "default_visual_length")]
+    pub visual_length: f32,
+    #[serde(default = "default_grid_1")]
+    pub grid_w: u8,
+    #[serde(default = "default_grid_1")]
+    pub grid_h: u8,
+    #[serde(default)]
+    pub icon_model_id: Option<String>,
+}
+
+fn default_weapon_silhouette() -> String {
+    "sword".to_string()
+}
+fn default_visual_length() -> f32 {
+    0.85
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConsumableDef {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub default_material: String,
+    pub use_ticks: u32,
+    pub heal_hp: i32,
+    pub restore_stamina: i32,
+    pub stops_bleeding: bool,
+    pub weight_g: u32,
+    pub loot_tier: u8,
+    #[serde(default = "default_consumable_silhouette")]
+    pub silhouette: String,
+    #[serde(default = "default_grid_1")]
+    pub grid_w: u8,
+    #[serde(default = "default_grid_1")]
+    pub grid_h: u8,
+    #[serde(default)]
+    pub icon_model_id: Option<String>,
+}
+
+fn default_consumable_silhouette() -> String {
+    "tonic".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StanceDef {
+    pub id: String,
+    pub hotkey: u8,
+    pub name: String,
+    pub description: String,
+    pub slash_mult: f32,
+    pub pierce_mult: f32,
+    pub blunt_mult: f32,
+    pub gap_find_bonus: f32,
+    pub block_bonus: f32,
+    pub stagger_mult: f32,
+    pub time_multiplier: f32,
+    pub stamina_mult: f32,
+    pub move_time_mult: f32,
+    pub preferred_zones: Vec<HitZone>,
+    pub target_weakest_zone: bool,
+    pub sweep_arc: bool,
+}
+
+fn default_model_id() -> String {
+    "human".to_string()
+}
+
+fn default_model_scale() -> f32 {
+    1.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreatureDef {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    pub faction: String,
+    pub footprint_w: u32,
+    pub footprint_h: u32,
+    pub max_hp: i32,
+    pub max_stamina: i32,
+    pub base_speed: u32,
+    pub base_move_ticks: u32,
+    pub base_attack_ticks: u32,
+    pub vision_radius: u32,
+    pub ai_archetype: AiArchetype,
+    pub default_stance: String,
+    pub main_hand: Option<String>,
+    pub off_hand: Option<String>,
+    pub equipped_armour: Vec<String>,
+    #[serde(default)]
+    pub equipped_accessories: Vec<String>,
+    pub inventory_items: Vec<String>,
+    pub color_hex: String,
+    #[serde(default = "default_model_id")]
+    pub model_id: String,
+    #[serde(default = "default_model_scale")]
+    pub model_scale: f32,
+    #[serde(default)]
+    pub palette_overrides: BTreeMap<String, [u8; 3]>,
+    #[serde(default)]
+    pub available_zones: Option<Vec<HitZone>>,
+    #[serde(default)]
+    pub available_sockets: Option<Vec<EquipSocket>>,
+    #[serde(default = "default_pack_w")]
+    pub inventory_grid_w: u8,
+    #[serde(default = "default_pack_h")]
+    pub inventory_grid_h: u8,
+}
+
+impl CreatureDef {
+    /// Resolves supported anatomical hit zones and equipment sockets from TOML overrides or the creature's JSON model bones.
+    pub fn resolved_anatomy(&self, reg: &ContentRegistry) -> (Vec<HitZone>, Vec<EquipSocket>) {
+        let (default_zones, default_sockets) = reg
+            .model_anatomies
+            .get(&self.model_id)
+            .cloned()
+            .unwrap_or_default();
+        let zones = match &self.available_zones {
+            Some(z) => z.clone(),
+            None => default_zones,
+        };
+        let sockets = match &self.available_sockets {
+            Some(s) => s.clone(),
+            None => default_sockets,
+        };
+        (zones, sockets)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ItemKind {
+    Weapon(String),
+    Armour(String),
+    Accessory(String),
+    Consumable(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ItemInstance {
+    pub instance_id: u64,
+    pub kind: ItemKind,
+    pub material_id: String,
+    pub durability: i32,
+    pub max_durability: i32,
+    pub magic_hook: Option<ItemMagicHook>,
+}
+
+impl ItemInstance {
+    pub fn def_id(&self) -> &str {
+        match &self.kind {
+            ItemKind::Weapon(id)
+            | ItemKind::Armour(id)
+            | ItemKind::Accessory(id)
+            | ItemKind::Consumable(id) => id.as_str(),
+        }
+    }
+
+    pub fn is_consumable(&self) -> bool {
+        matches!(self.kind, ItemKind::Consumable(_))
+    }
+
+    pub fn durability_factor(&self) -> f32 {
+        if self.max_durability <= 0 {
+            return 1.0;
+        }
+        let ratio = self.durability.max(0) as f32 / self.max_durability as f32;
+        0.45 + 0.55 * ratio.clamp(0.0, 1.0)
+    }
+
+    pub fn display_name(&self, reg: &ContentRegistry) -> String {
+        let base = match &self.kind {
+            ItemKind::Weapon(id) => reg
+                .weapons
+                .get(id)
+                .map(|w| w.name.as_str())
+                .unwrap_or(id.as_str()),
+            ItemKind::Armour(id) => reg
+                .armour
+                .get(id)
+                .map(|a| a.name.as_str())
+                .unwrap_or(id.as_str()),
+            ItemKind::Accessory(id) => reg
+                .accessories
+                .get(id)
+                .map(|a| a.name.as_str())
+                .unwrap_or(id.as_str()),
+            ItemKind::Consumable(id) => reg
+                .consumables
+                .get(id)
+                .map(|c| c.name.as_str())
+                .unwrap_or(id.as_str()),
+        };
+        let default_mat = match &self.kind {
+            ItemKind::Weapon(id) => reg.weapons.get(id).map(|w| w.default_material.as_str()),
+            ItemKind::Armour(id) => reg.armour.get(id).map(|a| a.default_material.as_str()),
+            ItemKind::Accessory(id) => reg.accessories.get(id).map(|a| a.material_id.as_str()),
+            ItemKind::Consumable(id) => {
+                reg.consumables.get(id).map(|c| c.default_material.as_str())
+            }
+        };
+        if default_mat == Some(self.material_id.as_str()) {
+            base.to_string()
+        } else {
+            let mat_name = reg
+                .materials
+                .get(&self.material_id)
+                .map(|m| m.name.as_str())
+                .unwrap_or(self.material_id.as_str());
+            format!("{} ({})", base, mat_name)
+        }
+    }
+
+    pub fn weight_g(&self, reg: &ContentRegistry) -> u32 {
+        match &self.kind {
+            ItemKind::Weapon(id) => reg.weapons.get(id).map(|w| w.weight_g).unwrap_or(0),
+            ItemKind::Armour(id) => reg.armour.get(id).map(|a| a.base_weight_g).unwrap_or(0),
+            ItemKind::Accessory(id) => reg
+                .accessories
+                .get(id)
+                .map(|a| (a.weight_kg * 1000.0).round() as u32)
+                .unwrap_or(0),
+            ItemKind::Consumable(id) => reg.consumables.get(id).map(|c| c.weight_g).unwrap_or(0),
+        }
+    }
+
+    pub fn equip_ticks(&self, reg: &ContentRegistry) -> u32 {
+        match &self.kind {
+            ItemKind::Weapon(id) => reg.weapons.get(id).map(|w| w.swap_ticks).unwrap_or(75),
+            ItemKind::Armour(id) => reg.armour.get(id).map(|a| a.equip_ticks).unwrap_or(120),
+            ItemKind::Accessory(id) => reg.accessories.get(id).map(|a| a.equip_ticks).unwrap_or(60),
+            ItemKind::Consumable(id) => reg.consumables.get(id).map(|c| c.use_ticks).unwrap_or(60),
+        }
+    }
+
+    pub fn grid_size(&self, reg: &ContentRegistry) -> (u8, u8) {
+        match &self.kind {
+            ItemKind::Weapon(id) => reg
+                .weapons
+                .get(id)
+                .map(|w| (w.grid_w.max(1), w.grid_h.max(1)))
+                .unwrap_or((1, 1)),
+            ItemKind::Armour(id) => reg
+                .armour
+                .get(id)
+                .map(|a| (a.grid_w.max(1), a.grid_h.max(1)))
+                .unwrap_or((1, 1)),
+            ItemKind::Accessory(id) => reg
+                .accessories
+                .get(id)
+                .map(|a| (a.grid_w.max(1), a.grid_h.max(1)))
+                .unwrap_or((1, 1)),
+            ItemKind::Consumable(id) => reg
+                .consumables
+                .get(id)
+                .map(|c| (c.grid_w.max(1), c.grid_h.max(1)))
+                .unwrap_or((1, 1)),
+        }
+    }
+
+    pub fn icon_model_id(&self, reg: &ContentRegistry) -> String {
+        match &self.kind {
+            ItemKind::Weapon(id) => reg
+                .weapons
+                .get(id)
+                .map(|w| {
+                    w.icon_model_id
+                        .clone()
+                        .unwrap_or_else(|| w.silhouette.clone())
+                })
+                .unwrap_or_else(|| "sword".to_string()),
+            ItemKind::Armour(id) => reg
+                .armour
+                .get(id)
+                .map(|a| {
+                    a.icon_model_id
+                        .clone()
+                        .unwrap_or_else(|| a.silhouette.clone())
+                })
+                .unwrap_or_else(|| "quilted".to_string()),
+            ItemKind::Accessory(id) => reg
+                .accessories
+                .get(id)
+                .map(|a| {
+                    a.icon_model_id
+                        .clone()
+                        .unwrap_or_else(|| a.silhouette.clone())
+                })
+                .unwrap_or_else(|| "ring".to_string()),
+            ItemKind::Consumable(id) => reg
+                .consumables
+                .get(id)
+                .map(|c| {
+                    c.icon_model_id
+                        .clone()
+                        .unwrap_or_else(|| c.silhouette.clone())
+                })
+                .unwrap_or_else(|| "tonic".to_string()),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct MaterialsFile {
+    materials: Vec<MaterialDef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ArmourFile {
+    armour: Vec<ArmourDef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AccessoriesFile {
+    accessories: Vec<AccessoryDef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WeaponsFile {
+    weapons: Vec<WeaponDef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ConsumablesFile {
+    consumables: Vec<ConsumableDef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StancesFile {
+    stances: Vec<StanceDef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CreaturesFile {
+    creatures: Vec<CreatureDef>,
+}
+
+/// Central immutable data registry loaded exclusively from `data/*.toml` and `data/models/*.json`.
+#[derive(Debug, Clone)]
+pub struct ContentRegistry {
+    pub materials: BTreeMap<String, MaterialDef>,
+    pub armour: BTreeMap<String, ArmourDef>,
+    pub accessories: BTreeMap<String, AccessoryDef>,
+    pub weapons: BTreeMap<String, WeaponDef>,
+    pub consumables: BTreeMap<String, ConsumableDef>,
+    pub stances: BTreeMap<String, StanceDef>,
+    pub creatures: BTreeMap<String, CreatureDef>,
+    pub model_anatomies: BTreeMap<String, (Vec<HitZone>, Vec<EquipSocket>)>,
+    pub tile_theme: TileThemeDef,
+}
+
+impl ContentRegistry {
+    pub fn load_from_dir(dir: &Path) -> Result<Self, String> {
+        let mat_txt = fs::read_to_string(dir.join("materials.toml"))
+            .map_err(|e| format!("Failed reading materials.toml: {e}"))?;
+        let arm_txt = fs::read_to_string(dir.join("armour.toml"))
+            .map_err(|e| format!("Failed reading armour.toml: {e}"))?;
+        let acc_txt = fs::read_to_string(dir.join("accessories.toml"))
+            .map_err(|e| format!("Failed reading accessories.toml: {e}"))?;
+        let wep_txt = fs::read_to_string(dir.join("weapons.toml"))
+            .map_err(|e| format!("Failed reading weapons.toml: {e}"))?;
+        let con_txt = fs::read_to_string(dir.join("consumables.toml"))
+            .map_err(|e| format!("Failed reading consumables.toml: {e}"))?;
+        let stn_txt = fs::read_to_string(dir.join("stances.toml"))
+            .map_err(|e| format!("Failed reading stances.toml: {e}"))?;
+        let cre_txt = fs::read_to_string(dir.join("creatures.toml"))
+            .map_err(|e| format!("Failed reading creatures.toml: {e}"))?;
+        let tiles_txt = fs::read_to_string(dir.join("tiles.toml"))
+            .map_err(|e| format!("Failed reading tiles.toml: {e}"))?;
+
+        let mat_file: MaterialsFile =
+            toml::from_str(&mat_txt).map_err(|e| format!("Invalid materials.toml: {e}"))?;
+        let arm_file: ArmourFile =
+            toml::from_str(&arm_txt).map_err(|e| format!("Invalid armour.toml: {e}"))?;
+        let acc_file: AccessoriesFile =
+            toml::from_str(&acc_txt).map_err(|e| format!("Invalid accessories.toml: {e}"))?;
+        let wep_file: WeaponsFile =
+            toml::from_str(&wep_txt).map_err(|e| format!("Invalid weapons.toml: {e}"))?;
+        let con_file: ConsumablesFile =
+            toml::from_str(&con_txt).map_err(|e| format!("Invalid consumables.toml: {e}"))?;
+        let stn_file: StancesFile =
+            toml::from_str(&stn_txt).map_err(|e| format!("Invalid stances.toml: {e}"))?;
+        let cre_file: CreaturesFile =
+            toml::from_str(&cre_txt).map_err(|e| format!("Invalid creatures.toml: {e}"))?;
+        let tile_theme: TileThemeDef =
+            toml::from_str(&tiles_txt).map_err(|e| format!("Invalid tiles.toml: {e}"))?;
+
+        let mut model_anatomies = BTreeMap::new();
+        let models_dir = dir.join("models");
+        let entries = fs::read_dir(&models_dir)
+            .map_err(|e| format!("Failed reading models dir {}: {e}", models_dir.display()))?;
+        let mut model_paths = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("Failed reading models dir entry: {e}"))?;
+            let p = entry.path();
+            if p.extension().and_then(|s| s.to_str()) == Some("json") {
+                model_paths.push(p);
+            }
+        }
+        model_paths.sort();
+        for path in model_paths {
+            let text = fs::read_to_string(&path)
+                .map_err(|e| format!("Failed reading {}: {e}", path.display()))?;
+            let bp: ModelBlueprint = from_json_str(&text)
+                .map_err(|e| format!("Invalid JSON in {}: {e}", path.display()))?;
+            validate_blueprint(&bp)?;
+            let anatomy = bp.derive_anatomy()?;
+            model_anatomies.insert(bp.id, anatomy);
+        }
+
+        let mut materials = BTreeMap::new();
+        for m in mat_file.materials {
+            materials.insert(m.id.clone(), m);
+        }
+        let mut armour = BTreeMap::new();
+        for a in arm_file.armour {
+            armour.insert(a.id.clone(), a);
+        }
+        let mut accessories = BTreeMap::new();
+        for a in acc_file.accessories {
+            accessories.insert(a.id.clone(), a);
+        }
+        let mut weapons = BTreeMap::new();
+        for w in wep_file.weapons {
+            weapons.insert(w.id.clone(), w);
+        }
+        let mut consumables = BTreeMap::new();
+        for c in con_file.consumables {
+            consumables.insert(c.id.clone(), c);
+        }
+        let mut stances = BTreeMap::new();
+        for s in stn_file.stances {
+            stances.insert(s.id.clone(), s);
+        }
+        let mut creatures = BTreeMap::new();
+        for c in cre_file.creatures {
+            creatures.insert(c.id.clone(), c);
+        }
+
+        let reg = Self {
+            materials,
+            armour,
+            accessories,
+            weapons,
+            consumables,
+            stances,
+            creatures,
+            model_anatomies,
+            tile_theme,
+        };
+        reg.validate()?;
+        Ok(reg)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        for a in self.armour.values() {
+            if !self.materials.contains_key(&a.default_material) {
+                return Err(format!(
+                    "Armour '{}' references unknown material '{}'",
+                    a.id, a.default_material
+                ));
+            }
+            if !(0.0..=1.0).contains(&a.blunt_transmission) {
+                return Err(format!(
+                    "Armour '{}' blunt_transmission must be within 0..=1",
+                    a.id
+                ));
+            }
+            if a.grid_w == 0 || a.grid_h == 0 {
+                return Err(format!(
+                    "Armour '{}' must have grid_w >= 1 and grid_h >= 1",
+                    a.id
+                ));
+            }
+        }
+        for a in self.accessories.values() {
+            if !self.materials.contains_key(&a.material_id) {
+                return Err(format!(
+                    "Accessory '{}' references unknown material '{}'",
+                    a.id, a.material_id
+                ));
+            }
+            if a.grid_w == 0 || a.grid_h == 0 {
+                return Err(format!(
+                    "Accessory '{}' must have grid_w >= 1 and grid_h >= 1",
+                    a.id
+                ));
+            }
+            if self.armour.contains_key(&a.id)
+                || self.weapons.contains_key(&a.id)
+                || self.consumables.contains_key(&a.id)
+            {
+                return Err(format!("Accessory '{}' duplicates another item id", a.id));
+            }
+        }
+        for w in self.weapons.values() {
+            if !self.materials.contains_key(&w.default_material) {
+                return Err(format!(
+                    "Weapon '{}' references unknown material '{}'",
+                    w.id, w.default_material
+                ));
+            }
+            if w.grid_w == 0 || w.grid_h == 0 {
+                return Err(format!(
+                    "Weapon '{}' must have grid_w >= 1 and grid_h >= 1",
+                    w.id
+                ));
+            }
+        }
+        for c in self.consumables.values() {
+            if !self.materials.contains_key(&c.default_material) {
+                return Err(format!(
+                    "Consumable '{}' references unknown material '{}'",
+                    c.id, c.default_material
+                ));
+            }
+            if c.use_ticks == 0 {
+                return Err(format!("Consumable '{}' must have use_ticks > 0", c.id));
+            }
+            if c.grid_w == 0 || c.grid_h == 0 {
+                return Err(format!(
+                    "Consumable '{}' must have grid_w >= 1 and grid_h >= 1",
+                    c.id
+                ));
+            }
+        }
+        for c in self.creatures.values() {
+            if !self.model_anatomies.contains_key(&c.model_id) {
+                return Err(format!(
+                    "Creature '{}' references unknown model_id '{}'",
+                    c.id, c.model_id
+                ));
+            }
+            if !self.stances.contains_key(&c.default_stance) {
+                return Err(format!(
+                    "Creature '{}' references unknown stance '{}'",
+                    c.id, c.default_stance
+                ));
+            }
+            if let Some(mh) = &c.main_hand {
+                if !self.weapons.contains_key(mh) {
+                    return Err(format!(
+                        "Creature '{}' references unknown main_hand '{}'",
+                        c.id, mh
+                    ));
+                }
+            }
+            if let Some(oh) = &c.off_hand {
+                if !self.weapons.contains_key(oh) {
+                    return Err(format!(
+                        "Creature '{}' references unknown off_hand '{}'",
+                        c.id, oh
+                    ));
+                }
+            }
+            let mut used_zones = Vec::new();
+            for arm_id in &c.equipped_armour {
+                let Some(adef) = self.armour.get(arm_id) else {
+                    return Err(format!(
+                        "Creature '{}' references unknown armour '{}'",
+                        c.id, arm_id
+                    ));
+                };
+                if used_zones.contains(&adef.zone) {
+                    return Err(format!(
+                        "Creature '{}' equips more than one armour item in zone {:?}",
+                        c.id, adef.zone
+                    ));
+                }
+                used_zones.push(adef.zone);
+            }
+            for acc_id in &c.equipped_accessories {
+                if !self.accessories.contains_key(acc_id) {
+                    return Err(format!(
+                        "Creature '{}' references unknown accessory '{}'",
+                        c.id, acc_id
+                    ));
+                }
+            }
+            for item_id in &c.inventory_items {
+                if !self.armour.contains_key(item_id)
+                    && !self.accessories.contains_key(item_id)
+                    && !self.weapons.contains_key(item_id)
+                    && !self.consumables.contains_key(item_id)
+                {
+                    return Err(format!(
+                        "Creature '{}' references unknown inventory item '{}'",
+                        c.id, item_id
+                    ));
+                }
+            }
+        }
+        for req_tile in [
+            "Floor",
+            "Wall",
+            "Pillar",
+            "Grate1x1",
+            "LinkedDoor",
+            "Brazier",
+            "Rubble",
+            "Blood",
+            "Scorch",
+        ] {
+            if !self.tile_theme.tiles.contains_key(req_tile) {
+                return Err(format!(
+                    "tiles.toml is missing required tile mapping '{req_tile}'"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn instantiate_weapon(
+        &self,
+        instance_id: u64,
+        weapon_id: &str,
+        material_override: Option<&str>,
+    ) -> Result<ItemInstance, String> {
+        let def = self
+            .weapons
+            .get(weapon_id)
+            .ok_or_else(|| format!("Unknown weapon '{weapon_id}'"))?;
+        let mat_id = material_override.unwrap_or(&def.default_material);
+        let mat = self
+            .materials
+            .get(mat_id)
+            .ok_or_else(|| format!("Unknown material '{mat_id}'"))?;
+        let max_dur = ((def.base_durability as f32) * mat.durability_mult).round() as i32;
+        Ok(ItemInstance {
+            instance_id,
+            kind: ItemKind::Weapon(def.id.clone()),
+            material_id: mat.id.clone(),
+            durability: max_dur.max(1),
+            max_durability: max_dur.max(1),
+            magic_hook: None,
+        })
+    }
+
+    pub fn instantiate_armour(
+        &self,
+        instance_id: u64,
+        armour_id: &str,
+        material_override: Option<&str>,
+    ) -> Result<ItemInstance, String> {
+        let def = self
+            .armour
+            .get(armour_id)
+            .ok_or_else(|| format!("Unknown armour '{armour_id}'"))?;
+        let mat_id = material_override.unwrap_or(&def.default_material);
+        let mat = self
+            .materials
+            .get(mat_id)
+            .ok_or_else(|| format!("Unknown material '{mat_id}'"))?;
+        let max_dur = ((def.base_durability as f32) * mat.durability_mult).round() as i32;
+        Ok(ItemInstance {
+            instance_id,
+            kind: ItemKind::Armour(def.id.clone()),
+            material_id: mat.id.clone(),
+            durability: max_dur.max(1),
+            max_durability: max_dur.max(1),
+            magic_hook: None,
+        })
+    }
+
+    pub fn instantiate_accessory(
+        &self,
+        instance_id: u64,
+        accessory_id: &str,
+    ) -> Result<ItemInstance, String> {
+        let def = self
+            .accessories
+            .get(accessory_id)
+            .ok_or_else(|| format!("Unknown accessory '{accessory_id}'"))?;
+        Ok(ItemInstance {
+            instance_id,
+            kind: ItemKind::Accessory(def.id.clone()),
+            material_id: def.material_id.clone(),
+            durability: 1,
+            max_durability: 1,
+            magic_hook: def.magic_hook.clone(),
+        })
+    }
+
+    pub fn instantiate_consumable(
+        &self,
+        instance_id: u64,
+        consumable_id: &str,
+        material_override: Option<&str>,
+    ) -> Result<ItemInstance, String> {
+        let def = self
+            .consumables
+            .get(consumable_id)
+            .ok_or_else(|| format!("Unknown consumable '{consumable_id}'"))?;
+        let mat_id = material_override.unwrap_or(&def.default_material);
+        let mat = self
+            .materials
+            .get(mat_id)
+            .ok_or_else(|| format!("Unknown material '{mat_id}'"))?;
+        Ok(ItemInstance {
+            instance_id,
+            kind: ItemKind::Consumable(def.id.clone()),
+            material_id: mat.id.clone(),
+            durability: 1,
+            max_durability: 1,
+            magic_hook: None,
+        })
+    }
+
+    pub fn instantiate_by_id(
+        &self,
+        instance_id: u64,
+        def_id: &str,
+        material_override: Option<&str>,
+    ) -> Result<ItemInstance, String> {
+        if self.weapons.contains_key(def_id) {
+            self.instantiate_weapon(instance_id, def_id, material_override)
+        } else if self.armour.contains_key(def_id) {
+            self.instantiate_armour(instance_id, def_id, material_override)
+        } else if self.accessories.contains_key(def_id) {
+            self.instantiate_accessory(instance_id, def_id)
+        } else if self.consumables.contains_key(def_id) {
+            self.instantiate_consumable(instance_id, def_id, material_override)
+        } else {
+            Err(format!("Unknown item definition '{def_id}'"))
+        }
+    }
+
+    /// Accessory ids of a slot kind and loot tier, sorted for deterministic loot placement.
+    pub fn accessory_ids_by_kind_tier(&self, kind: AccessoryKind, tier: u8) -> Vec<&str> {
+        self.accessories
+            .values()
+            .filter(|a| a.slot_kind == kind && a.loot_tier == tier)
+            .map(|a| a.id.as_str())
+            .collect()
+    }
+
+    /// Lookup first creature matching a structural role (e.g. "player", "vermin", "guard", "boss").
+    pub fn first_creature_by_role(&self, role: &str) -> Option<&CreatureDef> {
+        self.creatures.values().find(|c| c.role == role)
+    }
+
+    /// Ordered stances sorted by hotkey for deterministic UI and hotkey dispatch.
+    pub fn ordered_stances(&self) -> Vec<&StanceDef> {
+        let mut list: Vec<&StanceDef> = self.stances.values().collect();
+        list.sort_by_key(|s| (s.hotkey, s.id.as_str()));
+        list
+    }
+}

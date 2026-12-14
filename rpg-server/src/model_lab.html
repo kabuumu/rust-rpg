@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Frontier RPG — /model-lab 3D Pixel-Art Studio</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #070a10;
+      color: #dce4f2;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      overflow: hidden;
+    }
+    .toolbar {
+      width: 100%;
+      background: #0d121d;
+      border-bottom: 1px solid #2b364d;
+      padding: 6px 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      z-index: 10;
+    }
+    .group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding-right: 8px;
+      border-right: 1px solid #253044;
+    }
+    .group:last-child { border-right: none; }
+    input[type="range"] { width: 88px; accent-color: #f2c14e; }
+    .lbl {
+      color: #8fa0bd;
+      font-weight: 700;
+      margin-right: 2px;
+      text-transform: uppercase;
+      font-size: 11px;
+    }
+    button {
+      background: #161f30;
+      color: #cfd9ea;
+      border: 1px solid #3f4f6e;
+      padding: 4px 8px;
+      font: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      border-radius: 2px;
+    }
+    button:hover { background: #202d45; }
+    button.active {
+      background: #2f2514;
+      border-color: #f2c14e;
+      color: #ffe08a;
+      font-weight: 700;
+    }
+    .stage-wrap {
+      flex: 1;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 8px;
+      overflow: hidden;
+    }
+    .studio-stage {
+      position: relative;
+      background: #07090e;
+      box-shadow: 0 0 0 2px #1e273a, 0 14px 40px rgba(0,0,0,0.85);
+    }
+    .studio-stage canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+    #errBox {
+      display: none;
+      background: #331014;
+      color: #ffb4ac;
+      border: 1px solid #b83b3b;
+      padding: 6px 12px;
+      font-size: 12px;
+      margin-top: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="group" id="viewBtns">
+      <span class="lbl">View</span>
+    </div>
+    <div class="group" id="poseBtns">
+      <span class="lbl">Pose</span>
+    </div>
+    <div class="group" id="gearBtns">
+      <span class="lbl">Gear</span>
+    </div>
+    <div class="group" id="animBtns">
+      <span class="lbl">Anim</span>
+    </div>
+    <div class="group">
+      <button id="reloadBtn">Reload JSON</button>
+      <a href="/" style="color:#8cb8ff;text-decoration:none;margin-left:4px;font-size:11px;">[Dungeon]</a>
+    </div>
+  </div>
+  <div id="errBox"></div>
+  <div class="stage-wrap">
+    <div id="studioStage" class="studio-stage">
+      <canvas id="labCanvas"></canvas>
+      <canvas id="overlayCanvas" width="428" height="240"></canvas>
+    </div>
+  </div>
+
+  <script src="/sprite_baker.js"></script>
+  <script>
+    (() => {
+      "use strict";
+      const VIRTUAL_W = 428;
+      const VIRTUAL_H = 240;
+      const POSES = ["idle", "walk_a", "walk_b", "windup", "attack", "stagger", "dead"];
+      // Gear presets are data-driven (data/model_lab_gear.json resolved by /api/lab_gear).
+      let GEAR_OPTIONS = [];
+
+      const FONT_4X6 = {
+        " ": [0,0,0,0,0,0],
+        "A": [6,9,15,9,9,0], "B": [14,9,14,9,14,0], "C": [7,8,8,8,7,0],
+        "D": [14,9,9,9,14,0], "E": [15,8,14,8,15,0], "F": [15,8,14,8,8,0],
+        "G": [7,8,11,9,7,0], "H": [9,9,15,9,9,0], "I": [14,4,4,4,14,0],
+        "J": [1,1,1,9,6,0], "K": [9,10,12,10,9,0], "L": [8,8,8,8,15,0],
+        "M": [9,15,15,9,9,0], "N": [9,13,11,9,9,0], "O": [6,9,9,9,6,0],
+        "P": [14,9,14,8,8,0], "Q": [6,9,9,11,7,0], "R": [14,9,14,10,9,0],
+        "S": [7,8,6,1,14,0], "T": [15,4,4,4,4,0], "U": [9,9,9,9,6,0],
+        "V": [9,9,9,6,6,0], "W": [9,9,15,15,9,0], "X": [9,9,6,9,9,0],
+        "Y": [9,9,6,4,4,0], "Z": [15,2,4,8,15,0],
+        "0": [6,11,13,9,6,0], "1": [4,12,4,4,14,0], "2": [14,1,6,8,15,0],
+        "3": [14,1,6,1,14,0], "4": [9,9,15,1,1,0], "5": [15,8,14,1,14,0],
+        "6": [7,8,14,9,6,0], "7": [15,1,2,4,4,0], "8": [6,9,6,9,6,0],
+        "9": [6,9,7,1,14,0],
+        ":": [0,4,0,4,0,0], "-": [0,0,14,0,0,0], "/": [1,2,4,8,0,0],
+        "[": [6,4,4,4,6,0], "]": [6,2,2,2,6,0], "(": [2,4,4,4,2,0], ")": [8,4,4,4,8,0],
+      };
+
+      const studioStage = document.getElementById("studioStage");
+      const labCanvas = document.getElementById("labCanvas");
+      const overlayCanvas = document.getElementById("overlayCanvas");
+      const octx = overlayCanvas.getContext("2d");
+      const viewBtns = document.getElementById("viewBtns");
+      const poseBtns = document.getElementById("poseBtns");
+      const gearBtns = document.getElementById("gearBtns");
+      const animBtns = document.getElementById("animBtns");
+      const reloadBtn = document.getElementById("reloadBtn");
+      const errBox = document.getElementById("errBox");
+      octx.imageSmoothingEnabled = false;
+
+      const ANIM_MODES = ["idle", "walk", "attack", "pause"];
+      const FRAME_PROGRESS = [0.0, 0.16, 0.30, 0.42, 0.54, 0.70, 0.85, 1.0];
+
+      let modelsData = null;
+      let tileModelsData = null;
+      let activeView = "lineup"; // "lineup" | "abominations" | "items" | "env_props" | "turntable"
+      let activeModel = "spider_centaur";
+      let activePose = "idle";
+      let activeGear = "sword_shield";
+      let activeAnimMode = "idle";
+      let pausedAnimMode = "walk";
+      let activeAnimFrame = 0;
+      let activeAnimProgress = 0;
+      let debugJoints = false;
+      let envDoorState = "closed";
+      let envWallState = "full";
+      let envRafId = null;
+      let envTimeSec = 0;
+      let isPlaying = false;
+      let playTimer = null;
+      let pixelScale = 2;
+
+      function updateStageScale() {
+        const availW = window.innerWidth - 20;
+        const availH = window.innerHeight - 64;
+        pixelScale = Math.max(1, Math.floor(Math.min(availW / VIRTUAL_W, availH / VIRTUAL_H)));
+        studioStage.style.width = `${VIRTUAL_W * pixelScale}px`;
+        studioStage.style.height = `${VIRTUAL_H * pixelScale}px`;
+      }
+
+      function drawText(text, x, y, color = "#e7edf7", shadow = "#06080e", align = "left") {
+        const str = String(text || "").toUpperCase();
+        const totalW = str.length * 5 - 1;
+        let sx = Math.round(x);
+        if (align === "center") sx = Math.round(x - totalW * 0.5);
+        else if (align === "right") sx = Math.round(x - totalW);
+        const sy = Math.round(y);
+        const pass = (ox, oy, col) => {
+          octx.fillStyle = col;
+          for (let i = 0; i < str.length; i++) {
+            const g = FONT_4X6[str[i]] || FONT_4X6[" "];
+            const gx = sx + i * 5 + ox;
+            for (let r = 0; r < 6; r++) {
+              const bits = g[r];
+              if (!bits) continue;
+              for (let c = 0; c < 4; c++) {
+                if (bits & (8 >> c)) octx.fillRect(gx + c, sy + r + oy, 1, 1);
+              }
+            }
+          }
+        };
+        if (shadow) pass(1, 1, shadow);
+        pass(0, 0, color);
+      }
+
+      function rebuildToolbar() {
+        const ids = (modelsData && modelsData.all_ids) || [];
+        viewBtns.innerHTML = `<span class="lbl">View</span>`;
+        const mkViewBtn = (label, isActive, onClick) => {
+          const b = document.createElement("button");
+          b.textContent = label;
+          if (isActive) b.className = "active";
+          b.addEventListener("click", onClick);
+          viewBtns.appendChild(b);
+        };
+        mkViewBtn("Lineup (All 5)", activeView === "lineup", () => {
+          activeView = "lineup";
+          stopEnvLoop();
+          render();
+        });
+        mkViewBtn("Lineup (Abominations)", activeView === "abominations", () => {
+          activeView = "abominations";
+          stopEnvLoop();
+          render();
+        });
+        mkViewBtn("Items (Gallery)", activeView === "items", () => {
+          activeView = "items";
+          stopEnvLoop();
+          render();
+        });
+        mkViewBtn("Env & Props", activeView === "env_props", () => {
+          activeView = "env_props";
+          startEnvLoop();
+          render();
+        });
+        for (const id of ids) {
+          mkViewBtn(id.toUpperCase(), activeView === "turntable" && activeModel === id, () => {
+            activeView = "turntable";
+            activeModel = id;
+            stopEnvLoop();
+            render();
+          });
+        }
+
+        if (activeView === "env_props") {
+          mkViewBtn(`Door: ${envDoorState === "open" ? "Open" : "Closed"}`, envDoorState === "open", () => {
+            envDoorState = envDoorState === "open" ? "closed" : "open";
+            render();
+          });
+          mkViewBtn(`Wall: ${envWallState === "cutaway" ? "Cutaway" : "Full"}`, envWallState === "cutaway", () => {
+            envWallState = envWallState === "cutaway" ? "full" : "cutaway";
+            render();
+          });
+        }
+
+        poseBtns.innerHTML = `<span class="lbl">Pose</span>`;
+        for (const p of POSES) {
+          const b = document.createElement("button");
+          b.textContent = p;
+          if (activePose === p) b.className = "active";
+          b.addEventListener("click", () => {
+            activePose = p;
+            render();
+          });
+          poseBtns.appendChild(b);
+        }
+
+        gearBtns.innerHTML = `<span class="lbl">Gear</span>`;
+        for (const g of GEAR_OPTIONS) {
+          const b = document.createElement("button");
+          b.textContent = g.label;
+          if (activeGear === g.id) b.className = "active";
+          b.addEventListener("click", () => {
+            activeGear = g.id;
+            render();
+          });
+          gearBtns.appendChild(b);
+        }
+
+        animBtns.innerHTML = `<span class="lbl">Anim</span>`;
+        const modeLabels = {
+          idle: "Idle Guard",
+          walk: "Walk",
+          attack: "Attack",
+          pause: "Pause",
+        };
+        for (const m of ANIM_MODES) {
+          const b = document.createElement("button");
+          b.textContent = modeLabels[m];
+          if (activeAnimMode === m) b.className = "active";
+          b.addEventListener("click", () => {
+            if (m === "pause") {
+              if (activeAnimMode !== "pause") pausedAnimMode = activeAnimMode;
+              stopPlay();
+            } else {
+              pausedAnimMode = m;
+            }
+            activeAnimMode = m;
+            render();
+          });
+          animBtns.appendChild(b);
+        }
+
+        const phaseLabel = document.createElement("span");
+        phaseLabel.className = "lbl";
+        phaseLabel.textContent = `${Math.round(activeAnimProgress * 100)}%`;
+        const phaseInput = document.createElement("input");
+        phaseInput.type = "range";
+        phaseInput.min = "0";
+        phaseInput.max = "100";
+        phaseInput.value = String(Math.round(activeAnimProgress * 100));
+        phaseInput.setAttribute("aria-label", "Animation phase");
+        phaseInput.addEventListener("input", () => {
+          activeAnimProgress = Number(phaseInput.value) / 100;
+          activeAnimFrame = Math.round(activeAnimProgress * (FRAME_PROGRESS.length - 1));
+          phaseLabel.textContent = `${phaseInput.value}%`;
+          for (const button of animBtns.querySelectorAll("[data-frame]")) {
+            button.classList.toggle("active", Number(button.dataset.frame) === activeAnimFrame);
+          }
+          render(true);
+        });
+        animBtns.append(phaseLabel, phaseInput);
+
+        const jointsB = document.createElement("button");
+        jointsB.textContent = "Joints / Sockets";
+        if (debugJoints) jointsB.className = "active";
+        jointsB.addEventListener("click", () => {
+          debugJoints = !debugJoints;
+          render();
+        });
+        animBtns.appendChild(jointsB);
+
+        const prevB = document.createElement("button");
+        prevB.textContent = "< Prev";
+        prevB.addEventListener("click", () => {
+          stopPlay();
+          if (activeAnimMode === "pause") activeAnimMode = pausedAnimMode;
+          activeAnimFrame = (activeAnimFrame + FRAME_PROGRESS.length - 1) % FRAME_PROGRESS.length;
+          activeAnimProgress = FRAME_PROGRESS[activeAnimFrame];
+          render();
+        });
+        animBtns.appendChild(prevB);
+
+        for (let f = 0; f < FRAME_PROGRESS.length; f++) {
+          const fb = document.createElement("button");
+          fb.textContent = f === 3 ? `F3*` : `F${f}`;
+          fb.dataset.frame = String(f);
+          if (activeAnimFrame === f) fb.className = "active";
+          fb.addEventListener("click", () => {
+            stopPlay();
+            if (activeAnimMode === "pause") activeAnimMode = pausedAnimMode;
+            activeAnimFrame = f;
+            activeAnimProgress = FRAME_PROGRESS[f];
+            render();
+          });
+          animBtns.appendChild(fb);
+        }
+
+        const nextB = document.createElement("button");
+        nextB.textContent = "Next >";
+        nextB.addEventListener("click", () => {
+          stopPlay();
+          if (activeAnimMode === "pause") activeAnimMode = pausedAnimMode;
+          activeAnimFrame = (activeAnimFrame + 1) % FRAME_PROGRESS.length;
+          activeAnimProgress = FRAME_PROGRESS[activeAnimFrame];
+          render();
+        });
+        animBtns.appendChild(nextB);
+
+        const playB = document.createElement("button");
+        playB.textContent = isPlaying ? "Pause" : "Play";
+        if (isPlaying) playB.className = "active";
+        playB.addEventListener("click", () => {
+          if (isPlaying) {
+            stopPlay();
+          } else {
+            if (activeAnimMode === "pause") activeAnimMode = pausedAnimMode;
+            isPlaying = true;
+            playTimer = setInterval(() => {
+              activeAnimFrame = (activeAnimFrame + 1) % FRAME_PROGRESS.length;
+              activeAnimProgress = FRAME_PROGRESS[activeAnimFrame];
+              render();
+            }, 150);
+          }
+          render();
+        });
+        animBtns.appendChild(playB);
+      }
+
+      function stopPlay() {
+        isPlaying = false;
+        if (playTimer) {
+          clearInterval(playTimer);
+          playTimer = null;
+        }
+      }
+
+      function startEnvLoop() {
+        if (envRafId !== null) return;
+        let lastTs = performance.now();
+        const step = (ts) => {
+          if (activeView !== "env_props") {
+            envRafId = null;
+            return;
+          }
+          envTimeSec += Math.min(0.05, Math.max(0.001, (ts - lastTs) * 0.001));
+          lastTs = ts;
+          render(true);
+          envRafId = requestAnimationFrame(step);
+        };
+        envRafId = requestAnimationFrame(step);
+      }
+
+      function stopEnvLoop() {
+        if (envRafId !== null) {
+          cancelAnimationFrame(envRafId);
+          envRafId = null;
+        }
+      }
+
+      function render(skipToolbar = false) {
+        if (!modelsData || !window.ModelLabRenderer) return;
+        if (!skipToolbar) rebuildToolbar();
+        octx.clearRect(0, 0, VIRTUAL_W, VIRTUAL_H);
+
+        const animProgress = activeAnimProgress;
+        const renderAnimMode = activeAnimMode === "pause" ? pausedAnimMode : activeAnimMode;
+        const animLabel = `ANIM:${activeAnimMode.toUpperCase()} F${activeAnimFrame}(${Math.round(animProgress * 100)}%)`;
+
+        const gearObj = GEAR_OPTIONS.find((g) => g.id === activeGear) || GEAR_OPTIONS[0] || { label: "NONE" };
+        if (activeView === "env_props") {
+          const allTileIds = tileModelsData
+            ? [
+                ...(tileModelsData.tiles_group || []),
+                ...(tileModelsData.weird_props_group || []),
+              ]
+            : [];
+          const labels = window.ModelLabRenderer.renderEnvProps(labCanvas, allTileIds, {
+            pixelScale,
+            timeSec: envTimeSec,
+            doorState: envDoorState,
+            wallState: envWallState,
+          }) || [];
+          octx.fillStyle = "rgba(8, 11, 18, 0.86)";
+          octx.fillRect(0, 0, VIRTUAL_W, 13);
+          drawText(`ENV & PROPS (${labels.length})  DOOR:${envDoorState.toUpperCase()}  WALL:${envWallState.toUpperCase()}`, 6, 3, "#f2c14e");
+          for (const it of labels) {
+            const shortId = it.id.replace("floor_", "").replace("wall_", "").replace("door_double_", "door_").replace("decal_", "").replace(/_/g, " ").slice(0, 12);
+            drawText(shortId, it.vx, Math.min(VIRTUAL_H - 10, Math.max(18, it.vy)), "#ffe08a", "#06080e", "center");
+          }
+        } else if (activeView === "items") {
+          const labels = window.ItemIconBaker
+            ? window.ItemIconBaker.renderGallery(labCanvas, {
+                cellPx: 20,
+                pixelScale,
+                virtW: VIRTUAL_W,
+                virtH: VIRTUAL_H,
+              })
+            : [];
+          octx.fillStyle = "rgba(8, 11, 18, 0.88)";
+          octx.fillRect(0, 0, VIRTUAL_W, 12);
+          drawText(`PROCEDURAL 3D ITEM MODELS (${labels.length})`, 6, 3, "#f2c14e");
+          for (const it of labels) {
+            const shortId = it.id
+              .replace("beveled_plate", "BEV.PLATE")
+              .replace("heater_shield", "HTR.SHIELD")
+              .replace("helm_visored", "VISOR HELM")
+              .replace(/_/g, " ")
+              .slice(0, 10);
+            drawText(shortId, it.x, it.y, "#cfd9ea", "#06080e", "center");
+          }
+        } else if (activeView === "lineup" || activeView === "abominations") {
+          const lineupIds = activeView === "abominations"
+            ? (modelsData.lineup_abominations || [])
+            : (modelsData.lineup || modelsData.all_ids || []);
+          const labels = window.ModelLabRenderer.renderLineup(labCanvas, lineupIds, {
+            pixelScale,
+            pose: activePose,
+            gear: gearObj,
+            animMode: renderAnimMode,
+            animProgress,
+            debugJoints,
+          });
+          octx.fillStyle = "rgba(8, 11, 18, 0.82)";
+          octx.fillRect(0, 0, VIRTUAL_W, 14);
+          const viewTitle = activeView === "abominations" ? "ABOMINATIONS" : "CORE LINEUP";
+          drawText(`${viewTitle}  ${animLabel}  GEAR:${gearObj.label}`, 6, 4, "#f2c14e");
+          for (const item of labels) {
+            const fp = item.footprint ? `${item.footprint[0]}X${item.footprint[1]}` : "";
+            octx.fillStyle = "rgba(8, 11, 18, 0.82)";
+            octx.fillRect(item.vx - 34, VIRTUAL_H - 22, 68, 19);
+            drawText(item.id.slice(0, 12), item.vx, VIRTUAL_H - 19, "#ffe08a", "#06080e", "center");
+            drawText(fp, item.vx, VIRTUAL_H - 11, "#9ec2ff", "#06080e", "center");
+          }
+        } else {
+          const angles = window.ModelLabRenderer.renderTurntable(labCanvas, activeModel, {
+            pixelScale,
+            pose: activePose,
+            gear: gearObj,
+            animMode: renderAnimMode,
+            animProgress,
+            debugJoints,
+          }) || [];
+          // Crisp 1px quadrant dividers & top header bar (overlap-free)
+          octx.fillStyle = "rgba(8, 11, 18, 0.88)";
+          octx.fillRect(0, 0, VIRTUAL_W, 14);
+          octx.fillStyle = "#263147";
+          octx.fillRect(VIRTUAL_W / 2, 14, 1, VIRTUAL_H - 14);
+          octx.fillRect(0, VIRTUAL_H / 2, VIRTUAL_W, 1);
+          for (const ang of angles) {
+            const x0 = ang.qx * (VIRTUAL_W / 2) + 4;
+            const y0 = ang.qy * (VIRTUAL_H / 2) + (ang.qy === 0 ? 17 : 4);
+            drawText(ang.label, x0, y0, "#9ec2ff");
+          }
+          const bp = modelsData.models[activeModel];
+          const fp = bp && bp.footprint ? `${bp.footprint[0]}X${bp.footprint[1]}` : "";
+          drawText(`${activeModel} ${fp} [${animLabel}]`, 6, 4, "#f2c14e");
+        }
+
+        labCanvas.setAttribute("data-anim-mode", activeAnimMode);
+        labCanvas.setAttribute("data-anim-frame", String(activeAnimFrame));
+        labCanvas.setAttribute("data-anim-progress", String(animProgress));
+
+        window.__MODEL_LAB_STATUS = {
+          webgl2: !!(window.__SPRITE_BAKER_STATUS && window.__SPRITE_BAKER_STATUS.webgl2),
+          loadedModels: modelsData.all_ids || [],
+          activeView,
+          activeModel,
+          activePose,
+          activeGear,
+          animMode: activeAnimMode,
+          animFrame: activeAnimFrame,
+          animProgress,
+          playing: isPlaying,
+          debugJoints,
+          bakedItemIcons: window.ItemIconBaker ? window.ItemIconBaker.status.bakedCount : 0,
+        };
+      }
+
+      async function loadModels() {
+        errBox.style.display = "none";
+        try {
+          const [res, itemRes, tileRes, gearRes] = await Promise.all([
+            fetch("/api/models"),
+            fetch("/api/item_models"),
+            fetch("/api/tile_models"),
+            fetch("/api/lab_gear"),
+          ]);
+          const gearData = await gearRes.json();
+          if (!gearRes.ok || gearData.error) {
+            throw new Error(gearData.error || `HTTP ${gearRes.status}`);
+          }
+          GEAR_OPTIONS = gearData.presets || [];
+          if (!GEAR_OPTIONS.some((g) => g.id === activeGear) && GEAR_OPTIONS[0]) activeGear = GEAR_OPTIONS[0].id;
+          const data = await res.json();
+          const itemData = await itemRes.json();
+          const tileData = await tileRes.json();
+          if (!res.ok || data.error) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+          }
+          if (!itemRes.ok || itemData.error) {
+            throw new Error(itemData.error || `HTTP ${itemRes.status}`);
+          }
+          if (!tileRes.ok || tileData.error) {
+            throw new Error(tileData.error || `HTTP ${tileRes.status}`);
+          }
+          modelsData = data;
+          tileModelsData = tileData;
+          window.ModelEngine.setBlueprints(data.models);
+          if (data.armour_shapes) {
+            window.ModelEngine.setArmourShapes(data.armour_shapes);
+          }
+          if (window.ItemIconBaker && itemData.item_models) {
+            window.ItemIconBaker.register(itemData.item_models);
+          }
+          if (window.TileModelEngine && tileData.tile_models) {
+            window.TileModelEngine.register(
+              tileData.tile_models,
+              tileData.theme,
+              tileData.tiles_group,
+              tileData.weird_props_group,
+              tileData.all_ids
+            );
+          }
+          render();
+        } catch (err) {
+          errBox.textContent = `Model load error: ${err.message}`;
+          errBox.style.display = "block";
+        }
+      }
+
+      reloadBtn.addEventListener("click", () => loadModels());
+      window.addEventListener("resize", () => {
+        updateStageScale();
+        render();
+      });
+
+      updateStageScale();
+      loadModels();
+    })();
+  </script>
+</body>
+</html>

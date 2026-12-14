@@ -1,0 +1,1046 @@
+{
+  "id": "dog",
+  "name": "Watch-Hound",
+  "footprint": [
+    2,
+    2
+  ],
+  "scale": 1.05,
+  "showcase_group": "core",
+  "showcase_order": 3,
+  "materials": {
+    "fur": {
+      "rgb": [
+        128,
+        86,
+        56
+      ],
+      "metalness": 0.0,
+      "roughness": 0.84
+    },
+    "fur_belly": {
+      "rgb": [
+        182,
+        150,
+        114
+      ],
+      "metalness": 0.0,
+      "roughness": 0.86
+    },
+    "fur_dark": {
+      "rgb": [
+        76,
+        50,
+        34
+      ],
+      "metalness": 0.0,
+      "roughness": 0.88
+    },
+    "nose": {
+      "rgb": [
+        34,
+        30,
+        34
+      ],
+      "metalness": 0.1,
+      "roughness": 0.45
+    },
+    "eye": {
+      "rgb": [
+        224,
+        178,
+        72
+      ],
+      "metalness": 0.1,
+      "roughness": 0.3
+    }
+  },
+  "bones": [
+    {
+      "id": "pelvis",
+      "parent": null,
+      "offset": [
+        0.0,
+        0.62,
+        -0.34
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "waist",
+      "parent": "pelvis",
+      "offset": [
+        0.0,
+        0.0,
+        0.24
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "chest",
+      "parent": "waist",
+      "offset": [
+        0.0,
+        -0.02,
+        0.28
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "neck",
+      "parent": "chest",
+      "offset": [
+        0.0,
+        0.14,
+        0.16
+      ],
+      "rot_deg": [
+        32.0,
+        0.0,
+        0.0
+      ],
+      "joint": {
+        "type": "ball",
+        "swing_x": [
+          -45.0,
+          45.0
+        ],
+        "swing_z": [
+          -35.0,
+          35.0
+        ],
+        "twist_y": [
+          -50.0,
+          50.0
+        ]
+      }
+    },
+    {
+      "id": "head",
+      "parent": "neck",
+      "offset": [
+        0.0,
+        0.22,
+        0.04
+      ],
+      "rot_deg": [
+        -30.0,
+        0.0,
+        0.0
+      ],
+      "joint": {
+        "type": "ball",
+        "swing_x": [
+          -45.0,
+          45.0
+        ],
+        "swing_z": [
+          -35.0,
+          35.0
+        ],
+        "twist_y": [
+          -50.0,
+          50.0
+        ]
+      }
+    },
+    {
+      "id": "ear_l",
+      "parent": "head",
+      "offset": [
+        0.075,
+        0.08,
+        -0.03
+      ],
+      "rot_deg": [
+        10.0,
+        0.0,
+        -14.0
+      ],
+      "mirror_x": true
+    },
+    {
+      "id": "tail",
+      "parent": "pelvis",
+      "offset": [
+        0.0,
+        0.06,
+        -0.1
+      ],
+      "rot_deg": [
+        -42.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "fore_upper_l",
+      "parent": "chest",
+      "offset": [
+        0.11,
+        -0.04,
+        0.08
+      ],
+      "rot_deg": [
+        6.0,
+        0.0,
+        0.0
+      ],
+      "mirror_x": true,
+      "joint": {
+        "type": "ball",
+        "swing_x": [
+          -105.0,
+          105.0
+        ],
+        "swing_z": [
+          -100.0,
+          100.0
+        ],
+        "twist_y": [
+          -75.0,
+          75.0
+        ]
+      }
+    },
+    {
+      "id": "fore_lower_l",
+      "parent": "fore_upper_l",
+      "offset": [
+        0.0,
+        -0.26,
+        0.0
+      ],
+      "rot_deg": [
+        -8.0,
+        0.0,
+        0.0
+      ],
+      "mirror_x": true,
+      "joint": {
+        "type": "hinge",
+        "axis": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "min_deg": -135.0,
+        "max_deg": 0.0
+      }
+    },
+    {
+      "id": "fore_paw_l",
+      "parent": "fore_lower_l",
+      "offset": [
+        0.0,
+        -0.26,
+        0.02
+      ],
+      "rot_deg": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "mirror_x": true,
+      "joint": {
+        "type": "hinge",
+        "axis": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "min_deg": -65.0,
+        "max_deg": 65.0
+      }
+    },
+    {
+      "id": "hind_upper_l",
+      "parent": "pelvis",
+      "offset": [
+        0.115,
+        -0.02,
+        0.0
+      ],
+      "rot_deg": [
+        7.0,
+        0.0,
+        0.0
+      ],
+      "mirror_x": true,
+      "joint": {
+        "type": "ball",
+        "swing_x": [
+          -105.0,
+          105.0
+        ],
+        "swing_z": [
+          -100.0,
+          100.0
+        ],
+        "twist_y": [
+          -75.0,
+          75.0
+        ]
+      }
+    },
+    {
+      "id": "hind_lower_l",
+      "parent": "hind_upper_l",
+      "offset": [
+        0.0,
+        -0.28,
+        0.0
+      ],
+      "rot_deg": [
+        -12.0,
+        0.0,
+        0.0
+      ],
+      "mirror_x": true,
+      "joint": {
+        "type": "hinge",
+        "axis": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "min_deg": -135.0,
+        "max_deg": 0.0
+      }
+    },
+    {
+      "id": "hind_paw_l",
+      "parent": "hind_lower_l",
+      "offset": [
+        0.0,
+        -0.28,
+        0.02
+      ],
+      "rot_deg": [
+        5.0,
+        0.0,
+        0.0
+      ],
+      "mirror_x": true,
+      "joint": {
+        "type": "hinge",
+        "axis": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "min_deg": -65.0,
+        "max_deg": 65.0
+      }
+    }
+  ],
+  "parts": [
+    {
+      "bone": "pelvis",
+      "material": "fur",
+      "offset": [
+        0.0,
+        0.01,
+        0.04
+      ],
+      "kind": "ellipsoid",
+      "radii": [
+        0.13,
+        0.13,
+        0.16
+      ],
+      "segments": 6
+    },
+    {
+      "bone": "waist",
+      "material": "fur_belly",
+      "offset": [
+        0.0,
+        0.03,
+        0.03
+      ],
+      "kind": "ellipsoid",
+      "radii": [
+        0.11,
+        0.105,
+        0.22
+      ],
+      "segments": 6
+    },
+    {
+      "bone": "chest",
+      "material": "fur",
+      "offset": [
+        0.0,
+        0.01,
+        0.0
+      ],
+      "kind": "ellipsoid",
+      "radii": [
+        0.155,
+        0.175,
+        0.21
+      ],
+      "segments": 6
+    },
+    {
+      "bone": "chest",
+      "material": "fur_belly",
+      "offset": [
+        0.0,
+        -0.05,
+        0.06
+      ],
+      "kind": "ellipsoid",
+      "radii": [
+        0.11,
+        0.13,
+        0.15
+      ],
+      "segments": 6
+    },
+    {
+      "bone": "neck",
+      "material": "fur",
+      "offset": [
+        0.0,
+        -0.02,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.17,
+        0.2
+      ],
+      "top": [
+        0.13,
+        0.15
+      ],
+      "height": 0.26,
+      "sides": 6
+    },
+    {
+      "bone": "head",
+      "material": "fur",
+      "offset": [
+        0.0,
+        0.02,
+        0.03
+      ],
+      "kind": "ellipsoid",
+      "radii": [
+        0.105,
+        0.095,
+        0.115
+      ],
+      "segments": 6
+    },
+    {
+      "bone": "head",
+      "material": "fur_dark",
+      "offset": [
+        0.0,
+        0.0,
+        0.11
+      ],
+      "rot_deg": [
+        90.0,
+        0.0,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.1,
+        0.09
+      ],
+      "top": [
+        0.065,
+        0.065
+      ],
+      "height": 0.17,
+      "sides": 4
+    },
+    {
+      "bone": "head",
+      "material": "nose",
+      "offset": [
+        0.0,
+        0.015,
+        0.27
+      ],
+      "kind": "ellipsoid",
+      "radii": [
+        0.028,
+        0.024,
+        0.024
+      ],
+      "segments": 4
+    },
+    {
+      "bone": "head",
+      "material": "eye",
+      "offset": [
+        0.058,
+        0.045,
+        0.105
+      ],
+      "mirror_x": true,
+      "kind": "ellipsoid",
+      "radii": [
+        0.022,
+        0.02,
+        0.02
+      ],
+      "segments": 4
+    },
+    {
+      "bone": "ear_l",
+      "material": "fur_dark",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "mirror_x": true,
+      "kind": "cone",
+      "base": [
+        0.06,
+        0.06
+      ],
+      "height": 0.15,
+      "sides": 4
+    },
+    {
+      "bone": "tail",
+      "material": "fur_dark",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "kind": "chain",
+      "segments": 4,
+      "seg_length": 0.09,
+      "start_radius": 0.038,
+      "end_radius": 0.016,
+      "pitch_deg_per_seg": -12.0,
+      "yaw_deg_per_seg": 0.0,
+      "sides": 4
+    },
+    {
+      "bone": "fore_upper_l",
+      "material": "fur",
+      "offset": [
+        0.0,
+        -0.26,
+        0.0
+      ],
+      "mirror_x": true,
+      "kind": "frustum",
+      "bottom": [
+        0.07,
+        0.08
+      ],
+      "top": [
+        0.095,
+        0.105
+      ],
+      "height": 0.27,
+      "sides": 6
+    },
+    {
+      "bone": "fore_lower_l",
+      "material": "fur_belly",
+      "offset": [
+        0.0,
+        -0.26,
+        0.0
+      ],
+      "mirror_x": true,
+      "kind": "frustum",
+      "bottom": [
+        0.055,
+        0.06
+      ],
+      "top": [
+        0.07,
+        0.075
+      ],
+      "height": 0.27,
+      "sides": 6
+    },
+    {
+      "bone": "fore_paw_l",
+      "material": "fur_dark",
+      "offset": [
+        0.0,
+        -0.04,
+        0.02
+      ],
+      "mirror_x": true,
+      "kind": "frustum",
+      "bottom": [
+        0.07,
+        0.1
+      ],
+      "top": [
+        0.06,
+        0.085
+      ],
+      "height": 0.05,
+      "sides": 4
+    },
+    {
+      "bone": "hind_upper_l",
+      "material": "fur",
+      "offset": [
+        0.0,
+        -0.28,
+        0.0
+      ],
+      "mirror_x": true,
+      "kind": "frustum",
+      "bottom": [
+        0.08,
+        0.1
+      ],
+      "top": [
+        0.115,
+        0.135
+      ],
+      "height": 0.29,
+      "sides": 6
+    },
+    {
+      "bone": "hind_lower_l",
+      "material": "fur_belly",
+      "offset": [
+        0.0,
+        -0.28,
+        0.0
+      ],
+      "mirror_x": true,
+      "kind": "frustum",
+      "bottom": [
+        0.055,
+        0.065
+      ],
+      "top": [
+        0.075,
+        0.09
+      ],
+      "height": 0.29,
+      "sides": 6
+    },
+    {
+      "bone": "hind_paw_l",
+      "material": "fur_dark",
+      "offset": [
+        0.0,
+        -0.04,
+        0.02
+      ],
+      "mirror_x": true,
+      "kind": "frustum",
+      "bottom": [
+        0.07,
+        0.1
+      ],
+      "top": [
+        0.06,
+        0.085
+      ],
+      "height": 0.05,
+      "sides": 4
+    },
+    {
+      "bone": "fore_upper_l",
+      "material": "fur",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "mirror_x": true,
+      "kind": "ellipsoid",
+      "radii": [
+        0.051300000000000005,
+        0.051300000000000005,
+        0.051300000000000005
+      ],
+      "segments": 6
+    },
+    {
+      "bone": "fore_lower_l",
+      "material": "fur_belly",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "mirror_x": true,
+      "kind": "ellipsoid",
+      "radii": [
+        0.038,
+        0.038,
+        0.038
+      ],
+      "segments": 6
+    },
+    {
+      "bone": "fore_paw_l",
+      "material": "fur_dark",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "mirror_x": true,
+      "kind": "ellipsoid",
+      "radii": [
+        0.038,
+        0.038,
+        0.038
+      ],
+      "segments": 6
+    },
+    {
+      "bone": "hind_upper_l",
+      "material": "fur",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "mirror_x": true,
+      "kind": "ellipsoid",
+      "radii": [
+        0.051300000000000005,
+        0.051300000000000005,
+        0.051300000000000005
+      ],
+      "segments": 6
+    },
+    {
+      "bone": "hind_lower_l",
+      "material": "fur_belly",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "mirror_x": true,
+      "kind": "ellipsoid",
+      "radii": [
+        0.038,
+        0.038,
+        0.038
+      ],
+      "segments": 6
+    },
+    {
+      "bone": "hind_paw_l",
+      "material": "fur_dark",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "mirror_x": true,
+      "kind": "ellipsoid",
+      "radii": [
+        0.038,
+        0.038,
+        0.038
+      ],
+      "segments": 6
+    }
+  ],
+  "poses": {
+    "idle": {
+      "bones": {}
+    },
+    "walk_a": {
+      "root_offset": [
+        0.0,
+        0.02,
+        0.0
+      ],
+      "bones": {
+        "fore_upper_l": [
+          -24.0,
+          0.0,
+          0.0
+        ],
+        "fore_lower_l": [
+          12.0,
+          0.0,
+          0.0
+        ],
+        "fore_upper_r": [
+          22.0,
+          0.0,
+          0.0
+        ],
+        "hind_upper_l": [
+          12.0,
+          0.0,
+          0.0
+        ],
+        "hind_upper_r": [
+          -32.0,
+          0.0,
+          0.0
+        ],
+        "tail": [
+          -48.0,
+          12.0,
+          0.0
+        ]
+      }
+    },
+    "walk_b": {
+      "root_offset": [
+        0.0,
+        0.02,
+        0.0
+      ],
+      "bones": {
+        "fore_upper_l": [
+          22.0,
+          0.0,
+          0.0
+        ],
+        "fore_upper_r": [
+          -24.0,
+          0.0,
+          0.0
+        ],
+        "fore_lower_r": [
+          12.0,
+          0.0,
+          0.0
+        ],
+        "hind_upper_l": [
+          -32.0,
+          0.0,
+          0.0
+        ],
+        "hind_upper_r": [
+          12.0,
+          0.0,
+          0.0
+        ],
+        "tail": [
+          -48.0,
+          -12.0,
+          0.0
+        ]
+      }
+    },
+    "windup": {
+      "root_offset": [
+        0.0,
+        -0.09,
+        -0.06
+      ],
+      "bones": {
+        "pelvis": [
+          -10.0,
+          0.0,
+          0.0
+        ],
+        "chest": [
+          14.0,
+          0.0,
+          0.0
+        ],
+        "neck": [
+          24.0,
+          0.0,
+          0.0
+        ],
+        "head": [
+          -16.0,
+          0.0,
+          0.0
+        ],
+        "fore_upper_l": [
+          -20.0,
+          0.0,
+          0.0
+        ],
+        "fore_lower_l": [
+          -18.0,
+          0.0,
+          0.0
+        ],
+        "fore_upper_r": [
+          -20.0,
+          0.0,
+          0.0
+        ],
+        "fore_lower_r": [
+          -18.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "attack": {
+      "root_offset": [
+        0.0,
+        0.08,
+        0.14
+      ],
+      "bones": {
+        "pelvis": [
+          -18.0,
+          0.0,
+          0.0
+        ],
+        "chest": [
+          -6.0,
+          0.0,
+          0.0
+        ],
+        "neck": [
+          48.0,
+          0.0,
+          0.0
+        ],
+        "head": [
+          -24.0,
+          0.0,
+          0.0
+        ],
+        "fore_upper_l": [
+          -52.0,
+          0.0,
+          0.0
+        ],
+        "fore_upper_r": [
+          -52.0,
+          0.0,
+          0.0
+        ],
+        "hind_upper_l": [
+          20.0,
+          0.0,
+          0.0
+        ],
+        "hind_upper_r": [
+          20.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "stagger": {
+      "bones": {
+        "pelvis": [
+          -12.0,
+          0.0,
+          10.0
+        ],
+        "head": [
+          -18.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "dead": {
+      "root_offset": [
+        0.0,
+        -0.44,
+        0.0
+      ],
+      "bones": {
+        "pelvis": [
+          0.0,
+          0.0,
+          88.0
+        ]
+      }
+    }
+  },
+  "ik_chains": [
+    {
+      "id": "fore_leg_left",
+      "role": "leg",
+      "side": "left",
+      "root": "fore_upper_l",
+      "mid": "fore_lower_l",
+      "tip": "fore_paw_l",
+      "pole_hint": [
+        0.0,
+        0.2,
+        -1.0
+      ],
+      "phase": 0.0,
+      "stride_scale": 0.95,
+      "lift_scale": 0.9
+    },
+    {
+      "id": "fore_leg_right",
+      "role": "leg",
+      "side": "right",
+      "root": "fore_upper_r",
+      "mid": "fore_lower_r",
+      "tip": "fore_paw_r",
+      "pole_hint": [
+        0.0,
+        0.2,
+        -1.0
+      ],
+      "phase": 0.5,
+      "stride_scale": 0.95,
+      "lift_scale": 0.9
+    },
+    {
+      "id": "hind_leg_left",
+      "role": "leg",
+      "side": "left",
+      "root": "hind_upper_l",
+      "mid": "hind_lower_l",
+      "tip": "hind_paw_l",
+      "pole_hint": [
+        0.0,
+        0.2,
+        -1.0
+      ],
+      "phase": 0.5,
+      "stride_scale": 0.95,
+      "lift_scale": 0.9
+    },
+    {
+      "id": "hind_leg_right",
+      "role": "leg",
+      "side": "right",
+      "root": "hind_upper_r",
+      "mid": "hind_lower_r",
+      "tip": "hind_paw_r",
+      "pole_hint": [
+        0.0,
+        0.2,
+        -1.0
+      ],
+      "phase": 0.0,
+      "stride_scale": 0.95,
+      "lift_scale": 0.9
+    }
+  ]
+}

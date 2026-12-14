@@ -1,0 +1,386 @@
+{
+  "id": "torso_plate_cuirass",
+  "zone": "Torso",
+  "armour_class": "plate",
+  "silhouettes": [
+    "beveled_plate"
+  ],
+  "inflate_scale": 1.0,
+  "parts": [
+    {
+      "material_role": "primary",
+      "offset": [
+        0.0,
+        -0.14,
+        0.02
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.76,
+        0.78
+      ],
+      "top": [
+        1.08,
+        1.08
+      ],
+      "height": 0.62,
+      "sides": 6,
+      "armour_segment": "core"
+    },
+    {
+      "material_role": "highlight",
+      "offset": [
+        0.0,
+        -0.08,
+        0.44
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.16,
+        0.24
+      ],
+      "top": [
+        0.24,
+        0.3
+      ],
+      "height": 0.52,
+      "sides": 4,
+      "armour_segment": "core"
+    },
+    {
+      "material_role": "highlight",
+      "offset": [
+        0.0,
+        -0.08,
+        -0.44
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.14,
+        0.18
+      ],
+      "top": [
+        0.2,
+        0.24
+      ],
+      "height": 0.5,
+      "sides": 4,
+      "armour_segment": "core"
+    },
+    {
+      "material_role": "trim",
+      "offset": [
+        0.0,
+        0.44,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.76,
+        0.8
+      ],
+      "top": [
+        0.62,
+        0.68
+      ],
+      "height": 0.14,
+      "sides": 6,
+      "armour_segment": "core"
+    },
+    {
+      "material_role": "accent",
+      "offset": [
+        0.0,
+        -0.22,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.86,
+        0.88
+      ],
+      "top": [
+        0.82,
+        0.84
+      ],
+      "height": 0.1,
+      "sides": 6,
+      "armour_segment": "core"
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        0.0,
+        -0.44,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        1.02,
+        1.0
+      ],
+      "top": [
+        0.86,
+        0.88
+      ],
+      "height": 0.24,
+      "sides": 6,
+      "armour_segment": "core"
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        0.34,
+        -0.62,
+        0.12
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -10.0
+      ],
+      "mirror_x": true,
+      "kind": "frustum",
+      "bottom": [
+        0.34,
+        0.48
+      ],
+      "top": [
+        0.3,
+        0.44
+      ],
+      "height": 0.22,
+      "sides": 4,
+      "armour_segment": "core"
+    },
+    {
+      "material_role": "trim",
+      "offset": [
+        0.34,
+        -0.65,
+        0.12
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -10.0
+      ],
+      "mirror_x": true,
+      "kind": "frustum",
+      "bottom": [
+        0.36,
+        0.5
+      ],
+      "top": [
+        0.35,
+        0.49
+      ],
+      "height": 0.06,
+      "sides": 4,
+      "armour_segment": "core"
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        0.08,
+        0.28,
+        0.0
+      ],
+      "mirror_on_right_bone": true,
+      "kind": "ellipsoid",
+      "radii": [
+        0.74,
+        0.22,
+        0.72
+      ],
+      "segments": 8,
+      "attach": "sleeve",
+      "armour_segment": "upper"
+    },
+    {
+      "material_role": "highlight",
+      "offset": [
+        -0.36,
+        0.42,
+        0.0
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        14.0
+      ],
+      "mirror_on_right_bone": true,
+      "kind": "frustum",
+      "bottom": [
+        0.22,
+        0.64
+      ],
+      "top": [
+        0.18,
+        0.56
+      ],
+      "height": 0.16,
+      "sides": 4,
+      "attach": "sleeve",
+      "armour_segment": "upper"
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        0.16,
+        0.14,
+        0.0
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -14.0
+      ],
+      "mirror_on_right_bone": true,
+      "kind": "frustum",
+      "bottom": [
+        1.34,
+        1.24
+      ],
+      "top": [
+        1.14,
+        1.14
+      ],
+      "height": 0.22,
+      "sides": 6,
+      "attach": "sleeve",
+      "armour_segment": "upper"
+    },
+    {
+      "material_role": "trim",
+      "offset": [
+        0.18,
+        0.11,
+        0.0
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -14.0
+      ],
+      "mirror_on_right_bone": true,
+      "kind": "frustum",
+      "bottom": [
+        1.38,
+        1.28
+      ],
+      "top": [
+        1.36,
+        1.26
+      ],
+      "height": 0.05,
+      "sides": 6,
+      "attach": "sleeve",
+      "armour_segment": "upper"
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        0.0,
+        -0.5,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.92,
+        0.92
+      ],
+      "top": [
+        1.02,
+        1.02
+      ],
+      "height": 1.0,
+      "sides": 6,
+      "attach": "sleeve",
+      "armour_segment": "upper"
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        0.04,
+        -0.4,
+        0.0
+      ],
+      "mirror_on_right_bone": true,
+      "kind": "ellipsoid",
+      "radii": [
+        0.56,
+        0.1,
+        0.56
+      ],
+      "segments": 6,
+      "attach": "sleeve",
+      "armour_segment": "upper"
+    },
+    {
+      "material_role": "highlight",
+      "offset": [
+        0.46,
+        -0.1,
+        -0.06
+      ],
+      "rot_deg": [
+        0.0,
+        0.0,
+        -90.0
+      ],
+      "mirror_on_right_bone": true,
+      "kind": "cone",
+      "base": [
+        0.36,
+        0.36
+      ],
+      "height": 0.28,
+      "sides": 4,
+      "attach": "sleeve",
+      "armour_segment": "upper"
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        0.0,
+        -0.5,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.84,
+        0.84
+      ],
+      "top": [
+        0.98,
+        0.98
+      ],
+      "height": 1.0,
+      "sides": 6,
+      "attach": "sleeve",
+      "armour_segment": "lower"
+    },
+    {
+      "material_role": "trim",
+      "offset": [
+        0.0,
+        -0.44,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.88,
+        0.88
+      ],
+      "top": [
+        0.86,
+        0.86
+      ],
+      "height": 0.06,
+      "sides": 6,
+      "attach": "sleeve",
+      "armour_segment": "lower"
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "id": "legs_mail_chausses",
+  "zone": "Legs",
+  "armour_class": "mail",
+  "silhouettes": [
+    "mail_links"
+  ],
+  "inflate_scale": 1.0,
+  "parts": [
+    {
+      "material_role": "primary",
+      "armour_segment": "upper",
+      "offset": [
+        0.0,
+        -0.5,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.88,
+        0.88
+      ],
+      "top": [
+        1.04,
+        1.04
+      ],
+      "height": 1.0,
+      "sides": 6
+    },
+    {
+      "material_role": "accent",
+      "armour_segment": "upper",
+      "offset": [
+        0.0,
+        0.43,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.98,
+        0.98
+      ],
+      "top": [
+        0.98,
+        0.98
+      ],
+      "height": 0.08,
+      "sides": 6
+    },
+    {
+      "material_role": "primary",
+      "armour_segment": "lower",
+      "offset": [
+        0.0,
+        -0.5,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.88,
+        0.88
+      ],
+      "top": [
+        1.04,
+        1.04
+      ],
+      "height": 1.0,
+      "sides": 6
+    }
+  ]
+}

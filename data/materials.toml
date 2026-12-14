@@ -1,0 +1,152 @@
+[[materials]]
+id = "linen"
+name = "Quilted Linen"
+density = 0.25
+slash_mult = 0.65
+pierce_mult = 0.55
+blunt_mult = 1.35
+rigidity = 0.12
+durability_mult = 0.85
+noise_mult = 0.15
+arcane_interference = 0.02
+color_hex = "#c9b99b"
+color_rgb = [201, 185, 155]
+trim_rgb = [148, 132, 106]
+metalness = 0.0
+roughness = 0.90
+
+[[materials]]
+id = "wool"
+name = "Heavy Wool"
+density = 0.22
+slash_mult = 0.55
+pierce_mult = 0.45
+blunt_mult = 1.15
+rigidity = 0.10
+durability_mult = 0.80
+noise_mult = 0.10
+arcane_interference = 0.01
+color_hex = "#7a5e48"
+color_rgb = [122, 94, 72]
+trim_rgb = [205, 168, 92]
+metalness = 0.0
+roughness = 0.92
+
+[[materials]]
+id = "leather"
+name = "Boiled Leather"
+density = 0.42
+slash_mult = 0.90
+pierce_mult = 0.78
+blunt_mult = 0.95
+rigidity = 0.32
+durability_mult = 1.00
+noise_mult = 0.30
+arcane_interference = 0.05
+color_hex = "#6e472b"
+color_rgb = [110, 71, 43]
+trim_rgb = [166, 128, 78]
+metalness = 0.08
+roughness = 0.72
+
+[[materials]]
+id = "bone_hide"
+name = "Beast Hide"
+density = 0.48
+slash_mult = 0.92
+pierce_mult = 0.85
+blunt_mult = 1.05
+rigidity = 0.35
+durability_mult = 1.05
+noise_mult = 0.25
+arcane_interference = 0.04
+color_hex = "#5c4a3c"
+color_rgb = [92, 74, 60]
+trim_rgb = [184, 170, 146]
+metalness = 0.04
+roughness = 0.84
+
+[[materials]]
+id = "oak_wood"
+name = "Seasoned Oak"
+density = 0.55
+slash_mult = 0.95
+pierce_mult = 0.88
+blunt_mult = 1.00
+rigidity = 0.72
+durability_mult = 1.00
+noise_mult = 0.40
+arcane_interference = 0.06
+color_hex = "#855e3a"
+color_rgb = [133, 94, 58]
+trim_rgb = [140, 148, 160]
+metalness = 0.15
+roughness = 0.70
+
+[[materials]]
+id = "bronze"
+name = "Cast Bronze"
+density = 0.85
+slash_mult = 1.15
+pierce_mult = 1.05
+blunt_mult = 0.92
+rigidity = 0.84
+durability_mult = 1.05
+noise_mult = 0.85
+arcane_interference = 0.22
+color_hex = "#b88246"
+color_rgb = [184, 130, 70]
+trim_rgb = [222, 178, 112]
+metalness = 0.82
+roughness = 0.38
+
+[[materials]]
+id = "iron"
+name = "Wrought Iron"
+density = 0.92
+slash_mult = 1.25
+pierce_mult = 1.15
+blunt_mult = 0.95
+rigidity = 0.88
+durability_mult = 1.15
+noise_mult = 1.00
+arcane_interference = 0.30
+color_hex = "#7e8591"
+color_rgb = [126, 133, 145]
+trim_rgb = [165, 172, 184]
+metalness = 0.76
+roughness = 0.44
+
+[[materials]]
+id = "steel"
+name = "Tempered Steel"
+density = 1.00
+slash_mult = 1.45
+pierce_mult = 1.35
+blunt_mult = 1.00
+rigidity = 0.95
+durability_mult = 1.40
+noise_mult = 1.10
+arcane_interference = 0.34
+color_hex = "#b0bac7"
+color_rgb = [176, 186, 199]
+trim_rgb = [224, 192, 118]
+metalness = 0.92
+roughness = 0.25
+
+[[materials]]
+id = "silver"
+name = "Warded Silver"
+density = 0.80
+slash_mult = 1.10
+pierce_mult = 1.05
+blunt_mult = 0.90
+rigidity = 0.78
+durability_mult = 1.00
+noise_mult = 0.75
+arcane_interference = 0.08
+color_hex = "#dce4ee"
+color_rgb = [220, 228, 238]
+trim_rgb = [164, 196, 238]
+metalness = 0.90
+roughness = 0.22

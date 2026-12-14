@@ -1,0 +1,15 @@
+{
+  "id": "gauntlets",
+  "name": "Gauntlets / Gloves",
+  "scale": 1.0,
+  "rot_deg": [12, -22, 0],
+  "materials": {
+    "primary": { "rgb": [182, 192, 208], "metalness": 0.85, "roughness": 0.28 },
+    "trim": { "rgb": [120, 86, 56], "metalness": 0.1, "roughness": 0.78 }
+  },
+  "parts": [
+    { "material_role": "trim", "offset": [-0.14, -0.14, 0], "mirror_x": true, "kind": "frustum", "bottom": [0.16, 0.12], "top": [0.14, 0.11], "height": 0.16, "sides": 4 },
+    { "material_role": "primary", "offset": [-0.14, 0.04, 0], "mirror_x": true, "kind": "frustum", "bottom": [0.15, 0.11], "top": [0.17, 0.11], "height": 0.18, "sides": 4 },
+    { "material_role": "primary", "offset": [-0.14, 0.20, 0.02], "mirror_x": true, "kind": "frustum", "bottom": [0.16, 0.08], "top": [0.14, 0.06], "height": 0.14, "sides": 4 }
+  ]
+}

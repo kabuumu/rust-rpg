@@ -1,0 +1,16 @@
+{
+  "id": "beveled_plate",
+  "name": "Steel Cuirass",
+  "scale": 1.0,
+  "rot_deg": [8, -22, 0],
+  "materials": {
+    "primary": { "rgb": [196, 206, 220], "metalness": 0.9, "roughness": 0.22 },
+    "trim": { "rgb": [188, 152, 78], "metalness": 0.8, "roughness": 0.32 }
+  },
+  "parts": [
+    { "material_role": "primary", "offset": [0, 0.06, 0], "kind": "frustum", "bottom": [0.34, 0.22], "top": [0.46, 0.28], "height": 0.44, "sides": 6 },
+    { "material_role": "primary", "offset": [0, -0.22, 0], "kind": "frustum", "bottom": [0.42, 0.24], "top": [0.34, 0.22], "height": 0.18, "sides": 6 },
+    { "material_role": "trim", "offset": [0, 0.29, 0], "kind": "frustum", "bottom": [0.28, 0.20], "top": [0.24, 0.18], "height": 0.06, "sides": 6 },
+    { "material_role": "trim", "offset": [0, -0.10, 0], "kind": "frustum", "bottom": [0.36, 0.24], "top": [0.36, 0.24], "height": 0.05, "sides": 6 }
+  ]
+}

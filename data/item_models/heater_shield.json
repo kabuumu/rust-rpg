@@ -1,0 +1,159 @@
+{
+  "id": "heater_shield",
+  "name": "Heater Shield",
+  "scale": 1.0,
+  "rot_deg": [
+    8,
+    -22,
+    0
+  ],
+  "grip_offset": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "grip_rot_deg": [
+    0.0,
+    -20.0,
+    0.0
+  ],
+  "hand_scale": 0.95,
+  "ground_rot_deg": [
+    90.0,
+    0.0,
+    0.0
+  ],
+  "ground_scale": 0.78,
+  "materials": {
+    "primary": {
+      "rgb": [
+        138,
+        96,
+        56
+      ],
+      "metalness": 0.05,
+      "roughness": 0.75
+    },
+    "trim": {
+      "rgb": [
+        172,
+        180,
+        194
+      ],
+      "metalness": 0.8,
+      "roughness": 0.32
+    },
+    "accent": {
+      "rgb": [
+        186,
+        146,
+        72
+      ],
+      "metalness": 0.7,
+      "roughness": 0.35
+    }
+  },
+  "parts": [
+    {
+      "material_role": "trim",
+      "offset": [
+        0,
+        0.12,
+        0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.46,
+        0.06
+      ],
+      "top": [
+        0.5,
+        0.06
+      ],
+      "height": 0.34,
+      "sides": 4
+    },
+    {
+      "material_role": "trim",
+      "offset": [
+        0,
+        -0.22,
+        0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.16,
+        0.06
+      ],
+      "top": [
+        0.46,
+        0.06
+      ],
+      "height": 0.36,
+      "sides": 4
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        0,
+        0.12,
+        0.015
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.4,
+        0.05
+      ],
+      "top": [
+        0.44,
+        0.05
+      ],
+      "height": 0.28,
+      "sides": 4
+    },
+    {
+      "material_role": "primary",
+      "offset": [
+        0,
+        -0.2,
+        0.015
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.13,
+        0.05
+      ],
+      "top": [
+        0.4,
+        0.05
+      ],
+      "height": 0.32,
+      "sides": 4
+    },
+    {
+      "material_role": "accent",
+      "offset": [
+        0,
+        0.04,
+        0.04
+      ],
+      "kind": "ellipsoid",
+      "radii": [
+        0.08,
+        0.09,
+        0.04
+      ],
+      "segments": 6
+    }
+  ],
+  "grip_anchor": [
+    0.0,
+    0.0,
+    -0.05
+  ],
+  "tip_anchor": [
+    0.0,
+    0.12,
+    0.06
+  ]
+}

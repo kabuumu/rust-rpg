@@ -1,0 +1,68 @@
+{
+  "id": "head_padded_hood",
+  "zone": "Head",
+  "armour_class": "padded",
+  "silhouettes": [
+    "hood"
+  ],
+  "inflate_scale": 1.0,
+  "parts": [
+    {
+      "material_role": "primary",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        0.06,
+        -0.04
+      ],
+      "kind": "ellipsoid",
+      "radii": [
+        0.56,
+        0.54,
+        0.6
+      ],
+      "segments": 8
+    },
+    {
+      "material_role": "primary",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        0.12,
+        -0.46
+      ],
+      "rot_deg": [
+        -72.0,
+        0.0,
+        0.0
+      ],
+      "kind": "cone",
+      "base": [
+        0.54,
+        0.54
+      ],
+      "height": 0.64,
+      "sides": 6
+    },
+    {
+      "material_role": "trim",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        -0.54,
+        -0.04
+      ],
+      "kind": "frustum",
+      "bottom": [
+        1.44,
+        1.32
+      ],
+      "top": [
+        1.06,
+        1.06
+      ],
+      "height": 0.32,
+      "sides": 6
+    }
+  ]
+}

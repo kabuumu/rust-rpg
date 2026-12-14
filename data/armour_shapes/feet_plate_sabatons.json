@@ -1,0 +1,109 @@
+{
+  "id": "feet_plate_sabatons",
+  "zone": "Feet",
+  "armour_class": "plate",
+  "silhouettes": [
+    "boots",
+    "beveled_plate"
+  ],
+  "inflate_scale": 1.0,
+  "parts": [
+    {
+      "material_role": "primary",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        0.06,
+        -0.14
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.92,
+        0.62
+      ],
+      "top": [
+        0.86,
+        0.56
+      ],
+      "height": 0.54,
+      "sides": 6
+    },
+    {
+      "material_role": "accent",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        -0.5,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        1.18,
+        1.18
+      ],
+      "top": [
+        1.1,
+        1.1
+      ],
+      "height": 0.8,
+      "sides": 4
+    },
+    {
+      "material_role": "primary",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        -0.18,
+        0.02
+      ],
+      "kind": "ellipsoid",
+      "radii": [
+        0.58,
+        0.38,
+        0.56
+      ],
+      "segments": 6
+    },
+    {
+      "material_role": "highlight",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        -0.24,
+        0.36
+      ],
+      "rot_deg": [
+        86.0,
+        0.0,
+        0.0
+      ],
+      "kind": "cone",
+      "base": [
+        0.76,
+        0.48
+      ],
+      "height": 0.65,
+      "sides": 4
+    },
+    {
+      "material_role": "trim",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        0.5,
+        -0.14
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.9,
+        0.6
+      ],
+      "top": [
+        0.92,
+        0.62
+      ],
+      "height": 0.1,
+      "sides": 6
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "id": "vambraces",
+  "name": "Plate Vambraces",
+  "scale": 1.0,
+  "rot_deg": [10, -22, 0],
+  "materials": {
+    "primary": { "rgb": [192, 202, 216], "metalness": 0.88, "roughness": 0.25 },
+    "trim": { "rgb": [178, 144, 76], "metalness": 0.75, "roughness": 0.35 }
+  },
+  "parts": [
+    { "material_role": "primary", "offset": [-0.14, 0.14, 0], "mirror_x": true, "rot_deg": [0, 0, -10], "kind": "ellipsoid", "radii": [0.14, 0.12, 0.14], "segments": 6 },
+    { "material_role": "primary", "offset": [-0.15, -0.08, 0], "mirror_x": true, "kind": "frustum", "bottom": [0.12, 0.12], "top": [0.14, 0.14], "height": 0.28, "sides": 6 },
+    { "material_role": "trim", "offset": [-0.15, -0.20, 0], "mirror_x": true, "kind": "frustum", "bottom": [0.13, 0.13], "top": [0.13, 0.13], "height": 0.04, "sides": 6 }
+  ]
+}

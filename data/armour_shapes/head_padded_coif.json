@@ -1,0 +1,47 @@
+{
+  "id": "head_padded_coif",
+  "zone": "Head",
+  "armour_class": "padded",
+  "silhouettes": [
+    "quilted"
+  ],
+  "inflate_scale": 1.0,
+  "parts": [
+    {
+      "material_role": "primary",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        0.04,
+        -0.02
+      ],
+      "kind": "ellipsoid",
+      "radii": [
+        0.54,
+        0.52,
+        0.56
+      ],
+      "segments": 8
+    },
+    {
+      "material_role": "accent",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        -0.46,
+        -0.06
+      ],
+      "kind": "frustum",
+      "bottom": [
+        1.12,
+        1.06
+      ],
+      "top": [
+        0.96,
+        0.94
+      ],
+      "height": 0.24,
+      "sides": 6
+    }
+  ]
+}

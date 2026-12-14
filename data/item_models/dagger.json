@@ -1,0 +1,164 @@
+{
+  "id": "dagger",
+  "name": "Rondel Dagger",
+  "scale": 1.0,
+  "rot_deg": [
+    0,
+    22,
+    -18
+  ],
+  "icon_rot_deg": [
+    14,
+    24,
+    -22
+  ],
+  "grip_offset": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "grip_rot_deg": [
+    77.0,
+    0.0,
+    0.0
+  ],
+  "hand_scale": 0.9,
+  "ground_rot_deg": [
+    90.0,
+    0.0,
+    77.0
+  ],
+  "ground_scale": 0.8,
+  "materials": {
+    "grip": {
+      "rgb": [
+        104,
+        68,
+        42
+      ],
+      "metalness": 0.0,
+      "roughness": 0.8
+    },
+    "blade": {
+      "rgb": [
+        206,
+        216,
+        230
+      ],
+      "metalness": 0.88,
+      "roughness": 0.24
+    },
+    "trim": {
+      "rgb": [
+        196,
+        162,
+        92
+      ],
+      "metalness": 0.78,
+      "roughness": 0.34
+    }
+  },
+  "parts": [
+    {
+      "material_role": "trim",
+      "offset": [
+        0,
+        -0.34,
+        0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.18,
+        0.18
+      ],
+      "top": [
+        0.18,
+        0.18
+      ],
+      "height": 0.055,
+      "sides": 6
+    },
+    {
+      "material_role": "grip",
+      "offset": [
+        0,
+        -0.29,
+        0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.08,
+        0.08
+      ],
+      "top": [
+        0.086,
+        0.086
+      ],
+      "height": 0.21,
+      "sides": 6
+    },
+    {
+      "material_role": "trim",
+      "offset": [
+        0,
+        -0.09,
+        0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.27,
+        0.21
+      ],
+      "top": [
+        0.27,
+        0.21
+      ],
+      "height": 0.062,
+      "sides": 6
+    },
+    {
+      "material_role": "blade",
+      "offset": [
+        0,
+        -0.03,
+        0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.15,
+        0.078
+      ],
+      "top": [
+        0.11,
+        0.058
+      ],
+      "height": 0.29,
+      "sides": 6
+    },
+    {
+      "material_role": "blade",
+      "offset": [
+        0,
+        0.26,
+        0
+      ],
+      "kind": "cone",
+      "base": [
+        0.11,
+        0.058
+      ],
+      "height": 0.22,
+      "sides": 6
+    }
+  ],
+  "grip_anchor": [
+    0.0,
+    -0.185,
+    0.0
+  ],
+  "tip_anchor": [
+    0.0,
+    0.46,
+    0.0
+  ]
+}

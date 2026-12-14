@@ -1,0 +1,18 @@
+{
+  "id": "tonic",
+  "name": "Apothecary Tonic",
+  "scale": 1.0,
+  "rot_deg": [14, -22, 0],
+  "icon_rot_deg": [16, -24, 10],
+  "materials": {
+    "liquid": { "rgb": [218, 42, 58], "metalness": 0.22, "roughness": 0.2 },
+    "glass": { "rgb": [182, 224, 242], "metalness": 0.38, "roughness": 0.16 },
+    "cork": { "rgb": [168, 118, 68], "metalness": 0.0, "roughness": 0.85 }
+  },
+  "parts": [
+    { "material_role": "liquid", "offset": [0, -0.06, 0], "kind": "ellipsoid", "radii": [0.21, 0.19, 0.21], "segments": 8 },
+    { "material_role": "glass", "offset": [0, 0.08, 0], "kind": "frustum", "bottom": [0.34, 0.34], "top": [0.15, 0.15], "height": 0.13, "sides": 6 },
+    { "material_role": "glass", "offset": [0, 0.20, 0], "kind": "frustum", "bottom": [0.14, 0.14], "top": [0.19, 0.19], "height": 0.07, "sides": 6 },
+    { "material_role": "cork", "offset": [0, 0.26, 0], "kind": "frustum", "bottom": [0.13, 0.13], "top": [0.15, 0.15], "height": 0.10, "sides": 6 }
+  ]
+}

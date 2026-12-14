@@ -1,0 +1,51 @@
+{
+  "id": "rubble_stone",
+  "name": "Collapsed Rubble",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "showcase_group": "tiles",
+  "showcase_order": 7,
+  "materials": {
+    "stone": { "rgb": [82, 86, 96], "metalness": 0.02, "roughness": 0.92 },
+    "stone_hi": { "rgb": [104, 110, 122], "metalness": 0.03, "roughness": 0.88 }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.008, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "stone",
+      "offset": [-0.16, 0.0, -0.14],
+      "rot_deg": [0.0, 24.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.28, 0.24],
+      "top": [0.20, 0.18],
+      "height": 0.16,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "stone_hi",
+      "offset": [0.16, 0.0, 0.10],
+      "rot_deg": [0.0, -36.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.26, 0.24],
+      "top": [0.18, 0.16],
+      "height": 0.20,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "stone",
+      "offset": [-0.04, 0.0, 0.20],
+      "rot_deg": [0.0, 52.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.22, 0.20],
+      "top": [0.14, 0.14],
+      "height": 0.14,
+      "sides": 4
+    }
+  ]
+}

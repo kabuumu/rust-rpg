@@ -1,0 +1,39 @@
+{
+  "id": "floor_flagstone",
+  "name": "Flagstone Floor",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "env",
+  "showcase_group": "tiles",
+  "showcase_order": 1,
+  "shade_variation": { "amount": 14, "ao_per_wall": 0.09, "min_ao": 0.75 },
+  "materials": {
+    "mortar": { "rgb": [78, 82, 92], "metalness": 0.0, "roughness": 0.92 },
+    "stone": { "rgb": [108, 114, 124], "metalness": 0.03, "roughness": 0.85 }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.0, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "mortar",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [1.0, 1.0],
+      "top": [1.0, 1.0],
+      "height": 0.004,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "stone",
+      "offset": [0.0, 0.004, 0.0],
+      "kind": "frustum",
+      "bottom": [0.90, 0.90],
+      "top": [0.90, 0.90],
+      "height": 0.006,
+      "sides": 4
+    }
+  ]
+}

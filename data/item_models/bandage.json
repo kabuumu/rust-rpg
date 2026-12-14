@@ -1,0 +1,18 @@
+{
+  "id": "bandage",
+  "name": "Linen Bandage",
+  "scale": 1.0,
+  "rot_deg": [22, -26, 12],
+  "icon_rot_deg": [24, -28, 14],
+  "materials": {
+    "cloth": { "rgb": [234, 226, 206], "metalness": 0.0, "roughness": 0.9 },
+    "band": { "rgb": [204, 52, 48], "metalness": 0.0, "roughness": 0.8 },
+    "core": { "rgb": [142, 130, 110], "metalness": 0.0, "roughness": 0.9 }
+  },
+  "parts": [
+    { "material_role": "cloth", "offset": [0.20, 0.02, 0], "rot_deg": [0, 0, 90], "kind": "frustum", "bottom": [0.30, 0.30], "top": [0.30, 0.30], "height": 0.40, "sides": 6 },
+    { "material_role": "band", "offset": [0.06, 0.02, 0], "rot_deg": [0, 0, 90], "kind": "frustum", "bottom": [0.325, 0.325], "top": [0.325, 0.325], "height": 0.12, "sides": 6 },
+    { "material_role": "core", "offset": [0.205, 0.02, 0], "rot_deg": [0, 0, 90], "kind": "frustum", "bottom": [0.12, 0.12], "top": [0.12, 0.12], "height": 0.02, "sides": 6 },
+    { "material_role": "cloth", "offset": [0.08, -0.17, 0.10], "rot_deg": [18, 0, -18], "kind": "frustum", "bottom": [0.22, 0.045], "top": [0.24, 0.045], "height": 0.15, "sides": 4 }
+  ]
+}

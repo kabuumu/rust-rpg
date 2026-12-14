@@ -1,0 +1,76 @@
+{
+  "id": "eldritch_spire",
+  "name": "Eldritch Tendril Spire",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "showcase_group": "weird_props",
+  "showcase_order": 2,
+  "materials": {
+    "chitin": { "rgb": [42, 34, 54], "metalness": 0.22, "roughness": 0.48 },
+    "vein": { "rgb": [220, 88, 255], "metalness": 0.1, "roughness": 0.3, "emissive": 0.95, "flicker": 0.08, "pulse_hz": 1.6 },
+    "spore": { "rgb": [255, 132, 198], "metalness": 0.0, "roughness": 0.4, "emissive": 1.0, "pulse_hz": 2.2 }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.008, 0.0] },
+    {
+      "id": "crown",
+      "parent": "root",
+      "offset": [0.0, 0.56, 0.0],
+      "oscillate": { "axis": "rz", "amp": 5.0, "hz": 0.7, "phase": 0.4 }
+    }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "chitin",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.72, 0.72],
+      "top": [0.54, 0.54],
+      "height": 0.22,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "chitin",
+      "offset": [0.0, 0.22, 0.0],
+      "kind": "chain",
+      "segments": 5,
+      "seg_length": 0.18,
+      "start_radius": 0.24,
+      "end_radius": 0.11,
+      "pitch_deg_per_seg": 5.0,
+      "yaw_deg_per_seg": 14.0,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "vein",
+      "offset": [0.06, 0.22, 0.06],
+      "kind": "chain",
+      "segments": 4,
+      "seg_length": 0.17,
+      "start_radius": 0.07,
+      "end_radius": 0.02,
+      "pitch_deg_per_seg": 6.0,
+      "yaw_deg_per_seg": 16.0,
+      "sides": 4
+    },
+    {
+      "bone": "crown",
+      "material": "spore",
+      "offset": [0.0, 0.58, 0.10],
+      "kind": "ellipsoid",
+      "radii": [0.14, 0.18, 0.14],
+      "segments": 6
+    }
+  ],
+  "light_emitter": {
+    "radius": 6.0,
+    "rgb": [215, 100, 255],
+    "offset": [0.0, 1.3, 0.0],
+    "flicker": 0.10,
+    "pulse_hz": 1.6
+  }
+}

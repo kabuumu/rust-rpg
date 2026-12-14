@@ -1,0 +1,19 @@
+{
+  "id": "ring",
+  "name": "Signet Ring",
+  "scale": 1.0,
+  "rot_deg": [26, -24, 12],
+  "icon_rot_deg": [32, -22, 16],
+  "materials": {
+    "primary": { "rgb": [212, 182, 98], "metalness": 0.92, "roughness": 0.22 },
+    "gem": { "rgb": [214, 54, 52], "metalness": 0.35, "roughness": 0.22 }
+  },
+  "parts": [
+    { "material_role": "primary", "offset": [-0.09, -0.17, 0], "rot_deg": [0, 0, -90], "kind": "frustum", "bottom": [0.068, 0.085], "top": [0.068, 0.085], "height": 0.18, "sides": 4 },
+    { "material_role": "primary", "offset": [-0.09, 0.13, 0], "rot_deg": [0, 0, -90], "kind": "frustum", "bottom": [0.078, 0.095], "top": [0.078, 0.095], "height": 0.18, "sides": 4 },
+    { "material_role": "primary", "offset": [-0.09, -0.17, 0], "rot_deg": [0, 0, 32], "mirror_x": true, "kind": "frustum", "bottom": [0.068, 0.085], "top": [0.068, 0.085], "height": 0.19, "sides": 4 },
+    { "material_role": "primary", "offset": [-0.18, -0.01, 0], "rot_deg": [0, 0, -28], "mirror_x": true, "kind": "frustum", "bottom": [0.072, 0.088], "top": [0.072, 0.088], "height": 0.19, "sides": 4 },
+    { "material_role": "primary", "offset": [0, 0.14, 0.01], "kind": "frustum", "bottom": [0.15, 0.13], "top": [0.17, 0.14], "height": 0.06, "sides": 6 },
+    { "material_role": "gem", "offset": [0, 0.21, 0.02], "kind": "ellipsoid", "radii": [0.075, 0.055, 0.068], "segments": 6 }
+  ]
+}

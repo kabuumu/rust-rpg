@@ -1,0 +1,16 @@
+{
+  "id": "brigandine",
+  "name": "Studded Brigandine",
+  "scale": 1.0,
+  "rot_deg": [8, -20, 0],
+  "materials": {
+    "primary": { "rgb": [126, 76, 52], "metalness": 0.15, "roughness": 0.7 },
+    "trim": { "rgb": [182, 188, 198], "metalness": 0.82, "roughness": 0.3 }
+  },
+  "parts": [
+    { "material_role": "primary", "offset": [0, 0.02, 0], "kind": "frustum", "bottom": [0.38, 0.22], "top": [0.44, 0.26], "height": 0.56, "sides": 4 },
+    { "material_role": "trim", "offset": [-0.10, 0.12, 0.13], "mirror_x": true, "kind": "ellipsoid", "radii": [0.03, 0.03, 0.02], "segments": 4 },
+    { "material_role": "trim", "offset": [-0.10, -0.02, 0.13], "mirror_x": true, "kind": "ellipsoid", "radii": [0.03, 0.03, 0.02], "segments": 4 },
+    { "material_role": "trim", "offset": [0, -0.16, 0], "kind": "frustum", "bottom": [0.40, 0.24], "top": [0.40, 0.24], "height": 0.06, "sides": 4 }
+  ]
+}

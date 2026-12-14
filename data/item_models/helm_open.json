@@ -1,0 +1,15 @@
+{
+  "id": "helm_open",
+  "name": "Iron Kettle Helm",
+  "scale": 1.0,
+  "rot_deg": [10, -24, 0],
+  "materials": {
+    "primary": { "rgb": [182, 190, 204], "metalness": 0.88, "roughness": 0.26 },
+    "trim": { "rgb": [138, 146, 160], "metalness": 0.82, "roughness": 0.32 }
+  },
+  "parts": [
+    { "material_role": "primary", "offset": [0, 0.06, 0], "kind": "ellipsoid", "radii": [0.22, 0.24, 0.22], "segments": 6 },
+    { "material_role": "trim", "offset": [0, -0.06, 0], "kind": "frustum", "bottom": [0.64, 0.64], "top": [0.44, 0.44], "height": 0.08, "sides": 6 },
+    { "material_role": "trim", "offset": [0, 0.28, 0], "kind": "cone", "base": [0.08, 0.08], "height": 0.08, "sides": 6 }
+  ]
+}

@@ -1,0 +1,362 @@
+# Single-slot body armour: exactly one item per zone (Head, Torso, Hands, Legs, Feet).
+# Each piece is a complete composite with its own S/P/B resistance, coverage and blunt_transmission.
+
+[[armour]]
+id = "padded_coif"
+name = "Padded Coif"
+description = "Quilted arming cap that cushions cranial impacts under mail or helm."
+default_material = "linen"
+zone = "Head"
+armour_class = "padded"
+silhouette = "quilted"
+icon_model_id = "hood"
+grid_w = 2
+grid_h = 2
+base_slash_res = 2.0
+base_pierce_res = 1.5
+base_blunt_res = 5.0
+coverage = 0.92
+blunt_transmission = 0.0
+base_weight_g = 450
+base_durability = 55
+base_noise = 1
+stamina_penalty = 0
+equip_ticks = 100
+speed_penalty = 0
+loot_tier = 1
+
+[[armour]]
+id = "linen_gambeson"
+name = "Linen Gambeson"
+description = "Thick quilted aketon with padded sleeves; cushions blunt shock but offers little against steel."
+default_material = "linen"
+zone = "Torso"
+armour_class = "padded"
+silhouette = "quilted"
+grid_w = 2
+grid_h = 3
+base_slash_res = 3.0
+base_pierce_res = 2.0
+base_blunt_res = 7.0
+coverage = 0.94
+blunt_transmission = 0.0
+base_weight_g = 2100
+base_durability = 80
+base_noise = 2
+stamina_penalty = 1
+equip_ticks = 140
+speed_penalty = 1
+loot_tier = 1
+
+[[armour]]
+id = "padded_gloves"
+name = "Padded Arming Gloves"
+description = "Supple quilted gloves protecting knuckles and wrists."
+default_material = "leather"
+zone = "Hands"
+armour_class = "padded"
+silhouette = "quilted"
+icon_model_id = "gauntlets"
+grid_w = 2
+grid_h = 2
+base_slash_res = 2.0
+base_pierce_res = 1.5
+base_blunt_res = 4.0
+coverage = 0.90
+blunt_transmission = 0.0
+base_weight_g = 300
+base_durability = 50
+base_noise = 1
+stamina_penalty = 0
+equip_ticks = 100
+speed_penalty = 0
+loot_tier = 1
+
+[[armour]]
+id = "padded_chausses"
+name = "Padded Chausses"
+description = "Quilted leg hose that dampens heavy blows to thighs and shins."
+default_material = "linen"
+zone = "Legs"
+armour_class = "padded"
+silhouette = "quilted"
+icon_model_id = "chausses"
+grid_w = 2
+grid_h = 3
+base_slash_res = 2.5
+base_pierce_res = 1.5
+base_blunt_res = 6.0
+coverage = 0.90
+blunt_transmission = 0.0
+base_weight_g = 1350
+base_durability = 65
+base_noise = 1
+stamina_penalty = 1
+equip_ticks = 130
+speed_penalty = 1
+loot_tier = 1
+
+[[armour]]
+id = "leather_boots"
+name = "Cured Turnshoes"
+description = "Sturdy ankle-high boots with thick stitched soles."
+default_material = "leather"
+zone = "Feet"
+armour_class = "leather"
+silhouette = "boots"
+grid_w = 2
+grid_h = 2
+base_slash_res = 2.5
+base_pierce_res = 2.0
+base_blunt_res = 4.0
+coverage = 0.92
+blunt_transmission = 0.15
+base_weight_g = 850
+base_durability = 70
+base_noise = 2
+stamina_penalty = 0
+equip_ticks = 120
+speed_penalty = 0
+loot_tier = 1
+
+# Mail Layer
+
+[[armour]]
+id = "mail_coif"
+name = "Riveted Mail Coif"
+description = "Interlinked iron rings draping the head and neck."
+default_material = "iron"
+zone = "Head"
+armour_class = "mail"
+silhouette = "mail_links"
+icon_model_id = "hood"
+grid_w = 2
+grid_h = 2
+base_slash_res = 6.5
+base_pierce_res = 4.0
+base_blunt_res = 4.0
+coverage = 0.88
+blunt_transmission = 0.45
+base_weight_g = 1800
+base_durability = 110
+base_noise = 7
+stamina_penalty = 1
+equip_ticks = 220
+speed_penalty = 2
+loot_tier = 2
+
+[[armour]]
+id = "mail_hauberk"
+name = "Mail Hauberk"
+description = "Knee-length riveted mail shirt with mail sleeves that turns aside slashes."
+default_material = "iron"
+zone = "Torso"
+armour_class = "mail"
+silhouette = "mail_links"
+grid_w = 2
+grid_h = 3
+base_slash_res = 8.0
+base_pierce_res = 4.5
+base_blunt_res = 5.0
+coverage = 0.88
+blunt_transmission = 0.45
+base_weight_g = 7200
+base_durability = 135
+base_noise = 14
+stamina_penalty = 2
+equip_ticks = 260
+speed_penalty = 7
+loot_tier = 2
+
+[[armour]]
+id = "mail_mittens"
+name = "Mail Mittens"
+description = "Leather-palmed mittens backed with dense iron rings."
+default_material = "iron"
+zone = "Hands"
+armour_class = "mail"
+silhouette = "mail_links"
+icon_model_id = "gauntlets"
+grid_w = 2
+grid_h = 2
+base_slash_res = 5.5
+base_pierce_res = 3.5
+base_blunt_res = 3.0
+coverage = 0.86
+blunt_transmission = 0.45
+base_weight_g = 900
+base_durability = 95
+base_noise = 4
+stamina_penalty = 0
+equip_ticks = 200
+speed_penalty = 1
+loot_tier = 2
+
+[[armour]]
+id = "mail_chausses"
+name = "Mail Chausses"
+description = "Laced mail leggings guarding femoral arteries from cuts."
+default_material = "iron"
+zone = "Legs"
+armour_class = "mail"
+silhouette = "mail_links"
+icon_model_id = "chausses"
+grid_w = 2
+grid_h = 3
+base_slash_res = 6.5
+base_pierce_res = 4.0
+base_blunt_res = 4.0
+coverage = 0.85
+blunt_transmission = 0.45
+base_weight_g = 4200
+base_durability = 115
+base_noise = 10
+stamina_penalty = 1
+equip_ticks = 230
+speed_penalty = 4
+loot_tier = 2
+
+# Plate Layer
+
+[[armour]]
+id = "kettle_helm"
+name = "Iron Kettle Helm"
+description = "Brimmed infantry helm that deflects overhead strikes."
+default_material = "steel"
+zone = "Head"
+armour_class = "plate"
+silhouette = "helm_open"
+grid_w = 2
+grid_h = 2
+base_slash_res = 9.5
+base_pierce_res = 8.0
+base_blunt_res = 5.0
+coverage = 0.78
+blunt_transmission = 0.62
+base_weight_g = 2100
+base_durability = 150
+base_noise = 6
+stamina_penalty = 1
+equip_ticks = 240
+speed_penalty = 3
+loot_tier = 2
+
+[[armour]]
+id = "steel_cuirass"
+name = "Fluted Steel Cuirass"
+description = "Articulated breastplate with pauldrons and arming sleeves, forged to glance cuts and bolts."
+default_material = "steel"
+zone = "Torso"
+armour_class = "plate"
+silhouette = "beveled_plate"
+grid_w = 2
+grid_h = 3
+base_slash_res = 12.0
+base_pierce_res = 10.5
+base_blunt_res = 6.0
+coverage = 0.84
+blunt_transmission = 0.62
+base_weight_g = 6400
+base_durability = 180
+base_noise = 12
+stamina_penalty = 2
+equip_ticks = 320
+speed_penalty = 8
+loot_tier = 3
+
+[[armour]]
+id = "plate_gauntlets"
+name = "Hourglass Gauntlets"
+description = "Articulated steel gauntlets shielding fingers and wrists."
+default_material = "steel"
+zone = "Hands"
+armour_class = "plate"
+silhouette = "gauntlets"
+grid_w = 2
+grid_h = 2
+base_slash_res = 8.5
+base_pierce_res = 7.0
+base_blunt_res = 4.5
+coverage = 0.82
+blunt_transmission = 0.62
+base_weight_g = 1250
+base_durability = 135
+base_noise = 5
+stamina_penalty = 0
+equip_ticks = 240
+speed_penalty = 2
+loot_tier = 3
+
+[[armour]]
+id = "steel_greaves"
+name = "Steel Greaves & Cuisses"
+description = "Contoured leg harness protecting thighs and shins."
+default_material = "steel"
+zone = "Legs"
+armour_class = "plate"
+silhouette = "beveled_plate"
+icon_model_id = "greaves"
+grid_w = 2
+grid_h = 3
+base_slash_res = 9.5
+base_pierce_res = 8.5
+base_blunt_res = 5.0
+coverage = 0.76
+blunt_transmission = 0.62
+base_weight_g = 3900
+base_durability = 155
+base_noise = 9
+stamina_penalty = 1
+equip_ticks = 280
+speed_penalty = 5
+loot_tier = 3
+
+[[armour]]
+id = "sabatons"
+name = "Articulated Sabatons"
+description = "Laminated steel foot armour worn over boots."
+default_material = "steel"
+zone = "Feet"
+armour_class = "plate"
+silhouette = "boots"
+grid_w = 2
+grid_h = 2
+base_slash_res = 8.0
+base_pierce_res = 7.0
+base_blunt_res = 4.5
+coverage = 0.85
+blunt_transmission = 0.62
+base_weight_g = 1400
+base_durability = 130
+base_noise = 6
+stamina_penalty = 0
+equip_ticks = 260
+speed_penalty = 2
+loot_tier = 3
+
+# Outer Layer
+
+[[armour]]
+id = "hooded_mantle"
+name = "Traveller's Hood"
+description = "Cowl worn over a helm or coif against rain and ash."
+default_material = "wool"
+zone = "Head"
+armour_class = "padded"
+silhouette = "hood"
+grid_w = 2
+grid_h = 2
+base_slash_res = 1.5
+base_pierce_res = 1.0
+base_blunt_res = 1.0
+coverage = 0.85
+blunt_transmission = 0.0
+base_weight_g = 400
+base_durability = 50
+base_noise = 0
+stamina_penalty = 0
+equip_ticks = 100
+speed_penalty = 0
+loot_tier = 1
+
+# Accessories & Phase-2 Focus Slots

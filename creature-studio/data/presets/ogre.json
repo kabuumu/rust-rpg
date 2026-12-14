@@ -1,0 +1,55 @@
+{
+  "id": "ogre",
+  "name": "Ogre",
+  "scale": 1.55,
+  "spine": [
+    { "length": 0.24, "pitch_deg": 82.0, "radius_x": 0.24, "radius_y": 0.19, "ground_contact": false, "flexibility": 0.25 },
+    { "length": 0.28, "pitch_deg": 80.0, "radius_x": 0.29, "radius_y": 0.22, "ground_contact": false, "flexibility": 0.35 },
+    { "length": 0.2, "pitch_deg": 74.0, "radius_x": 0.31, "radius_y": 0.23, "ground_contact": false, "flexibility": 0.3 },
+    { "length": 0.11, "pitch_deg": 76.0, "radius_x": 0.13, "radius_y": 0.12, "ground_contact": false, "flexibility": 0.35 }
+  ],
+  "head": {
+    "cranium": { "width": 0.26, "height": 0.27, "depth": 0.27, "pitch_deg": 4.0, "brow_scale": 1.35 },
+    "snout": { "enabled": true, "length": 0.12, "width": 0.18, "height": 0.12, "taper": 0.75, "pitch_deg": -5.0, "hinged_jaw": true },
+    "eyes": { "offset_x": 0.06, "offset_y": 0.04, "offset_z": 0.115, "radius": 0.02 },
+    "attachments": [
+      { "shape": "cone", "pos": [0.055, -0.055, 0.17], "rot_deg": [22.0, 8.0, -8.0], "length": 0.09, "base_radius": 0.018, "tip_radius": 0.004, "curve_deg": 28.0, "mirrored": true },
+      { "shape": "ellipsoid", "pos": [0.12, 0.01, -0.01], "rot_deg": [0.0, 0.0, -15.0], "length": 0.055, "base_radius": 0.022, "tip_radius": 0.012, "curve_deg": 0.0, "mirrored": true }
+    ]
+  },
+  "limb_chains": [
+    {
+      "spine_index": 0,
+      "mirrored": true,
+      "role": "locomotion",
+      "attach_offset": [0.16, -0.02, 0.0],
+      "splay_deg": 6.0,
+      "segments": [
+        { "length": 0.42, "radius_start": 0.125, "radius_end": 0.095, "rest_pitch_deg": -79.0, "bend_dir": [0.0, 0.0, 1.0], "min_deg": -115.0, "max_deg": 115.0 },
+        { "length": 0.42, "radius_start": 0.092, "radius_end": 0.072, "rest_pitch_deg": -101.0, "bend_dir": [0.0, 0.0, 1.0], "min_deg": 5.0, "max_deg": 145.0 }
+      ],
+      "end_effector": { "length": 0.25, "width": 0.14, "height": 0.075, "align_to_ground": true, "socket_pair": null },
+      "membrane": null
+    },
+    {
+      "spine_index": 2,
+      "mirrored": true,
+      "role": "manipulation",
+      "attach_offset": [0.31, 0.08, 0.02],
+      "splay_deg": 22.0,
+      "segments": [
+        { "length": 0.34, "radius_start": 0.095, "radius_end": 0.075, "rest_pitch_deg": -102.0, "bend_dir": [0.0, 0.0, -1.0], "min_deg": -130.0, "max_deg": 130.0 },
+        { "length": 0.33, "radius_start": 0.075, "radius_end": 0.062, "rest_pitch_deg": -62.0, "bend_dir": [0.0, 0.0, -1.0], "min_deg": 5.0, "max_deg": 145.0 }
+      ],
+      "end_effector": { "length": 0.15, "width": 0.11, "height": 0.08, "align_to_ground": false, "socket_pair": ["MainHand", "OffHand"] },
+      "membrane": null
+    }
+  ],
+  "default_attack_id": "bludgeon_2h",
+  "palette": {
+    "primary": "#8c6d56",
+    "secondary": "#4b3b30",
+    "accent": "#d9ceb2",
+    "eye": "#d96b27"
+  }
+}

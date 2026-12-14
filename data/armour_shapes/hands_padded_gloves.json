@@ -1,0 +1,47 @@
+{
+  "id": "hands_padded_gloves",
+  "zone": "Hands",
+  "armour_class": "padded",
+  "silhouettes": [
+    "quilted"
+  ],
+  "inflate_scale": 1.0,
+  "parts": [
+    {
+      "material_role": "accent",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        0.16,
+        0.0
+      ],
+      "kind": "frustum",
+      "bottom": [
+        0.94,
+        0.94
+      ],
+      "top": [
+        1.14,
+        1.12
+      ],
+      "height": 0.34,
+      "sides": 6
+    },
+    {
+      "material_role": "primary",
+      "armour_segment": "tip",
+      "offset": [
+        0.0,
+        -0.12,
+        0.02
+      ],
+      "kind": "ellipsoid",
+      "radii": [
+        0.52,
+        0.42,
+        0.52
+      ],
+      "segments": 6
+    }
+  ]
+}
