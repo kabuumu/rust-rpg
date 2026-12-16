@@ -1,0 +1,51 @@
+name = "ogre_greatclub"
+
+[contact]
+kind = "blunt"
+local_point = [0.0, 0.96, 0.0]
+local_axis = [0.0, 1.0, 0.0]
+strike_normal = [0.0, 0.0, 1.0]
+
+[materials.wood_oak]
+texture = "wood_oak"
+roughness = 0.86
+metallic = 0.0
+
+[materials.iron_hammered]
+texture = "iron_hammered"
+roughness = 0.66
+metallic = 0.22
+
+# Heavy iron-banded knotted oak greatclub
+[[parts]]
+kind = "lathe"
+offset = [0.0, -0.22, 0.0]
+rotation = [0.0, 0.0, 0.0]
+material_id = "wood_oak"
+segments = 7
+hard_edges = true
+closed = true
+profile = [
+  [0.032, 0.00],
+  [0.028, 0.34],
+  [0.044, 0.68],
+  [0.078, 1.02],
+  [0.086, 1.24],
+  [0.056, 1.38],
+  [0.000, 1.42],
+]
+
+# Iron binding band around club head
+[[parts]]
+kind = "lathe"
+offset = [0.0, 0.78, 0.0]
+rotation = [0.0, 0.0, 0.0]
+material_id = "iron_hammered"
+segments = 7
+hard_edges = true
+closed = true
+profile = [
+  [0.088, 0.00],
+  [0.092, 0.08],
+  [0.090, 0.16],
+]

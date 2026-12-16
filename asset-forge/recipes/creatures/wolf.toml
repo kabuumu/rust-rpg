@@ -1,0 +1,251 @@
+name = "wolf"
+
+[root]
+position = [0.0, 0.68, 0.0]
+
+[materials.fur_wolf]
+texture = "fur_wolf"
+roughness = 0.84
+metallic = 0.0
+
+[materials.leather_boiled]
+texture = "leather_boiled"
+roughness = 0.78
+metallic = 0.0
+
+[materials.bone_aged]
+texture = "bone_aged"
+roughness = 0.70
+metallic = 0.0
+
+# --- ATHLETIC LUPINE SPINE ---
+[[chains]]
+id = "spine"
+parent = "root"
+attach_offset = [0.0, 0.0, -0.42]
+base_rotation = [88.0, 0.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+segments = [
+  { length = 0.24, bend = [0.0, 0.0, 0.0] },
+  { length = 0.24, bend = [4.0, 0.0, 0.0] },
+  { length = 0.26, bend = [-4.0, 0.0, 0.0] },
+  { length = 0.16, bend = [-24.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "fur_wolf"
+hard_edges = false
+start_cap = "dome"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.23, depth = 0.24, shape = "oval" },
+  { segment = 1, t = 0.4, width = 0.20, depth = 0.22, shape = "oval" },
+  { segment = 2, t = 0.5, width = 0.29, depth = 0.34, shape = "shield" },
+  { segment = 3, t = 0.4, width = 0.24, depth = 0.26, shape = "shield" },
+  { segment = 3, t = 1.0, width = 0.18, depth = 0.20, shape = "oct" },
+]
+
+# --- WOLF HEAD + EARS + SNOUT ---
+[[chains]]
+id = "head"
+parent = "spine"
+attach_segment = 3
+attach_t = 0.95
+attach_offset = [0.0, 0.0, 0.0]
+base_rotation = [22.0, 0.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+segments = [{ length = 0.26, bend = [0.0, 0.0, 0.0] }]
+
+[chains.loft]
+material_id = "fur_wolf"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.20, depth = 0.19, shape = "shield" },
+  { segment = 0, t = 0.5, width = 0.16, depth = 0.14, shape = "shield" },
+  { segment = 0, t = 1.0, width = 0.09, depth = 0.08, shape = "d_shape", material_id = "leather_boiled" },
+]
+
+[[chains.attachments]]
+kind = "profile_extrude"
+attach_segment = 0
+attach_t = 0.18
+offset = [0.072, 0.0, 0.085]
+rotation = [90.0, -14.0, -10.0]
+material_id = "fur_wolf"
+thickness = 0.022
+bevel = 0.005
+points = [[-0.034, 0.0], [0.034, 0.0], [0.006, 0.125]]
+
+[[chains.attachments]]
+kind = "profile_extrude"
+attach_segment = 0
+attach_t = 0.18
+offset = [-0.072, 0.0, 0.085]
+rotation = [90.0, 14.0, 10.0]
+material_id = "fur_wolf"
+thickness = 0.022
+bevel = 0.005
+points = [[-0.034, 0.0], [0.034, 0.0], [-0.006, 0.125]]
+
+[chains.roles.sensory]
+bob_gain = 0.9
+forward_look_gain = 1.1
+
+# --- ARTICULATED WOLF JAW (BITING STRIKER) ---
+[[chains]]
+id = "jaw"
+parent = "head"
+attach_segment = 0
+attach_t = 0.30
+attach_offset = [0.0, 0.0, 0.06]
+base_rotation = [10.0, 0.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+segments = [{ length = 0.16, bend = [0.0, 0.0, 0.0] }]
+
+[chains.loft]
+material_id = "fur_wolf"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.11, depth = 0.06, shape = "d_shape" },
+  { segment = 0, t = 1.0, width = 0.06, depth = 0.04, shape = "diamond", material_id = "bone_aged" },
+]
+
+[chains.roles.combat_strike]
+style = "bite"
+windup_offset = [0.0, 0.04, -0.10]
+impact_offset = [0.0, 0.0, 0.24]
+contact_kind = "jaws"
+target_point = [0.0, 0.72, 1.12]
+reach_extension = 0.32
+
+# --- BUSHY WOLF TAIL (4 segments, traveling-wave counterbalance) ---
+[[chains]]
+id = "tail"
+parent = "spine"
+attach_segment = 0
+attach_t = 0.05
+attach_offset = [0.0, 0.0, 0.02]
+base_rotation = [165.0, 0.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+segments = [
+  { length = 0.14, bend = [0.0, 0.0, 0.0] },
+  { length = 0.14, bend = [12.0, 0.0, 0.0] },
+  { length = 0.13, bend = [10.0, 0.0, 0.0] },
+  { length = 0.11, bend = [-8.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "fur_wolf"
+hard_edges = false
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.09, depth = 0.09, shape = "oval" },
+  { segment = 1, t = 0.6, width = 0.13, depth = 0.13, shape = "shield" },
+  { segment = 2, t = 0.8, width = 0.11, depth = 0.11, shape = "shield" },
+  { segment = 3, t = 1.0, width = 0.05, depth = 0.05, shape = "diamond" },
+]
+
+[chains.roles.counterbalance]
+sway_gain = 1.15
+lag_phase = 0.28
+
+# --- FRONT LEGS (canine elbow backward pole_hint) ---
+[[chains]]
+id = "leg_fl"
+parent = "spine"
+attach_segment = 2
+attach_t = 0.70
+attach_offset = [-0.125, 0.0, -0.08]
+base_rotation = [90.0, 0.0, 4.0]
+up_axis = [0.0, 0.0, 1.0]
+ground_contact = true
+segments = [
+  { length = 0.26, bend = [10.0, 0.0, 0.0] },
+  { length = 0.27, bend = [-14.0, 0.0, 0.0] },
+  { length = 0.09, bend = [-76.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "fur_wolf"
+hard_edges = false
+start_cap = "tuck"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.11, depth = 0.12, shape = "oval" },
+  { segment = 1, t = 0.0, width = 0.08, depth = 0.09, shape = "oct" },
+  { segment = 1, t = 0.9, width = 0.065, depth = 0.07, shape = "oct" },
+  { segment = 2, t = 1.0, width = 0.075, depth = 0.06, shape = "d_shape", material_id = "leather_boiled" },
+]
+
+[chains.roles.locomotion]
+stride_length = 0.44
+lift_height = 0.14
+phase = 0.0
+duty_factor = 0.56
+pole_hint = [0.0, 0.0, -1.0]
+foot_align_ground = true
+
+[[chains]]
+id = "leg_fr"
+mirror_from = "leg_fl"
+
+[chains.roles.locomotion]
+stride_length = 0.44
+lift_height = 0.14
+phase = 0.50
+duty_factor = 0.56
+pole_hint = [0.0, 0.0, -1.0]
+foot_align_ground = true
+
+# --- HIND LEGS (stifle forward pole_hint) ---
+[[chains]]
+id = "leg_bl"
+parent = "spine"
+attach_segment = 0
+attach_t = 0.25
+attach_offset = [-0.125, 0.0, -0.05]
+base_rotation = [96.0, 0.0, 4.0]
+up_axis = [0.0, 0.0, 1.0]
+ground_contact = true
+segments = [
+  { length = 0.28, bend = [-16.0, 0.0, 0.0] },
+  { length = 0.28, bend = [24.0, 0.0, 0.0] },
+  { length = 0.09, bend = [-82.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "fur_wolf"
+hard_edges = false
+start_cap = "tuck"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.135, depth = 0.155, shape = "oval" },
+  { segment = 1, t = 0.0, width = 0.085, depth = 0.095, shape = "oct" },
+  { segment = 1, t = 0.9, width = 0.065, depth = 0.072, shape = "oct" },
+  { segment = 2, t = 1.0, width = 0.075, depth = 0.06, shape = "d_shape", material_id = "leather_boiled" },
+]
+
+[chains.roles.locomotion]
+stride_length = 0.44
+lift_height = 0.14
+phase = 0.50
+duty_factor = 0.56
+pole_hint = [0.0, 0.0, 1.0]
+foot_align_ground = true
+
+[[chains]]
+id = "leg_br"
+mirror_from = "leg_bl"
+
+[chains.roles.locomotion]
+stride_length = 0.44
+lift_height = 0.14
+phase = 0.0
+duty_factor = 0.56
+pole_hint = [0.0, 0.0, 1.0]
+foot_align_ground = true

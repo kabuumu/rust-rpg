@@ -1,0 +1,84 @@
+name = "longsword"
+
+[contact]
+kind = "edge"
+local_point = [0.0, 0.88, 0.0]
+local_axis = [0.0, 1.0, 0.0]
+strike_normal = [1.0, 0.0, 0.0]
+
+[materials.iron_hammered]
+texture = "iron_hammered"
+roughness = 0.58
+metallic = 0.28
+
+[materials.leather_boiled]
+texture = "leather_boiled"
+roughness = 0.74
+metallic = 0.02
+
+# Extended two-handed leather grip (main hand at y=0.0, off hand at y=-0.16)
+[[parts]]
+kind = "lathe"
+offset = [0.0, -0.22, 0.0]
+rotation = [0.0, 0.0, 0.0]
+material_id = "leather_boiled"
+segments = 6
+hard_edges = true
+closed = true
+profile = [
+  [0.017, 0.00],
+  [0.021, 0.14],
+  [0.022, 0.26],
+  [0.020, 0.31],
+]
+
+# Faceted scent-stopper iron pommel at base of two-handed hilt
+[[parts]]
+kind = "lathe"
+offset = [0.0, -0.295, 0.0]
+rotation = [0.0, 0.0, 0.0]
+material_id = "iron_hammered"
+segments = 6
+hard_edges = true
+closed = true
+profile = [
+  [0.012, 0.00],
+  [0.036, 0.028],
+  [0.034, 0.055],
+  [0.017, 0.078],
+]
+
+# Wide cruciform iron crossguard
+[[parts]]
+kind = "profile_extrude"
+offset = [0.0, 0.105, 0.0]
+rotation = [0.0, 0.0, 0.0]
+material_id = "iron_hammered"
+thickness = 0.028
+bevel = 0.006
+points = [
+  [-0.17, 0.014],
+  [-0.035, 0.020],
+  [0.035, 0.020],
+  [0.17, 0.014],
+  [0.18, -0.006],
+  [0.035, -0.016],
+  [-0.035, -0.016],
+  [-0.18, -0.006],
+]
+
+# Long tapering double-edged diamond-section blade along +Y
+[[parts]]
+kind = "profile_extrude"
+offset = [0.0, 0.12, 0.0]
+rotation = [0.0, 0.0, 0.0]
+material_id = "iron_hammered"
+thickness = 0.024
+bevel = 0.010
+points = [
+  [-0.030, 0.0],
+  [0.030, 0.0],
+  [0.020, 0.80],
+  [0.0, 1.00],
+  [-0.020, 0.80],
+]

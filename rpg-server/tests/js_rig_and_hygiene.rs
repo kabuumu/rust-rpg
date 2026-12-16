@@ -13,18 +13,24 @@ fn workspace_root() -> PathBuf {
 #[test]
 fn js_rig_math_suite_passes() {
     let root = workspace_root();
-    let output = Command::new("node")
-        .arg("--test")
-        .arg(root.join("rpg-server/tests/ik_pipeline.test.cjs"))
-        .current_dir(&root)
-        .output()
-        .expect("node must be installed to run the rig math suite");
-    assert!(
-        output.status.success(),
-        "node --test failed:\n{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    for script in [
+        "rpg-server/tests/ik_pipeline.test.cjs",
+        "rpg-server/tests/ragdoll_physics.test.cjs",
+        "rpg-server/tests/swordplay_solver.test.cjs",
+    ] {
+        let output = Command::new("node")
+            .arg("--test")
+            .arg(root.join(script))
+            .current_dir(&root)
+            .output()
+            .expect("node must be installed to run the rig & physics suites");
+        assert!(
+            output.status.success(),
+            "node --test {script} failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 fn quoted_ids_in_json_dir(dir: &Path, key: &str) -> BTreeSet<String> {
@@ -56,7 +62,6 @@ fn quoted_ids_in_json_dir(dir: &Path, key: &str) -> BTreeSet<String> {
 #[test]
 fn sprite_baker_has_no_hardcoded_content_ids() {
     let root = workspace_root();
-    let js = fs::read_to_string(root.join("rpg-server/src/sprite_baker.js")).expect("read js");
     let data = root.join("data");
     let mut forbidden = BTreeSet::new();
     forbidden.extend(quoted_ids_in_json_dir(&data.join("models"), "bones"));
@@ -75,14 +80,21 @@ fn sprite_baker_has_no_hardcoded_content_ids() {
             }
         }
     }
-    let hits: Vec<_> = forbidden
-        .iter()
-        .filter(|id| js.contains(&format!("\"{id}\"")) || js.contains(&format!("'{id}'")))
-        .collect();
-    assert!(
-        hits.is_empty(),
-        "sprite_baker.js hardcodes content ids: {hits:?}"
-    );
+    for js_rel in [
+        "rpg-server/src/sprite_baker.js",
+        "rpg-server/src/ragdoll_physics.js",
+        "rpg-server/src/swordplay_solver.js",
+    ] {
+        let js = fs::read_to_string(root.join(js_rel)).expect("read js");
+        let hits: Vec<_> = forbidden
+            .iter()
+            .filter(|id| js.contains(&format!("\"{id}\"")) || js.contains(&format!("'{id}'")))
+            .collect();
+        assert!(
+            hits.is_empty(),
+            "{js_rel} hardcodes content ids: {hits:?}"
+        );
+    }
 }
 
 #[test]

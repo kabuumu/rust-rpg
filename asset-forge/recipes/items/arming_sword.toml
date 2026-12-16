@@ -1,0 +1,83 @@
+name = "arming_sword"
+
+[contact]
+kind = "edge"
+local_point = [0.0, 0.58, 0.0]
+local_axis = [0.0, 1.0, 0.0]
+strike_normal = [1.0, 0.0, 0.0]
+
+[materials.iron_hammered]
+texture = "iron_hammered"
+roughness = 0.62
+metallic = 0.24
+
+[materials.leather_boiled]
+texture = "leather_boiled"
+roughness = 0.74
+metallic = 0.02
+
+# Leather grip centered at (0, 0, 0) aligned along +Y
+[[parts]]
+kind = "lathe"
+offset = [0.0, -0.09, 0.0]
+rotation = [0.0, 0.0, 0.0]
+material_id = "leather_boiled"
+segments = 6
+hard_edges = true
+closed = true
+profile = [
+  [0.018, 0.00],
+  [0.022, 0.09],
+  [0.020, 0.18],
+]
+
+# Faceted iron pommel below grip
+[[parts]]
+kind = "lathe"
+offset = [0.0, -0.15, 0.0]
+rotation = [0.0, 0.0, 0.0]
+material_id = "iron_hammered"
+segments = 6
+hard_edges = true
+closed = true
+profile = [
+  [0.012, 0.00],
+  [0.034, 0.025],
+  [0.032, 0.045],
+  [0.016, 0.06],
+]
+
+# Iron crossguard at top of grip
+[[parts]]
+kind = "profile_extrude"
+offset = [0.0, 0.105, 0.0]
+rotation = [0.0, 0.0, 0.0]
+material_id = "iron_hammered"
+thickness = 0.028
+bevel = 0.006
+points = [
+  [-0.13, 0.015],
+  [-0.03, 0.018],
+  [0.03, 0.018],
+  [0.13, 0.015],
+  [0.14, -0.005],
+  [0.03, -0.015],
+  [-0.03, -0.015],
+  [-0.14, -0.005],
+]
+
+# Double-edged beveled blade along +Y
+[[parts]]
+kind = "profile_extrude"
+offset = [0.0, 0.12, 0.0]
+rotation = [0.0, 0.0, 0.0]
+material_id = "iron_hammered"
+thickness = 0.022
+bevel = 0.009
+points = [
+  [-0.028, 0.0],
+  [0.028, 0.0],
+  [0.021, 0.62],
+  [0.0, 0.76],
+  [-0.021, 0.62],
+]

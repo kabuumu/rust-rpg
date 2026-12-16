@@ -1,0 +1,63 @@
+{
+  "id": "lantern_post",
+  "name": "Village Lantern Post",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "materials": {
+    "wood": { "rgb": [98, 70, 46], "metalness": 0.02, "roughness": 0.86, "texture": "wood" },
+    "iron": { "rgb": [76, 82, 92], "metalness": 0.82, "roughness": 0.42, "texture": "metal" },
+    "glow": { "rgb": [255, 214, 128], "metalness": 0.0, "roughness": 0.30, "emissive": 1.0, "flicker": 0.09, "pulse_hz": 2.4 }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.01, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "wood",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.18, 0.18],
+      "top": [0.12, 0.12],
+      "height": 1.72,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "iron",
+      "offset": [0.18, 1.62, 0.0],
+      "kind": "frustum",
+      "bottom": [0.46, 0.08],
+      "top": [0.46, 0.08],
+      "height": 0.08,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "glow",
+      "offset": [0.34, 1.32, 0.0],
+      "kind": "frustum",
+      "bottom": [0.16, 0.16],
+      "top": [0.20, 0.20],
+      "height": 0.24,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "iron",
+      "offset": [0.34, 1.56, 0.0],
+      "kind": "cone",
+      "base": [0.26, 0.26],
+      "height": 0.12,
+      "sides": 4
+    }
+  ],
+  "light_emitter": {
+    "radius": 8.5,
+    "rgb": [255, 216, 152],
+    "offset": [0.34, 1.44, 0.0],
+    "flicker": 0.06,
+    "pulse_hz": 2.2
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "id": "relic_pedestal",
+  "name": "Sun-Relic Sanctum Pedestal",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "materials": {
+    "stone": { "rgb": [108, 112, 124], "metalness": 0.06, "roughness": 0.84, "texture": "brick" },
+    "gold": { "rgb": [224, 184, 88], "metalness": 0.85, "roughness": 0.28 },
+    "rune": { "rgb": [255, 212, 110], "metalness": 0.0, "roughness": 0.35, "emissive": 0.92, "flicker": 0.08, "pulse_hz": 1.8 }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.01, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "stone",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.92, 0.92],
+      "top": [0.76, 0.76],
+      "height": 0.24,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "stone",
+      "offset": [0.0, 0.24, 0.0],
+      "kind": "frustum",
+      "bottom": [0.62, 0.62],
+      "top": [0.58, 0.58],
+      "height": 0.56,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "gold",
+      "offset": [0.0, 0.80, 0.0],
+      "kind": "frustum",
+      "bottom": [0.74, 0.74],
+      "top": [0.78, 0.78],
+      "height": 0.12,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "rune",
+      "offset": [0.0, 0.92, 0.0],
+      "kind": "frustum",
+      "bottom": [0.52, 0.52],
+      "top": [0.52, 0.52],
+      "height": 0.04,
+      "sides": 6
+    }
+  ],
+  "light_emitter": {
+    "radius": 7.0,
+    "rgb": [255, 214, 124],
+    "offset": [0.0, 1.10, 0.0],
+    "flicker": 0.07,
+    "pulse_hz": 1.8
+  }
+}

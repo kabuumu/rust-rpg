@@ -26,6 +26,7 @@ pub struct AttackOutcome {
     pub block_mitigated: i32,
     pub total_damage: i32,
     pub shock_damage: i32,
+    pub impact_force: f32,
     pub stagger_applied: u32,
     pub bleed_applied: u32,
     pub armour: Option<ArmourResolution>,
@@ -285,12 +286,28 @@ pub fn resolve_attack(
         notes.push("Bleeding".to_string());
     }
 
+    let base_force = weapon.effective_knockback_force();
+    let stance_force_mult = attacker_stance
+        .map(|s| 0.55 * s.blunt_mult + 0.45 * s.stagger_mult)
+        .unwrap_or(1.0);
+    let block_force_mult = if blocked { 0.45 } else { 1.0 };
+    let flank_force_mult = if flanking_bonus { 1.15 } else { 1.0 };
+    let dmg_factor = 0.75 + (total_damage as f32 / 30.0).clamp(0.0, 0.55);
+    let impact_force = (base_force
+        * stance_force_mult
+        * block_force_mult
+        * flank_force_mult
+        * dmg_factor
+        * weapon_df)
+        .max(0.2);
+
     AttackOutcome {
         hit_zone,
         blocked,
         block_mitigated,
         total_damage,
         shock_damage,
+        impact_force,
         stagger_applied,
         bleed_applied,
         armour: armour_res,

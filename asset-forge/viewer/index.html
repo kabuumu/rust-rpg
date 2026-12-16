@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>asset-forge — 856×480 Turnaround Viewer</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0d0e13;
+      color: #d6d4cc;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      padding: 10px;
+      gap: 8px;
+    }
+    header {
+      width: 856px;
+      display: flex;
+      flex-direction: column;
+      background: #151720;
+      border: 1px solid #2b2f40;
+      padding: 6px 10px;
+      gap: 6px;
+    }
+    .bar-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: nowrap;
+    }
+    label {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+    }
+    select, button {
+      background: #0d0e13;
+      color: #e6e2d6;
+      border: 1px solid #3a4056;
+      padding: 2px 6px;
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    button:disabled, select:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    .stats {
+      color: #9ba3bc;
+      white-space: nowrap;
+    }
+    .stage-wrap {
+      position: relative;
+      width: 856px;
+      height: 480px;
+      border: 1px solid #2b2f40;
+      background: #10121a;
+    }
+    canvas#viewport {
+      width: 856px;
+      height: 480px;
+      display: block;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+    .quad-labels {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+    }
+    .quad-label {
+      padding: 6px 8px;
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      color: rgba(214, 212, 204, 0.72);
+      text-shadow: 0 1px 2px #000;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header>
+    <div class="bar-row">
+      <div class="controls">
+        <label>
+          Asset
+          <select id="asset-select"></select>
+        </label>
+        <label>
+          Clip
+          <select id="clip-select">
+            <option value="Bind Pose">Bind Pose</option>
+          </select>
+        </label>
+        <button id="play-btn" type="button">Play</button>
+        <button id="prev-frame" type="button">&lt;</button>
+        <span id="frame-readout">F 00/00</span>
+        <button id="next-frame" type="button">&gt;</button>
+      </div>
+      <div class="stats" id="stats-readout">loading...</div>
+    </div>
+    <div class="bar-row">
+      <div class="controls">
+        <label>
+          <input type="checkbox" id="armour-toggle" />
+          Armour
+        </label>
+        <label>
+          Weapon
+          <select id="weapon-select">
+            <option value="">None</option>
+          </select>
+        </label>
+        <label>
+          <input type="checkbox" id="debug-axes" />
+          Debug Axes
+        </label>
+      </div>
+    </div>
+  </header>
+
+  <div class="stage-wrap">
+    <canvas id="viewport" width="856" height="480"></canvas>
+    <div class="quad-labels">
+      <div class="quad-label">FRONT 3/4</div>
+      <div class="quad-label">SIDE</div>
+      <div class="quad-label">BACK 3/4</div>
+      <div class="quad-label">IN-GAME ISO</div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

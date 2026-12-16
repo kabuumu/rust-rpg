@@ -1783,3 +1783,150 @@ fn test_all_ground_items_sit_on_walkable_floor() {
         );
     }
 }
+
+#[test]
+fn test_persistent_corpses_and_force_scaled_death_info() {
+    use rpg_core::ZoneId;
+    let reg = load_reg();
+
+    // 1. Compare impact force across weapons & stances on identical target
+    let kill_with_weapon = |weapon_id: &str, stance_id: &str| -> (f32, [f32; 2], GameState) {
+        let mut s = GameState::new_watchtower(42, &reg).unwrap();
+        let cap_id = s.actors.iter().find(|a| a.role == "captain").unwrap().id;
+        for a in &mut s.actors {
+            if !a.is_player && a.id != cap_id {
+                a.hp = 0;
+            }
+        }
+        // Equip requested weapon from inventory or instantiate if needed
+        let existing_id = s
+            .player()
+            .unwrap()
+            .inventory
+            .iter_items()
+            .find(|i| i.def_id() == weapon_id)
+            .map(|i| i.instance_id);
+        let current_mh = s
+            .player()
+            .unwrap()
+            .equipment
+            .main_hand
+            .as_ref()
+            .map(|i| i.def_id().to_string());
+        if current_mh.as_deref() != Some(weapon_id) {
+            let wid = if let Some(id) = existing_id {
+                id
+            } else {
+                let id = s.next_item_id;
+                s.next_item_id += 1;
+                let inst = reg.instantiate_weapon(id, weapon_id, None).unwrap();
+                s.actors[0].inventory.auto_place_item(inst, &reg).unwrap();
+                id
+            };
+            step_action(
+                &mut s,
+                &reg,
+                PlayerAction::EquipItem {
+                    instance_id: wid,
+                    slot: None,
+                },
+            );
+        }
+        step_action(
+            &mut s,
+            &reg,
+            PlayerAction::SwitchStance {
+                stance_id: stance_id.to_string(),
+            },
+        );
+
+        // Place player west of captain at (28, 23) vs captain at (30, 23) -> impulse dir ~ (+1, 0)
+        s.actors[0].footprint = Footprint::new(28, 23, 2, 2);
+        if let Some(cap) = s.actors.iter_mut().find(|a| a.id == cap_id) {
+            cap.hp = 1;
+            cap.facing = (1, 0); // face away so shield never blocks
+        }
+        let evs = step_action(&mut s, &reg, PlayerAction::Attack { target_id: cap_id });
+        let died_ev = evs
+            .iter()
+            .find(|e| matches!(e, GameEvent::ActorDied { actor_id, .. } if *actor_id == cap_id))
+            .expect("captain should die");
+        let (ev_force, ev_dir) = match died_ev {
+            GameEvent::ActorDied {
+                impact_force,
+                impulse_dir,
+                ..
+            } => (*impact_force, *impulse_dir),
+            _ => unreachable!(),
+        };
+        let cap = s.actors.iter().find(|a| a.id == cap_id).unwrap();
+        assert!(!cap.is_alive());
+        let di = cap.death_info.as_ref().expect("death_info recorded on corpse");
+        assert!((di.impact_force - ev_force).abs() < 1e-4);
+        assert_eq!(di.impulse_dir, ev_dir);
+        assert!(
+            ev_dir[0] > 0.95 && ev_dir[1].abs() < 0.1,
+            "expected eastward impulse dir, got {ev_dir:?}"
+        );
+        assert!(
+            !cap.corpse_armour_visuals.is_empty(),
+            "armoured captain corpse preserves visual armour snapshot"
+        );
+        (di.impact_force, di.impulse_dir, s)
+    };
+
+    let (f_dagger, _, _) = kill_with_weapon("rondel_dagger", "balanced");
+    let (f_sword, _, _) = kill_with_weapon("arming_sword", "balanced");
+    let (f_hammer, _, mut state_hammer) = kill_with_weapon("raven_warhammer", "balanced");
+    let (f_heavy_hammer, _, _) = kill_with_weapon("raven_warhammer", "overhead_heavy");
+
+    assert!(
+        f_dagger < f_sword,
+        "dagger force ({f_dagger}) < sword force ({f_sword})"
+    );
+    assert!(
+        f_hammer > f_sword * 3.5,
+        "warhammer force ({f_hammer}) must dramatically exceed sword force ({f_sword})"
+    );
+    assert!(
+        f_heavy_hammer > f_hammer,
+        "overhead heavy warhammer ({f_heavy_hammer}) > balanced warhammer ({f_hammer})"
+    );
+
+    // 2. Corpse does not block movement, resting, or initiative, and persists across zone transitions
+    let cap_fp = state_hammer
+        .actors
+        .iter()
+        .find(|a| a.role == "captain")
+        .unwrap()
+        .footprint;
+    let cap_id = state_hammer
+        .actors
+        .iter()
+        .find(|a| a.role == "captain")
+        .unwrap()
+        .id;
+    assert!(state_hammer.is_footprint_free(cap_fp, None));
+    assert!(state_hammer.can_player_rest());
+    assert!(!state_hammer
+        .initiative_queue(&reg, 20)
+        .iter()
+        .any(|e| e.actor_id == cap_id));
+
+    // Walk over the corpse tile freely
+    let h_before_transition = state_hash(&state_hammer);
+    state_hammer
+        .transition_to_zone(ZoneId::Village, (14, 5), &reg)
+        .unwrap();
+    state_hammer
+        .transition_to_zone(ZoneId::Keep, (28, 23), &reg)
+        .unwrap();
+    let cap_after = state_hammer
+        .actors
+        .iter()
+        .find(|a| a.id == cap_id)
+        .expect("corpse must persist across Keep -> Village -> Keep zone transitions");
+    assert!(!cap_after.is_alive());
+    assert!(cap_after.death_info.is_some());
+    assert_ne!(h_before_transition, 0);
+}

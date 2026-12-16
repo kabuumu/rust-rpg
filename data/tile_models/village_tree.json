@@ -1,0 +1,52 @@
+{
+  "id": "village_tree",
+  "name": "Frontier Oak Tree",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "materials": {
+    "bark": { "rgb": [96, 70, 48], "metalness": 0.0, "roughness": 0.92, "texture": "bark" },
+    "leaf_dark": { "rgb": [56, 92, 46], "metalness": 0.0, "roughness": 0.88, "texture": "foliage" },
+    "leaf_mid": { "rgb": [74, 118, 56], "metalness": 0.0, "roughness": 0.86, "texture": "foliage" },
+    "leaf_hi": { "rgb": [98, 138, 66], "metalness": 0.0, "roughness": 0.84, "texture": "foliage" }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.0, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "bark",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.46, 0.46],
+      "top": [0.26, 0.26],
+      "height": 1.45,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "leaf_dark",
+      "offset": [-0.26, 1.55, 0.14],
+      "kind": "ellipsoid",
+      "radii": [0.68, 0.52, 0.64],
+      "segments": 6
+    },
+    {
+      "bone": "root",
+      "material": "leaf_mid",
+      "offset": [0.28, 1.66, -0.14],
+      "kind": "ellipsoid",
+      "radii": [0.66, 0.54, 0.62],
+      "segments": 6
+    },
+    {
+      "bone": "root",
+      "material": "leaf_hi",
+      "offset": [0.0, 2.08, 0.02],
+      "kind": "ellipsoid",
+      "radii": [0.74, 0.56, 0.72],
+      "segments": 6
+    }
+  ]
+}

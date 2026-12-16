@@ -7,6 +7,9 @@ tile_model_id = "floor_flagstone"
 [tiles.Wall]
 tile_model_id = "wall_masonry"
 
+[tiles.PlasterWall]
+tile_model_id = "wall_plaster"
+
 [tiles.Pillar]
 tile_model_id = "pillar_stone"
 

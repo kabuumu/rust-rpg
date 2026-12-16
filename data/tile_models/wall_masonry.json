@@ -17,9 +17,9 @@
     }
   },
   "materials": {
-    "side": { "rgb": [96, 104, 120], "metalness": 0.04, "roughness": 0.88 },
-    "top": { "rgb": [150, 156, 170], "metalness": 0.04, "roughness": 0.85 },
-    "cutaway_cap": { "rgb": [64, 70, 86], "metalness": 0.04, "roughness": 0.9 }
+    "side": { "rgb": [108, 112, 124], "metalness": 0.04, "roughness": 0.88, "texture": "brick" },
+    "top": { "rgb": [150, 156, 170], "metalness": 0.04, "roughness": 0.85, "texture": "flagstone" },
+    "cutaway_cap": { "rgb": [64, 70, 86], "metalness": 0.04, "roughness": 0.9, "texture": "flagstone" }
   },
   "bones": [
     { "id": "root", "parent": null, "offset": [0.0, 0.0, 0.0] }

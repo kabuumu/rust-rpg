@@ -1,0 +1,57 @@
+{
+  "id": "roof_shingle",
+  "name": "Pitched Shingle Roof",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "env",
+  "materials": {
+    "shingle": { "rgb": [148, 76, 54], "metalness": 0.02, "roughness": 0.86, "texture": "shingle" },
+    "timber": { "rgb": [96, 66, 42], "metalness": 0.02, "roughness": 0.85, "texture": "wood" },
+    "stone": { "rgb": [112, 108, 104], "metalness": 0.04, "roughness": 0.90, "texture": "brick" }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 1.62, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "timber",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [1.14, 1.14],
+      "top": [1.10, 1.10],
+      "height": 0.10,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "shingle",
+      "offset": [0.0, 0.10, 0.0],
+      "kind": "frustum",
+      "bottom": [1.12, 1.12],
+      "top": [0.84, 0.84],
+      "height": 0.42,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "shingle",
+      "offset": [0.0, 0.52, 0.0],
+      "kind": "frustum",
+      "bottom": [0.84, 0.84],
+      "top": [0.46, 0.46],
+      "height": 0.42,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "timber",
+      "offset": [0.0, 0.94, 0.0],
+      "kind": "frustum",
+      "bottom": [0.46, 0.14],
+      "top": [0.44, 0.10],
+      "height": 0.10,
+      "sides": 4
+    }
+  ]
+}

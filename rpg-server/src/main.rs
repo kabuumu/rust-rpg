@@ -1,3 +1,4 @@
+mod forge_bridge;
 mod models;
 mod server;
 
@@ -25,7 +26,7 @@ fn main() {
     let mut seed: u64 = 42;
     let mut port: u16 = 8765;
     let mut data_arg: Option<String> = None;
-    let mut zone_arg: String = "village".to_string();
+    let mut zone_arg: String = "frontier".to_string();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -63,7 +64,7 @@ fn main() {
             }
             other => {
                 eprintln!("Unknown argument: {other}");
-                eprintln!("Usage: rpg-server [--seed <u64>] [--port <u16>] [--data-dir <path>] [--zone <village|keep>]");
+                eprintln!("Usage: rpg-server [--seed <u64>] [--port <u16>] [--data-dir <path>] [--zone <frontier|village|keep>]");
                 process::exit(1);
             }
         }
@@ -128,7 +129,8 @@ fn main() {
 
     let state = match zone_arg.as_str() {
         "keep" => GameState::new_watchtower(seed, &registry),
-        _ => GameState::new_village(seed, &registry),
+        "village" => GameState::new_village(seed, &registry),
+        _ => GameState::new_frontier(seed, &registry),
     }
     .unwrap_or_else(|err| {
         eprintln!("Failed to initialize game state: {err}");

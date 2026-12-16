@@ -1,0 +1,47 @@
+{
+  "id": "wood_crate",
+  "name": "Supply Crate",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "materials": {
+    "wood": { "rgb": [146, 102, 60], "metalness": 0.02, "roughness": 0.84, "texture": "wood" },
+    "frame": { "rgb": [108, 74, 42], "metalness": 0.04, "roughness": 0.86, "texture": "wood" },
+    "iron": { "rgb": [96, 102, 114], "metalness": 0.78, "roughness": 0.42, "texture": "metal" }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.01, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "wood",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.74, 0.74],
+      "top": [0.74, 0.74],
+      "height": 0.72,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "frame",
+      "offset": [0.0, 0.68, 0.0],
+      "kind": "frustum",
+      "bottom": [0.80, 0.80],
+      "top": [0.78, 0.78],
+      "height": 0.08,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "iron",
+      "offset": [0.0, 0.34, 0.0],
+      "kind": "frustum",
+      "bottom": [0.78, 0.78],
+      "top": [0.78, 0.78],
+      "height": 0.07,
+      "sides": 4
+    }
+  ]
+}

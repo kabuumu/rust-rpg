@@ -1,0 +1,146 @@
+name = "snake"
+
+[root]
+position = [0.0, 0.08, 0.0]
+
+[materials.scale_viper]
+texture = "scale_viper"
+roughness = 0.56
+metallic = 0.08
+
+[materials.bone_aged]
+texture = "bone_aged"
+roughness = 0.68
+metallic = 0.0
+
+[materials.skin_weathered]
+texture = "skin_weathered"
+roughness = 0.72
+metallic = 0.0
+
+# --- 10-SEGMENT SINUOUS VIPER BODY (Tail -> Head along +Z, lateral undulation + strike coil) ---
+[[chains]]
+id = "body"
+parent = "root"
+attach_offset = [0.0, 0.0, -0.90]
+base_rotation = [90.0, 0.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+ground_contact = true
+segments = [
+  { length = 0.18, bend = [0.0, 0.0, 0.0] },
+  { length = 0.18, bend = [0.0, 0.0, 0.0] },
+  { length = 0.19, bend = [0.0, 0.0, 0.0] },
+  { length = 0.19, bend = [0.0, 0.0, 0.0] },
+  { length = 0.19, bend = [0.0, 0.0, 0.0] },
+  { length = 0.19, bend = [0.0, 0.0, 0.0] },
+  { length = 0.19, bend = [0.0, 0.0, 0.0] },
+  { length = 0.18, bend = [0.0, 0.0, 0.0] },
+  { length = 0.18, bend = [0.0, 0.0, 0.0] },
+  { length = 0.16, bend = [0.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "scale_viper"
+hard_edges = true
+start_cap = "point"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.032, depth = 0.028, shape = "diamond" },
+  { segment = 1, t = 0.0, width = 0.055, depth = 0.048, shape = "shield" },
+  { segment = 2, t = 0.0, width = 0.082, depth = 0.070, shape = "shield" },
+  { segment = 3, t = 0.0, width = 0.108, depth = 0.092, shape = "shield" },
+  { segment = 4, t = 0.0, width = 0.128, depth = 0.108, shape = "shield" },
+  { segment = 5, t = 0.0, width = 0.138, depth = 0.114, shape = "shield" },
+  { segment = 6, t = 0.0, width = 0.132, depth = 0.110, shape = "shield" },
+  { segment = 7, t = 0.0, width = 0.115, depth = 0.096, shape = "shield" },
+  { segment = 8, t = 0.0, width = 0.098, depth = 0.082, shape = "oct" },
+  { segment = 9, t = 0.0, width = 0.084, depth = 0.072, shape = "oct" },
+  { segment = 9, t = 1.0, width = 0.078, depth = 0.068, shape = "oct" },
+]
+
+[chains.roles.undulation]
+wavelength = 1.35
+amplitude_rad = 0.68
+head_stabilize = 0.88
+ground_hug = true
+strike_coil_gain = 1.25
+
+# --- TRIANGULAR VIPER HEAD ---
+[[chains]]
+id = "head"
+parent = "body"
+attach_segment = 9
+attach_t = 0.96
+attach_offset = [0.0, 0.0, 0.0]
+base_rotation = [0.0, 0.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+segments = [{ length = 0.18, bend = [0.0, 0.0, 0.0] }]
+
+[chains.loft]
+material_id = "scale_viper"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.145, depth = 0.095, shape = "diamond" },
+  { segment = 0, t = 0.5, width = 0.125, depth = 0.080, shape = "shield" },
+  { segment = 0, t = 1.0, width = 0.055, depth = 0.045, shape = "diamond" },
+]
+
+[chains.roles.sensory]
+bob_gain = 0.4
+forward_look_gain = 1.0
+
+# --- ARTICULATED VIPER LOWER JAW (BITING STRIKER) ---
+[[chains]]
+id = "jaw"
+parent = "head"
+attach_segment = 0
+attach_t = 0.25
+attach_offset = [0.0, 0.0, 0.038]
+base_rotation = [6.0, 0.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+segments = [{ length = 0.13, bend = [0.0, 0.0, 0.0] }]
+
+[chains.loft]
+material_id = "scale_viper"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.09, depth = 0.035, shape = "d_shape" },
+  { segment = 0, t = 1.0, width = 0.04, depth = 0.025, shape = "diamond" },
+]
+
+[chains.roles.combat_strike]
+style = "bite"
+windup_offset = [0.0, 0.0, -0.15]
+impact_offset = [0.0, 0.0, 0.35]
+contact_kind = "jaws"
+target_point = [0.0, 0.32, 1.15]
+reach_extension = 0.45
+
+# --- TWIN VENOMOUS FANGS ---
+[[chains]]
+id = "fang_l"
+parent = "head"
+attach_segment = 0
+attach_t = 0.72
+attach_offset = [-0.032, 0.0, 0.008]
+base_rotation = [78.0, 0.0, 0.0]
+up_axis = [0.0, 0.0, 1.0]
+segments = [{ length = 0.045, bend = [0.0, 0.0, 0.0] }]
+
+[chains.loft]
+material_id = "bone_aged"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.018, depth = 0.018, shape = "diamond" },
+  { segment = 0, t = 1.0, width = 0.008, depth = 0.008, shape = "diamond" },
+]
+
+[[chains]]
+id = "fang_r"
+mirror_from = "fang_l"

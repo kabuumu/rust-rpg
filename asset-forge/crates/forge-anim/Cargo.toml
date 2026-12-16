@@ -1,0 +1,9 @@
+[package]
+name = "forge-anim"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+forge-schema = { path = "../forge-schema" }
+forge-geom = { path = "../forge-geom" }
+glam = "0.29"

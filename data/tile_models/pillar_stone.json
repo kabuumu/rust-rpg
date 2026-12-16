@@ -7,8 +7,8 @@
   "showcase_group": "tiles",
   "showcase_order": 3,
   "materials": {
-    "plinth": { "rgb": [82, 88, 102], "metalness": 0.05, "roughness": 0.85 },
-    "shaft": { "rgb": [96, 104, 118], "metalness": 0.06, "roughness": 0.82 }
+    "plinth": { "rgb": [82, 88, 102], "metalness": 0.05, "roughness": 0.85, "texture": "flagstone" },
+    "shaft": { "rgb": [104, 110, 124], "metalness": 0.06, "roughness": 0.82, "texture": "brick" }
   },
   "bones": [
     { "id": "root", "parent": null, "offset": [0.0, 0.008, 0.0] }

@@ -1,0 +1,56 @@
+{
+  "id": "gate_arch",
+  "name": "Watchtower Gatehouse Arch",
+  "footprint": [2, 1],
+  "scale": 1.0,
+  "surface_class": "env",
+  "materials": {
+    "brick": { "rgb": [112, 116, 128], "metalness": 0.04, "roughness": 0.88, "texture": "brick" },
+    "cap": { "rgb": [146, 150, 162], "metalness": 0.04, "roughness": 0.85, "texture": "flagstone" }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.0, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "brick",
+      "offset": [0.0, 1.66, 0.0],
+      "kind": "frustum",
+      "bottom": [2.40, 0.96],
+      "top": [2.40, 0.96],
+      "height": 0.36,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "cap",
+      "offset": [-0.90, 2.02, 0.0],
+      "kind": "frustum",
+      "bottom": [0.46, 1.00],
+      "top": [0.46, 1.00],
+      "height": 0.24,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "cap",
+      "offset": [0.0, 2.02, 0.0],
+      "kind": "frustum",
+      "bottom": [0.46, 1.00],
+      "top": [0.46, 1.00],
+      "height": 0.24,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "cap",
+      "offset": [0.90, 2.02, 0.0],
+      "kind": "frustum",
+      "bottom": [0.46, 1.00],
+      "top": [0.46, 1.00],
+      "height": 0.24,
+      "sides": 4
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "id": "wood_barrel",
+  "name": "Oak Barrel",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "materials": {
+    "wood": { "rgb": [132, 88, 52], "metalness": 0.02, "roughness": 0.84, "texture": "wood" },
+    "iron": { "rgb": [86, 92, 104], "metalness": 0.82, "roughness": 0.40, "texture": "metal" }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.01, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "wood",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.54, 0.54],
+      "top": [0.64, 0.64],
+      "height": 0.40,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "wood",
+      "offset": [0.0, 0.40, 0.0],
+      "kind": "frustum",
+      "bottom": [0.64, 0.64],
+      "top": [0.54, 0.54],
+      "height": 0.40,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "iron",
+      "offset": [0.0, 0.16, 0.0],
+      "kind": "frustum",
+      "bottom": [0.62, 0.62],
+      "top": [0.64, 0.64],
+      "height": 0.06,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "iron",
+      "offset": [0.0, 0.58, 0.0],
+      "kind": "frustum",
+      "bottom": [0.64, 0.64],
+      "top": [0.62, 0.62],
+      "height": 0.06,
+      "sides": 6
+    }
+  ]
+}

@@ -42,6 +42,17 @@ pub struct TelegraphedAttack {
     pub executes_at_tick: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeathInfo {
+    pub death_tick: u64,
+    pub impact_tick: u64,
+    pub impulse_dir: [f32; 2],
+    pub impact_force: f32,
+    pub hit_zone: HitZone,
+    pub attacker_id: Option<u64>,
+    pub weapon_name: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Actor {
     pub id: u64,
@@ -75,8 +86,10 @@ pub struct Actor {
     pub stagger_turns: u32,
     pub bleed_turns: u32,
     pub ai_archetype: AiArchetype,
+    pub dialogue_id: Option<String>,
     pub model_id: String,
     pub model_scale: f32,
+    pub mass_kg: f32,
     pub palette_overrides: BTreeMap<String, [u8; 3]>,
     pub available_zones: Vec<HitZone>,
     pub available_sockets: Vec<EquipSocket>,
@@ -84,6 +97,10 @@ pub struct Actor {
     pub inventory: InventoryGrid,
     pub telegraph: Option<TelegraphedAttack>,
     pub magic_state: ActorMagicState,
+    pub death_info: Option<DeathInfo>,
+    /// Visual snapshot `(zone, def_id, material_id)` of armour/cloak worn at death so persistent
+    /// corpses retain their recognizable silhouette while dropped items live in `ground_items`.
+    pub corpse_armour_visuals: Vec<(Option<HitZone>, String, String)>,
 }
 
 impl Actor {
@@ -179,8 +196,10 @@ impl Actor {
             stagger_turns: 0,
             bleed_turns: 0,
             ai_archetype: def.ai_archetype,
+            dialogue_id: def.dialogue_id.clone(),
             model_id: def.model_id.clone(),
             model_scale: def.model_scale,
+            mass_kg: def.effective_mass_kg(),
             palette_overrides: def.palette_overrides.clone(),
             available_zones,
             available_sockets,
@@ -188,6 +207,8 @@ impl Actor {
             inventory,
             telegraph: None,
             magic_state: ActorMagicState::default(),
+            death_info: None,
+            corpse_armour_visuals: Vec::new(),
         };
         actor.refresh_derived_stats(reg);
         actor.hp = actor.max_hp;
@@ -288,7 +309,20 @@ impl Actor {
         reg.stances.get(&self.stance_id)
     }
 
+    pub fn is_friendly_npc(&self) -> bool {
+        self.ai_archetype == AiArchetype::FriendlyNpc
+    }
+
     pub fn is_hostile_to(&self, other: &Actor) -> bool {
-        self.faction != other.faction
+        if self.faction == other.faction {
+            return false;
+        }
+        if (self.is_player && other.is_friendly_npc())
+            || (other.is_player && self.is_friendly_npc())
+            || (self.is_friendly_npc() && other.is_friendly_npc())
+        {
+            return false;
+        }
+        true
     }
 }

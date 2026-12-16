@@ -1,0 +1,66 @@
+{
+  "id": "cottage_table",
+  "name": "Oak Table",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "materials": {
+    "wood": { "rgb": [134, 92, 54], "metalness": 0.02, "roughness": 0.82, "texture": "wood" },
+    "leg": { "rgb": [98, 66, 38], "metalness": 0.02, "roughness": 0.86, "texture": "wood" }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.01, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "leg",
+      "offset": [-0.36, 0.0, -0.26],
+      "kind": "frustum",
+      "bottom": [0.10, 0.10],
+      "top": [0.10, 0.10],
+      "height": 0.56,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "leg",
+      "offset": [0.36, 0.0, -0.26],
+      "kind": "frustum",
+      "bottom": [0.10, 0.10],
+      "top": [0.10, 0.10],
+      "height": 0.56,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "leg",
+      "offset": [-0.36, 0.0, 0.26],
+      "kind": "frustum",
+      "bottom": [0.10, 0.10],
+      "top": [0.10, 0.10],
+      "height": 0.56,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "leg",
+      "offset": [0.36, 0.0, 0.26],
+      "kind": "frustum",
+      "bottom": [0.10, 0.10],
+      "top": [0.10, 0.10],
+      "height": 0.56,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "wood",
+      "offset": [0.0, 0.56, 0.0],
+      "kind": "frustum",
+      "bottom": [0.92, 0.72],
+      "top": [0.92, 0.72],
+      "height": 0.10,
+      "sides": 4
+    }
+  ]
+}

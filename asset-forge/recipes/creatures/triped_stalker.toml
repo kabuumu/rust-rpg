@@ -1,0 +1,328 @@
+name = "triped_stalker"
+
+[root]
+position = [0.0, 0.65, 0.0]
+
+[materials.chitin_dark]
+texture = "chitin_dark"
+roughness = 0.66
+metallic = 0.16
+
+[materials.skin_weathered]
+texture = "skin_weathered"
+roughness = 0.80
+metallic = 0.0
+
+[materials.bone_aged]
+texture = "bone_aged"
+roughness = 0.70
+metallic = 0.0
+
+# --- ARCHED HORIZONTAL SPINE ---
+[[chains]]
+id = "spine"
+parent = "root"
+attach_offset = [0.0, 0.0, -0.35]
+base_rotation = [80.0, 0.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+segments = [
+  { length = 0.28, bend = [0.0, 0.0, 0.0] },
+  { length = 0.30, bend = [14.0, 0.0, 0.0] },
+  { length = 0.26, bend = [14.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "chitin_dark"
+hard_edges = true
+start_cap = "dome"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.22, depth = 0.20, shape = "shield" },
+  { segment = 0, t = 0.9, width = 0.28, depth = 0.26, shape = "shield" },
+  { segment = 1, t = 0.5, width = 0.34, depth = 0.30, shape = "shield" },
+  { segment = 2, t = 0.5, width = 0.32, depth = 0.26, shape = "trapezoid" },
+  { segment = 2, t = 1.0, width = 0.22, depth = 0.18, shape = "oct", material_id = "skin_weathered" },
+]
+
+# Dorsal ridge crest plates (frame_rot +Z is world +Y)
+[[chains.attachments]]
+kind = "profile_extrude"
+attach_segment = 1
+attach_t = 0.45
+offset = [0.0, 0.0, 0.14]
+rotation = [0.0, 90.0, 0.0]
+material_id = "bone_aged"
+thickness = 0.03
+bevel = 0.008
+points = [[-0.14, 0.0], [0.14, 0.0], [0.06, 0.14], [-0.08, 0.10]]
+
+# --- HEAD ---
+[[chains]]
+id = "head"
+parent = "spine"
+attach_segment = 2
+attach_t = 0.95
+attach_offset = [0.0, 0.0, 0.0]
+base_rotation = [-12.0, 0.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+segments = [
+  { length = 0.24, bend = [0.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "chitin_dark"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.20, depth = 0.18, shape = "diamond" },
+  { segment = 0, t = 0.55, width = 0.24, depth = 0.20, shape = "shield" },
+  { segment = 0, t = 1.0, width = 0.14, depth = 0.12, shape = "diamond" },
+]
+
+[chains.roles.sensory]
+bob_gain = 0.7
+forward_look_gain = 1.2
+
+# --- MANDIBLES (mirrored child chains) ---
+[[chains]]
+id = "mandible_l"
+parent = "head"
+attach_segment = 0
+attach_t = 0.72
+attach_offset = [-0.08, 0.0, -0.04]
+base_rotation = [10.0, 22.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+segments = [
+  { length = 0.14, bend = [0.0, 0.0, 0.0] },
+  { length = 0.12, bend = [0.0, -38.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "bone_aged"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.055, depth = 0.055, shape = "diamond" },
+  { segment = 1, t = 0.0, width = 0.045, depth = 0.045, shape = "diamond" },
+  { segment = 1, t = 1.0, width = 0.025, depth = 0.025, shape = "diamond" },
+]
+
+[chains.roles.combat_strike]
+style = "bite"
+windup_offset = [-0.10, 0.02, 0.02]
+impact_offset = [0.09, 0.0, 0.04]
+pole_hint = [0.0, 1.0, 0.0]
+
+[[chains]]
+id = "mandible_r"
+mirror_from = "mandible_l"
+
+# --- HORNS (mirrored child chains) ---
+[[chains]]
+id = "horn_l"
+parent = "head"
+attach_segment = 0
+attach_t = 0.35
+attach_offset = [-0.09, 0.0, 0.06]
+base_rotation = [-55.0, 28.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+segments = [
+  { length = 0.15, bend = [0.0, 0.0, 0.0] },
+  { length = 0.14, bend = [-18.0, -10.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "bone_aged"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.06, depth = 0.06, shape = "oct" },
+  { segment = 1, t = 0.0, width = 0.045, depth = 0.045, shape = "oct" },
+  { segment = 1, t = 1.0, width = 0.02, depth = 0.02, shape = "diamond" },
+]
+
+[[chains]]
+id = "horn_r"
+mirror_from = "horn_l"
+
+# --- BARBED TAIL ---
+[[chains]]
+id = "tail"
+parent = "spine"
+attach_segment = 0
+attach_t = 0.05
+attach_offset = [0.0, 0.0, 0.0]
+base_rotation = [175.0, 0.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+segments = [
+  { length = 0.24, bend = [0.0, 0.0, 0.0] },
+  { length = 0.24, bend = [-32.0, 0.0, 0.0] },
+  { length = 0.20, bend = [-42.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "chitin_dark"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.16, depth = 0.14, shape = "oct" },
+  { segment = 1, t = 0.0, width = 0.12, depth = 0.10, shape = "oct" },
+  { segment = 2, t = 0.0, width = 0.08, depth = 0.08, shape = "diamond", material_id = "bone_aged" },
+  { segment = 2, t = 1.0, width = 0.04, depth = 0.04, shape = "diamond", material_id = "bone_aged" },
+]
+
+[chains.roles.counterbalance]
+sway_gain = 1.2
+lag_phase = 0.25
+
+# --- FRONT LEFT DIGITIGRADE LEG ---
+[[chains]]
+id = "leg_front_l"
+parent = "spine"
+attach_segment = 2
+attach_t = 0.45
+attach_offset = [-0.15, 0.0, -0.04]
+base_rotation = [68.0, -24.0, 18.0]
+up_axis = [0.0, 0.0, 1.0]
+ground_contact = true
+segments = [
+  { length = 0.28, bend = [0.0, 0.0, 0.0] },
+  { length = 0.34, bend = [46.0, 0.0, -10.0] },
+  { length = 0.24, bend = [-52.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "chitin_dark"
+hard_edges = false
+start_cap = "tuck"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.13, depth = 0.13, shape = "oval" },
+  { segment = 1, t = 0.0, width = 0.10, depth = 0.11, shape = "oct" },
+  { segment = 2, t = 0.0, width = 0.08, depth = 0.09, shape = "oct" },
+  { segment = 2, t = 1.0, width = 0.075, depth = 0.08, shape = "diamond" },
+]
+
+[chains.roles.locomotion]
+stride_length = 0.38
+lift_height = 0.14
+phase = 0.0
+duty_factor = 0.65
+pole_hint = [-0.3, 0.5, -0.8]
+foot_align_ground = false
+
+# --- FRONT RIGHT LEG (mirrored + asymmetric spur) ---
+[[chains]]
+id = "leg_front_r"
+mirror_from = "leg_front_l"
+
+[chains.roles.locomotion]
+stride_length = 0.38
+lift_height = 0.14
+phase = 0.33
+duty_factor = 0.65
+pole_hint = [0.3, 0.5, -0.8]
+foot_align_ground = false
+
+[[chains.extra_attachments]]
+kind = "profile_extrude"
+attach_segment = 1
+attach_t = 0.3
+offset = [0.05, 0.0, 0.0]
+rotation = [0.0, 0.0, -25.0]
+material_id = "bone_aged"
+thickness = 0.025
+bevel = 0.006
+points = [[-0.03, 0.0], [0.03, 0.0], [0.07, 0.10], [0.0, 0.06]]
+
+# --- FRONT CLAWS (child chains) ---
+[[chains]]
+id = "claw_front_l"
+parent = "leg_front_l"
+attach_segment = 2
+attach_t = 0.98
+attach_offset = [0.0, 0.0, 0.0]
+base_rotation = [-62.0, 0.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+ground_contact = true
+segments = [
+  { length = 0.12, bend = [0.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "bone_aged"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.07, depth = 0.07, shape = "diamond" },
+  { segment = 0, t = 1.0, width = 0.035, depth = 0.035, shape = "diamond" },
+]
+
+[[chains]]
+id = "claw_front_r"
+mirror_from = "claw_front_l"
+parent = "leg_front_r"
+
+# --- REAR CENTER LEG (tripod anchor) ---
+[[chains]]
+id = "leg_rear"
+parent = "spine"
+attach_segment = 0
+attach_t = 0.25
+attach_offset = [0.0, 0.0, -0.05]
+base_rotation = [124.0, 0.0, 0.0]
+up_axis = [0.0, 0.0, 1.0]
+ground_contact = true
+segments = [
+  { length = 0.30, bend = [0.0, 0.0, 0.0] },
+  { length = 0.34, bend = [-48.0, 0.0, 0.0] },
+  { length = 0.24, bend = [34.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "chitin_dark"
+hard_edges = false
+start_cap = "tuck"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.15, depth = 0.15, shape = "oval" },
+  { segment = 1, t = 0.0, width = 0.11, depth = 0.12, shape = "oct" },
+  { segment = 2, t = 0.0, width = 0.09, depth = 0.10, shape = "oct" },
+  { segment = 2, t = 1.0, width = 0.085, depth = 0.09, shape = "diamond" },
+]
+
+[chains.roles.locomotion]
+stride_length = 0.38
+lift_height = 0.14
+phase = 0.66
+duty_factor = 0.65
+pole_hint = [0.0, 0.5, 0.8]
+foot_align_ground = false
+
+[[chains]]
+id = "claw_rear"
+parent = "leg_rear"
+attach_segment = 2
+attach_t = 0.98
+attach_offset = [0.0, 0.0, 0.0]
+base_rotation = [52.0, 0.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+ground_contact = true
+segments = [
+  { length = 0.14, bend = [0.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "bone_aged"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.08, depth = 0.075, shape = "diamond" },
+  { segment = 0, t = 1.0, width = 0.04, depth = 0.04, shape = "diamond" },
+]

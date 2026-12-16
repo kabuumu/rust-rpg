@@ -87,6 +87,8 @@ pub struct ModelMaterial {
     pub flicker: f32,
     #[serde(default)]
     pub pulse_hz: f32,
+    #[serde(default)]
+    pub texture: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -490,6 +492,10 @@ pub struct DungeonPropPlacement {
     pub yaw_deg: f32,
     #[serde(default)]
     pub palette_overrides: BTreeMap<String, [u8; 3]>,
+    #[serde(default)]
+    pub building_id: Option<u16>,
+    #[serde(default)]
+    pub cutaway_role: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1909,6 +1915,7 @@ mod tests {
                 emissive: 0.0,
                 flicker: 0.0,
                 pulse_hz: 0.0,
+                texture: None,
             },
         );
         let bones = vec![

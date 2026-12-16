@@ -1,0 +1,412 @@
+name = "human_fighter"
+
+[root]
+position = [0.0, 0.88, 0.0]
+
+[materials.iron_hammered]
+texture = "iron_hammered"
+roughness = 0.64
+metallic = 0.22
+
+[materials.mail_dark]
+texture = "mail_dark"
+roughness = 0.68
+metallic = 0.20
+
+[materials.leather_boiled]
+texture = "leather_boiled"
+roughness = 0.72
+metallic = 0.04
+
+[materials.cloth_rough]
+texture = "cloth_rough"
+roughness = 0.88
+metallic = 0.0
+
+[materials.skin_weathered]
+texture = "skin_weathered"
+roughness = 0.78
+metallic = 0.0
+
+# --- TORSO (Base: anatomical naked body | Armour: smooth-sloped cuirass + hip tassets) ---
+[[chains]]
+id = "torso"
+parent = "root"
+attach_offset = [0.0, 0.0, 0.0]
+base_rotation = [0.0, 0.0, 0.0]
+up_axis = [0.0, 0.0, 1.0]
+segments = [
+  { length = 0.16, bend = [0.0, 0.0, 0.0] },
+  { length = 0.22, bend = [0.0, 0.0, 0.0] },
+  { length = 0.22, bend = [2.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "skin_weathered"
+hard_edges = false
+start_cap = "flat"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.28, depth = 0.19, shape = "oval" },
+  { segment = 0, t = 1.0, width = 0.26, depth = 0.18, shape = "oval" },
+  { segment = 1, t = 0.6, width = 0.31, depth = 0.21, shape = "oct" },
+  { segment = 2, t = 0.55, width = 0.36, depth = 0.22, shape = "oct" },
+  { segment = 2, t = 0.85, width = 0.26, depth = 0.18, shape = "oval" },
+  { segment = 2, t = 1.0, width = 0.14, depth = 0.13, shape = "oval" },
+]
+
+[chains.armour_loft]
+material_id = "iron_hammered"
+layer_tag = "Torso"
+hard_edges = false
+start_cap = "flat"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.31, depth = 0.22, shape = "oct", material_id = "leather_boiled" },
+  { segment = 0, t = 1.0, width = 0.29, depth = 0.20, shape = "oct", material_id = "leather_boiled" },
+  { segment = 1, t = 0.6, width = 0.35, depth = 0.24, shape = "oct", material_id = "iron_hammered" },
+  { segment = 2, t = 0.55, width = 0.39, depth = 0.25, shape = "oct", material_id = "iron_hammered" },
+  { segment = 2, t = 0.85, width = 0.29, depth = 0.20, shape = "oct", material_id = "mail_dark" },
+  { segment = 2, t = 1.0, width = 0.17, depth = 0.15, shape = "oct", material_id = "mail_dark" },
+]
+
+[[chains.attachments]]
+kind = "profile_extrude"
+layer = "armour"
+layer_tag = "Torso"
+attach_segment = 0
+attach_t = 0.30
+offset = [0.135, -0.04, 0.055]
+rotation = [-8.0, 34.0, -4.0]
+material_id = "leather_boiled"
+thickness = 0.024
+bevel = 0.005
+points = [[-0.08, 0.07], [0.08, 0.07], [0.085, -0.105], [0.0, -0.13], [-0.08, -0.105]]
+
+[[chains.attachments]]
+kind = "profile_extrude"
+layer = "armour"
+layer_tag = "Torso"
+attach_segment = 0
+attach_t = 0.30
+offset = [-0.135, -0.04, 0.055]
+rotation = [-8.0, -34.0, 4.0]
+material_id = "leather_boiled"
+thickness = 0.024
+bevel = 0.005
+points = [[-0.08, 0.07], [0.08, 0.07], [0.08, -0.105], [0.0, -0.13], [-0.085, -0.105]]
+
+[[chains.attachments]]
+kind = "profile_extrude"
+layer = "armour"
+layer_tag = "Torso"
+attach_segment = 0
+attach_t = 0.28
+offset = [0.0, -0.05, 0.118]
+rotation = [-6.0, 0.0, 0.0]
+material_id = "mail_dark"
+thickness = 0.022
+bevel = 0.005
+points = [[-0.075, 0.06], [0.075, 0.06], [0.065, -0.105], [0.0, -0.125], [-0.065, -0.105]]
+
+# --- CLOAK (3-segment curved draped cloak chain attached at shoulders, sways via counterbalance) ---
+[[chains]]
+id = "cloak"
+parent = "torso"
+attach_segment = 2
+attach_t = 0.86
+attach_offset = [0.0, 0.01, -0.095]
+base_rotation = [-165.0, 0.0, 0.0]
+up_axis = [0.0, 0.0, 1.0]
+layer = "armour"
+segments = [
+  { length = 0.22, bend = [0.0, 0.0, 0.0] },
+  { length = 0.34, bend = [-10.0, 0.0, 0.0] },
+  { length = 0.34, bend = [-5.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "cloth_rough"
+layer_tag = "Cloak"
+hard_edges = false
+start_cap = "flat"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.35, depth = 0.08, shape = "custom", custom_points = [[1.0, 0.45], [0.65, -0.35], [0.0, -0.75], [-0.65, -0.35], [-1.0, 0.45], [-0.65, 0.10], [0.0, -0.25], [0.65, 0.10]] },
+  { segment = 0, t = 1.0, width = 0.42, depth = 0.06, shape = "custom", custom_points = [[1.0, 0.40], [0.65, -0.35], [0.0, -0.75], [-0.65, -0.35], [-1.0, 0.40], [-0.65, 0.10], [0.0, -0.25], [0.65, 0.10]] },
+  { segment = 1, t = 1.0, width = 0.47, depth = 0.06, shape = "custom", custom_points = [[1.0, 0.35], [0.65, -0.35], [0.0, -0.75], [-0.65, -0.35], [-1.0, 0.35], [-0.65, 0.10], [0.0, -0.25], [0.65, 0.10]] },
+  { segment = 2, t = 1.0, width = 0.54, depth = 0.05, shape = "custom", custom_points = [[1.0, 0.30], [0.65, -0.35], [0.0, -0.75], [-0.65, -0.35], [-1.0, 0.30], [-0.65, 0.10], [0.0, -0.25], [0.65, 0.10]] },
+]
+
+[chains.roles.counterbalance]
+sway_gain = 0.35
+lag_phase = 0.25
+
+# --- HEAD (Base: naked head | Armour: Head:plate kettle helm + Head:padded quilted coif) ---
+[[chains]]
+id = "head"
+parent = "torso"
+attach_segment = 2
+attach_t = 0.96
+attach_offset = [0.0, 0.0, 0.0]
+base_rotation = [4.0, 0.0, 0.0]
+up_axis = [0.0, 0.0, 1.0]
+segments = [
+  { length = 0.08, bend = [0.0, 0.0, 0.0] },
+  { length = 0.20, bend = [-4.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "skin_weathered"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "dome"
+rings = [
+  { segment = 0, t = 0.0, width = 0.11, depth = 0.11, shape = "oct" },
+  { segment = 1, t = 0.05, width = 0.16, depth = 0.18, shape = "shield" },
+  { segment = 1, t = 0.55, width = 0.18, depth = 0.21, shape = "shield" },
+  { segment = 1, t = 0.95, width = 0.16, depth = 0.19, shape = "oct" },
+]
+
+[[chains.attachments]]
+kind = "lathe"
+layer = "armour"
+layer_tag = "Head:plate"
+attach_segment = 1
+attach_t = 0.55
+offset = [0.0, -0.02, 0.0]
+rotation = [-6.0, 0.0, 0.0]
+material_id = "iron_hammered"
+segments = 8
+hard_edges = true
+closed = true
+profile = [
+  [0.165, 0.00],
+  [0.175, 0.02],
+  [0.115, 0.03],
+  [0.115, 0.11],
+  [0.080, 0.16],
+  [0.000, 0.18],
+]
+
+[[chains.attachments]]
+kind = "lathe"
+layer = "armour"
+layer_tag = "Head:padded"
+attach_segment = 1
+attach_t = 0.42
+offset = [0.0, -0.02, -0.015]
+rotation = [-4.0, 0.0, 0.0]
+material_id = "cloth_rough"
+segments = 8
+hard_edges = false
+closed = true
+profile = [
+  [0.115, -0.03],
+  [0.122, 0.04],
+  [0.115, 0.12],
+  [0.075, 0.17],
+  [0.000, 0.19],
+]
+
+[chains.roles.sensory]
+bob_gain = 1.0
+forward_look_gain = 1.0
+
+# --- RIGHT LEG (Natural straight anatomical stance, -X is character right) ---
+[[chains]]
+id = "leg_r"
+parent = "torso"
+attach_segment = 0
+attach_t = 0.12
+attach_offset = [-0.105, 0.0, 0.0]
+base_rotation = [180.0, 0.0, 1.5]
+up_axis = [0.0, 0.0, 1.0]
+ground_contact = true
+segments = [
+  { length = 0.38, bend = [-6.0, 0.0, 0.0] },
+  { length = 0.38, bend = [6.0, 0.0, 0.0] },
+  { length = 0.13, bend = [-84.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "skin_weathered"
+hard_edges = false
+start_cap = "tuck"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.135, depth = 0.145, shape = "oval" },
+  { segment = 0, t = 0.7, width = 0.112, depth = 0.122, shape = "oval" },
+  { segment = 1, t = 0.0, width = 0.094, depth = 0.102, shape = "oval" },
+  { segment = 1, t = 0.85, width = 0.080, depth = 0.088, shape = "oval" },
+  { segment = 2, t = 0.25, width = 0.084, depth = 0.078, shape = "d_shape" },
+  { segment = 2, t = 1.0, width = 0.078, depth = 0.064, shape = "d_shape" },
+]
+
+[chains.armour_loft]
+material_id = "cloth_rough"
+layer_tag = "Legs"
+hard_edges = false
+start_cap = "flat"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.155, depth = 0.165, shape = "oval", layer_tag = "Legs" },
+  { segment = 1, t = 0.0, width = 0.112, depth = 0.122, shape = "oct", material_id = "leather_boiled", layer_tag = "Legs" },
+  { segment = 1, t = 0.72, width = 0.102, depth = 0.112, shape = "oct", material_id = "leather_boiled", layer_tag = "Feet" },
+  { segment = 2, t = 0.95, width = 0.096, depth = 0.084, shape = "d_shape", material_id = "leather_boiled", layer_tag = "Feet" },
+]
+
+[[chains.attachments]]
+kind = "profile_extrude"
+layer = "armour"
+layer_tag = "Legs"
+attach_segment = 1
+attach_t = 0.02
+offset = [0.0, 0.0, 0.062]
+rotation = [0.0, 0.0, 0.0]
+material_id = "iron_hammered"
+thickness = 0.028
+bevel = 0.007
+points = [[-0.042, 0.038], [0.042, 0.038], [0.050, -0.02], [0.0, -0.052], [-0.050, -0.02]]
+
+[chains.roles.locomotion]
+stride_length = 0.46
+lift_height = 0.13
+phase = 0.0
+duty_factor = 0.60
+pole_hint = [0.0, 0.0, 1.0]
+foot_align_ground = true
+idle_stance_offset = [0.0, 0.0, -0.05]
+
+# --- LEFT LEG (mirrored + asymmetric iron shin greave on Armour layer) ---
+[[chains]]
+id = "leg_l"
+mirror_from = "leg_r"
+
+[chains.roles.locomotion]
+stride_length = 0.46
+lift_height = 0.13
+phase = 0.50
+duty_factor = 0.60
+pole_hint = [0.0, 0.0, 1.0]
+foot_align_ground = true
+idle_stance_offset = [0.0, 0.0, 0.05]
+
+[[chains.extra_attachments]]
+kind = "profile_extrude"
+layer = "armour"
+layer_tag = "Legs"
+attach_segment = 1
+attach_t = 0.50
+offset = [0.0, 0.0, 0.058]
+rotation = [0.0, 0.0, 0.0]
+material_id = "iron_hammered"
+thickness = 0.030
+bevel = 0.007
+points = [[-0.045, 0.115], [0.045, 0.115], [0.036, -0.115], [-0.036, -0.115]]
+
+# --- RIGHT ARM (-X = character's right sword arm | weapon_main socket) ---
+[[chains]]
+id = "arm_r"
+parent = "torso"
+attach_segment = 2
+attach_t = 0.72
+attach_offset = [-0.185, 0.0, 0.0]
+base_rotation = [6.0, 0.0, 168.0]
+up_axis = [0.0, 0.707, 0.707]
+segments = [
+  { length = 0.27, bend = [0.0, 0.0, 0.0] },
+  { length = 0.25, bend = [72.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "skin_weathered"
+hard_edges = false
+start_cap = "tuck"
+end_cap = "dome"
+rings = [
+  { segment = 0, t = 0.0, width = 0.105, depth = 0.105, shape = "oval" },
+  { segment = 0, t = 0.85, width = 0.088, depth = 0.088, shape = "oval" },
+  { segment = 1, t = 0.1, width = 0.080, depth = 0.080, shape = "oval" },
+  { segment = 1, t = 0.85, width = 0.068, depth = 0.068, shape = "oval" },
+  { segment = 1, t = 1.0, width = 0.070, depth = 0.074, shape = "oct" },
+]
+
+[chains.armour_loft]
+material_id = "mail_dark"
+layer_tag = "Hands"
+hard_edges = false
+start_cap = "flat"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.05, width = 0.122, depth = 0.122, shape = "oval" },
+  { segment = 1, t = 0.1, width = 0.100, depth = 0.100, shape = "oct", material_id = "leather_boiled" },
+  { segment = 1, t = 0.84, width = 0.088, depth = 0.088, shape = "oct", material_id = "leather_boiled" },
+]
+
+[[chains.sockets]]
+id = "weapon_main"
+attach_segment = 1
+attach_t = 0.96
+offset = [0.0, 0.02, 0.02]
+rotation = [52.0, 0.0, -8.0]
+
+[chains.roles.manipulation]
+socket_id = "weapon_main"
+guard_offset = [-0.02, 0.06, 0.06]
+pole_hint = [-0.35, -0.45, -1.0]
+swing_phase = 0.5
+swing_amplitude = 0.22
+
+[chains.roles.combat_strike]
+style = "slash"
+windup_offset = [-0.18, 0.42, -0.14]
+impact_offset = [0.30, -0.14, 0.34]
+pole_hint = [-0.45, -0.25, -1.0]
+contact_kind = "edge"
+contact_offset = [0.0, 0.54, 0.0]
+contact_axis = [0.0, 1.0, 0.0]
+target_point = [0.22, 0.96, 0.92]
+reach_extension = 0.28
+
+# --- LEFT ARM (+X = character's left shield arm | weapon_off socket + shield pauldron) ---
+[[chains]]
+id = "arm_l"
+mirror_from = "arm_r"
+base_rotation = [8.0, 0.0, -168.0]
+
+[chains.roles]
+disable_combat_strike = true
+
+[chains.roles.manipulation]
+socket_id = "weapon_off"
+guard_offset = [0.02, 0.08, 0.10]
+pole_hint = [0.40, -0.40, -1.0]
+swing_phase = 0.0
+swing_amplitude = 0.22
+
+[[chains.sockets]]
+id = "weapon_off"
+attach_segment = 1
+attach_t = 0.58
+offset = [-0.078, 0.0, 0.0]
+rotation = [90.0, -90.0, 0.0]
+
+[[chains.extra_attachments]]
+kind = "lathe"
+layer = "armour"
+layer_tag = "Torso"
+attach_segment = 0
+attach_t = 0.08
+offset = [0.015, 0.0, 0.0]
+rotation = [0.0, 0.0, -38.0]
+material_id = "iron_hammered"
+segments = 6
+hard_edges = true
+closed = true
+profile = [
+  [0.095, -0.05],
+  [0.105, 0.00],
+  [0.080, 0.05],
+  [0.000, 0.07],
+]

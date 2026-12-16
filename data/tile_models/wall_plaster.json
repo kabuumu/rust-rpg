@@ -1,0 +1,38 @@
+{
+  "id": "wall_plaster",
+  "name": "Half-Timber Plaster Wall",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "env",
+  "cull_adjacent_same_state": true,
+  "shade_variation": { "amount": 10, "ao_per_wall": 0.0, "min_ao": 1.0 },
+  "default_state": "full",
+  "states": {
+    "full": { "height": 1.65 },
+    "cutaway": {
+      "height": 0.34,
+      "material_overrides": { "top": "cutaway_cap" }
+    }
+  },
+  "materials": {
+    "side": { "rgb": [196, 184, 158], "metalness": 0.0, "roughness": 0.90, "texture": "plaster" },
+    "top": { "rgb": [112, 82, 54], "metalness": 0.02, "roughness": 0.85, "texture": "wood" },
+    "cutaway_cap": { "rgb": [78, 60, 44], "metalness": 0.02, "roughness": 0.88, "texture": "wood" }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.0, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "side",
+      "top_material": "top",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [1.0, 1.0],
+      "top": [1.0, 1.0],
+      "height": 1.0,
+      "sides": 4
+    }
+  ]
+}

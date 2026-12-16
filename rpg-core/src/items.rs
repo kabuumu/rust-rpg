@@ -4,6 +4,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::dialogue::{DialogueCondition, DialogueDef, DialogueEffect, QuestDef};
 use crate::model_schema::{from_json_str, validate_blueprint, ModelBlueprint, TileThemeDef};
 
 /// Phase 2 typed power-source hook for procedural magic contracts.
@@ -221,6 +222,7 @@ impl EquipSocket {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum AiArchetype {
     PlayerControlled,
+    FriendlyNpc,
     VerminFlanker,
     TacticalSoldier,
     TelegraphedBrute,
@@ -415,6 +417,10 @@ pub struct WeaponDef {
     pub blunt_dmg: i32,
     pub gap_find_bonus: f32,
     pub stagger_power: i32,
+    /// Data-driven knockback impulse force (used for death ragdoll velocity). Falls back to
+    /// blunt/stagger/weight formula when omitted.
+    #[serde(default)]
+    pub knockback_force: Option<f32>,
     pub block_chance: f32,
     pub block_mitigation: f32,
     pub is_ranged: bool,
@@ -440,6 +446,20 @@ fn default_weapon_silhouette() -> String {
 }
 fn default_visual_length() -> f32 {
     0.85
+}
+
+impl WeaponDef {
+    /// Returns the weapon's data-driven knockback force, falling back to a physical
+    /// formula derived from blunt damage, stagger power, and mass.
+    pub fn effective_knockback_force(&self) -> f32 {
+        if let Some(f) = self.knockback_force {
+            return f.max(0.1);
+        }
+        (self.blunt_dmg as f32 * 0.55
+            + self.stagger_power as f32 * 0.18
+            + (self.weight_g as f32 / 1000.0) * 0.65)
+            .max(0.8)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -518,11 +538,16 @@ pub struct CreatureDef {
     #[serde(default)]
     pub equipped_accessories: Vec<String>,
     pub inventory_items: Vec<String>,
+    #[serde(default)]
+    pub dialogue_id: Option<String>,
     pub color_hex: String,
     #[serde(default = "default_model_id")]
     pub model_id: String,
     #[serde(default = "default_model_scale")]
     pub model_scale: f32,
+    /// Optional creature body mass in kg for ragdoll impulse scaling.
+    #[serde(default)]
+    pub mass_kg: Option<f32>,
     #[serde(default)]
     pub palette_overrides: BTreeMap<String, [u8; 3]>,
     #[serde(default)]
@@ -536,6 +561,14 @@ pub struct CreatureDef {
 }
 
 impl CreatureDef {
+    /// Returns the creature's body mass in kg, defaulting from its multi-tile footprint area.
+    pub fn effective_mass_kg(&self) -> f32 {
+        if let Some(m) = self.mass_kg {
+            return m.max(5.0);
+        }
+        ((self.footprint_w * self.footprint_h) as f32 * 20.0).max(10.0)
+    }
+
     /// Resolves supported anatomical hit zones and equipment sockets from TOML overrides or the creature's JSON model bones.
     pub fn resolved_anatomy(&self, reg: &ContentRegistry) -> (Vec<HitZone>, Vec<EquipSocket>) {
         let (default_zones, default_sockets) = reg
@@ -762,6 +795,16 @@ struct CreaturesFile {
     creatures: Vec<CreatureDef>,
 }
 
+#[derive(Debug, Deserialize)]
+struct QuestsFile {
+    quests: Vec<QuestDef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DialoguesFile {
+    dialogues: Vec<DialogueDef>,
+}
+
 /// Central immutable data registry loaded exclusively from `data/*.toml` and `data/models/*.json`.
 #[derive(Debug, Clone)]
 pub struct ContentRegistry {
@@ -772,6 +815,8 @@ pub struct ContentRegistry {
     pub consumables: BTreeMap<String, ConsumableDef>,
     pub stances: BTreeMap<String, StanceDef>,
     pub creatures: BTreeMap<String, CreatureDef>,
+    pub quests: BTreeMap<String, QuestDef>,
+    pub dialogues: BTreeMap<String, DialogueDef>,
     pub model_anatomies: BTreeMap<String, (Vec<HitZone>, Vec<EquipSocket>)>,
     pub tile_theme: TileThemeDef,
 }
@@ -794,6 +839,10 @@ impl ContentRegistry {
             .map_err(|e| format!("Failed reading creatures.toml: {e}"))?;
         let tiles_txt = fs::read_to_string(dir.join("tiles.toml"))
             .map_err(|e| format!("Failed reading tiles.toml: {e}"))?;
+        let quests_txt = fs::read_to_string(dir.join("quests.toml"))
+            .map_err(|e| format!("Failed reading quests.toml: {e}"))?;
+        let dialogues_txt = fs::read_to_string(dir.join("dialogues.toml"))
+            .map_err(|e| format!("Failed reading dialogues.toml: {e}"))?;
 
         let mat_file: MaterialsFile =
             toml::from_str(&mat_txt).map_err(|e| format!("Invalid materials.toml: {e}"))?;
@@ -811,6 +860,10 @@ impl ContentRegistry {
             toml::from_str(&cre_txt).map_err(|e| format!("Invalid creatures.toml: {e}"))?;
         let tile_theme: TileThemeDef =
             toml::from_str(&tiles_txt).map_err(|e| format!("Invalid tiles.toml: {e}"))?;
+        let quests_file: QuestsFile =
+            toml::from_str(&quests_txt).map_err(|e| format!("Invalid quests.toml: {e}"))?;
+        let dialogues_file: DialoguesFile =
+            toml::from_str(&dialogues_txt).map_err(|e| format!("Invalid dialogues.toml: {e}"))?;
 
         let mut model_anatomies = BTreeMap::new();
         let models_dir = dir.join("models");
@@ -863,6 +916,14 @@ impl ContentRegistry {
         for c in cre_file.creatures {
             creatures.insert(c.id.clone(), c);
         }
+        let mut quests = BTreeMap::new();
+        for q in quests_file.quests {
+            quests.insert(q.id.clone(), q);
+        }
+        let mut dialogues = BTreeMap::new();
+        for d in dialogues_file.dialogues {
+            dialogues.insert(d.id.clone(), d);
+        }
 
         let reg = Self {
             materials,
@@ -872,6 +933,8 @@ impl ContentRegistry {
             consumables,
             stances,
             creatures,
+            quests,
+            dialogues,
             model_anatomies,
             tile_theme,
         };
@@ -1005,15 +1068,70 @@ impl ContentRegistry {
                 }
             }
             for item_id in &c.inventory_items {
-                if !self.armour.contains_key(item_id)
-                    && !self.accessories.contains_key(item_id)
-                    && !self.weapons.contains_key(item_id)
-                    && !self.consumables.contains_key(item_id)
-                {
+                if !self.has_item_def(item_id) {
                     return Err(format!(
                         "Creature '{}' references unknown inventory item '{}'",
                         c.id, item_id
                     ));
+                }
+            }
+            if let Some(dlg_id) = &c.dialogue_id {
+                if !self.dialogues.contains_key(dlg_id) {
+                    return Err(format!(
+                        "Creature '{}' references unknown dialogue '{}'",
+                        c.id, dlg_id
+                    ));
+                }
+            }
+        }
+        for q in self.quests.values() {
+            if !self.has_item_def(&q.target_item_id) {
+                return Err(format!(
+                    "Quest '{}' references unknown target_item_id '{}'",
+                    q.id, q.target_item_id
+                ));
+            }
+            if !self.has_item_def(&q.reward_item_id) {
+                return Err(format!(
+                    "Quest '{}' references unknown reward_item_id '{}'",
+                    q.id, q.reward_item_id
+                ));
+            }
+        }
+        for d in self.dialogues.values() {
+            if d.nodes.is_empty() {
+                return Err(format!("Dialogue '{}' must have at least one node", d.id));
+            }
+            for node in &d.nodes {
+                if let Some(cond) = &node.entry_condition {
+                    self.validate_dialogue_condition(&d.id, cond)?;
+                }
+                for ch in &node.choices {
+                    if let Some(next_id) = &ch.next_node {
+                        if d.find_node(next_id).is_none() {
+                            return Err(format!(
+                                "Dialogue '{}' choice '{}' references unknown next_node '{}'",
+                                d.id, ch.id, next_id
+                            ));
+                        }
+                    }
+                    if let Some(cond) = &ch.condition {
+                        self.validate_dialogue_condition(&d.id, cond)?;
+                    }
+                    if let Some(eff) = &ch.effect {
+                        match eff {
+                            DialogueEffect::AcceptQuest { quest_id }
+                            | DialogueEffect::CompleteQuest { quest_id } => {
+                                if !self.quests.contains_key(quest_id) {
+                                    return Err(format!(
+                                        "Dialogue '{}' choice '{}' references unknown quest '{}'",
+                                        d.id, ch.id, quest_id
+                                    ));
+                                }
+                            }
+                            DialogueEffect::HealPlayer => {}
+                        }
+                    }
                 }
             }
         }
@@ -1032,6 +1150,45 @@ impl ContentRegistry {
                 return Err(format!(
                     "tiles.toml is missing required tile mapping '{req_tile}'"
                 ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn has_item_def(&self, item_id: &str) -> bool {
+        self.armour.contains_key(item_id)
+            || self.accessories.contains_key(item_id)
+            || self.weapons.contains_key(item_id)
+            || self.consumables.contains_key(item_id)
+    }
+
+    fn validate_dialogue_condition(
+        &self,
+        dialogue_id: &str,
+        cond: &DialogueCondition,
+    ) -> Result<(), String> {
+        match cond {
+            DialogueCondition::QuestStatus { quest_id, .. } => {
+                if !self.quests.contains_key(quest_id) {
+                    return Err(format!(
+                        "Dialogue '{}' condition references unknown quest '{}'",
+                        dialogue_id, quest_id
+                    ));
+                }
+            }
+            DialogueCondition::HasItemAndQuestNotCompleted { quest_id, item_id } => {
+                if !self.quests.contains_key(quest_id) {
+                    return Err(format!(
+                        "Dialogue '{}' condition references unknown quest '{}'",
+                        dialogue_id, quest_id
+                    ));
+                }
+                if !self.has_item_def(item_id) {
+                    return Err(format!(
+                        "Dialogue '{}' condition references unknown item '{}'",
+                        dialogue_id, item_id
+                    ));
+                }
             }
         }
         Ok(())

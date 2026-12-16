@@ -1,0 +1,63 @@
+{
+  "id": "forge_anvil",
+  "name": "Smithy Forge and Anvil",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "materials": {
+    "brick": { "rgb": [112, 96, 92], "metalness": 0.04, "roughness": 0.88, "texture": "brick" },
+    "iron": { "rgb": [72, 78, 90], "metalness": 0.88, "roughness": 0.36, "texture": "metal" },
+    "coal": { "rgb": [255, 118, 42], "metalness": 0.0, "roughness": 0.60, "emissive": 0.96, "flicker": 0.14, "pulse_hz": 3.0 },
+    "wood": { "rgb": [110, 76, 46], "metalness": 0.02, "roughness": 0.86, "texture": "wood" }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.01, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "brick",
+      "offset": [0.0, 0.0, -0.18],
+      "kind": "frustum",
+      "bottom": [0.92, 0.62],
+      "top": [0.88, 0.58],
+      "height": 0.66,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "coal",
+      "offset": [0.0, 0.66, -0.18],
+      "kind": "ellipsoid",
+      "radii": [0.28, 0.10, 0.20],
+      "segments": 6
+    },
+    {
+      "bone": "root",
+      "material": "wood",
+      "offset": [0.0, 0.0, 0.30],
+      "kind": "frustum",
+      "bottom": [0.36, 0.36],
+      "top": [0.32, 0.32],
+      "height": 0.44,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "iron",
+      "offset": [0.0, 0.44, 0.30],
+      "kind": "frustum",
+      "bottom": [0.24, 0.20],
+      "top": [0.44, 0.24],
+      "height": 0.22,
+      "sides": 4
+    }
+  ],
+  "light_emitter": {
+    "radius": 7.5,
+    "rgb": [255, 154, 78],
+    "offset": [0.0, 0.85, -0.15],
+    "flicker": 0.12,
+    "pulse_hz": 2.9
+  }
+}

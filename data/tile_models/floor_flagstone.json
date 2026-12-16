@@ -8,8 +8,8 @@
   "showcase_order": 1,
   "shade_variation": { "amount": 14, "ao_per_wall": 0.09, "min_ao": 0.75 },
   "materials": {
-    "mortar": { "rgb": [78, 82, 92], "metalness": 0.0, "roughness": 0.92 },
-    "stone": { "rgb": [108, 114, 124], "metalness": 0.03, "roughness": 0.85 }
+    "mortar": { "rgb": [72, 76, 86], "metalness": 0.0, "roughness": 0.92, "texture": "flagstone" },
+    "stone": { "rgb": [108, 114, 124], "metalness": 0.03, "roughness": 0.85, "texture": "flagstone" }
   },
   "bones": [
     { "id": "root", "parent": null, "offset": [0.0, 0.0, 0.0] }

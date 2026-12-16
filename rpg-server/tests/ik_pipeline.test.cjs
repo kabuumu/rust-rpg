@@ -471,8 +471,14 @@ test("quaternius weapon manifest maps every droppable weapon to a unique glTF po
 
   const seenUrls = new Map();
   for (const [sil, entry] of Object.entries(wMap)) {
-    const gltfPath = path.join(root, entry.url.replace(/^\//, ""));
-    assert.ok(fs.existsSync(gltfPath), `Missing weapon glTF for ${sil}: ${gltfPath}`);
+    if (entry.url.startsWith("/api/forge/item/") && entry.url.endsWith(".glb")) {
+      const id = entry.url.slice("/api/forge/item/".length, -4);
+      const recipePath = path.join(root, "asset-forge/recipes/items", `${id}.toml`);
+      assert.ok(fs.existsSync(recipePath), `Missing asset-forge item recipe for ${sil}: ${recipePath}`);
+    } else {
+      const gltfPath = path.join(root, entry.url.replace(/^\//, ""));
+      assert.ok(fs.existsSync(gltfPath), `Missing weapon glTF for ${sil}: ${gltfPath}`);
+    }
     assert.ok(!seenUrls.has(entry.url), `Duplicate weapon glTF ${entry.url} for ${sil} and ${seenUrls.get(entry.url)}`);
     seenUrls.set(entry.url, sil);
   }
@@ -533,6 +539,13 @@ test("quaternius weapon manifest maps every droppable weapon to a unique glTF po
   for (const sil of ["sword", "dagger", "axe", "pickaxe"]) {
     const entry = wMap[sil];
     assert.ok(entry, `Missing handheld melee weapon ${sil}`);
+    if (entry.url.startsWith("/api/forge/item/") && entry.url.endsWith(".glb")) {
+      const id = entry.url.slice("/api/forge/item/".length, -4);
+      const recipeText = fs.readFileSync(path.join(root, "asset-forge/recipes/items", `${id}.toml`), "utf8");
+      assert.ok(recipeText.includes("[[parts]]"), `Forge item ${id} must define [[parts]]`);
+      assert.ok(recipeText.includes("[contact]"), `Forge item ${id} must define [contact]`);
+      continue;
+    }
     const gltfPath = path.join(root, entry.url.replace(/^\//, ""));
     const gltf = JSON.parse(fs.readFileSync(gltfPath, "utf8"));
     const bin = fs.readFileSync(gltfPath.replace(/\.gltf$/, ".bin"));
@@ -723,4 +736,81 @@ test("quaternius outfit retargeting aligns boots to base body and geometric mask
     { zone: "Torso", outfitKey: "heavy", oModel: ranger, nodeNames: ["Male_Ranger_Body", "Male_Ranger_Body_Belts", "Male_Ranger_Acc_Pauldron"] },
   ]);
   assert.ok(!isHidden(plateTorsoMask, "upperarm_l", 0.10), "Asymmetric pauldron on Plate Torso must not hide upperarm_l");
+});
+
+test("asset-forge GLB embedded clips and tagged modular armour slots toggle cleanly", () => {
+  const ql = require("../src/quaternius_loader.js");
+  const mgr = new ql.QuaterniusAssetManager();
+  mgr.ready = true;
+  mgr.manifest = {
+    player: {
+      model_id: "human",
+      url: "/api/forge/creature/human_fighter.glb",
+      layer_mode: "tagged",
+      hand_r: "weapon_main",
+      hand_l: "weapon_off",
+      scale_mult: 1.0,
+      tint: [255, 255, 255],
+      attach_weapons: false,
+    },
+  };
+
+  const mockModel = {
+    url: "/api/forge/creature/human_fighter.glb",
+    nodes: [
+      { idx: 0, name: "human_fighter", translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], children: [1], parent: -1 },
+      { idx: 1, name: "torso_0", translation: [0, 0.9, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], children: [], parent: 0 },
+    ],
+    sceneRoots: [0],
+    skin: {
+      joints: [{ index: 0, nodeIdx: 1, name: "torso_0", ibm: ql.mat4Identity(), restPos: [0, 0.9, 0] }],
+      jointByName: new Map(),
+    },
+    primitives: [
+      { nodeName: "human_fighter", nodeKind: "root", layerTag: null, isSkinned: true, metalness: 0.0 },
+      { nodeName: "armour_Head", nodeKind: "armour", layerTag: "Head", isSkinned: true, metalness: 0.2 },
+      { nodeName: "armour_Torso", nodeKind: "armour", layerTag: "Torso", isSkinned: true, metalness: 0.2 },
+      { nodeName: "armour_Cloak", nodeKind: "armour", layerTag: "Cloak", isSkinned: true, metalness: 0.0 },
+    ],
+    embeddedClips: new Map([
+      ["Idle", { name: "Idle", duration: 1.0, tracks: new Map([["torso_0", { translation: { times: new Float32Array([0, 1]), values: new Float32Array([0, 0.9, 0, 0, 0.95, 0]) } }]]) }],
+      ["Attack", { name: "Attack", duration: 0.9, tracks: new Map([["torso_0", { translation: { times: new Float32Array([0, 0.9]), values: new Float32Array([0, 0.9, 0, 0, 0.85, 0.25]) } }]]) }],
+      ["Hit", { name: "Hit", duration: 0.6, tracks: new Map() }],
+      ["Death", { name: "Death", duration: 0.8, tracks: new Map() }],
+    ]),
+    minY: 0,
+    maxY: 1.7,
+    height: 1.7,
+    pelvisHeight: 0.9,
+  };
+  mgr.models.set(mockModel.url, mockModel);
+
+  // Naked player -> only Base body primitive draws
+  const nakedDraws = mgr.buildActorDraws(
+    { is_player: true, facing: [0, 1], visual_armour: [], visual_cloak: null },
+    ql.mat4Identity(),
+    1.0,
+    { animType: "idle", timeSec: 0.5 }
+  );
+  assert.strictEqual(nakedDraws.length, 1, "Naked actor should draw only base body mesh");
+
+  // Equipped Head + Cloak -> Base + Head + Cloak draw (Torso stays hidden)
+  const partialDraws = mgr.buildActorDraws(
+    {
+      is_player: true,
+      facing: [0, 1],
+      visual_armour: [{ zone: "Head", color_rgb: [180, 185, 195], metalness: 0.7 }],
+      visual_cloak: { color_rgb: [60, 95, 130], metalness: 0.0 },
+    },
+    ql.mat4Identity(),
+    1.0,
+    { animType: "attack", animProgress: 0.5 }
+  );
+  const tagsDrawn = partialDraws.map((d) => d.prim.layerTag);
+  assert.deepStrictEqual(tagsDrawn, [null, "Head", "Cloak"], "Only equipped armour slots should render");
+
+  // Embedded Attack translation track should displace torso_0 forward in Z
+  const atkPose = mgr.evaluatePose(mockModel, "Attack", 0.9, false);
+  const torsoMat = atkPose.nodeWorldMats.get("torso_0");
+  assert.ok(Math.abs(torsoMat[14] - 0.25) < 1e-4, `Embedded translation track not applied: z=${torsoMat[14]}`);
 });

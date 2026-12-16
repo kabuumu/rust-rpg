@@ -21,6 +21,7 @@ inventory_items = ["rondel_dagger", "raven_warhammer", "linen_bandage", "linen_b
 color_hex = "#4fa3e3"
 model_id = "human"
 model_scale = 1.0
+mass_kg = 78.0
 
 [creatures.palette_overrides]
 tunic = [66, 118, 178]
@@ -48,6 +49,7 @@ inventory_items = []
 color_hex = "#a87e5c"
 model_id = "rat"
 model_scale = 1.0
+mass_kg = 18.0
 
 [creatures.palette_overrides]
 fur = [132, 102, 82]
@@ -77,6 +79,7 @@ inventory_items = ["iron_signet_ring", "linen_bandage"]
 color_hex = "#d66853"
 model_id = "human"
 model_scale = 0.98
+mass_kg = 74.0
 
 [creatures.palette_overrides]
 tunic = [178, 72, 58]
@@ -106,6 +109,7 @@ inventory_items = ["mail_hauberk", "silver_ward_amulet", "apothecary_tonic"]
 color_hex = "#c94a38"
 model_id = "human"
 model_scale = 1.07
+mass_kg = 92.0
 
 [creatures.palette_overrides]
 tunic = [156, 42, 38]
@@ -134,6 +138,7 @@ inventory_items = ["steel_greaves", "oath_reliquary"]
 color_hex = "#69a653"
 model_id = "ogre"
 model_scale = 1.0
+mass_kg = 340.0
 
 [creatures.palette_overrides]
 skin = [112, 136, 94]
@@ -162,6 +167,7 @@ inventory_items = []
 color_hex = "#70924e"
 model_id = "goblin"
 model_scale = 1.0
+mass_kg = 42.0
 
 [creatures.palette_overrides]
 skin = [112, 146, 78]
@@ -188,6 +194,7 @@ inventory_items = []
 color_hex = "#8c6444"
 model_id = "dog"
 model_scale = 1.0
+mass_kg = 45.0
 
 [creatures.palette_overrides]
 fur = [128, 86, 56]
@@ -214,6 +221,7 @@ inventory_items = []
 color_hex = "#6e472b"
 model_id = "bear"
 model_scale = 1.0
+mass_kg = 240.0
 
 [creatures.palette_overrides]
 fur = [104, 66, 40]
@@ -242,6 +250,7 @@ inventory_items = ["silver_ward_amulet"]
 color_hex = "#7a52a8"
 model_id = "spider_centaur"
 model_scale = 1.0
+mass_kg = 210.0
 
 [creatures.palette_overrides]
 chitin = [38, 34, 48]
@@ -270,6 +279,7 @@ inventory_items = []
 color_hex = "#3e764c"
 model_id = "serpent_kin"
 model_scale = 1.0
+mass_kg = 160.0
 
 [[creatures]]
 id = "stone_gargoyle"
@@ -292,3 +302,94 @@ inventory_items = []
 color_hex = "#6c7280"
 model_id = "winged_gargoyle"
 model_scale = 1.0
+mass_kg = 135.0
+
+[[creatures]]
+id = "village_elder"
+name = "Elder Aldric"
+role = "npc_elder"
+faction = "village"
+footprint_w = 2
+footprint_h = 2
+max_hp = 80
+max_stamina = 60
+base_speed = 90
+base_move_ticks = 60
+base_attack_ticks = 100
+vision_radius = 12
+ai_archetype = "FriendlyNpc"
+default_stance = "balanced"
+equipped_armour = ["padded_coif", "linen_gambeson", "padded_chausses", "leather_boots"]
+equipped_accessories = ["heraldic_mantle"]
+inventory_items = []
+dialogue_id = "elder_aldric"
+color_hex = "#e6c36e"
+model_id = "human"
+model_scale = 1.0
+mass_kg = 72.0
+
+[creatures.palette_overrides]
+tunic = [118, 88, 148]
+skin = [212, 174, 144]
+eye = [235, 224, 196]
+
+[[creatures]]
+id = "village_smith"
+name = "Greta the Smith"
+role = "npc_smith"
+faction = "village"
+footprint_w = 2
+footprint_h = 2
+max_hp = 95
+max_stamina = 80
+base_speed = 95
+base_move_ticks = 60
+base_attack_ticks = 95
+vision_radius = 12
+ai_archetype = "FriendlyNpc"
+default_stance = "balanced"
+main_hand = "raven_warhammer"
+equipped_armour = ["linen_gambeson", "padded_gloves", "padded_chausses", "leather_boots"]
+equipped_accessories = ["apothecary_belt"]
+inventory_items = []
+dialogue_id = "smith_greta"
+color_hex = "#d48a4e"
+model_id = "human"
+model_scale = 1.02
+mass_kg = 82.0
+
+[creatures.palette_overrides]
+tunic = [138, 78, 46]
+skin = [196, 152, 124]
+eye = [226, 206, 168]
+
+[[creatures]]
+id = "village_warden"
+name = "Warden Bram"
+role = "npc_warden"
+faction = "village"
+footprint_w = 2
+footprint_h = 2
+max_hp = 100
+max_stamina = 75
+base_speed = 98
+base_move_ticks = 58
+base_attack_ticks = 92
+vision_radius = 14
+ai_archetype = "FriendlyNpc"
+default_stance = "shield_wall"
+main_hand = "arming_sword"
+off_hand = "heater_shield"
+equipped_armour = ["kettle_helm", "mail_hauberk", "padded_chausses", "leather_boots"]
+equipped_accessories = ["traveler_cloak"]
+inventory_items = []
+dialogue_id = "warden_bram"
+color_hex = "#6fa4c8"
+model_id = "human"
+model_scale = 1.03
+mass_kg = 84.0
+
+[creatures.palette_overrides]
+tunic = [58, 108, 128]
+skin = [198, 156, 126]
+eye = [232, 224, 188]

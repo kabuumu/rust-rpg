@@ -1,3 +1,4 @@
+use crate::dialogue::QuestStatus;
 use crate::game::GameState;
 use crate::grid::{TileKind, ZoneId};
 
@@ -23,6 +24,12 @@ fn mix_i32(h: &mut u64, v: i32) {
 }
 
 #[inline]
+fn mix_f32(h: &mut u64, v: f32) {
+    let canonical = if v == 0.0 { 0.0f32 } else { v };
+    mix_bytes(h, &canonical.to_bits().to_le_bytes());
+}
+
+#[inline]
 fn mix_str(h: &mut u64, s: &str) {
     mix_u64(h, s.len() as u64);
     mix_bytes(h, s.as_bytes());
@@ -44,6 +51,7 @@ pub fn state_hash(state: &GameState) -> u64 {
         &[match state.zone_id {
             ZoneId::Keep => 0,
             ZoneId::Village => 1,
+            ZoneId::Frontier => 2,
         }],
     );
 
@@ -83,6 +91,18 @@ pub fn state_hash(state: &GameState) -> u64 {
         mix_str(&mut h, &a.stance_id);
         mix_u64(&mut h, a.stagger_turns as u64);
         mix_u64(&mut h, a.bleed_turns as u64);
+        if let Some(di) = &a.death_info {
+            mix_bytes(&mut h, &[1]);
+            mix_u64(&mut h, di.death_tick);
+            mix_u64(&mut h, di.impact_tick);
+            mix_f32(&mut h, di.impulse_dir[0]);
+            mix_f32(&mut h, di.impulse_dir[1]);
+            mix_f32(&mut h, di.impact_force);
+            mix_str(&mut h, di.hit_zone.label());
+            mix_u64(&mut h, di.attacker_id.unwrap_or(u64::MAX));
+        } else {
+            mix_bytes(&mut h, &[0]);
+        }
         if let Some(tel) = &a.telegraph {
             mix_bytes(&mut h, &[1]);
             mix_u64(&mut h, tel.executes_at_tick);
@@ -129,6 +149,28 @@ pub fn state_hash(state: &GameState) -> u64 {
         mix_i32(&mut h, dx);
         mix_i32(&mut h, dy);
         mix_bytes(&mut h, &[kind as u8]);
+    }
+
+    mix_u64(&mut h, state.quests.len() as u64);
+    for (qid, &qst) in &state.quests {
+        mix_str(&mut h, qid);
+        mix_bytes(
+            &mut h,
+            &[match qst {
+                QuestStatus::NotStarted => 0,
+                QuestStatus::Active => 1,
+                QuestStatus::Completed => 2,
+            }],
+        );
+    }
+
+    if let Some(dlg) = &state.active_dialogue {
+        mix_bytes(&mut h, &[1]);
+        mix_u64(&mut h, dlg.npc_id);
+        mix_str(&mut h, &dlg.dialogue_id);
+        mix_str(&mut h, &dlg.node_id);
+    } else {
+        mix_bytes(&mut h, &[0]);
     }
 
     h

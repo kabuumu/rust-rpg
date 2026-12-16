@@ -1,0 +1,9 @@
+[[quests]]
+id = "reclaim_sun_relic"
+title = "The Oakhaven Sun-Relic"
+giver_role = "npc_elder"
+target_item_id = "oakhaven_sun_relic"
+reward_item_id = "quicksilver_band"
+summary_active = "Travel north into the Watchtower Dungeon and retrieve the Oakhaven Sun-Relic."
+summary_ready = "Return the Oakhaven Sun-Relic to Elder Aldric in Oakhaven Square."
+summary_completed = "The Oakhaven Sun-Relic has been restored to Elder Aldric."

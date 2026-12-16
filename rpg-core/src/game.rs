@@ -5,17 +5,23 @@ use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::actor::{
-    Actor, ActorActionKind, TelegraphedAttack, BASE_DOOR_TICKS, BASE_DROP_TICKS, BASE_IDLE_TICKS,
-    BASE_OGRE_RECOVERY_TICKS, BASE_OGRE_WINDUP_TICKS, BASE_PICKUP_TICKS, BASE_REST_TICKS,
-    BASE_STANCE_TICKS,
+    Actor, ActorActionKind, DeathInfo, TelegraphedAttack, BASE_DOOR_TICKS, BASE_DROP_TICKS,
+    BASE_IDLE_TICKS, BASE_OGRE_RECOVERY_TICKS, BASE_OGRE_WINDUP_TICKS, BASE_PICKUP_TICKS,
+    BASE_REST_TICKS, BASE_STANCE_TICKS,
 };
 use crate::ai::next_footprint_step;
 use crate::combat::{compute_ogre_telegraph_tiles, resolve_attack, AttackOutcome};
-use crate::dungeon::{generate_village_slice, generate_watchtower_slice, GroundItem};
-use crate::equipment::{EquipSlot, Equipment, PaperdollSlot};
+use crate::dialogue::{
+    ActiveDialogue, DialogueChoiceDef, DialogueCondition, DialogueEffect, QuestStatus,
+};
+use crate::dungeon::{
+    generate_frontier_slice, generate_village_slice, generate_watchtower_slice, GroundItem,
+};
+use crate::equipment::{AccessorySlot, EquipSlot, Equipment, PaperdollSlot};
 use crate::fov::{compute_footprint_fov, has_line_of_sight};
 use crate::grid::{Footprint, TileGrid, TileKind, ZoneId, ZonePortal};
-use crate::items::{AiArchetype, ContentRegistry, ItemKind, RegionMeta};
+use crate::items::{AiArchetype, ContentRegistry, HitZone, ItemInstance, ItemKind, RegionMeta};
+use crate::model_schema::DungeonPropPlacement;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -73,6 +79,13 @@ pub enum PlayerAction {
     DropEquippedOrPackItem {
         item_id: u64,
     },
+    TalkTo {
+        target_id: u64,
+    },
+    DialogueReply {
+        choice_id: String,
+    },
+    CloseDialogue,
     Rest,
     Wait,
 }
@@ -106,6 +119,10 @@ pub enum GameEvent {
         actor_id: u64,
         actor_name: String,
         dropped_count: usize,
+        impact_tick: u64,
+        impulse_dir: [f32; 2],
+        impact_force: f32,
+        hit_zone: HitZone,
     },
     DoorToggled {
         tick: u64,
@@ -168,6 +185,22 @@ pub enum GameEvent {
         attack_name: String,
         hits: usize,
     },
+    DialogueStarted {
+        tick: u64,
+        npc_id: u64,
+        npc_name: String,
+        node_id: String,
+    },
+    DialogueEnded {
+        tick: u64,
+        npc_id: u64,
+    },
+    QuestUpdated {
+        tick: u64,
+        quest_id: String,
+        title: String,
+        status: QuestStatus,
+    },
     Info {
         tick: u64,
         message: String,
@@ -203,6 +236,7 @@ pub struct ZoneSnapshot {
     pub explored: Vec<bool>,
     pub actors: Vec<Actor>,
     pub ground_items: Vec<GroundItem>,
+    pub props: Vec<DungeonPropPlacement>,
     pub decals: BTreeMap<(i32, i32), DecalKind>,
     pub portals: Vec<ZonePortal>,
 }
@@ -223,9 +257,12 @@ pub struct GameState {
     pub explored: Vec<bool>,
     pub actors: Vec<Actor>,
     pub ground_items: Vec<GroundItem>,
+    pub props: Vec<DungeonPropPlacement>,
     pub decals: BTreeMap<(i32, i32), DecalKind>,
     pub portals: Vec<ZonePortal>,
     pub cached_zones: BTreeMap<ZoneId, ZoneSnapshot>,
+    pub quests: BTreeMap<String, QuestStatus>,
+    pub active_dialogue: Option<ActiveDialogue>,
     pub event_history: Vec<GameEvent>,
 }
 
@@ -265,9 +302,12 @@ impl GameState {
             explored: vec![false; total],
             actors: slice.actors,
             ground_items: slice.ground_items,
+            props: slice.props,
             decals: BTreeMap::new(),
             portals: Self::keep_return_portals(),
             cached_zones: BTreeMap::new(),
+            quests: Self::initial_quests(reg),
+            active_dialogue: None,
             event_history: Vec::new(),
         };
         state.recompute_fov();
@@ -300,13 +340,191 @@ impl GameState {
             explored: vec![false; total],
             actors: slice.actors,
             ground_items: slice.ground_items,
+            props: slice.props,
             decals: BTreeMap::new(),
             portals,
             cached_zones: BTreeMap::new(),
+            quests: Self::initial_quests(reg),
+            active_dialogue: None,
             event_history: Vec::new(),
         };
         state.recompute_fov();
         Ok(state)
+    }
+
+    pub fn new_frontier(seed: u64, reg: &ContentRegistry) -> Result<Self, String> {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let mut next_actor_id = 1u64;
+        let mut next_item_id = 1u64;
+        let slice =
+            generate_frontier_slice(reg, &mut rng, &mut next_actor_id, &mut next_item_id)?;
+        let total = (slice.grid.width * slice.grid.height) as usize;
+
+        let mut state = Self {
+            seed,
+            turn: 1,
+            world_tick: 0,
+            last_action_ticks: 0,
+            next_actor_id,
+            next_item_id,
+            rng,
+            zone_id: ZoneId::Frontier,
+            region: RegionMeta {
+                region_id: "oakhaven_frontier".to_string(),
+                region_name: "Oakhaven Village Square".to_string(),
+                ..RegionMeta::default()
+            },
+            grid: slice.grid,
+            visible: vec![false; total],
+            explored: vec![false; total],
+            actors: slice.actors,
+            ground_items: slice.ground_items,
+            props: slice.props,
+            decals: BTreeMap::new(),
+            portals: Vec::new(),
+            cached_zones: BTreeMap::new(),
+            quests: Self::initial_quests(reg),
+            active_dialogue: None,
+            event_history: Vec::new(),
+        };
+        state.recompute_fov();
+        state.update_frontier_region_name();
+        Ok(state)
+    }
+
+    fn initial_quests(reg: &ContentRegistry) -> BTreeMap<String, QuestStatus> {
+        let mut map = BTreeMap::new();
+        for id in reg.quests.keys() {
+            map.insert(id.clone(), QuestStatus::NotStarted);
+        }
+        map
+    }
+
+    pub fn update_frontier_region_name(&mut self) {
+        if self.zone_id != ZoneId::Frontier {
+            return;
+        }
+        let Some(p) = self.player() else {
+            return;
+        };
+        let cx = p.footprint.x;
+        let cy = p.footprint.y;
+        let bid = self.grid.get_building_id(cx, cy);
+        let name = if bid == Some(1) {
+            "Elder's Cottage"
+        } else if bid == Some(2) {
+            "Greta's Smithy"
+        } else if cy >= 44 {
+            "Oakhaven Village Square"
+        } else if cy >= 33 {
+            "North Keep Road"
+        } else if cy >= 20 {
+            if cx < 13 {
+                "West Cracked Cellar"
+            } else if cx > 32 {
+                "Breached Courtyard"
+            } else {
+                "Watchtower Guardroom"
+            }
+        } else if cy >= 10 {
+            if cx > 32 {
+                "Breached Courtyard"
+            } else {
+                "Watchtower Barracks"
+            }
+        } else if cx > 32 {
+            "Breached Courtyard"
+        } else {
+            "Northern Relic Sanctum"
+        };
+        if self.region.region_name != name {
+            self.region.region_name = name.to_string();
+        }
+    }
+
+    pub fn quest_status(&self, quest_id: &str) -> QuestStatus {
+        self.quests
+            .get(quest_id)
+            .copied()
+            .unwrap_or(QuestStatus::NotStarted)
+    }
+
+    pub fn player_has_item_def(&self, def_id: &str) -> bool {
+        let Some(p) = self.player() else {
+            return false;
+        };
+        if p.inventory.iter_items().any(|i| i.def_id() == def_id) {
+            return true;
+        }
+        p.equipment
+            .all_items()
+            .into_iter()
+            .any(|i| i.def_id() == def_id)
+    }
+
+    pub fn remove_player_item_def(&mut self, def_id: &str) -> Option<ItemInstance> {
+        let p_idx = self.player_idx()?;
+        let inv_id = self.actors[p_idx]
+            .inventory
+            .iter_items()
+            .find(|i| i.def_id() == def_id)
+            .map(|i| i.instance_id);
+        if let Some(iid) = inv_id {
+            return self.actors[p_idx].inventory.remove_item(iid);
+        }
+        let eq_id = self.actors[p_idx]
+            .equipment
+            .all_items()
+            .into_iter()
+            .find(|i| i.def_id() == def_id)
+            .map(|i| i.instance_id);
+        if let Some(iid) = eq_id {
+            return self.actors[p_idx].equipment.unequip_by_id(iid);
+        }
+        None
+    }
+
+    pub fn is_quest_ready_to_turn_in(&self, quest_id: &str, reg: &ContentRegistry) -> bool {
+        let Some(q) = reg.quests.get(quest_id) else {
+            return false;
+        };
+        self.quest_status(quest_id) != QuestStatus::Completed
+            && self.player_has_item_def(&q.target_item_id)
+    }
+
+    pub fn eval_dialogue_condition(&self, cond: &DialogueCondition) -> bool {
+        match cond {
+            DialogueCondition::QuestStatus { quest_id, status } => {
+                self.quest_status(quest_id) == *status
+            }
+            DialogueCondition::HasItemAndQuestNotCompleted { quest_id, item_id } => {
+                self.quest_status(quest_id) != QuestStatus::Completed
+                    && self.player_has_item_def(item_id)
+            }
+        }
+    }
+
+    pub fn visible_choices_for_active_dialogue<'a>(
+        &self,
+        reg: &'a ContentRegistry,
+    ) -> Vec<&'a DialogueChoiceDef> {
+        let Some(active) = &self.active_dialogue else {
+            return Vec::new();
+        };
+        let Some(dlg) = reg.dialogues.get(&active.dialogue_id) else {
+            return Vec::new();
+        };
+        let Some(node) = dlg.find_node(&active.node_id) else {
+            return Vec::new();
+        };
+        node.choices
+            .iter()
+            .filter(|ch| {
+                ch.condition
+                    .as_ref()
+                    .is_none_or(|c| self.eval_dialogue_condition(c))
+            })
+            .collect()
     }
 
     pub fn transition_to_zone(
@@ -335,6 +553,7 @@ impl GameState {
             explored: self.explored.clone(),
             actors: std::mem::take(&mut self.actors),
             ground_items: std::mem::take(&mut self.ground_items),
+            props: std::mem::take(&mut self.props),
             decals: std::mem::take(&mut self.decals),
             portals: std::mem::take(&mut self.portals),
         };
@@ -348,6 +567,7 @@ impl GameState {
             self.explored = snap.explored;
             self.actors = snap.actors;
             self.ground_items = snap.ground_items;
+            self.props = snap.props;
             self.decals = snap.decals;
             self.portals = snap.portals;
         } else {
@@ -367,6 +587,7 @@ impl GameState {
                     self.explored = vec![false; total];
                     self.actors = slice.actors.into_iter().filter(|a| !a.is_player).collect();
                     self.ground_items = slice.ground_items;
+                    self.props = slice.props;
                     self.decals = BTreeMap::new();
                     self.portals = Self::keep_return_portals();
                 }
@@ -388,8 +609,32 @@ impl GameState {
                     self.explored = vec![false; total];
                     self.actors = slice.actors.into_iter().filter(|a| !a.is_player).collect();
                     self.ground_items = slice.ground_items;
+                    self.props = slice.props;
                     self.decals = BTreeMap::new();
                     self.portals = portals;
+                }
+                ZoneId::Frontier => {
+                    let slice = generate_frontier_slice(
+                        reg,
+                        &mut self.rng,
+                        &mut self.next_actor_id,
+                        &mut self.next_item_id,
+                    )?;
+                    let total = (slice.grid.width * slice.grid.height) as usize;
+                    self.zone_id = ZoneId::Frontier;
+                    self.region = RegionMeta {
+                        region_id: "oakhaven_frontier".to_string(),
+                        region_name: "Oakhaven Village Square".to_string(),
+                        ..RegionMeta::default()
+                    };
+                    self.grid = slice.grid;
+                    self.visible = vec![false; total];
+                    self.explored = vec![false; total];
+                    self.actors = slice.actors.into_iter().filter(|a| !a.is_player).collect();
+                    self.ground_items = slice.ground_items;
+                    self.props = slice.props;
+                    self.decals = BTreeMap::new();
+                    self.portals = Vec::new();
                 }
             }
         }
@@ -467,7 +712,7 @@ impl GameState {
     ) -> Vec<InitiativeEntry> {
         let mut raw: Vec<(u64, bool, bool, u64, InitiativeEntry)> = Vec::new();
         for a in &self.actors {
-            if !a.is_alive() {
+            if !a.is_alive() || a.is_friendly_npc() {
                 continue;
             }
             if !a.is_player && !self.is_footprint_visible(a.footprint) {
@@ -597,6 +842,14 @@ pub fn step_action(
             }) {
                 let target_id = state.actors[target_idx].id;
                 delta_t = execute_player_attack(state, reg, p_idx, target_id, &mut events);
+            } else if let Some(npc_idx) = state.actors.iter().position(|a| {
+                a.is_alive()
+                    && a.id != p_id
+                    && a.is_friendly_npc()
+                    && a.footprint.overlaps(dest)
+            }) {
+                let npc_id = state.actors[npc_idx].id;
+                open_npc_dialogue(state, reg, p_idx, npc_id, &mut events);
             } else if let Some(door_id) = closed_door_on_footprint(&state.grid, dest) {
                 let fps = state.living_footprints();
                 if let Ok(open) = state.grid.toggle_linked_door(door_id, &fps) {
@@ -669,6 +922,8 @@ pub fn step_action(
                 });
             }
             if delta_t > 0 {
+                state.active_dialogue = None;
+                state.update_frontier_region_name();
                 let cur_fp = state.actors[p_idx].footprint;
                 if let Some(portal) = state
                     .portals
@@ -760,6 +1015,7 @@ pub fn step_action(
                 let (w, h) = state.ground_items[pos].item.grid_size(reg);
                 if state.actors[p_idx].inventory.find_first_fit(w, h).is_some() {
                     let g = state.ground_items.remove(pos);
+                    let picked_def_id = g.item.def_id().to_string();
                     let name = g.item.display_name(reg);
                     let _ = state.actors[p_idx].inventory.auto_place_item(g.item, reg);
                     events.push(GameEvent::ItemPickedUp {
@@ -767,6 +1023,7 @@ pub fn step_action(
                         instance_id,
                         item_name: name,
                     });
+                    notify_if_quest_item_acquired(state, reg, &picked_def_id, now, &mut events);
                     delta_t = state.actors[p_idx].scale_ticks(BASE_PICKUP_TICKS, 1.0, reg);
                     record_actor_action(
                         &mut state.actors[p_idx],
@@ -800,6 +1057,7 @@ pub fn step_action(
                     if state.actors[p_idx].inventory.find_first_fit(w, h).is_some() {
                         let removed = state.ground_items.remove(idx);
                         let iid = removed.item.instance_id;
+                        let picked_def_id = removed.item.def_id().to_string();
                         let name = removed.item.display_name(reg);
                         let _ = state.actors[p_idx]
                             .inventory
@@ -809,6 +1067,7 @@ pub fn step_action(
                             instance_id: iid,
                             item_name: name,
                         });
+                        notify_if_quest_item_acquired(state, reg, &picked_def_id, now, &mut events);
                         picked += 1;
                     } else {
                         idx += 1;
@@ -1220,6 +1479,7 @@ pub fn step_action(
                     .can_place(to_x, to_y, w, h, None)
                 {
                     let g = state.ground_items.remove(pos);
+                    let picked_def_id = g.item.def_id().to_string();
                     let name = g.item.display_name(reg);
                     let _ = state.actors[p_idx]
                         .inventory
@@ -1229,6 +1489,7 @@ pub fn step_action(
                         instance_id: item_id,
                         item_name: name,
                     });
+                    notify_if_quest_item_acquired(state, reg, &picked_def_id, now, &mut events);
                     delta_t = state.actors[p_idx].scale_ticks(BASE_PICKUP_TICKS, 1.0, reg);
                     record_actor_action(
                         &mut state.actors[p_idx],
@@ -1282,6 +1543,20 @@ pub fn step_action(
                 events.push(GameEvent::Error {
                     tick: now,
                     message: "Item not found to drop.".into(),
+                });
+            }
+        }
+        PlayerAction::TalkTo { target_id } => {
+            open_npc_dialogue(state, reg, p_idx, target_id, &mut events);
+        }
+        PlayerAction::DialogueReply { choice_id } => {
+            handle_dialogue_reply(state, reg, p_idx, &choice_id, &mut events);
+        }
+        PlayerAction::CloseDialogue => {
+            if let Some(prev) = state.active_dialogue.take() {
+                events.push(GameEvent::DialogueEnded {
+                    tick: now,
+                    npc_id: prev.npc_id,
                 });
             }
         }
@@ -1456,7 +1731,21 @@ fn advance_actor_statuses(
             let fp = state.actors[idx].footprint;
             state.decals.insert((fp.x, fp.y), DecalKind::Blood);
             if !state.actors[idx].is_alive() {
-                handle_actor_death(state, reg, idx, tick, events);
+                handle_actor_death(
+                    state,
+                    reg,
+                    idx,
+                    DeathInfo {
+                        death_tick: tick,
+                        impact_tick: tick,
+                        impulse_dir: [0.0, 0.0],
+                        impact_force: 0.0,
+                        hit_zone: HitZone::Torso,
+                        attacker_id: None,
+                        weapon_name: None,
+                    },
+                    events,
+                );
                 break;
             }
         }
@@ -1498,6 +1787,13 @@ fn execute_player_attack(
         });
         return 0;
     };
+    if !state.actors[t_idx].is_hostile_to(&state.actors[p_idx]) {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!("{} is friendly.", state.actors[t_idx].name),
+        });
+        return 0;
+    }
     let p_fp = state.actors[p_idx].footprint;
     let t_fp = state.actors[t_idx].footprint;
     let (pcx, pcy) = p_fp.center_f32();
@@ -1593,12 +1889,16 @@ fn execute_player_attack(
                 dfp.y as f32 + dfp.h as f32 * 0.5,
             ));
         }
+        let impact_force = outcome.impact_force;
+        let hit_zone = outcome.hit_zone;
+        let attacker_id = attacker_snapshot.id;
+        let attacker_fp = attacker_snapshot.footprint;
         if outcome.total_damage >= 3 {
             state.decals.insert((dfp.x, dfp.y), DecalKind::Blood);
         }
         events.push(GameEvent::AttackResolved {
             tick: now,
-            attacker_id: attacker_snapshot.id,
+            attacker_id,
             attacker_name: attacker_snapshot.name,
             defender_id,
             defender_name,
@@ -1608,7 +1908,22 @@ fn execute_player_attack(
             outcome,
         });
         if !state.actors[idx].is_alive() {
-            handle_actor_death(state, reg, idx, now, events);
+            let impulse_dir = compute_impulse_dir(attacker_fp, dfp);
+            handle_actor_death(
+                state,
+                reg,
+                idx,
+                DeathInfo {
+                    death_tick: now,
+                    impact_tick,
+                    impulse_dir,
+                    impact_force,
+                    hit_zone,
+                    attacker_id: Some(attacker_id),
+                    weapon_name: Some(weapon.name.clone()),
+                },
+                events,
+            );
         }
     }
 
@@ -1644,15 +1959,41 @@ fn record_actor_action(
     actor.action_target = target;
 }
 
+fn compute_impulse_dir(from: Footprint, to: Footprint) -> [f32; 2] {
+    let (fx, fy) = from.center_f32();
+    let (tx, ty) = to.center_f32();
+    let dx = tx - fx;
+    let dy = ty - fy;
+    let len = (dx * dx + dy * dy).sqrt();
+    if len > 1e-4 {
+        [dx / len, dy / len]
+    } else {
+        [1.0, 0.0]
+    }
+}
+
 fn handle_actor_death(
     state: &mut GameState,
     reg: &ContentRegistry,
     idx: usize,
-    tick: u64,
+    death_info: DeathInfo,
     events: &mut Vec<GameEvent>,
 ) {
     let actor = &mut state.actors[idx];
     actor.telegraph = None;
+    actor.death_info = Some(death_info.clone());
+
+    // Preserve visual armour/cloak snapshot on the corpse before dropping items to ground_items
+    // so dead enemies remain recognizable while item conservation stays strictly exact.
+    let mut corpse_vis = Vec::new();
+    for (&zone, inst) in &actor.equipment.armour {
+        corpse_vis.push((Some(zone), inst.def_id().to_string(), inst.material_id.clone()));
+    }
+    if let Some(cloak) = actor.equipment.accessories.get(&AccessorySlot::Cloak) {
+        corpse_vis.push((None, cloak.def_id().to_string(), cloak.material_id.clone()));
+    }
+    actor.corpse_armour_visuals = corpse_vis;
+
     let actor_id = actor.id;
     let actor_name = actor.name.clone();
     let drop_x = actor.footprint.x;
@@ -1682,10 +2023,14 @@ fn handle_actor_death(
     }
 
     events.push(GameEvent::ActorDied {
-        tick,
+        tick: death_info.death_tick,
         actor_id,
         actor_name,
         dropped_count,
+        impact_tick: death_info.impact_tick,
+        impulse_dir: death_info.impulse_dir,
+        impact_force: death_info.impact_force,
+        hit_zone: death_info.hit_zone,
     });
 }
 
@@ -1698,6 +2043,18 @@ fn run_single_ai_step(
 ) -> u64 {
     let now = state.world_tick;
     let ai_type = state.actors[a_idx].ai_archetype;
+    if ai_type == AiArchetype::FriendlyNpc {
+        let idle_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
+        record_actor_action(
+            &mut state.actors[a_idx],
+            ActorActionKind::Idle,
+            now,
+            idle_ticks,
+            None,
+            None,
+        );
+        return idle_ticks;
+    }
     let a_fp = state.actors[a_idx].footprint;
     let p_fp = state.actors[p_idx].footprint;
     let dist = a_fp.edge_distance(p_fp);
@@ -1728,9 +2085,13 @@ fn run_single_ai_step(
                     reg,
                     &mut state.rng,
                 );
+                let impact_force = outcome.impact_force;
+                let hit_zone = outcome.hit_zone;
+                let attacker_id = attacker_snap.id;
+                let attacker_fp = attacker_snap.footprint;
                 events.push(GameEvent::AttackResolved {
                     tick: now,
-                    attacker_id: attacker_snap.id,
+                    attacker_id,
                     attacker_name: attacker_snap.name,
                     defender_id: state.actors[p_idx].id,
                     defender_name: state.actors[p_idx].name.clone(),
@@ -1739,6 +2100,18 @@ fn run_single_ai_step(
                     impact_tick,
                     outcome,
                 });
+                if !state.actors[p_idx].is_alive() && state.actors[p_idx].death_info.is_none() {
+                    let pfp_cur = state.actors[p_idx].footprint;
+                    state.actors[p_idx].death_info = Some(DeathInfo {
+                        death_tick: now,
+                        impact_tick,
+                        impulse_dir: compute_impulse_dir(attacker_fp, pfp_cur),
+                        impact_force,
+                        hit_zone,
+                        attacker_id: Some(attacker_id),
+                        weapon_name: Some(tel.attack_name.clone()),
+                    });
+                }
             }
         }
         for &(tx, ty) in &tel.target_tiles {
@@ -1869,11 +2242,15 @@ fn run_single_ai_step(
                 reg,
                 &mut state.rng,
             );
+            let impact_force = outcome.impact_force;
+            let hit_zone = outcome.hit_zone;
+            let attacker_id = attacker_snap.id;
+            let attacker_fp = attacker_snap.footprint;
             let atk_ticks = state.actors[a_idx].attack_ticks(reg);
             let impact_tick = calc_impact_tick(now, atk_ticks);
             events.push(GameEvent::AttackResolved {
                 tick: now,
-                attacker_id: attacker_snap.id,
+                attacker_id,
                 attacker_name: attacker_snap.name,
                 defender_id: state.actors[p_idx].id,
                 defender_name: state.actors[p_idx].name.clone(),
@@ -1882,6 +2259,18 @@ fn run_single_ai_step(
                 impact_tick,
                 outcome,
             });
+            if !state.actors[p_idx].is_alive() && state.actors[p_idx].death_info.is_none() {
+                let pfp_cur = state.actors[p_idx].footprint;
+                state.actors[p_idx].death_info = Some(DeathInfo {
+                    death_tick: now,
+                    impact_tick,
+                    impulse_dir: compute_impulse_dir(attacker_fp, pfp_cur),
+                    impact_force,
+                    hit_zone,
+                    attacker_id: Some(attacker_id),
+                    weapon_name: Some(weapon.name.clone()),
+                });
+            }
             state.actors[a_idx].last_attack_tick = Some(now);
             let p_center = (
                 p_fp.x as f32 + p_fp.w as f32 * 0.5,
@@ -1939,4 +2328,256 @@ fn run_single_ai_step(
         None,
     );
     idle_ticks
+}
+
+fn open_npc_dialogue(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    p_idx: usize,
+    target_id: u64,
+    events: &mut Vec<GameEvent>,
+) {
+    let now = state.world_tick;
+    let Some(n_idx) = state
+        .actors
+        .iter()
+        .position(|a| a.id == target_id && a.is_alive() && a.is_friendly_npc())
+    else {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "No friendly NPC to speak with.".into(),
+        });
+        return;
+    };
+
+    let p_fp = state.actors[p_idx].footprint;
+    let n_fp = state.actors[n_idx].footprint;
+    if p_fp.edge_distance(n_fp) > 2 {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!("Move closer to speak with {}.", state.actors[n_idx].name),
+        });
+        return;
+    }
+
+    let Some(dialogue_id) = state.actors[n_idx].dialogue_id.clone() else {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!("{} nods quietly.", state.actors[n_idx].name),
+        });
+        return;
+    };
+    let Some(dlg) = reg.dialogues.get(&dialogue_id) else {
+        events.push(GameEvent::Error {
+            tick: now,
+            message: format!("Dialogue '{dialogue_id}' not found."),
+        });
+        return;
+    };
+
+    // Turn player and NPC to face one another
+    let (pcx, pcy) = p_fp.center_f32();
+    let (ncx, ncy) = n_fp.center_f32();
+    let fdx = (ncx - pcx).round() as i32;
+    let fdy = (ncy - pcy).round() as i32;
+    if fdx != 0 || fdy != 0 {
+        state.actors[p_idx].facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
+        state.actors[n_idx].facing = ((-fdx).clamp(-1, 1), (-fdy).clamp(-1, 1));
+    }
+
+    // Select first entry node whose entry_condition matches, or fallback to first node without condition
+    let chosen_node = dlg
+        .nodes
+        .iter()
+        .find(|n| {
+            n.entry_condition
+                .as_ref()
+                .is_some_and(|c| state.eval_dialogue_condition(c))
+        })
+        .or_else(|| dlg.nodes.iter().find(|n| n.entry_condition.is_none()))
+        .or_else(|| dlg.nodes.first());
+
+    let Some(node) = chosen_node else {
+        return;
+    };
+
+    let node_id = node.id.clone();
+    let npc_name = state.actors[n_idx].name.clone();
+    state.active_dialogue = Some(ActiveDialogue {
+        npc_id: target_id,
+        dialogue_id,
+        node_id: node_id.clone(),
+    });
+    events.push(GameEvent::DialogueStarted {
+        tick: now,
+        npc_id: target_id,
+        npc_name,
+        node_id,
+    });
+}
+
+fn handle_dialogue_reply(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    p_idx: usize,
+    choice_id: &str,
+    events: &mut Vec<GameEvent>,
+) {
+    let now = state.world_tick;
+    let Some(active) = state.active_dialogue.clone() else {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "No active conversation.".into(),
+        });
+        return;
+    };
+    let Some(dlg) = reg.dialogues.get(&active.dialogue_id) else {
+        state.active_dialogue = None;
+        return;
+    };
+    let Some(node) = dlg.find_node(&active.node_id) else {
+        state.active_dialogue = None;
+        return;
+    };
+    let Some(choice) = node.choices.iter().find(|c| {
+        c.id == choice_id
+            && c.condition
+                .as_ref()
+                .is_none_or(|cond| state.eval_dialogue_condition(cond))
+    }) else {
+        events.push(GameEvent::Error {
+            tick: now,
+            message: format!("Unavailable dialogue choice '{choice_id}'."),
+        });
+        return;
+    };
+
+    let next_node = choice.next_node.clone();
+    let effect = choice.effect.clone();
+
+    if let Some(eff) = effect {
+        match eff {
+            DialogueEffect::AcceptQuest { quest_id } => {
+                if let Some(qdef) = reg.quests.get(&quest_id) {
+                    if state.quest_status(&quest_id) == QuestStatus::NotStarted {
+                        state.quests.insert(quest_id.clone(), QuestStatus::Active);
+                        events.push(GameEvent::QuestUpdated {
+                            tick: now,
+                            quest_id: quest_id.clone(),
+                            title: qdef.title.clone(),
+                            status: QuestStatus::Active,
+                        });
+                        events.push(GameEvent::Info {
+                            tick: now,
+                            message: format!("Quest accepted: {}.", qdef.title),
+                        });
+                    }
+                }
+            }
+            DialogueEffect::CompleteQuest { quest_id } => {
+                if let Some(qdef) = reg.quests.get(&quest_id).cloned() {
+                    if state.quest_status(&quest_id) != QuestStatus::Completed {
+                        if state.remove_player_item_def(&qdef.target_item_id).is_some() {
+                            state
+                                .quests
+                                .insert(quest_id.clone(), QuestStatus::Completed);
+                            // Award quest reward item into backpack (or onto floor if pack is full)
+                            let reward_id = state.next_item_id;
+                            state.next_item_id += 1;
+                            if let Ok(reward_item) =
+                                reg.instantiate_by_id(reward_id, &qdef.reward_item_id, None)
+                            {
+                                let reward_name = reward_item.display_name(reg);
+                                let p_fp = state.actors[p_idx].footprint;
+                                if state.actors[p_idx]
+                                    .inventory
+                                    .auto_place_item(reward_item.clone(), reg)
+                                    .is_err()
+                                {
+                                    state.ground_items.push(GroundItem {
+                                        x: p_fp.x,
+                                        y: p_fp.y,
+                                        item: reward_item,
+                                    });
+                                }
+                                events.push(GameEvent::Info {
+                                    tick: now,
+                                    message: format!("Received reward: {reward_name}!"),
+                                });
+                            }
+                            // Restore player's vitality as part of village celebration
+                            let p = &mut state.actors[p_idx];
+                            p.hp = p.max_hp;
+                            p.stamina = p.max_stamina;
+                            p.bleed_turns = 0;
+
+                            events.push(GameEvent::QuestUpdated {
+                                tick: now,
+                                quest_id: quest_id.clone(),
+                                title: qdef.title.clone(),
+                                status: QuestStatus::Completed,
+                            });
+                            events.push(GameEvent::Info {
+                                tick: now,
+                                message: format!("Quest completed: {}!", qdef.title),
+                            });
+                        } else {
+                            events.push(GameEvent::Error {
+                                tick: now,
+                                message: "Required quest item is not in your possession.".into(),
+                            });
+                        }
+                    }
+                }
+            }
+            DialogueEffect::HealPlayer => {
+                let p = &mut state.actors[p_idx];
+                let prev_hp = p.hp;
+                let prev_stm = p.stamina;
+                let bleed_cured = p.bleed_turns > 0;
+                p.hp = p.max_hp;
+                p.stamina = p.max_stamina;
+                p.bleed_turns = 0;
+                events.push(GameEvent::Rested {
+                    tick: now,
+                    hp_restored: (p.hp - prev_hp).max(0),
+                    stamina_restored: (p.stamina - prev_stm).max(0),
+                    bleed_cured,
+                    duration_ticks: 0,
+                });
+            }
+        }
+    }
+
+    if let Some(nid) = next_node {
+        state.active_dialogue = Some(ActiveDialogue {
+            npc_id: active.npc_id,
+            dialogue_id: active.dialogue_id,
+            node_id: nid,
+        });
+    } else {
+        state.active_dialogue = None;
+        events.push(GameEvent::DialogueEnded {
+            tick: now,
+            npc_id: active.npc_id,
+        });
+    }
+}
+
+fn notify_if_quest_item_acquired(
+    state: &GameState,
+    reg: &ContentRegistry,
+    picked_def_id: &str,
+    tick: u64,
+    events: &mut Vec<GameEvent>,
+) {
+    for q in reg.quests.values() {
+        if q.target_item_id == picked_def_id && state.quest_status(&q.id) != QuestStatus::Completed
+        {
+            events.push(GameEvent::Info {
+                tick,
+                message: q.summary_ready.clone(),
+            });
+        }
+    }
 }

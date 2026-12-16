@@ -1,0 +1,246 @@
+name = "rat"
+
+[root]
+position = [0.0, 0.22, 0.0]
+
+[materials.fur_rat]
+texture = "fur_rat"
+roughness = 0.86
+metallic = 0.0
+
+[materials.skin_weathered]
+texture = "skin_weathered"
+roughness = 0.78
+metallic = 0.0
+
+[materials.bone_aged]
+texture = "bone_aged"
+roughness = 0.70
+metallic = 0.0
+
+# --- HUNCHED RAT SPINE ---
+[[chains]]
+id = "spine"
+parent = "root"
+attach_offset = [0.0, 0.0, -0.24]
+base_rotation = [80.0, 0.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+segments = [
+  { length = 0.16, bend = [0.0, 0.0, 0.0] },
+  { length = 0.18, bend = [14.0, 0.0, 0.0] },
+  { length = 0.14, bend = [12.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "fur_rat"
+hard_edges = false
+start_cap = "dome"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.15, depth = 0.14, shape = "oval" },
+  { segment = 1, t = 0.4, width = 0.21, depth = 0.20, shape = "shield" },
+  { segment = 2, t = 0.6, width = 0.16, depth = 0.15, shape = "oval" },
+  { segment = 2, t = 1.0, width = 0.11, depth = 0.10, shape = "oct" },
+]
+
+# --- POINTED HEAD + EARS ---
+[[chains]]
+id = "head"
+parent = "spine"
+attach_segment = 2
+attach_t = 0.95
+attach_offset = [0.0, 0.0, 0.0]
+base_rotation = [-10.0, 0.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+segments = [{ length = 0.17, bend = [0.0, 0.0, 0.0] }]
+
+[chains.loft]
+material_id = "fur_rat"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.12, depth = 0.11, shape = "shield" },
+  { segment = 0, t = 0.6, width = 0.09, depth = 0.08, shape = "diamond" },
+  { segment = 0, t = 1.0, width = 0.04, depth = 0.04, shape = "diamond", material_id = "skin_weathered" },
+]
+
+[[chains.attachments]]
+kind = "profile_extrude"
+attach_segment = 0
+attach_t = 0.22
+offset = [0.055, 0.0, 0.055]
+rotation = [90.0, -20.0, -15.0]
+material_id = "skin_weathered"
+thickness = 0.014
+bevel = 0.003
+points = [[-0.025, 0.0], [0.025, 0.0], [0.032, 0.055], [0.0, 0.072], [-0.032, 0.055]]
+
+[[chains.attachments]]
+kind = "profile_extrude"
+attach_segment = 0
+attach_t = 0.22
+offset = [-0.055, 0.0, 0.055]
+rotation = [90.0, 20.0, 15.0]
+material_id = "skin_weathered"
+thickness = 0.014
+bevel = 0.003
+points = [[-0.025, 0.0], [0.025, 0.0], [0.032, 0.055], [0.0, 0.072], [-0.032, 0.055]]
+
+[chains.roles.sensory]
+bob_gain = 1.0
+forward_look_gain = 1.2
+
+# --- BITING LOWER JAW ---
+[[chains]]
+id = "jaw"
+parent = "head"
+attach_segment = 0
+attach_t = 0.25
+attach_offset = [0.0, 0.0, 0.042]
+base_rotation = [6.0, 0.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+segments = [{ length = 0.11, bend = [0.0, 0.0, 0.0] }]
+
+[chains.loft]
+material_id = "fur_rat"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.07, depth = 0.04, shape = "d_shape" },
+  { segment = 0, t = 1.0, width = 0.035, depth = 0.025, shape = "diamond", material_id = "bone_aged" },
+]
+
+[chains.roles.combat_strike]
+style = "bite"
+windup_offset = [0.0, 0.0, -0.05]
+impact_offset = [0.0, 0.0, 0.12]
+contact_kind = "jaws"
+target_point = [0.0, 0.20, 0.56]
+reach_extension = 0.18
+
+# --- LONG WHIP TAIL (5 segments, traveling-wave counterbalance) ---
+[[chains]]
+id = "tail"
+parent = "spine"
+attach_segment = 0
+attach_t = 0.04
+attach_offset = [0.0, 0.0, 0.0]
+base_rotation = [176.0, 0.0, 0.0]
+up_axis = [0.0, 1.0, 0.0]
+segments = [
+  { length = 0.11, bend = [0.0, 0.0, 0.0] },
+  { length = 0.11, bend = [-10.0, 0.0, 0.0] },
+  { length = 0.10, bend = [-8.0, 0.0, 0.0] },
+  { length = 0.09, bend = [6.0, 0.0, 0.0] },
+  { length = 0.08, bend = [10.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "skin_weathered"
+hard_edges = false
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.055, depth = 0.055, shape = "oct" },
+  { segment = 1, t = 0.5, width = 0.042, depth = 0.042, shape = "oct" },
+  { segment = 3, t = 0.0, width = 0.030, depth = 0.030, shape = "oct" },
+  { segment = 4, t = 1.0, width = 0.016, depth = 0.016, shape = "diamond" },
+]
+
+[chains.roles.counterbalance]
+sway_gain = 1.4
+lag_phase = 0.20
+
+# --- FRONT LEGS ---
+[[chains]]
+id = "leg_fl"
+parent = "spine"
+attach_segment = 2
+attach_t = 0.45
+attach_offset = [-0.075, 0.0, -0.04]
+base_rotation = [78.0, 0.0, 8.0]
+up_axis = [0.0, 0.0, 1.0]
+ground_contact = true
+segments = [
+  { length = 0.10, bend = [0.0, 0.0, 0.0] },
+  { length = 0.10, bend = [-26.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "fur_rat"
+hard_edges = false
+start_cap = "tuck"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.055, depth = 0.055, shape = "oval" },
+  { segment = 1, t = 0.0, width = 0.042, depth = 0.042, shape = "oct", material_id = "skin_weathered" },
+  { segment = 1, t = 1.0, width = 0.038, depth = 0.045, shape = "d_shape", material_id = "skin_weathered" },
+]
+
+[chains.roles.locomotion]
+stride_length = 0.18
+lift_height = 0.055
+phase = 0.0
+duty_factor = 0.58
+pole_hint = [0.0, 0.0, -1.0]
+foot_align_ground = false
+
+[[chains]]
+id = "leg_fr"
+mirror_from = "leg_fl"
+
+[chains.roles.locomotion]
+stride_length = 0.18
+lift_height = 0.055
+phase = 0.50
+duty_factor = 0.58
+pole_hint = [0.0, 0.0, -1.0]
+foot_align_ground = false
+
+# --- HIND LEGS ---
+[[chains]]
+id = "leg_bl"
+parent = "spine"
+attach_segment = 0
+attach_t = 0.35
+attach_offset = [-0.085, 0.0, -0.03]
+base_rotation = [108.0, 0.0, 8.0]
+up_axis = [0.0, 0.0, 1.0]
+ground_contact = true
+segments = [
+  { length = 0.12, bend = [0.0, 0.0, 0.0] },
+  { length = 0.12, bend = [32.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "fur_rat"
+hard_edges = false
+start_cap = "tuck"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.070, depth = 0.075, shape = "oval" },
+  { segment = 1, t = 0.0, width = 0.048, depth = 0.052, shape = "oct", material_id = "skin_weathered" },
+  { segment = 1, t = 1.0, width = 0.042, depth = 0.055, shape = "d_shape", material_id = "skin_weathered" },
+]
+
+[chains.roles.locomotion]
+stride_length = 0.20
+lift_height = 0.06
+phase = 0.50
+duty_factor = 0.58
+pole_hint = [0.0, 0.0, 1.0]
+foot_align_ground = false
+
+[[chains]]
+id = "leg_br"
+mirror_from = "leg_bl"
+
+[chains.roles.locomotion]
+stride_length = 0.20
+lift_height = 0.06
+phase = 0.0
+duty_factor = 0.58
+pole_hint = [0.0, 0.0, 1.0]
+foot_align_ground = false

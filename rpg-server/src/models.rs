@@ -707,3 +707,242 @@ pub fn build_lab_gear_response(
         },
     })
 }
+
+#[derive(Deserialize)]
+struct DuelDefaultLoadout {
+    main_hand: String,
+    off_hand: String,
+    armoured: bool,
+}
+
+#[derive(Deserialize)]
+struct DuelWeaponKinematicsDef {
+    contact_y: f32,
+    tip_y: f32,
+    #[serde(default)]
+    offhand_grip_y: Option<f32>,
+}
+
+#[derive(Deserialize)]
+struct DuelExtraWeaponDef {
+    id: String,
+    name: String,
+    hand_slot: String,
+    weapon_class: String,
+    attack_style: String,
+    silhouette: String,
+    material_id: String,
+    visual_length: f32,
+    contact_y: f32,
+    tip_y: f32,
+    #[serde(default)]
+    offhand_grip_y: Option<f32>,
+}
+
+#[derive(Deserialize)]
+struct DuelOpponentDef {
+    id: String,
+    name: String,
+    role: String,
+    model_id: String,
+    idle_height: f32,
+    default_main_hand: String,
+    default_off_hand: String,
+    armoured: bool,
+    tint: [u8; 3],
+}
+
+#[derive(Deserialize)]
+struct DuelWeaponsFile {
+    default_fighter1: DuelDefaultLoadout,
+    default_fighter2: DuelDefaultLoadout,
+    #[serde(default)]
+    opponents: Vec<DuelOpponentDef>,
+    armour_sets: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    weapon_kinematics: BTreeMap<String, DuelWeaponKinematicsDef>,
+    #[serde(default)]
+    extra_weapons: Vec<DuelExtraWeaponDef>,
+}
+
+#[derive(Serialize)]
+pub struct DuelLoadoutDefaults {
+    pub main_hand: String,
+    pub off_hand: String,
+    pub armoured: bool,
+}
+
+#[derive(Serialize)]
+pub struct DuelWeaponEntry {
+    pub id: String,
+    pub name: String,
+    pub hand_slot: String,
+    pub weapon_class: String,
+    pub attack_style: String,
+    pub silhouette: String,
+    pub visual_length: f32,
+    pub contact_y: f32,
+    pub tip_y: f32,
+    pub offhand_grip_y: Option<f32>,
+    pub visual: WeaponVisual,
+}
+
+#[derive(Serialize)]
+pub struct DuelOpponentEntry {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    pub model_id: String,
+    pub idle_height: f32,
+    pub default_main_hand: String,
+    pub default_off_hand: String,
+    pub armoured: bool,
+    pub tint: [u8; 3],
+}
+
+#[derive(Serialize)]
+pub struct DuelCatalogResponse {
+    pub weapons: Vec<DuelWeaponEntry>,
+    pub offhand_weapons: Vec<DuelWeaponEntry>,
+    pub opponents: Vec<DuelOpponentEntry>,
+    pub armour_sets: BTreeMap<String, Vec<EquippedVisualPiece>>,
+    pub default_fighter1: DuelLoadoutDefaults,
+    pub default_fighter2: DuelLoadoutDefaults,
+}
+
+pub fn build_duel_catalog_response(
+    data_dir: &Path,
+    reg: &ContentRegistry,
+) -> Result<DuelCatalogResponse, String> {
+    let path = data_dir.join("duel_weapons.json");
+    let text =
+        fs::read_to_string(&path).map_err(|e| format!("Failed reading {}: {e}", path.display()))?;
+    let file: DuelWeaponsFile = serde_json::from_str(&text)
+        .map_err(|e| format!("Invalid JSON in {}: {e}", path.display()))?;
+
+    let mut next_id = 1000u64;
+    let mut weapons = Vec::new();
+    let mut offhand_weapons = Vec::new();
+
+    for w in reg.weapons.values() {
+        if w.weapon_class == "Natural" {
+            continue;
+        }
+        let inst = reg.instantiate_weapon(next_id, &w.id, None)?;
+        next_id += 1;
+        let is_two_hand = matches!(w.hand_slot, rpg_core::items::HandSlot::TwoHand);
+        let is_off_hand = matches!(w.hand_slot, rpg_core::items::HandSlot::OffHand);
+        let visual = weapon_visual_from_inst(&inst, reg, !is_two_hand)
+            .ok_or_else(|| format!("Duel weapon '{}' has no visual", w.id))?;
+        let kin = file.weapon_kinematics.get(&w.id);
+        let entry = DuelWeaponEntry {
+            id: w.id.clone(),
+            name: w.name.clone(),
+            hand_slot: format!("{:?}", w.hand_slot),
+            weapon_class: w.weapon_class.clone(),
+            attack_style: visual.attack_style().to_string(),
+            silhouette: w.silhouette.clone(),
+            visual_length: w.visual_length,
+            contact_y: kin.map(|k| k.contact_y).unwrap_or(w.visual_length * 0.72),
+            tip_y: kin.map(|k| k.tip_y).unwrap_or(w.visual_length),
+            offhand_grip_y: kin.and_then(|k| k.offhand_grip_y),
+            visual,
+        };
+        if is_off_hand {
+            offhand_weapons.push(entry);
+        } else {
+            if w.weapon_class == "Dagger" {
+                let off_visual = weapon_visual_from_inst(&inst, reg, true)
+                    .ok_or_else(|| format!("Duel offhand weapon '{}' has no visual", w.id))?;
+                offhand_weapons.push(DuelWeaponEntry {
+                    id: entry.id.clone(),
+                    name: entry.name.clone(),
+                    hand_slot: "OffHand".to_string(),
+                    weapon_class: entry.weapon_class.clone(),
+                    attack_style: entry.attack_style.clone(),
+                    silhouette: entry.silhouette.clone(),
+                    visual_length: entry.visual_length,
+                    contact_y: entry.contact_y,
+                    tip_y: entry.tip_y,
+                    offhand_grip_y: None,
+                    visual: off_visual,
+                });
+            }
+            weapons.push(entry);
+        }
+    }
+
+    for extra in &file.extra_weapons {
+        let mat = reg.materials.get(&extra.material_id);
+        let visual = WeaponVisual {
+            hand_slot: extra.hand_slot.clone(),
+            attack_style: extra.attack_style.clone(),
+            silhouette: extra.silhouette.clone(),
+            icon_model_id: extra.silhouette.clone(),
+            color_rgb: mat.map(|m| m.color_rgb).unwrap_or([182, 188, 198]),
+            trim_rgb: mat.map(|m| m.trim_rgb).unwrap_or([110, 95, 78]),
+            metalness: mat.map(|m| m.metalness).unwrap_or(0.65),
+            roughness: mat.map(|m| m.roughness).unwrap_or(0.35),
+            visual_length: extra.visual_length,
+        };
+        weapons.push(DuelWeaponEntry {
+            id: extra.id.clone(),
+            name: extra.name.clone(),
+            hand_slot: extra.hand_slot.clone(),
+            weapon_class: extra.weapon_class.clone(),
+            attack_style: extra.attack_style.clone(),
+            silhouette: extra.silhouette.clone(),
+            visual_length: extra.visual_length,
+            contact_y: extra.contact_y,
+            tip_y: extra.tip_y,
+            offhand_grip_y: extra.offhand_grip_y,
+            visual,
+        });
+    }
+
+    let mut armour_sets = BTreeMap::new();
+    for (set_id, piece_ids) in &file.armour_sets {
+        let mut visuals = Vec::new();
+        for piece_id in piece_ids {
+            let inst = reg.instantiate_armour(next_id, piece_id, None)?;
+            next_id += 1;
+            let piece = armour_visual_from_inst(&inst, reg)
+                .ok_or_else(|| format!("Duel armour '{piece_id}' has no visual"))?;
+            visuals.push(piece);
+        }
+        armour_sets.insert(set_id.clone(), visuals);
+    }
+
+    let opponents = file
+        .opponents
+        .into_iter()
+        .map(|o| DuelOpponentEntry {
+            id: o.id,
+            name: o.name,
+            role: o.role,
+            model_id: o.model_id,
+            idle_height: o.idle_height,
+            default_main_hand: o.default_main_hand,
+            default_off_hand: o.default_off_hand,
+            armoured: o.armoured,
+            tint: o.tint,
+        })
+        .collect();
+
+    Ok(DuelCatalogResponse {
+        weapons,
+        offhand_weapons,
+        opponents,
+        armour_sets,
+        default_fighter1: DuelLoadoutDefaults {
+            main_hand: file.default_fighter1.main_hand,
+            off_hand: file.default_fighter1.off_hand,
+            armoured: file.default_fighter1.armoured,
+        },
+        default_fighter2: DuelLoadoutDefaults {
+            main_hand: file.default_fighter2.main_hand,
+            off_hand: file.default_fighter2.off_hand,
+            armoured: file.default_fighter2.armoured,
+        },
+    })
+}

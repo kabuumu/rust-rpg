@@ -7,8 +7,8 @@
   "showcase_group": "tiles",
   "showcase_order": 6,
   "materials": {
-    "iron": { "rgb": [78, 82, 92], "metalness": 0.72, "roughness": 0.45 },
-    "bronze": { "rgb": [120, 98, 76], "metalness": 0.65, "roughness": 0.48 },
+    "iron": { "rgb": [78, 82, 92], "metalness": 0.72, "roughness": 0.45, "texture": "metal" },
+    "bronze": { "rgb": [120, 98, 76], "metalness": 0.65, "roughness": 0.48, "texture": "metal" },
     "coal": { "rgb": [210, 74, 34], "metalness": 0.0, "roughness": 0.9, "emissive": 0.85, "flicker": 0.12, "pulse_hz": 2.4 },
     "flame": { "rgb": [255, 184, 64], "metalness": 0.0, "roughness": 0.5, "emissive": 1.0, "flicker": 0.16, "pulse_hz": 3.4 },
     "flame_tip": { "rgb": [255, 232, 148], "metalness": 0.0, "roughness": 0.4, "emissive": 1.0, "flicker": 0.18, "pulse_hz": 4.2 }

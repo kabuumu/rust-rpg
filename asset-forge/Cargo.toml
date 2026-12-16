@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/forge-schema",
+    "crates/forge-geom",
+    "crates/forge-anim",
+    "crates/forge-export",
+    "crates/forge-cli",
+]

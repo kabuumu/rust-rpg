@@ -1,0 +1,63 @@
+name = "battle_axe"
+
+[contact]
+kind = "edge"
+local_point = [0.11, 0.68, 0.0]
+local_axis = [0.0, 1.0, 0.0]
+strike_normal = [1.0, 0.0, 0.0]
+
+[materials.wood_oak]
+texture = "wood_oak"
+roughness = 0.82
+metallic = 0.0
+
+[materials.iron_hammered]
+texture = "iron_hammered"
+roughness = 0.62
+metallic = 0.24
+
+# Oak axe haft
+[[parts]]
+kind = "lathe"
+offset = [0.0, -0.18, 0.0]
+rotation = [0.0, 0.0, 0.0]
+material_id = "wood_oak"
+segments = 6
+hard_edges = true
+closed = true
+profile = [
+  [0.022, 0.00],
+  [0.018, 0.45],
+  [0.022, 0.92],
+]
+
+# Iron socket eye
+[[parts]]
+kind = "lathe"
+offset = [0.0, 0.60, 0.0]
+rotation = [0.0, 0.0, 0.0]
+material_id = "iron_hammered"
+segments = 6
+hard_edges = true
+closed = true
+profile = [
+  [0.028, 0.00],
+  [0.030, 0.14],
+]
+
+# Beveled crescent iron axe blade
+[[parts]]
+kind = "profile_extrude"
+offset = [0.02, 0.67, 0.0]
+rotation = [0.0, 0.0, 0.0]
+material_id = "iron_hammered"
+thickness = 0.028
+bevel = 0.010
+points = [
+  [0.0, 0.045],
+  [0.10, 0.12],
+  [0.14, 0.04],
+  [0.14, -0.05],
+  [0.09, -0.13],
+  [0.0, -0.045],
+]

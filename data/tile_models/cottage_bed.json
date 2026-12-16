@@ -1,0 +1,57 @@
+{
+  "id": "cottage_bed",
+  "name": "Timber Bed",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "materials": {
+    "wood": { "rgb": [116, 78, 46], "metalness": 0.02, "roughness": 0.84, "texture": "wood" },
+    "cloth": { "rgb": [168, 72, 62], "metalness": 0.0, "roughness": 0.90 },
+    "pillow": { "rgb": [214, 206, 188], "metalness": 0.0, "roughness": 0.90 }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.01, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "wood",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.82, 0.94],
+      "top": [0.82, 0.94],
+      "height": 0.28,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "wood",
+      "offset": [0.0, 0.28, -0.42],
+      "kind": "frustum",
+      "bottom": [0.84, 0.10],
+      "top": [0.84, 0.10],
+      "height": 0.44,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "cloth",
+      "offset": [0.0, 0.28, 0.06],
+      "kind": "frustum",
+      "bottom": [0.74, 0.78],
+      "top": [0.72, 0.76],
+      "height": 0.16,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "pillow",
+      "offset": [0.0, 0.42, -0.26],
+      "kind": "frustum",
+      "bottom": [0.58, 0.24],
+      "top": [0.54, 0.20],
+      "height": 0.12,
+      "sides": 4
+    }
+  ]
+}

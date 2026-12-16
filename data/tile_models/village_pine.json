@@ -1,0 +1,55 @@
+{
+  "id": "village_pine",
+  "name": "Frontier Pine Tree",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "materials": {
+    "bark": { "rgb": [88, 62, 44], "metalness": 0.0, "roughness": 0.92, "texture": "bark" },
+    "bough_lo": { "rgb": [42, 78, 46], "metalness": 0.0, "roughness": 0.88, "texture": "foliage" },
+    "bough_mid": { "rgb": [54, 96, 56], "metalness": 0.0, "roughness": 0.86, "texture": "foliage" },
+    "bough_hi": { "rgb": [72, 114, 66], "metalness": 0.0, "roughness": 0.84, "texture": "foliage" }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.0, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "bark",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.32, 0.32],
+      "top": [0.18, 0.18],
+      "height": 0.95,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "bough_lo",
+      "offset": [0.0, 0.78, 0.0],
+      "kind": "cone",
+      "base": [1.38, 1.38],
+      "height": 0.98,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "bough_mid",
+      "offset": [0.0, 1.36, 0.0],
+      "kind": "cone",
+      "base": [1.08, 1.08],
+      "height": 0.92,
+      "sides": 6
+    },
+    {
+      "bone": "root",
+      "material": "bough_hi",
+      "offset": [0.0, 1.92, 0.0],
+      "kind": "cone",
+      "base": [0.72, 0.72],
+      "height": 0.84,
+      "sides": 6
+    }
+  ]
+}

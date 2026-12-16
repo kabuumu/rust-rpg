@@ -5,5 +5,9 @@ edition = "2021"
 
 [dependencies]
 rpg-core = { path = "../rpg-core" }
+forge-schema = { path = "../asset-forge/crates/forge-schema" }
+forge-geom = { path = "../asset-forge/crates/forge-geom" }
+forge-anim = { path = "../asset-forge/crates/forge-anim" }
+forge-export = { path = "../asset-forge/crates/forge-export" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

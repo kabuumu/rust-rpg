@@ -1,0 +1,365 @@
+name = "goblin"
+
+[root]
+position = [0.0, 0.56, 0.0]
+
+[materials.goblin_skin]
+base_rgb = [118, 156, 84]
+pattern = "mottled"
+pattern_scale = [2, 2]
+pattern_blend = 0.40
+roughness = 0.78
+metallic = 0.0
+
+[materials.goblin_ear]
+base_rgb = [98, 134, 70]
+pattern = "mottled"
+pattern_scale = [2, 2]
+pattern_blend = 0.35
+roughness = 0.80
+metallic = 0.0
+
+[materials.iron_hammered]
+texture = "iron_hammered"
+roughness = 0.68
+metallic = 0.22
+
+[materials.leather_boiled]
+texture = "leather_boiled"
+roughness = 0.76
+metallic = 0.04
+
+[materials.cloth_rough]
+texture = "cloth_rough"
+roughness = 0.90
+metallic = 0.0
+
+# --- TORSO (Short, scrawny, hunched forward) ---
+[[chains]]
+id = "torso"
+parent = "root"
+attach_offset = [0.0, 0.0, 0.0]
+base_rotation = [10.0, 0.0, 0.0]
+up_axis = [0.0, 0.0, 1.0]
+segments = [
+  { length = 0.11, bend = [4.0, 0.0, 0.0] },
+  { length = 0.14, bend = [6.0, 0.0, 0.0] },
+  { length = 0.14, bend = [4.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "goblin_skin"
+hard_edges = false
+start_cap = "flat"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.22, depth = 0.16, shape = "oval", material_id = "leather_boiled" },
+  { segment = 0, t = 1.0, width = 0.20, depth = 0.15, shape = "oval" },
+  { segment = 1, t = 0.6, width = 0.23, depth = 0.17, shape = "oct" },
+  { segment = 2, t = 0.55, width = 0.27, depth = 0.18, shape = "oct" },
+  { segment = 2, t = 0.90, width = 0.16, depth = 0.14, shape = "oval" },
+  { segment = 2, t = 1.0, width = 0.11, depth = 0.11, shape = "oval" },
+]
+
+[chains.armour_loft]
+material_id = "leather_boiled"
+layer_tag = "Torso"
+hard_edges = false
+start_cap = "flat"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.25, depth = 0.19, shape = "oct", material_id = "cloth_rough" },
+  { segment = 0, t = 1.0, width = 0.23, depth = 0.18, shape = "oct", material_id = "leather_boiled" },
+  { segment = 1, t = 0.6, width = 0.27, depth = 0.20, shape = "oct", material_id = "leather_boiled" },
+  { segment = 2, t = 0.55, width = 0.30, depth = 0.21, shape = "oct", material_id = "iron_hammered" },
+  { segment = 2, t = 0.90, width = 0.19, depth = 0.16, shape = "oct", material_id = "leather_boiled" },
+]
+
+# Ragged loincloth flap (base body)
+[[chains.attachments]]
+kind = "profile_extrude"
+attach_segment = 0
+attach_t = 0.15
+offset = [0.0, -0.04, 0.095]
+rotation = [-10.0, 0.0, 0.0]
+material_id = "cloth_rough"
+thickness = 0.018
+bevel = 0.004
+points = [[-0.075, 0.04], [0.075, 0.04], [0.055, -0.10], [0.0, -0.13], [-0.055, -0.10]]
+
+# --- HEAD (Oversized goblin cranium, swept pointed ears, hooked nose) ---
+[[chains]]
+id = "head"
+parent = "torso"
+attach_segment = 2
+attach_t = 0.95
+attach_offset = [0.0, 0.0, 0.02]
+base_rotation = [-16.0, 0.0, 0.0]
+up_axis = [0.0, 0.0, 1.0]
+segments = [
+  { length = 0.05, bend = [0.0, 0.0, 0.0] },
+  { length = 0.18, bend = [-4.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "goblin_skin"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "dome"
+rings = [
+  { segment = 0, t = 0.0, width = 0.09, depth = 0.09, shape = "oct" },
+  { segment = 1, t = 0.08, width = 0.15, depth = 0.17, shape = "shield" },
+  { segment = 1, t = 0.52, width = 0.18, depth = 0.21, shape = "shield" },
+  { segment = 1, t = 0.95, width = 0.15, depth = 0.18, shape = "oct" },
+]
+
+# Long pointed left ear (+X)
+[[chains.attachments]]
+kind = "profile_extrude"
+attach_segment = 1
+attach_t = 0.56
+offset = [0.095, 0.01, -0.02]
+rotation = [-14.0, -28.0, 14.0]
+material_id = "goblin_ear"
+thickness = 0.022
+bevel = 0.005
+points = [
+  [0.0, -0.022],
+  [0.145, 0.032],
+  [0.165, 0.046],
+  [0.080, 0.038],
+  [0.0, 0.024],
+]
+
+# Long pointed right ear (-X)
+[[chains.attachments]]
+kind = "profile_extrude"
+attach_segment = 1
+attach_t = 0.56
+offset = [-0.095, 0.01, -0.02]
+rotation = [-14.0, 28.0, -14.0]
+material_id = "goblin_ear"
+thickness = 0.022
+bevel = 0.005
+points = [
+  [0.0, 0.024],
+  [-0.080, 0.038],
+  [-0.165, 0.046],
+  [-0.145, 0.032],
+  [0.0, -0.022],
+]
+
+# Hooked goblin nose (+Z)
+[[chains.attachments]]
+kind = "profile_extrude"
+attach_segment = 1
+attach_t = 0.44
+offset = [0.0, 0.0, 0.105]
+rotation = [0.0, 90.0, 0.0]
+material_id = "goblin_ear"
+thickness = 0.028
+bevel = 0.006
+points = [
+  [-0.02, 0.022],
+  [-0.085, -0.006],
+  [-0.068, -0.032],
+  [-0.01, -0.016],
+]
+
+# Crude riveted goblin skullcap (Head:plate)
+[[chains.attachments]]
+kind = "lathe"
+layer = "armour"
+layer_tag = "Head:plate"
+attach_segment = 1
+attach_t = 0.58
+offset = [0.0, -0.01, 0.0]
+rotation = [-8.0, 0.0, 0.0]
+material_id = "iron_hammered"
+segments = 7
+hard_edges = true
+closed = true
+profile = [
+  [0.125, 0.00],
+  [0.130, 0.03],
+  [0.105, 0.09],
+  [0.045, 0.14],
+  [0.000, 0.16],
+]
+
+# Ragged hood (Head:padded)
+[[chains.attachments]]
+kind = "lathe"
+layer = "armour"
+layer_tag = "Head:padded"
+attach_segment = 1
+attach_t = 0.50
+offset = [0.0, -0.01, -0.01]
+rotation = [-6.0, 0.0, 0.0]
+material_id = "cloth_rough"
+segments = 7
+hard_edges = false
+closed = true
+profile = [
+  [0.118, -0.02],
+  [0.122, 0.04],
+  [0.102, 0.10],
+  [0.000, 0.16],
+]
+
+[chains.roles.sensory]
+bob_gain = 1.15
+forward_look_gain = 1.0
+
+# --- RIGHT LEG (Short agile crouched legs) ---
+[[chains]]
+id = "leg_r"
+parent = "torso"
+attach_segment = 0
+attach_t = 0.10
+attach_offset = [-0.082, 0.0, 0.0]
+base_rotation = [180.0, 0.0, 2.0]
+up_axis = [0.0, 0.0, 1.0]
+ground_contact = true
+segments = [
+  { length = 0.25, bend = [-12.0, 0.0, 0.0] },
+  { length = 0.25, bend = [16.0, 0.0, 0.0] },
+  { length = 0.10, bend = [-88.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "goblin_skin"
+hard_edges = false
+start_cap = "tuck"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.105, depth = 0.112, shape = "oval" },
+  { segment = 0, t = 0.75, width = 0.084, depth = 0.092, shape = "oval" },
+  { segment = 1, t = 0.0, width = 0.072, depth = 0.078, shape = "oval" },
+  { segment = 1, t = 0.85, width = 0.062, depth = 0.068, shape = "oval" },
+  { segment = 2, t = 0.25, width = 0.068, depth = 0.062, shape = "d_shape" },
+  { segment = 2, t = 1.0, width = 0.066, depth = 0.052, shape = "d_shape" },
+]
+
+[chains.armour_loft]
+material_id = "leather_boiled"
+layer_tag = "Legs"
+hard_edges = false
+start_cap = "flat"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.118, depth = 0.125, shape = "oval", material_id = "cloth_rough", layer_tag = "Legs" },
+  { segment = 1, t = 0.0, width = 0.085, depth = 0.092, shape = "oct", material_id = "leather_boiled", layer_tag = "Legs" },
+  { segment = 1, t = 0.70, width = 0.078, depth = 0.085, shape = "oct", material_id = "leather_boiled", layer_tag = "Feet" },
+  { segment = 2, t = 0.95, width = 0.076, depth = 0.068, shape = "d_shape", material_id = "leather_boiled", layer_tag = "Feet" },
+]
+
+[chains.roles.locomotion]
+stride_length = 0.34
+lift_height = 0.10
+phase = 0.0
+duty_factor = 0.58
+pole_hint = [0.0, 0.0, 1.0]
+foot_align_ground = true
+idle_stance_offset = [0.0, 0.0, -0.04]
+
+# --- LEFT LEG ---
+[[chains]]
+id = "leg_l"
+mirror_from = "leg_r"
+
+[chains.roles.locomotion]
+stride_length = 0.34
+lift_height = 0.10
+phase = 0.50
+duty_factor = 0.58
+pole_hint = [0.0, 0.0, 1.0]
+foot_align_ground = true
+idle_stance_offset = [0.0, 0.0, 0.04]
+
+# --- RIGHT ARM (Long wiry goblin weapon arm | weapon_main socket) ---
+[[chains]]
+id = "arm_r"
+parent = "torso"
+attach_segment = 2
+attach_t = 0.74
+attach_offset = [-0.145, 0.0, 0.0]
+base_rotation = [6.0, 0.0, 168.0]
+up_axis = [0.0, 0.707, 0.707]
+segments = [
+  { length = 0.21, bend = [0.0, 0.0, 0.0] },
+  { length = 0.20, bend = [68.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "goblin_skin"
+hard_edges = false
+start_cap = "tuck"
+end_cap = "dome"
+rings = [
+  { segment = 0, t = 0.0, width = 0.078, depth = 0.078, shape = "oval" },
+  { segment = 0, t = 0.85, width = 0.064, depth = 0.064, shape = "oval" },
+  { segment = 1, t = 0.10, width = 0.058, depth = 0.058, shape = "oval" },
+  { segment = 1, t = 0.85, width = 0.052, depth = 0.052, shape = "oval" },
+  { segment = 1, t = 1.00, width = 0.056, depth = 0.058, shape = "oct" },
+]
+
+[chains.armour_loft]
+material_id = "leather_boiled"
+layer_tag = "Hands"
+hard_edges = false
+start_cap = "flat"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.10, width = 0.090, depth = 0.090, shape = "oval", material_id = "cloth_rough" },
+  { segment = 1, t = 0.15, width = 0.072, depth = 0.072, shape = "oct", material_id = "leather_boiled" },
+  { segment = 1, t = 0.85, width = 0.066, depth = 0.066, shape = "oct", material_id = "leather_boiled" },
+]
+
+[[chains.sockets]]
+id = "weapon_main"
+attach_segment = 1
+attach_t = 0.96
+offset = [0.0, 0.015, 0.015]
+rotation = [52.0, 0.0, -8.0]
+
+[chains.roles.manipulation]
+socket_id = "weapon_main"
+guard_offset = [-0.02, 0.05, 0.05]
+pole_hint = [-0.35, -0.45, -1.0]
+swing_phase = 0.5
+swing_amplitude = 0.20
+
+[chains.roles.combat_strike]
+style = "thrust"
+windup_offset = [-0.14, 0.20, -0.14]
+impact_offset = [0.16, -0.04, 0.28]
+pole_hint = [-0.45, -0.25, -1.0]
+contact_kind = "point"
+contact_offset = [0.0, 0.36, 0.0]
+contact_axis = [0.0, 1.0, 0.0]
+target_point = [0.12, 0.72, 0.74]
+reach_extension = 0.22
+
+# --- LEFT ARM (weapon_off socket) ---
+[[chains]]
+id = "arm_l"
+mirror_from = "arm_r"
+base_rotation = [8.0, 0.0, -168.0]
+
+[chains.roles]
+disable_combat_strike = true
+
+[chains.roles.manipulation]
+socket_id = "weapon_off"
+guard_offset = [0.02, 0.06, 0.08]
+pole_hint = [0.40, -0.40, -1.0]
+swing_phase = 0.0
+swing_amplitude = 0.20
+
+[[chains.sockets]]
+id = "weapon_off"
+attach_segment = 1
+attach_t = 0.58
+offset = [-0.064, 0.0, 0.0]
+rotation = [90.0, -90.0, 0.0]

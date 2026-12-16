@@ -1,0 +1,9 @@
+[package]
+name = "forge-geom"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+forge-schema = { path = "../forge-schema" }
+glam = "0.29"
+png = "0.17"

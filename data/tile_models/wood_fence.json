@@ -1,0 +1,56 @@
+{
+  "id": "wood_fence",
+  "name": "Wooden Village Fence",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "materials": {
+    "wood": { "rgb": [126, 90, 56], "metalness": 0.02, "roughness": 0.86, "texture": "wood" },
+    "post": { "rgb": [104, 72, 44], "metalness": 0.02, "roughness": 0.88, "texture": "wood" }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.0, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "post",
+      "offset": [-0.38, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.14, 0.14],
+      "top": [0.12, 0.12],
+      "height": 0.88,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "post",
+      "offset": [0.38, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.14, 0.14],
+      "top": [0.12, 0.12],
+      "height": 0.88,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "wood",
+      "offset": [0.0, 0.28, 0.0],
+      "kind": "frustum",
+      "bottom": [0.98, 0.08],
+      "top": [0.98, 0.08],
+      "height": 0.11,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "wood",
+      "offset": [0.0, 0.62, 0.0],
+      "kind": "frustum",
+      "bottom": [0.98, 0.08],
+      "top": [0.98, 0.08],
+      "height": 0.11,
+      "sides": 4
+    }
+  ]
+}

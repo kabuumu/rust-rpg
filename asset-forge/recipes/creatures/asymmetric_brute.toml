@@ -1,0 +1,370 @@
+name = "asymmetric_brute"
+
+[root]
+position = [0.0, 0.92, 0.0]
+
+[materials.skin_weathered]
+texture = "skin_weathered"
+roughness = 0.78
+metallic = 0.0
+
+[materials.leather_boiled]
+texture = "leather_boiled"
+roughness = 0.74
+metallic = 0.04
+
+[materials.iron_hammered]
+texture = "iron_hammered"
+roughness = 0.64
+metallic = 0.22
+
+[materials.bone_aged]
+texture = "bone_aged"
+roughness = 0.72
+metallic = 0.0
+
+# --- BROAD PITCHED SPINE (Base: naked brute | Armour: leather waist wrap + chest strap) ---
+[[chains]]
+id = "spine"
+parent = "root"
+attach_offset = [0.0, 0.0, 0.0]
+base_rotation = [12.0, 0.0, 0.0]
+up_axis = [0.0, 0.0, 1.0]
+segments = [
+  { length = 0.22, bend = [0.0, 0.0, 0.0] },
+  { length = 0.34, bend = [-6.0, 0.0, 0.0] },
+  { length = 0.32, bend = [24.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "skin_weathered"
+hard_edges = false
+start_cap = "flat"
+end_cap = "dome"
+rings = [
+  { segment = 0, t = 0.0, width = 0.45, depth = 0.32, shape = "oval" },
+  { segment = 0, t = 1.0, width = 0.40, depth = 0.28, shape = "oval" },
+  { segment = 1, t = 0.5, width = 0.54, depth = 0.37, shape = "trapezoid" },
+  { segment = 2, t = 0.7, width = 0.64, depth = 0.39, shape = "shield" },
+  { segment = 2, t = 1.0, width = 0.35, depth = 0.25, shape = "oct" },
+]
+
+[chains.armour_loft]
+material_id = "leather_boiled"
+hard_edges = true
+start_cap = "flat"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.50, depth = 0.36, shape = "oct" },
+  { segment = 0, t = 1.0, width = 0.44, depth = 0.32, shape = "oct" },
+]
+
+[[chains.attachments]]
+kind = "profile_extrude"
+layer = "armour"
+attach_segment = 1
+attach_t = 0.65
+offset = [0.05, 0.0, 0.195]
+rotation = [0.0, 0.0, -35.0]
+material_id = "iron_hammered"
+thickness = 0.035
+bevel = 0.008
+points = [[-0.22, 0.04], [0.22, 0.04], [0.22, -0.04], [-0.22, -0.04]]
+
+# --- HUNCHED HEAD + OFF-CENTER HORN ---
+[[chains]]
+id = "head"
+parent = "spine"
+attach_segment = 2
+attach_t = 0.85
+attach_offset = [0.0, 0.04, 0.14]
+base_rotation = [30.0, 0.0, 0.0]
+up_axis = [0.0, 0.0, 1.0]
+segments = [
+  { length = 0.12, bend = [0.0, 0.0, 0.0] },
+  { length = 0.24, bend = [-18.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "skin_weathered"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "dome"
+rings = [
+  { segment = 0, t = 0.0, width = 0.20, depth = 0.20, shape = "oct" },
+  { segment = 1, t = 0.1, width = 0.26, depth = 0.28, shape = "shield", material_id = "bone_aged" },
+  { segment = 1, t = 0.65, width = 0.25, depth = 0.26, shape = "shield" },
+  { segment = 1, t = 1.0, width = 0.20, depth = 0.20, shape = "oct" },
+]
+
+[chains.roles.sensory]
+bob_gain = 0.8
+forward_look_gain = 1.0
+
+[[chains]]
+id = "horn_r"
+parent = "head"
+attach_segment = 1
+attach_t = 0.65
+attach_offset = [0.10, 0.0, 0.04]
+base_rotation = [22.0, 0.0, -48.0]
+up_axis = [0.0, 0.0, 1.0]
+segments = [
+  { length = 0.14, bend = [0.0, 0.0, 0.0] },
+  { length = 0.13, bend = [18.0, 0.0, 22.0] },
+]
+
+[chains.loft]
+material_id = "bone_aged"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.08, depth = 0.08, shape = "oct" },
+  { segment = 1, t = 0.0, width = 0.055, depth = 0.055, shape = "oct" },
+  { segment = 1, t = 1.0, width = 0.025, depth = 0.025, shape = "diamond" },
+]
+
+# --- RIGHT LEG (Base: naked brute leg | Armour: leather leg wraps) ---
+[[chains]]
+id = "leg_r"
+parent = "spine"
+attach_segment = 0
+attach_t = 0.15
+attach_offset = [0.20, 0.0, 0.0]
+base_rotation = [174.0, -4.0, -6.0]
+up_axis = [0.0, 0.0, 1.0]
+ground_contact = true
+segments = [
+  { length = 0.42, bend = [-12.0, 0.0, 0.0] },
+  { length = 0.42, bend = [18.0, 0.0, 0.0] },
+  { length = 0.16, bend = [-82.0, 0.0, 0.0] },
+]
+
+[chains.loft]
+material_id = "skin_weathered"
+hard_edges = false
+start_cap = "tuck"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.21, depth = 0.21, shape = "oval" },
+  { segment = 1, t = 0.0, width = 0.165, depth = 0.175, shape = "oct" },
+  { segment = 1, t = 0.85, width = 0.145, depth = 0.155, shape = "oct" },
+  { segment = 2, t = 1.0, width = 0.13, depth = 0.10, shape = "d_shape" },
+]
+
+[chains.armour_loft]
+material_id = "leather_boiled"
+hard_edges = false
+start_cap = "flat"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.05, width = 0.23, depth = 0.23, shape = "oval" },
+  { segment = 0, t = 0.80, width = 0.20, depth = 0.20, shape = "oval" },
+]
+
+[chains.roles.locomotion]
+stride_length = 0.44
+lift_height = 0.12
+phase = 0.0
+duty_factor = 0.62
+pole_hint = [0.0, 0.0, 1.0]
+foot_align_ground = true
+
+# --- LEFT LEG (mirrored + thicker/shorter limping override + iron brace on Armour layer) ---
+[[chains]]
+id = "leg_l"
+mirror_from = "leg_r"
+attach_offset = [-0.22, -0.06, 0.0]
+base_rotation = [178.0, 4.0, 5.0]
+segments = [
+  { length = 0.37, bend = [-8.0, 0.0, 0.0] },
+  { length = 0.37, bend = [14.0, 0.0, 0.0] },
+  { length = 0.16, bend = [-84.0, 0.0, 0.0] },
+]
+ring_overrides = [
+  { index = 0, width = 0.26, depth = 0.25 },
+  { index = 1, width = 0.21, depth = 0.21 },
+  { index = 2, width = 0.19, depth = 0.19 },
+]
+
+[chains.roles.locomotion]
+stride_length = 0.32
+lift_height = 0.08
+phase = 0.55
+duty_factor = 0.68
+pole_hint = [0.0, 0.0, 1.0]
+foot_align_ground = true
+
+[[chains.extra_attachments]]
+kind = "profile_extrude"
+layer = "armour"
+attach_segment = 1
+attach_t = 0.45
+offset = [0.0, 0.0, 0.105]
+rotation = [0.0, 0.0, 0.0]
+material_id = "iron_hammered"
+thickness = 0.036
+bevel = 0.008
+points = [[-0.075, 0.13], [0.075, 0.13], [0.06, -0.13], [-0.06, -0.13]]
+
+# --- RIGHT ARM (oversized smash arm + Armour shoulder plate + 3 wrist claws) ---
+[[chains]]
+id = "arm_r"
+parent = "spine"
+attach_segment = 2
+attach_t = 0.72
+attach_offset = [0.33, 0.0, 0.0]
+base_rotation = [14.0, 0.0, -148.0]
+up_axis = [0.0, 0.0, 1.0]
+segments = [
+  { length = 0.40, bend = [0.0, 0.0, 0.0] },
+  { length = 0.46, bend = [28.0, 0.0, 10.0] },
+]
+
+[chains.loft]
+material_id = "skin_weathered"
+hard_edges = false
+start_cap = "tuck"
+end_cap = "flat"
+rings = [
+  { segment = 0, t = 0.0, width = 0.22, depth = 0.22, shape = "oval" },
+  { segment = 1, t = 0.05, width = 0.24, depth = 0.24, shape = "oct" },
+  { segment = 1, t = 0.85, width = 0.26, depth = 0.24, shape = "shield" },
+  { segment = 1, t = 1.0, width = 0.22, depth = 0.20, shape = "shield" },
+]
+
+[chains.roles.manipulation]
+guard_offset = [0.0, 0.06, 0.12]
+pole_hint = [0.4, -0.2, -1.0]
+swing_phase = 0.5
+swing_amplitude = 0.22
+
+[chains.roles.combat_strike]
+style = "smash"
+windup_offset = [0.22, 0.58, -0.20]
+impact_offset = [-0.18, -0.18, 0.52]
+pole_hint = [0.4, -0.2, -1.0]
+contact_kind = "claws"
+contact_offset = [0.0, 0.16, 0.05]
+target_point = [0.0, 1.05, 0.96]
+reach_extension = 0.30
+
+[[chains.attachments]]
+kind = "lathe"
+layer = "armour"
+attach_segment = 0
+attach_t = 0.10
+offset = [0.04, -0.02, 0.0]
+rotation = [0.0, 0.0, -48.0]
+material_id = "iron_hammered"
+segments = 6
+hard_edges = true
+closed = true
+profile = [
+  [0.18, -0.08],
+  [0.20, 0.00],
+  [0.14, 0.09],
+  [0.00, 0.13],
+]
+
+[[chains.attachments]]
+kind = "profile_extrude"
+layer = "armour"
+attach_segment = 0
+attach_t = 0.15
+offset = [0.12, 0.05, 0.0]
+rotation = [0.0, 90.0, -30.0]
+material_id = "bone_aged"
+thickness = 0.035
+bevel = 0.008
+points = [[-0.08, 0.0], [0.08, 0.0], [0.02, 0.15]]
+
+# 3 pointed claw child chains at the smash wrist (anatomical Base layer)
+[[chains]]
+id = "claw_1"
+parent = "arm_r"
+attach_segment = 1
+attach_t = 0.98
+attach_offset = [-0.06, 0.0, 0.05]
+base_rotation = [12.0, 0.0, -8.0]
+up_axis = [0.0, 0.0, 1.0]
+segments = [{ length = 0.15, bend = [0.0, 0.0, 0.0] }]
+
+[chains.loft]
+material_id = "bone_aged"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.055, depth = 0.055, shape = "diamond" },
+  { segment = 0, t = 1.0, width = 0.025, depth = 0.025, shape = "diamond" },
+]
+
+[[chains]]
+id = "claw_2"
+parent = "arm_r"
+attach_segment = 1
+attach_t = 0.98
+attach_offset = [0.0, 0.0, 0.06]
+base_rotation = [14.0, 0.0, 0.0]
+up_axis = [0.0, 0.0, 1.0]
+segments = [{ length = 0.18, bend = [0.0, 0.0, 0.0] }]
+
+[chains.loft]
+material_id = "bone_aged"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.06, depth = 0.06, shape = "diamond" },
+  { segment = 0, t = 1.0, width = 0.025, depth = 0.025, shape = "diamond" },
+]
+
+[[chains]]
+id = "claw_3"
+parent = "arm_r"
+attach_segment = 1
+attach_t = 0.98
+attach_offset = [0.06, 0.0, 0.05]
+base_rotation = [12.0, 0.0, 8.0]
+up_axis = [0.0, 0.0, 1.0]
+segments = [{ length = 0.15, bend = [0.0, 0.0, 0.0] }]
+
+[chains.loft]
+material_id = "bone_aged"
+hard_edges = true
+start_cap = "tuck"
+end_cap = "point"
+rings = [
+  { segment = 0, t = 0.0, width = 0.055, depth = 0.055, shape = "diamond" },
+  { segment = 0, t = 1.0, width = 0.025, depth = 0.025, shape = "diamond" },
+]
+
+# --- LEFT ARM (mirrored + withered smaller off-hand override, no plating) ---
+[[chains]]
+id = "arm_l"
+mirror_from = "arm_r"
+attach_offset = [-0.29, -0.04, 0.0]
+base_rotation = [8.0, 0.0, 162.0]
+segments = [
+  { length = 0.25, bend = [0.0, 0.0, 0.0] },
+  { length = 0.22, bend = [24.0, 0.0, -8.0] },
+]
+loft_material_override = "skin_weathered"
+ring_overrides = [
+  { index = 0, width = 0.10, depth = 0.10 },
+  { index = 1, width = 0.08, depth = 0.08 },
+  { index = 2, width = 0.07, depth = 0.07 },
+  { index = 3, width = 0.055, depth = 0.055 },
+]
+attachments = []
+
+[chains.roles]
+disable_combat_strike = true
+
+[chains.roles.manipulation]
+guard_offset = [0.0, 0.04, 0.06]
+pole_hint = [-0.4, -0.2, -1.0]
+swing_phase = 0.0
+swing_amplitude = 0.16

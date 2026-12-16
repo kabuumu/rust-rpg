@@ -12,17 +12,22 @@ use rpg_core::items::{
 };
 use rpg_core::model_schema::DungeonPropPlacement;
 use rpg_core::{
-    state_hash, step_action, AccessoryKind, ContentRegistry, GameEvent, GameState, InitiativeEntry,
-    PaperdollSlot, PlayerAction, ZoneId, ZonePortal,
+    state_hash, step_action, AccessoryKind, ContentRegistry, DeathInfo, GameEvent, GameState,
+    InitiativeEntry, PaperdollSlot, PlayerAction, QuestStatus, ZoneId, ZonePortal,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::forge_bridge::ForgeRuntime;
 use crate::models;
 
 const CLIENT_HTML: &str = include_str!("client.html");
 const MODEL_LAB_HTML: &str = include_str!("model_lab.html");
+const DUEL_LAB_HTML: &str = include_str!("duel_lab.html");
 const SPRITE_BAKER_JS: &str = include_str!("sprite_baker.js");
 const QUATERNIUS_LOADER_JS: &str = include_str!("quaternius_loader.js");
+const SWORDPLAY_SOLVER_JS: &str = include_str!("swordplay_solver.js");
+const CANNON_ES_JS: &str = include_str!("vendor/cannon-es.umd.js");
+const RAGDOLL_PHYSICS_JS: &str = include_str!("ragdoll_physics.js");
 
 struct ServerState {
     data_dir: PathBuf,
@@ -131,15 +136,15 @@ pub(crate) struct EquippedVisualPiece {
 
 #[derive(Serialize)]
 pub(crate) struct WeaponVisual {
-    hand_slot: String,
-    attack_style: String,
-    silhouette: String,
-    icon_model_id: String,
-    color_rgb: [u8; 3],
-    trim_rgb: [u8; 3],
-    metalness: f32,
-    roughness: f32,
-    visual_length: f32,
+    pub(crate) hand_slot: String,
+    pub(crate) attack_style: String,
+    pub(crate) silhouette: String,
+    pub(crate) icon_model_id: String,
+    pub(crate) color_rgb: [u8; 3],
+    pub(crate) trim_rgb: [u8; 3],
+    pub(crate) metalness: f32,
+    pub(crate) roughness: f32,
+    pub(crate) visual_length: f32,
 }
 
 #[derive(Serialize)]
@@ -150,6 +155,9 @@ struct ActorView {
     faction: String,
     color_hex: String,
     is_player: bool,
+    is_friendly_npc: bool,
+    dialogue_id: Option<String>,
+    quest_marker: Option<String>,
     alive: bool,
     x: i32,
     y: i32,
@@ -168,6 +176,8 @@ struct ActorView {
     light_radius: f32,
     model_id: String,
     model_scale: f32,
+    mass_kg: f32,
+    death_info: Option<DeathInfo>,
     palette_overrides: BTreeMap<String, [u8; 3]>,
     visual_armour: Vec<EquippedVisualPiece>,
     visual_cloak: Option<EquippedVisualPiece>,
@@ -268,6 +278,32 @@ struct StaticMeshPlacement {
 }
 
 #[derive(Serialize)]
+struct DialogueChoiceView {
+    id: String,
+    label: String,
+}
+
+#[derive(Serialize)]
+struct ActiveDialogueView {
+    npc_id: u64,
+    speaker_name: String,
+    speaker_title: String,
+    node_id: String,
+    text: String,
+    choices: Vec<DialogueChoiceView>,
+}
+
+#[derive(Serialize)]
+struct QuestView {
+    id: String,
+    title: String,
+    status: String,
+    ready_to_turn_in: bool,
+    summary: String,
+    target_item_id: String,
+}
+
+#[derive(Serialize)]
 struct GameView {
     seed: u64,
     turn: u64,
@@ -292,6 +328,8 @@ struct GameView {
     props: Vec<DungeonPropPlacement>,
     stances: Vec<StanceView>,
     initiative_queue: Vec<InitiativeEntry>,
+    active_dialogue: Option<ActiveDialogueView>,
+    quests: Vec<QuestView>,
     region_name: String,
     can_rest: bool,
 }
@@ -908,7 +946,6 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
     let actors = state
         .actors
         .iter()
-        .filter(|a| a.is_player || a.is_alive())
         .map(|a| {
             let zone_summaries = HitZone::ALL
                 .iter()
@@ -1005,18 +1042,52 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
                 0.75
             };
 
-            let visual_armour = a
+            let mut visual_armour: Vec<EquippedVisualPiece> = a
                 .equipment
                 .armour
                 .values()
                 .filter_map(|inst| armour_visual_from_inst(inst, reg))
                 .collect();
 
-            let visual_cloak = a
+            let mut visual_cloak = a
                 .equipment
                 .accessories
                 .get(&AccessorySlot::Cloak)
                 .and_then(|inst| cloak_visual_from_inst(inst, reg));
+
+            // Preserve corpse visual armour/cloak after equipment has been dropped as loot
+            if !a.is_alive() && visual_armour.is_empty() && !a.corpse_armour_visuals.is_empty() {
+                for (zone_opt, def_id, mat_id) in &a.corpse_armour_visuals {
+                    let mat = reg.materials.get(mat_id);
+                    if let Some(_z) = zone_opt {
+                        if let Some(def) = reg.armour.get(def_id) {
+                            visual_armour.push(EquippedVisualPiece {
+                                zone: Some(def.zone),
+                                armour_class: def.armour_class,
+                                silhouette: def.silhouette.clone(),
+                                color_rgb: mat.map(|m| m.color_rgb).unwrap_or([160, 165, 175]),
+                                trim_rgb: mat.map(|m| m.trim_rgb).unwrap_or([110, 95, 78]),
+                                metalness: mat.map(|m| m.metalness).unwrap_or(0.0),
+                                roughness: mat.map(|m| m.roughness).unwrap_or(0.7),
+                            });
+                        }
+                    } else if visual_cloak.is_none() {
+                        if let Some(def) = reg.accessories.get(def_id) {
+                            if def.slot_kind == AccessoryKind::Cloak {
+                                visual_cloak = Some(EquippedVisualPiece {
+                                    zone: None,
+                                    armour_class: ArmourClass::Padded,
+                                    silhouette: def.silhouette.clone(),
+                                    color_rgb: mat.map(|m| m.color_rgb).unwrap_or([122, 94, 72]),
+                                    trim_rgb: mat.map(|m| m.trim_rgb).unwrap_or([205, 168, 92]),
+                                    metalness: mat.map(|m| m.metalness).unwrap_or(0.0),
+                                    roughness: mat.map(|m| m.roughness).unwrap_or(0.9),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
 
             let visual_main_hand = a
                 .equipment
@@ -1029,6 +1100,26 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
                 .as_ref()
                 .and_then(|i| weapon_visual_from_inst(i, reg, true));
 
+            let quest_marker = if a.is_friendly_npc() {
+                let mut marker: Option<String> = None;
+                for q in reg.quests.values() {
+                    if q.giver_role == a.role {
+                        let st = state.quest_status(&q.id);
+                        if st != QuestStatus::Completed && state.player_has_item_def(&q.target_item_id) {
+                            marker = Some("ready".to_string());
+                            break;
+                        } else if st == QuestStatus::NotStarted {
+                            marker = Some("available".to_string());
+                        } else if st == QuestStatus::Active && marker.is_none() {
+                            marker = Some("active".to_string());
+                        }
+                    }
+                }
+                marker
+            } else {
+                None
+            };
+
             ActorView {
                 id: a.id,
                 name: a.name.clone(),
@@ -1036,6 +1127,9 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
                 faction: a.faction.clone(),
                 color_hex: a.color_hex.clone(),
                 is_player: a.is_player,
+                is_friendly_npc: a.is_friendly_npc(),
+                dialogue_id: a.dialogue_id.clone(),
+                quest_marker,
                 alive: a.is_alive(),
                 x: a.footprint.x,
                 y: a.footprint.y,
@@ -1054,6 +1148,8 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
                 light_radius: a.light_radius(reg),
                 model_id: a.model_id.clone(),
                 model_scale: a.model_scale,
+                mass_kg: a.mass_kg,
+                death_info: a.death_info.clone(),
                 palette_overrides: a.palette_overrides.clone(),
                 visual_armour,
                 visual_cloak,
@@ -1168,11 +1264,78 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
     let zone_id = match state.zone_id {
         ZoneId::Village => "Village".to_string(),
         ZoneId::Keep => "Keep".to_string(),
+        ZoneId::Frontier => "Frontier".to_string(),
     };
     let static_meshes = match state.zone_id {
         ZoneId::Village => build_village_static_meshes(),
-        ZoneId::Keep => Vec::new(),
+        ZoneId::Keep | ZoneId::Frontier => Vec::new(),
     };
+
+    let active_dialogue = state.active_dialogue.as_ref().and_then(|active| {
+        let dlg = reg.dialogues.get(&active.dialogue_id)?;
+        let node = dlg.find_node(&active.node_id)?;
+        let speaker_name = state
+            .actors
+            .iter()
+            .find(|a| a.id == active.npc_id)
+            .map(|a| a.name.clone())
+            .unwrap_or_else(|| dlg.speaker_title.clone());
+        let choices = state
+            .visible_choices_for_active_dialogue(reg)
+            .into_iter()
+            .map(|ch| DialogueChoiceView {
+                id: ch.id.clone(),
+                label: ch.label.clone(),
+            })
+            .collect();
+        Some(ActiveDialogueView {
+            npc_id: active.npc_id,
+            speaker_name,
+            speaker_title: dlg.speaker_title.clone(),
+            node_id: node.id.clone(),
+            text: node.text.clone(),
+            choices,
+        })
+    });
+
+    let quests: Vec<QuestView> = reg
+        .quests
+        .values()
+        .map(|q| {
+            let st = state.quest_status(&q.id);
+            let ready = state.is_quest_ready_to_turn_in(&q.id, reg);
+            let status_str = match st {
+                QuestStatus::NotStarted => "NotStarted",
+                QuestStatus::Active => {
+                    if ready {
+                        "Ready"
+                    } else {
+                        "Active"
+                    }
+                }
+                QuestStatus::Completed => "Completed",
+            };
+            let summary = match st {
+                QuestStatus::NotStarted => q.summary_active.clone(),
+                QuestStatus::Active => {
+                    if ready {
+                        q.summary_ready.clone()
+                    } else {
+                        q.summary_active.clone()
+                    }
+                }
+                QuestStatus::Completed => q.summary_completed.clone(),
+            };
+            QuestView {
+                id: q.id.clone(),
+                title: q.title.clone(),
+                status: status_str.to_string(),
+                ready_to_turn_in: ready,
+                summary,
+                target_item_id: q.target_item_id.clone(),
+            }
+        })
+        .collect();
 
     GameView {
         seed: state.seed,
@@ -1195,9 +1358,11 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
         actors,
         ground_items,
         decals,
-        props: reg.tile_theme.props.clone(),
+        props: state.props.clone(),
         stances,
         initiative_queue,
+        active_dialogue,
+        quests,
         region_name: state.region.region_name.clone(),
         can_rest: state.can_player_rest(),
     }
@@ -1214,6 +1379,7 @@ pub fn serve(
     println!("Listening on http://{addr}");
     let _ = io::stdout().flush();
 
+    let forge = Arc::new(Mutex::new(ForgeRuntime::from_data_dir(&data_dir)));
     let shared = Arc::new(Mutex::new(ServerState {
         data_dir,
         registry,
@@ -1224,8 +1390,9 @@ pub fn serve(
         match stream {
             Ok(stream) => {
                 let st = Arc::clone(&shared);
+                let fg = Arc::clone(&forge);
                 thread::spawn(move || {
-                    let _ = handle_client(stream, st);
+                    let _ = handle_client(stream, st, fg);
                 });
             }
             Err(err) => eprintln!("Accept error: {err}"),
@@ -1234,7 +1401,11 @@ pub fn serve(
     Ok(())
 }
 
-fn handle_client(mut stream: TcpStream, shared: Arc<Mutex<ServerState>>) -> io::Result<()> {
+fn handle_client(
+    mut stream: TcpStream,
+    shared: Arc<Mutex<ServerState>>,
+    forge: Arc<Mutex<ForgeRuntime>>,
+) -> io::Result<()> {
     let cloned = stream.try_clone()?;
     let mut reader = BufReader::new(cloned);
 
@@ -1284,6 +1455,12 @@ fn handle_client(mut stream: TcpStream, shared: Arc<Mutex<ServerState>>) -> io::
             "text/html; charset=utf-8",
             MODEL_LAB_HTML.as_bytes(),
         ),
+        ("GET", "/duel") | ("GET", "/duel/") => write_response(
+            &mut stream,
+            200,
+            "text/html; charset=utf-8",
+            DUEL_LAB_HTML.as_bytes(),
+        ),
         ("GET", "/sprite_baker.js") => write_response(
             &mut stream,
             200,
@@ -1296,6 +1473,95 @@ fn handle_client(mut stream: TcpStream, shared: Arc<Mutex<ServerState>>) -> io::
             "application/javascript; charset=utf-8",
             QUATERNIUS_LOADER_JS.as_bytes(),
         ),
+        ("GET", "/swordplay_solver.js") => write_response(
+            &mut stream,
+            200,
+            "application/javascript; charset=utf-8",
+            SWORDPLAY_SOLVER_JS.as_bytes(),
+        ),
+        ("GET", "/cannon-es.js") => write_response(
+            &mut stream,
+            200,
+            "application/javascript; charset=utf-8",
+            CANNON_ES_JS.as_bytes(),
+        ),
+        ("GET", "/ragdoll_physics.js") => write_response(
+            &mut stream,
+            200,
+            "application/javascript; charset=utf-8",
+            RAGDOLL_PHYSICS_JS.as_bytes(),
+        ),
+        ("GET", "/api/forge/config") => {
+            let json = {
+                let guard = forge.lock().unwrap();
+                serde_json::to_vec(guard.config()).unwrap()
+            };
+            write_response(&mut stream, 200, "application/json", &json)
+        }
+        ("POST", "/api/forge/compile") => {
+            let parsed: Result<forge_schema::CreatureSpec, _> = serde_json::from_slice(&body);
+            match parsed {
+                Ok(spec) => {
+                    let res = {
+                        let mut guard = forge.lock().unwrap();
+                        guard.compile_dynamic_creature(&spec)
+                    };
+                    match res {
+                        Ok((hash, glb, clips)) => {
+                            let resp = serde_json::json!({
+                                "id": format!("gen_{hash}"),
+                                "url": format!("/api/forge/gen/{hash}.glb"),
+                                "bytes": glb.len(),
+                                "clips": clips,
+                            });
+                            let bytes = serde_json::to_vec(&resp).unwrap();
+                            write_response(&mut stream, 200, "application/json", &bytes)
+                        }
+                        Err(err) => {
+                            let msg = serde_json::json!({ "error": err }).to_string();
+                            write_response(&mut stream, 400, "application/json", msg.as_bytes())
+                        }
+                    }
+                }
+                Err(err) => {
+                    let msg = serde_json::json!({ "error": err.to_string() }).to_string();
+                    write_response(&mut stream, 400, "application/json", msg.as_bytes())
+                }
+            }
+        }
+        ("GET", p) if p.starts_with("/api/forge/creature/") && p.ends_with(".glb") => {
+            let id = &p["/api/forge/creature/".len()..p.len() - 4];
+            let res = {
+                let mut guard = forge.lock().unwrap();
+                guard.compile_creature_recipe(id)
+            };
+            match res {
+                Ok(bytes) => write_response(&mut stream, 200, "model/gltf-binary", &bytes),
+                Err(err) => write_response(&mut stream, 404, "text/plain", err.as_bytes()),
+            }
+        }
+        ("GET", p) if p.starts_with("/api/forge/item/") && p.ends_with(".glb") => {
+            let id = &p["/api/forge/item/".len()..p.len() - 4];
+            let res = {
+                let mut guard = forge.lock().unwrap();
+                guard.compile_item_recipe(id)
+            };
+            match res {
+                Ok(bytes) => write_response(&mut stream, 200, "model/gltf-binary", &bytes),
+                Err(err) => write_response(&mut stream, 404, "text/plain", err.as_bytes()),
+            }
+        }
+        ("GET", p) if p.starts_with("/api/forge/gen/") && p.ends_with(".glb") => {
+            let hash = &p["/api/forge/gen/".len()..p.len() - 4];
+            let bytes_opt = {
+                let guard = forge.lock().unwrap();
+                guard.get_dynamic_glb(hash)
+            };
+            match bytes_opt {
+                Some(bytes) => write_response(&mut stream, 200, "model/gltf-binary", &bytes),
+                None => write_response(&mut stream, 404, "text/plain", b"Not Found"),
+            }
+        }
         ("GET", p) if p.starts_with("/assets/quaternius/") => {
             let rel_raw = &p["/assets/quaternius/".len()..];
             let rel = rel_raw.replace("%20", " ");
@@ -1408,6 +1674,22 @@ fn handle_client(mut stream: TcpStream, shared: Arc<Mutex<ServerState>>) -> io::
                 }
             }
         }
+        ("GET", "/api/duel_catalog") => {
+            let (data_dir, registry) = {
+                let guard = shared.lock().unwrap();
+                (guard.data_dir.clone(), guard.registry.clone())
+            };
+            match models::build_duel_catalog_response(&data_dir, &registry) {
+                Ok(resp) => {
+                    let json = serde_json::to_vec(&resp).unwrap();
+                    write_response(&mut stream, 200, "application/json", &json)
+                }
+                Err(err) => {
+                    let msg = serde_json::json!({ "error": err }).to_string();
+                    write_response(&mut stream, 500, "application/json", msg.as_bytes())
+                }
+            }
+        }
         ("GET", "/favicon.ico") => write_response(&mut stream, 204, "image/x-icon", b""),
         ("GET", "/api/health") => {
             write_response(&mut stream, 200, "application/json", br#"{"ok":true}"#)
@@ -1444,7 +1726,7 @@ fn handle_client(mut stream: TcpStream, shared: Arc<Mutex<ServerState>>) -> io::
                 serde_json::from_slice(&body).unwrap_or(ResetRequest { seed: None });
             let mut guard = shared.lock().unwrap();
             let new_seed = req.seed.unwrap_or(guard.game.seed);
-            match GameState::new_village(new_seed, &guard.registry) {
+            match GameState::new_frontier(new_seed, &guard.registry) {
                 Ok(new_game) => {
                     guard.game = new_game;
                     let view = build_game_view(&guard.game, &guard.registry);
@@ -1763,6 +2045,86 @@ mod tests {
             !SPRITE_BAKER_JS.contains("if (zone === \"Head\")")
                 && !SPRITE_BAKER_JS.contains("else if (zone === \"Torso\")"),
             "sprite_baker.js must not contain hardcoded zone armour geometry branches"
+        );
+        assert!(!CANNON_ES_JS.is_empty());
+        assert!(!RAGDOLL_PHYSICS_JS.is_empty());
+        assert!(!DUEL_LAB_HTML.is_empty());
+        assert!(!SWORDPLAY_SOLVER_JS.is_empty());
+        assert!(DUEL_LAB_HTML.contains("__DUEL_LAB_STATUS"));
+        assert!(DUEL_LAB_HTML.contains("/api/duel_catalog"));
+        assert!(DUEL_LAB_HTML.contains("/swordplay_solver.js"));
+        assert!(SPRITE_BAKER_JS.contains("renderDuel"));
+        assert!(SPRITE_BAKER_JS.contains("resolveActorSwordplaySpec"));
+        assert!(CLIENT_HTML.contains("/cannon-es.js"));
+        assert!(CLIENT_HTML.contains("/ragdoll_physics.js"));
+        assert!(CLIENT_HTML.contains("/swordplay_solver.js"));
+        assert!(CLIENT_HTML.contains("getOrRollStrikeZone"));
+    }
+
+    #[test]
+    fn test_duel_catalog_and_longsword_recipe_compile() {
+        let dir = test_data_dir();
+        let reg = ContentRegistry::load_from_dir(&dir).unwrap();
+        let cat = models::build_duel_catalog_response(&dir, &reg).unwrap();
+        assert!(
+            cat.weapons.len() >= 6,
+            "expected multiple melee weapons for duel lab"
+        );
+        assert!(
+            cat.weapons.iter().any(|w| w.id == "longsword" && w.hand_slot == "TwoHand"),
+            "longsword 2H weapon must be present in duel catalog"
+        );
+        assert!(
+            cat.weapons.iter().any(|w| w.id == "spear" && w.hand_slot == "TwoHand"),
+            "spear 2H weapon must be present in duel catalog"
+        );
+        assert!(
+            !cat.offhand_weapons.is_empty(),
+            "offhand shield/dagger options required"
+        );
+        assert!(
+            cat.opponents.iter().any(|o| o.id == "human")
+                && cat.opponents.iter().any(|o| o.id == "goblin"),
+            "duel catalog must include both human and goblin opponents"
+        );
+        let mut forge = ForgeRuntime::from_data_dir(&dir);
+        let longsword_glb = forge
+            .compile_item_recipe("longsword")
+            .expect("compile longsword recipe");
+        assert_eq!(&longsword_glb[0..4], b"glTF");
+        assert!(longsword_glb.len() > 500);
+        let goblin_glb = forge
+            .compile_creature_recipe("goblin")
+            .expect("compile goblin creature recipe");
+        assert_eq!(&goblin_glb[0..4], b"glTF");
+        assert!(goblin_glb.len() > 1000);
+    }
+
+    #[test]
+    fn test_game_view_keeps_persistent_corpses_with_death_info() {
+        let reg = ContentRegistry::load_from_dir(&test_data_dir()).unwrap();
+        let mut state = GameState::new_watchtower(42, &reg).unwrap();
+        let cap_id = state.actors.iter().find(|a| a.role == "captain").unwrap().id;
+        state.actors[0].footprint = rpg_core::grid::Footprint::new(28, 23, 2, 2);
+        if let Some(cap) = state.actors.iter_mut().find(|a| a.id == cap_id) {
+            cap.hp = 1;
+            cap.facing = (1, 0);
+        }
+        step_action(&mut state, &reg, PlayerAction::Attack { target_id: cap_id });
+        let view = build_game_view(&state, &reg);
+        let corpse = view
+            .actors
+            .iter()
+            .find(|a| a.id == cap_id)
+            .expect("slain enemy must remain in GameView as a persistent corpse");
+        assert!(!corpse.alive);
+        assert_eq!(corpse.anim_state, "dead");
+        assert!(corpse.mass_kg > 0.0);
+        assert!(corpse.death_info.is_some());
+        assert!(corpse.visual_main_hand.is_none());
+        assert!(
+            !corpse.visual_armour.is_empty(),
+            "corpse view retains visual armour snapshot while loot is on the floor"
         );
     }
 

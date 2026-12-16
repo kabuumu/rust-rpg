@@ -1,0 +1,101 @@
+# Procedural texture catalog (zero material presets hardcoded in Rust).
+# Game logic can add entries here or declare inline `base_rgb` + `pattern` directly on any MaterialSpec.
+
+[textures.skin_weathered]
+base_rgb = [178, 140, 112]
+grain_amp = 0.08
+default_roughness = 0.78
+default_metallic = 0.0
+pattern = "mottled"
+pattern_scale = [2, 2]
+pattern_blend = 0.45
+
+[textures.cloth_rough]
+base_rgb = [124, 90, 80]
+grain_amp = 0.09
+default_roughness = 0.88
+default_metallic = 0.0
+pattern = "weave"
+pattern_scale = [2, 2]
+pattern_blend = 0.50
+
+[textures.leather_boiled]
+base_rgb = [130, 94, 68]
+grain_amp = 0.08
+default_roughness = 0.72
+default_metallic = 0.04
+pattern = "noise"
+pattern_scale = [1, 1]
+pattern_blend = 0.0
+
+[textures.iron_hammered]
+base_rgb = [168, 174, 184]
+grain_amp = 0.09
+default_roughness = 0.64
+default_metallic = 0.22
+pattern = "cells"
+pattern_scale = [4, 4]
+pattern_blend = 0.55
+
+[textures.mail_dark]
+base_rgb = [130, 136, 148]
+grain_amp = 0.10
+default_roughness = 0.68
+default_metallic = 0.20
+pattern = "links"
+pattern_scale = [4, 4]
+pattern_blend = 0.60
+
+[textures.bone_aged]
+base_rgb = [204, 192, 162]
+grain_amp = 0.07
+default_roughness = 0.74
+default_metallic = 0.0
+pattern = "streaks"
+pattern_scale = [1, 4]
+pattern_blend = 0.65
+
+[textures.wood_oak]
+base_rgb = [142, 104, 72]
+grain_amp = 0.08
+default_roughness = 0.82
+default_metallic = 0.0
+pattern = "streaks"
+pattern_scale = [3, 8]
+pattern_blend = 0.65
+
+[textures.chitin_dark]
+base_rgb = [112, 120, 134]
+grain_amp = 0.08
+default_roughness = 0.66
+default_metallic = 0.16
+pattern = "bands"
+pattern_scale = [1, 8]
+pattern_blend = 0.50
+
+[textures.fur_rat]
+base_rgb = [122, 110, 98]
+grain_amp = 0.10
+default_roughness = 0.86
+default_metallic = 0.0
+pattern = "streaks"
+pattern_scale = [1, 3]
+pattern_blend = 0.65
+
+[textures.fur_wolf]
+base_rgb = [132, 136, 144]
+grain_amp = 0.10
+default_roughness = 0.84
+default_metallic = 0.0
+pattern = "streaks"
+pattern_scale = [1, 3]
+pattern_blend = 0.65
+
+[textures.scale_viper]
+base_rgb = [108, 124, 96]
+grain_amp = 0.10
+default_roughness = 0.56
+default_metallic = 0.08
+pattern = "scales"
+pattern_scale = [4, 4]
+pattern_blend = 0.65

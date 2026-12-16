@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 pub enum ZoneId {
     Village,
     Keep,
+    Frontier,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -15,6 +16,7 @@ pub enum TileSurface {
     Dirt = 3,
     WoodFloor = 4,
     KeepStone = 5,
+    PlasterWall = 6,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

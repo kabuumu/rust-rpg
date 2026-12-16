@@ -1,0 +1,89 @@
+{
+  "id": "cottage_roof",
+  "name": "Pitched Village Roof",
+  "footprint": [8, 8],
+  "scale": 1.0,
+  "surface_class": "env",
+  "materials": {
+    "timber": { "rgb": [92, 64, 40], "metalness": 0.02, "roughness": 0.86, "texture": "wood" },
+    "shingle": { "rgb": [146, 74, 52], "metalness": 0.02, "roughness": 0.86, "texture": "shingle" },
+    "shingle_hi": { "rgb": [162, 86, 60], "metalness": 0.02, "roughness": 0.84, "texture": "shingle" },
+    "brick": { "rgb": [116, 108, 104], "metalness": 0.04, "roughness": 0.88, "texture": "brick" },
+    "cap": { "rgb": [142, 138, 134], "metalness": 0.04, "roughness": 0.86, "texture": "flagstone" }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 1.62, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "timber",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [8.48, 8.48],
+      "top": [8.42, 8.42],
+      "height": 0.14,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "shingle",
+      "offset": [0.0, 0.14, 0.0],
+      "kind": "frustum",
+      "bottom": [8.46, 8.46],
+      "top": [6.30, 7.10],
+      "height": 0.56,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "shingle_hi",
+      "offset": [0.0, 0.70, 0.0],
+      "kind": "frustum",
+      "bottom": [6.30, 7.10],
+      "top": [3.90, 5.80],
+      "height": 0.56,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "shingle",
+      "offset": [0.0, 1.26, 0.0],
+      "kind": "frustum",
+      "bottom": [3.90, 5.80],
+      "top": [1.30, 4.70],
+      "height": 0.52,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "timber",
+      "offset": [0.0, 1.78, 0.0],
+      "kind": "frustum",
+      "bottom": [0.46, 4.82],
+      "top": [0.36, 4.74],
+      "height": 0.16,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "brick",
+      "offset": [-1.85, 0.55, -1.55],
+      "kind": "frustum",
+      "bottom": [0.96, 0.96],
+      "top": [0.88, 0.88],
+      "height": 1.65,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "cap",
+      "offset": [-1.85, 2.20, -1.55],
+      "kind": "frustum",
+      "bottom": [1.06, 1.06],
+      "top": [1.02, 1.02],
+      "height": 0.12,
+      "sides": 4
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+[package]
+name = "forge-cli"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "forge"
+path = "src/main.rs"
+
+[dependencies]
+forge-schema = { path = "../forge-schema" }
+forge-geom = { path = "../forge-geom" }
+forge-anim = { path = "../forge-anim" }
+forge-export = { path = "../forge-export" }
+tiny_http = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

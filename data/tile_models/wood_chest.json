@@ -1,0 +1,67 @@
+{
+  "id": "wood_chest",
+  "name": "Banded Wood Chest",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "materials": {
+    "wood": { "rgb": [126, 84, 48], "metalness": 0.02, "roughness": 0.84, "texture": "wood" },
+    "iron": { "rgb": [96, 102, 114], "metalness": 0.84, "roughness": 0.36, "texture": "metal" },
+    "brass": { "rgb": [214, 174, 86], "metalness": 0.86, "roughness": 0.28 }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.01, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "wood",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.76, 0.52],
+      "top": [0.78, 0.54],
+      "height": 0.42,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "wood",
+      "offset": [0.0, 0.42, 0.0],
+      "kind": "frustum",
+      "bottom": [0.78, 0.54],
+      "top": [0.70, 0.44],
+      "height": 0.14,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "iron",
+      "offset": [-0.26, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.08, 0.56],
+      "top": [0.08, 0.56],
+      "height": 0.54,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "iron",
+      "offset": [0.26, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.08, 0.56],
+      "top": [0.08, 0.56],
+      "height": 0.54,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "brass",
+      "offset": [0.0, 0.32, 0.28],
+      "kind": "frustum",
+      "bottom": [0.12, 0.06],
+      "top": [0.12, 0.06],
+      "height": 0.14,
+      "sides": 4
+    }
+  ]
+}

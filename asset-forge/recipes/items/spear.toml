@@ -1,0 +1,63 @@
+name = "spear"
+
+[contact]
+kind = "point"
+local_point = [0.0, 1.36, 0.0]
+local_axis = [0.0, 1.0, 0.0]
+strike_normal = [0.0, 1.0, 0.0]
+
+[materials.wood_oak]
+texture = "wood_oak"
+roughness = 0.82
+metallic = 0.0
+
+[materials.iron_hammered]
+texture = "iron_hammered"
+roughness = 0.62
+metallic = 0.24
+
+# Oak spear shaft centered at grip (0, 0, 0) extending along +Y
+[[parts]]
+kind = "lathe"
+offset = [0.0, -0.55, 0.0]
+rotation = [0.0, 0.0, 0.0]
+material_id = "wood_oak"
+segments = 6
+hard_edges = true
+closed = true
+profile = [
+  [0.016, 0.00],
+  [0.018, 0.85],
+  [0.017, 1.65],
+]
+
+# Iron socket collar
+[[parts]]
+kind = "lathe"
+offset = [0.0, 1.06, 0.0]
+rotation = [0.0, 0.0, 0.0]
+material_id = "iron_hammered"
+segments = 6
+hard_edges = true
+closed = true
+profile = [
+  [0.021, 0.00],
+  [0.023, 0.06],
+  [0.018, 0.10],
+]
+
+# Leaf-bladed iron spearhead
+[[parts]]
+kind = "profile_extrude"
+offset = [0.0, 1.14, 0.0]
+rotation = [0.0, 0.0, 0.0]
+material_id = "iron_hammered"
+thickness = 0.020
+bevel = 0.008
+points = [
+  [-0.014, 0.0],
+  [0.014, 0.0],
+  [0.036, 0.09],
+  [0.0, 0.26],
+  [-0.036, 0.09],
+]

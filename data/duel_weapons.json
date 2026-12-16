@@ -1,0 +1,78 @@
+{
+  "default_fighter1": {
+    "main_hand": "arming_sword",
+    "off_hand": "heater_shield",
+    "armoured": true
+  },
+  "default_fighter2": {
+    "main_hand": "longsword",
+    "off_hand": "",
+    "armoured": true
+  },
+  "opponents": [
+    {
+      "id": "human",
+      "name": "Human",
+      "role": "skirmisher",
+      "model_id": "human",
+      "idle_height": 1.72,
+      "default_main_hand": "longsword",
+      "default_off_hand": "",
+      "armoured": true,
+      "tint": [255, 222, 212]
+    },
+    {
+      "id": "goblin",
+      "name": "Goblin",
+      "role": "goblin",
+      "model_id": "goblin",
+      "idle_height": 1.15,
+      "default_main_hand": "goblin_shiv",
+      "default_off_hand": "heater_shield",
+      "armoured": true,
+      "tint": [242, 250, 232]
+    }
+  ],
+  "armour_sets": {
+    "fighter1": ["kettle_helm", "steel_cuirass", "plate_gauntlets", "steel_greaves", "sabatons"],
+    "fighter2": ["kettle_helm", "steel_cuirass", "plate_gauntlets", "steel_greaves", "sabatons"]
+  },
+  "weapon_kinematics": {
+    "arming_sword": { "contact_y": 0.64, "tip_y": 0.88 },
+    "bandit_shortsword": { "contact_y": 0.56, "tip_y": 0.78 },
+    "rondel_dagger": { "contact_y": 0.42, "tip_y": 0.44 },
+    "goblin_shiv": { "contact_y": 0.38, "tip_y": 0.42 },
+    "battle_axe": { "contact_y": 0.68, "tip_y": 0.76 },
+    "raven_warhammer": { "contact_y": 0.68, "tip_y": 0.84 },
+    "ogre_greatclub": { "contact_y": 0.96, "tip_y": 1.20, "offhand_grip_y": -0.16 },
+    "heater_shield": { "contact_y": 0.06, "tip_y": 0.30 }
+  },
+  "extra_weapons": [
+    {
+      "id": "longsword",
+      "name": "Two-Handed Longsword",
+      "hand_slot": "TwoHand",
+      "weapon_class": "Longsword",
+      "attack_style": "slash_2h",
+      "silhouette": "longsword",
+      "material_id": "steel",
+      "visual_length": 1.18,
+      "contact_y": 0.88,
+      "tip_y": 1.12,
+      "offhand_grip_y": -0.16
+    },
+    {
+      "id": "spear",
+      "name": "Winged War Spear",
+      "hand_slot": "TwoHand",
+      "weapon_class": "Polearm",
+      "attack_style": "thrust_2h",
+      "silhouette": "spear",
+      "material_id": "steel",
+      "visual_length": 1.42,
+      "contact_y": 1.36,
+      "tip_y": 1.40,
+      "offhand_grip_y": 0.44
+    }
+  ]
+}

@@ -294,6 +294,7 @@
       parent: -1,
       mesh: n.mesh,
       skin: n.skin,
+      extras: n.extras || null,
     }));
     const nodeByName = new Map();
     for (const n of nodes) {
@@ -383,6 +384,27 @@
         const weights = attrs.WEIGHTS_0 !== undefined
           ? readAccessor(gltf, buffers, attrs.WEIGHTS_0)
           : new Float32Array(vertCount * 4);
+        let colors;
+        if (attrs.COLOR_0 !== undefined) {
+          const rawC = readAccessor(gltf, buffers, attrs.COLOR_0);
+          const accC = gltf.accessors[attrs.COLOR_0];
+          const compCount = TYPE_COUNTS[accC.type] || 4;
+          const normDiv = accC.componentType === 5121 ? 255.0 : (accC.componentType === 5123 ? 65535.0 : 1.0);
+          if (compCount === 4 && normDiv === 1.0 && rawC instanceof Float32Array) {
+            colors = rawC;
+          } else {
+            colors = new Float32Array(vertCount * 4);
+            for (let i = 0; i < vertCount; i++) {
+              colors[i * 4] = (rawC[i * compCount] ?? 1.0) / normDiv;
+              colors[i * 4 + 1] = (rawC[i * compCount + 1] ?? 1.0) / normDiv;
+              colors[i * 4 + 2] = (rawC[i * compCount + 2] ?? 1.0) / normDiv;
+              colors[i * 4 + 3] = compCount >= 4 ? (rawC[i * compCount + 3] ?? 1.0) / normDiv : 1.0;
+            }
+          }
+        } else {
+          colors = new Float32Array(vertCount * 4);
+          colors.fill(1.0);
+        }
 
         for (let i = 0; i < pos.length; i += 3) {
           const lx = pos[i], ly = pos[i + 1], lz = pos[i + 2];
@@ -416,6 +438,7 @@
         bindAttr(2, uv, 2);
         bindAttr(3, joints, 4);
         bindAttr(4, weights, 4);
+        bindAttr(5, colors, 4);
 
         let ibo = null;
         let indexType = gl.UNSIGNED_SHORT;
@@ -438,6 +461,8 @@
 
         primitives.push({
           nodeName: n.name,
+          nodeKind: (n.extras && n.extras.kind) || null,
+          layerTag: (n.extras && n.extras.layer_tag) || null,
           vao,
           ibo,
           indexType,
@@ -463,6 +488,7 @@
 
     const pelvisNode = nodeByName.get("pelvis");
     const pelvisHeight = pelvisNode ? Math.max(0.1, pelvisNode.translation[2] || pelvisNode.translation[1] || 0.9) : 0.9;
+    const embeddedClips = extractEmbeddedClips(gltf, buffers, nodes);
 
     return {
       url,
@@ -471,11 +497,40 @@
       sceneRoots,
       skin,
       primitives,
+      embeddedClips,
       minY,
       maxY,
       height: Math.max(0.1, maxY - minY),
       pelvisHeight,
     };
+  }
+
+  function extractEmbeddedClips(gltf, buffers, nodes) {
+    const clips = new Map();
+    for (const anim of (gltf.animations || [])) {
+      const tracks = new Map();
+      let duration = 0.05;
+      for (const ch of (anim.channels || [])) {
+        const node = nodes[ch.target.node];
+        if (!node || !node.name) continue;
+        const path = ch.target.path;
+        if (path !== "rotation" && path !== "translation") continue;
+        const samp = anim.samplers[ch.sampler];
+        const times = readAccessor(gltf, buffers, samp.input);
+        const values = readAccessor(gltf, buffers, samp.output);
+        if (times.length > 0) {
+          duration = Math.max(duration, times[times.length - 1]);
+        }
+        let entry = tracks.get(node.name);
+        if (!entry) {
+          entry = {};
+          tracks.set(node.name, entry);
+        }
+        entry[path] = { times, values };
+      }
+      clips.set(anim.name, { name: anim.name, duration, tracks });
+    }
+    return clips;
   }
 
   async function loadAnimations(url) {
@@ -736,6 +791,9 @@
           for (const e of Object.values(this.manifest.enemies_by_role || {})) {
             if (e && e.url) modelUrls.add(e.url);
           }
+          for (const e of Object.values(this.manifest.enemies_by_model_id || {})) {
+            if (e && e.url) modelUrls.add(e.url);
+          }
           for (const w of Object.values(this.manifest.weapons_by_silhouette || {})) {
             if (w && w.url) modelUrls.add(w.url);
           }
@@ -875,12 +933,15 @@
     }
 
     evaluatePose(model, clipName, timeSec, loop = true) {
-      const clip = this.animBank ? (this.animBank.clips.get(clipName) || this.animBank.clips.get("Idle_Loop")) : null;
+      const hasEmbedded = !!(model.embeddedClips && model.embeddedClips.size > 0);
+      const clip = hasEmbedded
+        ? (model.embeddedClips.get(clipName) || model.embeddedClips.get("Idle") || model.embeddedClips.values().next().value || null)
+        : (this.animBank ? (this.animBank.clips.get(clipName) || this.animBank.clips.get("Idle_Loop")) : null);
       const t = clip ? (loop ? ((timeSec % clip.duration) + clip.duration) % clip.duration : Math.max(0, Math.min(clip.duration, timeSec))) : 0;
 
       const worldMats = new Array(model.nodes.length);
-      const pelvisScale = this.animBank ? (model.pelvisHeight / this.animBank.animPelvisH) : 1.0;
-      const animRestPelvis = this.animBank ? this.animBank.restPelvisT : [0, 0, 0.9];
+      const pelvisScale = (!hasEmbedded && this.animBank) ? (model.pelvisHeight / this.animBank.animPelvisH) : 1.0;
+      const animRestPelvis = (!hasEmbedded && this.animBank) ? this.animBank.restPelvisT : [0, 0, 0.9];
 
       const visit = (idx, parentMat) => {
         const n = model.nodes[idx];
@@ -894,14 +955,19 @@
               const r = sampleTrack(track.rotation, t, 4, true);
               if (r) rot = r;
             }
-            if (n.name === "pelvis" && track.translation) {
-              const pt = sampleTrack(track.translation, t, 3, false);
-              if (pt) {
-                trans = [
-                  n.translation[0] + (pt[0] - animRestPelvis[0]) * pelvisScale,
-                  n.translation[1] + (pt[1] - animRestPelvis[1]) * pelvisScale,
-                  n.translation[2] + (pt[2] - animRestPelvis[2]) * pelvisScale,
-                ];
+            if (track.translation) {
+              if (hasEmbedded) {
+                const pt = sampleTrack(track.translation, t, 3, false);
+                if (pt) trans = pt;
+              } else if (n.name === "pelvis") {
+                const pt = sampleTrack(track.translation, t, 3, false);
+                if (pt) {
+                  trans = [
+                    n.translation[0] + (pt[0] - animRestPelvis[0]) * pelvisScale,
+                    n.translation[1] + (pt[1] - animRestPelvis[1]) * pelvisScale,
+                    n.translation[2] + (pt[2] - animRestPelvis[2]) * pelvisScale,
+                  ];
+                }
               }
             }
           }
@@ -938,7 +1004,7 @@
     getWeaponEntry(itemView) {
       if (!this.ready || !this.manifest || !itemView) return null;
       const map = this.manifest.weapons_by_silhouette || {};
-      return map[itemView.silhouette] || map[itemView.icon_model_id] || null;
+      return map[itemView.def_id] || map[itemView.silhouette] || map[itemView.icon_model_id] || null;
     }
 
     hasWeaponModel(itemView) {
@@ -1037,11 +1103,29 @@
       };
     }
 
+    getActorEntry(actor) {
+      if (!this.ready || !this.manifest || !actor) return null;
+      return actor.is_player
+        ? this.manifest.player
+        : ((this.manifest.enemies_by_role && this.manifest.enemies_by_role[actor.role])
+          || (this.manifest.enemies_by_model_id && this.manifest.enemies_by_model_id[actor.model_id])
+          || this.manifest.default_enemy);
+    }
+
+    getActorModel(actor) {
+      const entry = this.getActorEntry(actor);
+      if (!entry) return null;
+      const model = this.models.get(entry.url) || null;
+      if (!model) return null;
+      const baseModel = (entry.armour_zones && entry.base_body_url)
+        ? this.models.get(entry.base_body_url)
+        : null;
+      return baseModel || model;
+    }
+
     buildActorDraws(actor, rootMat, visState = 1.0, opts = {}) {
       if (!this.ready || !this.manifest) return [];
-      const entry = actor.is_player
-        ? this.manifest.player
-        : ((this.manifest.enemies_by_role && this.manifest.enemies_by_role[actor.role]) || this.manifest.default_enemy);
+      const entry = this.getActorEntry(actor);
       if (!entry) return [];
       const model = this.models.get(entry.url);
       if (!model) return [];
@@ -1053,64 +1137,181 @@
 
       const yaw = opts.yawOverride !== undefined ? opts.yawOverride : facingToYaw(actor.facing);
       const baseHeight = opts.idleHeight || 1.7;
-      const targetH = baseHeight * (actor.model_scale || 1.0) * (entry.scale_mult || 1.0);
-      const scale = targetH / primaryModel.height;
+      const scale = entry.use_native_scale
+        ? (actor.model_scale || 1.0) * (entry.scale_mult || 1.0)
+        : (baseHeight * (actor.model_scale || 1.0) * (entry.scale_mult || 1.0)) / primaryModel.height;
 
       let modelMat = mat4RotateY(rootMat, yaw);
       modelMat = mat4Translate(modelMat, 0, -primaryModel.minY * scale, 0);
       modelMat = mat4Scale(modelMat, scale, scale, scale);
 
-      const animType = opts.animType || null;
-      const animProg = opts.animProgress || 0;
-      const timeSec = opts.timeSec || 0;
-      const phaseOffset = opts.phaseOffset || 0;
+      const isCorpse = !!opts.isCorpse;
+      const ragEngine = (typeof window !== "undefined" && window.RagdollPhysics && window.RagdollPhysics.isAvailable())
+        ? window.RagdollPhysics
+        : null;
+      const canRagdoll = !!(isCorpse && ragEngine && primaryModel.skin);
+      let ragInstance = canRagdoll ? ragEngine.get(actor.id) : null;
 
-      let clipName = actor.is_player && actor.visual_main_hand ? "Sword_Idle" : "Idle_Loop";
-      let clipTime = timeSec + phaseOffset;
-      let loop = true;
+      let primaryPose = null;
+      if (!ragInstance) {
+        if (opts.poseOverride && opts.poseOverride.jointMats) {
+          primaryPose = opts.poseOverride;
+        } else {
+        const animType = opts.animType || null;
+        const animProg = opts.animProgress || 0;
+        const timeSec = opts.timeSec || 0;
+        const phaseOffset = opts.phaseOffset || 0;
 
-      if (animType === "walk" && animProg < 0.999) {
-        clipName = "Walk_Loop";
-        const clip = this.animBank && this.animBank.clips.get(clipName);
-        clipTime = animProg * (clip ? clip.duration : 1.0);
-        loop = false;
-      } else if (animType === "attack" && animProg < 0.999) {
-        clipName = "Sword_Attack";
-        const clip = this.animBank && this.animBank.clips.get(clipName);
-        clipTime = animProg * (clip ? clip.duration : 1.0);
-        loop = false;
-      } else if (animType === "windup") {
-        clipName = "Sword_Attack";
-        const clip = this.animBank && this.animBank.clips.get(clipName);
-        clipTime = 0.22 * (clip ? clip.duration : 1.0);
-        loop = false;
-      } else if (animType === "stagger" && animProg < 0.999) {
-        clipName = "Hit_Chest";
-        const clip = this.animBank && this.animBank.clips.get(clipName);
-        clipTime = animProg * (clip ? clip.duration : 1.0);
-        loop = false;
-      } else if (actor.anim_state === "dead") {
-        clipName = "Death01";
-        const clip = this.animBank && this.animBank.clips.get(clipName);
-        clipTime = clip ? clip.duration : 2.0;
-        loop = false;
+        const hasEmbedded = !!(primaryModel.embeddedClips && primaryModel.embeddedClips.size > 0);
+        const lookupClip = (name) => hasEmbedded
+          ? primaryModel.embeddedClips.get(name)
+          : (this.animBank && this.animBank.clips.get(name));
+        const cm = entry.clip_map || {};
+
+        let clipName = hasEmbedded
+          ? (cm.idle || "Idle")
+          : (actor.is_player && actor.visual_main_hand ? "Sword_Idle" : "Idle_Loop");
+        let clipTime = canRagdoll ? 0 : (timeSec + phaseOffset);
+        let loop = !canRagdoll;
+
+        if (!canRagdoll) {
+          if (animType === "walk" && animProg < 0.999) {
+            clipName = hasEmbedded ? (cm.walk || "Walk") : "Walk_Loop";
+            const clip = lookupClip(clipName);
+            clipTime = animProg * (clip ? clip.duration : 1.0);
+            loop = false;
+          } else if (animType === "attack" && animProg < 0.999) {
+            clipName = hasEmbedded ? (cm.attack || "Attack") : "Sword_Attack";
+            const clip = lookupClip(clipName);
+            clipTime = animProg * (clip ? clip.duration : 1.0);
+            loop = false;
+          } else if (animType === "windup") {
+            clipName = hasEmbedded ? (cm.windup || cm.attack || "Attack") : "Sword_Attack";
+            const clip = lookupClip(clipName);
+            clipTime = (hasEmbedded ? 0.28 : 0.22) * (clip ? clip.duration : 1.0);
+            loop = false;
+          } else if (animType === "stagger" && animProg < 0.999) {
+            clipName = hasEmbedded ? (cm.stagger || "Hit") : "Hit_Chest";
+            const clip = lookupClip(clipName);
+            clipTime = animProg * (clip ? clip.duration : 1.0);
+            loop = false;
+          } else if (actor.anim_state === "dead") {
+            clipName = hasEmbedded ? (cm.dead || "Death") : "Death01";
+            const clip = lookupClip(clipName);
+            clipTime = clip ? clip.duration : 1.0;
+            loop = false;
+          }
+        }
+
+        primaryPose = this.evaluatePose(primaryModel, clipName, clipTime, loop);
+        }
+        if (canRagdoll) {
+          ragInstance = ragEngine.ensureForGltf(actor, primaryModel, modelMat, primaryPose, opts.sceneState, {
+            fastForward: !!opts.fastForwardCorpse,
+          });
+        }
       }
+
+      const drawModelMat = ragInstance ? mat4Identity() : modelMat;
+      const drawJointMats = ragInstance ? ragInstance.jointMats : primaryPose.jointMats;
+      const poseForRetarget = ragInstance ? { jointMats: ragInstance.jointMats } : primaryPose;
+      const drawSurfClass = isCorpse ? 1.0 : 2.0; // Corpses use SURF_PROP so living actors pop crisply
+      const corpseMute = isCorpse ? 0.86 : 1.0;
 
       const poseCache = new Map();
       const getPose = (m) => {
+        if (m === primaryModel && primaryPose) return primaryPose;
         let p = poseCache.get(m.url);
         if (!p) {
-          p = this.evaluatePose(m, clipName, clipTime, loop);
+          p = this.evaluatePose(m, "Idle_Loop", 0, false);
           poseCache.set(m.url, p);
         }
         return p;
       };
 
-      const primaryPose = getPose(primaryModel);
-      const tint = entry.tint ? [entry.tint[0] / 255, entry.tint[1] / 255, entry.tint[2] / 255] : [1, 1, 1];
+      const baseTint = opts.tintOverride || entry.tint || null;
+      const tint = baseTint
+        ? [(baseTint[0] / 255) * corpseMute, (baseTint[1] / 255) * corpseMute, (baseTint[2] / 255) * corpseMute]
+        : [corpseMute, corpseMute, corpseMute];
       const draws = [];
 
-      if (entry.armour_zones) {
+      if (entry.layer_mode === "tagged") {
+        const equippedByZone = new Map();
+        for (const piece of (actor.visual_armour || [])) {
+          if (piece && piece.zone) {
+            equippedByZone.set(piece.zone, piece);
+          }
+        }
+        if (actor.visual_cloak) {
+          equippedByZone.set("Cloak", actor.visual_cloak);
+        }
+        const availableVariantsByZone = new Map();
+        for (const pr of model.primitives) {
+          if (pr.layerTag && pr.layerTag.includes(":")) {
+            const [z, v] = pr.layerTag.split(":");
+            if (!availableVariantsByZone.has(z)) availableVariantsByZone.set(z, new Set());
+            availableVariantsByZone.get(z).add(v);
+          }
+        }
+        const classFallbacks = entry.class_fallbacks || {
+          padded: "padded",
+          leather: "padded",
+          mail: "plate",
+          plate: "plate",
+        };
+        const hasAnyArmour = equippedByZone.size > 0;
+        for (const pr of model.primitives) {
+          const isArmourNode = pr.nodeKind === "armour" || pr.nodeName === "armour" || (pr.nodeName && pr.nodeName.startsWith("armour_"));
+          if (!isArmourNode) {
+            draws.push({
+              prim: pr,
+              modelMat: drawModelMat,
+              useSkinning: pr.isSkinned,
+              jointMats: drawJointMats,
+              tint,
+              recolorStrength: 0.0,
+              normalOffset: 0.0,
+              metalness: pr.metalness ?? 0.05,
+              visState,
+              surfClass: drawSurfClass,
+            });
+            continue;
+          }
+          let piece = null;
+          if (pr.layerTag) {
+            if (pr.layerTag.includes(":")) {
+              const [tagZone, tagVariant] = pr.layerTag.split(":");
+              piece = equippedByZone.get(tagZone) || null;
+              if (!piece) continue;
+              const avail = availableVariantsByZone.get(tagZone);
+              const cls = piece.armour_class || "padded";
+              const desired = (avail && avail.has(cls)) ? cls : (classFallbacks[cls] || cls);
+              if (tagVariant !== desired) continue;
+            } else {
+              piece = equippedByZone.get(pr.layerTag) || null;
+              if (!piece) continue;
+            }
+          } else {
+            if (!hasAnyArmour) continue;
+            piece = (actor.visual_armour && actor.visual_armour[0]) || null;
+          }
+          const pieceTint = (piece && Array.isArray(piece.color_rgb))
+            ? [(piece.color_rgb[0] / 255) * corpseMute, (piece.color_rgb[1] / 255) * corpseMute, (piece.color_rgb[2] / 255) * corpseMute]
+            : tint;
+          draws.push({
+            prim: pr,
+            modelMat: drawModelMat,
+            useSkinning: pr.isSkinned,
+            jointMats: drawJointMats,
+            tint: pieceTint,
+            recolorStrength: (piece && Array.isArray(piece.color_rgb)) ? 0.68 : 0.0,
+            normalOffset: 0.0,
+            metalness: (piece && typeof piece.metalness === "number") ? piece.metalness : (pr.metalness ?? 0.15),
+            visState,
+            surfClass: drawSurfClass,
+          });
+        }
+      } else if (entry.armour_zones) {
         const equippedPieces = [];
         for (const piece of (actor.visual_armour || [])) {
           const zoneMap = entry.armour_zones[piece.zone];
@@ -1151,15 +1352,15 @@
             if (masked && masked.drawCount === 0) continue;
             draws.push({
               prim: pr,
-              modelMat,
+              modelMat: drawModelMat,
               useSkinning: pr.isSkinned,
-              jointMats: primaryPose.jointMats,
-              tint: [1, 1, 1],
+              jointMats: drawJointMats,
+              tint: [corpseMute, corpseMute, corpseMute],
               recolorStrength: 0.0,
               normalOffset: 0.0,
               metalness: 0.0,
               visState,
-              surfClass: 2.0,
+              surfClass: drawSurfClass,
               iboOverride: masked ? masked.ibo : null,
               drawCountOverride: masked ? masked.drawCount : 0,
             });
@@ -1173,14 +1374,14 @@
           let jointMats = retargetedCache.get(oModel.url);
           if (!jointMats) {
             jointMats = baseModel
-              ? this.buildRetargetedJointMats(baseModel, primaryPose, oModel)
-              : getPose(oModel).jointMats;
+              ? this.buildRetargetedJointMats(baseModel, poseForRetarget, oModel)
+              : (ragInstance ? drawJointMats : getPose(oModel).jointMats);
             retargetedCache.set(oModel.url, jointMats);
           }
           const wanted = new Set(piece.nodeNames);
           const pieceTint = Array.isArray(piece.rgb)
-            ? [piece.rgb[0] / 255, piece.rgb[1] / 255, piece.rgb[2] / 255]
-            : [1, 1, 1];
+            ? [(piece.rgb[0] / 255) * corpseMute, (piece.rgb[1] / 255) * corpseMute, (piece.rgb[2] / 255) * corpseMute]
+            : [corpseMute, corpseMute, corpseMute];
           for (const pr of oModel.primitives) {
             if (!wanted.has(pr.nodeName)) continue;
             const key = `${piece.outfitKey}:${pr.nodeName}`;
@@ -1188,7 +1389,7 @@
             drawnNodes.add(key);
             draws.push({
               prim: pr,
-              modelMat,
+              modelMat: drawModelMat,
               useSkinning: pr.isSkinned,
               jointMats,
               tint: pieceTint,
@@ -1196,7 +1397,7 @@
               normalOffset: 0.008,
               metalness: piece.metalness ?? 0.0,
               visState,
-              surfClass: 2.0,
+              surfClass: drawSurfClass,
             });
           }
         }
@@ -1204,21 +1405,22 @@
         for (const pr of model.primitives) {
           draws.push({
             prim: pr,
-            modelMat,
+            modelMat: drawModelMat,
             useSkinning: pr.isSkinned,
-            jointMats: primaryPose.jointMats,
+            jointMats: drawJointMats,
             tint,
             recolorStrength: 0.0,
             metalness: 0.05,
             visState,
-            surfClass: 2.0, // SURF_ACTOR
+            surfClass: drawSurfClass,
           });
         }
       }
 
-      if (entry.attach_weapons) {
+      if (entry.attach_weapons && !isCorpse && primaryPose) {
         if (actor.visual_main_hand && this.hasWeaponModel(actor.visual_main_hand)) {
-          const handWorld = primaryPose.nodeWorldMats.get(entry.hand_r || "hand_r");
+          const handWorld = primaryPose.weaponMainWorld
+            || (primaryPose.nodeWorldMats && primaryPose.nodeWorldMats.get(entry.hand_r || "hand_r"));
           if (handWorld) {
             const wBase = mat4Mul(modelMat, handWorld);
             const wDraws = this.buildWeaponDraw(actor.visual_main_hand, wBase, "hand", visState);
@@ -1226,7 +1428,8 @@
           }
         }
         if (actor.visual_off_hand && this.hasWeaponModel(actor.visual_off_hand)) {
-          const offWorld = primaryPose.nodeWorldMats.get(entry.hand_l || "hand_l");
+          const offWorld = primaryPose.weaponOffWorld
+            || (primaryPose.nodeWorldMats && primaryPose.nodeWorldMats.get(entry.hand_l || "hand_l"));
           if (offWorld) {
             const wBase = mat4Mul(modelMat, offWorld);
             const wDraws = this.buildWeaponDraw(actor.visual_off_hand, wBase, "offhand", visState);
@@ -1245,6 +1448,7 @@
   if (typeof module !== "undefined" && module.exports) {
     module.exports = {
       QuaterniusAssetManager,
+      extractEmbeddedClips,
       computeBaseBodyMaskIntervals,
       ensureBaseVertMeta,
       getDominantJoint,

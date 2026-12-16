@@ -1,0 +1,25 @@
+{
+  "id": "sun_relic",
+  "name": "Oakhaven Sun-Relic",
+  "scale": 1.15,
+  "rot_deg": [12, -24, 0],
+  "materials": {
+    "primary": { "rgb": [232, 192, 84], "metalness": 0.90, "roughness": 0.22 },
+    "trim": { "rgb": [255, 220, 108], "metalness": 0.35, "roughness": 0.20, "emissive": 0.95, "flicker": 0.08, "pulse_hz": 2.0 },
+    "accent": { "rgb": [168, 122, 48], "metalness": 0.80, "roughness": 0.32 }
+  },
+  "parts": [
+    { "material_role": "accent", "offset": [0, -0.18, 0], "kind": "frustum", "bottom": [0.28, 0.28], "top": [0.14, 0.14], "height": 0.10, "sides": 6 },
+    { "material_role": "primary", "offset": [0, -0.08, 0], "kind": "frustum", "bottom": [0.10, 0.10], "top": [0.12, 0.12], "height": 0.16, "sides": 6 },
+    { "material_role": "primary", "offset": [0, 0.08, 0], "kind": "frustum", "bottom": [0.16, 0.16], "top": [0.30, 0.30], "height": 0.20, "sides": 6 },
+    { "material_role": "trim", "offset": [0, 0.24, 0], "kind": "ellipsoid", "radii": [0.11, 0.13, 0.11], "segments": 6 },
+    { "material_role": "primary", "offset": [0, 0.34, 0], "kind": "cone", "base": [0.16, 0.16], "height": 0.14, "sides": 4 }
+  ],
+  "light_emitter": {
+    "radius": 5.5,
+    "rgb": [255, 214, 118],
+    "offset": [0.0, 0.28, 0.0],
+    "flicker": 0.08,
+    "pulse_hz": 2.0
+  }
+}

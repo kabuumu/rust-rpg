@@ -26,7 +26,8 @@
         108
       ],
       "metalness": 0.1,
-      "roughness": 0.85
+      "roughness": 0.85,
+      "texture": "brick"
     },
     "wood": {
       "rgb": [
@@ -35,7 +36,8 @@
         52
       ],
       "metalness": 0.08,
-      "roughness": 0.8
+      "roughness": 0.8,
+      "texture": "wood"
     },
     "iron": {
       "rgb": [
@@ -44,7 +46,8 @@
         174
       ],
       "metalness": 0.85,
-      "roughness": 0.35
+      "roughness": 0.35,
+      "texture": "metal"
     },
     "brass": {
       "rgb": [

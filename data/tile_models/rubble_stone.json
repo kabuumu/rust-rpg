@@ -7,8 +7,8 @@
   "showcase_group": "tiles",
   "showcase_order": 7,
   "materials": {
-    "stone": { "rgb": [82, 86, 96], "metalness": 0.02, "roughness": 0.92 },
-    "stone_hi": { "rgb": [104, 110, 122], "metalness": 0.03, "roughness": 0.88 }
+    "stone": { "rgb": [82, 86, 96], "metalness": 0.02, "roughness": 0.92, "texture": "brick" },
+    "stone_hi": { "rgb": [104, 110, 122], "metalness": 0.03, "roughness": 0.88, "texture": "flagstone" }
   },
   "bones": [
     { "id": "root", "parent": null, "offset": [0.0, 0.008, 0.0] }

@@ -1,0 +1,200 @@
+[[dialogues]]
+id = "elder_aldric"
+speaker_title = "Elder Aldric - Village Reeve"
+
+[[dialogues.nodes]]
+id = "turn_in"
+text = "By the old lantern! You have our Sun-Relic! The warmth is returning to the square already. Will you place it back in Oakhaven's keeping?"
+entry_condition = { kind = "HasItemAndQuestNotCompleted", quest_id = "reclaim_sun_relic", item_id = "oakhaven_sun_relic" }
+
+[[dialogues.nodes.choices]]
+id = "hand_over_relic"
+label = "Here is the Sun-Relic. The sanctum is cleared."
+next_node = "completed_thanks"
+effect = { kind = "CompleteQuest", quest_id = "reclaim_sun_relic" }
+
+[[dialogues.nodes.choices]]
+id = "hold_relic"
+label = "Give me a moment longer with it."
+
+[[dialogues.nodes]]
+id = "completed_thanks"
+text = "Oakhaven owes you a blood-debt, sellsword. Take this Quicksilver Band from our vault, and let me bind your wounds whenever you pass through."
+entry_condition = { kind = "QuestStatus", quest_id = "reclaim_sun_relic", status = "Completed" }
+
+[[dialogues.nodes.choices]]
+id = "elder_heal_post"
+label = "Tend my wounds, Elder."
+next_node = "healed_note"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "bye_post"
+label = "Stay safe, Aldric."
+
+[[dialogues.nodes]]
+id = "active_check"
+text = "Still searching the Watchtower? Follow the stone road straight north through the Keep Gate. The bandits dragged our Sun-Relic into the northern Relic Sanctum."
+entry_condition = { kind = "QuestStatus", quest_id = "reclaim_sun_relic", status = "Active" }
+
+[[dialogues.nodes.choices]]
+id = "ask_dangers_active"
+label = "Remind me what waits inside the Watchtower."
+next_node = "lore_dangers"
+
+[[dialogues.nodes.choices]]
+id = "elder_heal_active"
+label = "Can you tend my wounds before I go back?"
+next_node = "healed_note"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "bye_active"
+label = "I am heading back north."
+
+[[dialogues.nodes]]
+id = "intro"
+text = "A sellsword at last! Raiders out of the Old Watchtower crept south last night and stole Oakhaven's Sun-Relic. Without its ward, the frontier darkens."
+
+[[dialogues.nodes.choices]]
+id = "accept_quest"
+label = "I will enter the Watchtower and recover the Sun-Relic."
+next_node = "accepted"
+effect = { kind = "AcceptQuest", quest_id = "reclaim_sun_relic" }
+
+[[dialogues.nodes.choices]]
+id = "ask_dangers"
+label = "What guards the Watchtower dungeon?"
+next_node = "lore_dangers"
+
+[[dialogues.nodes.choices]]
+id = "decline"
+label = "I need to look around town first."
+
+[[dialogues.nodes]]
+id = "accepted"
+text = "Bless your steel. Take the cobbled lane north past Warden Bram and push straight through the Keep Gate. Bring the Sun-Relic back here alive."
+
+[[dialogues.nodes.choices]]
+id = "accepted_bye"
+label = "Count on it. I leave at once."
+
+[[dialogues.nodes]]
+id = "lore_dangers"
+text = "Plague rats slip through the cellar grates in the guardroom. Beyond the barracks doors wait armed brigands and their plate-clad captain guarding the Relic Sanctum. Keep clear of the east courtyard unless you wish to test an ogre."
+
+[[dialogues.nodes.choices]]
+id = "lore_accept"
+label = "Understood. I will take the job."
+next_node = "accepted"
+condition = { kind = "QuestStatus", quest_id = "reclaim_sun_relic", status = "NotStarted" }
+effect = { kind = "AcceptQuest", quest_id = "reclaim_sun_relic" }
+
+[[dialogues.nodes.choices]]
+id = "lore_bye"
+label = "Good to know. Farewell."
+
+[[dialogues.nodes]]
+id = "healed_note"
+text = "Clean linen and warm willow-bark. Your strength is restored. Walk carefully under the stone vaults."
+
+[[dialogues.nodes.choices]]
+id = "healed_bye"
+label = "Thank you, Elder."
+
+
+[[dialogues]]
+id = "smith_greta"
+speaker_title = "Greta - Village Blacksmith"
+
+[[dialogues.nodes]]
+id = "smith_done"
+text = "Word travels fast around a small square. Bringing that Sun-Relic back out of the Watchtower took iron nerves. My hearth stays lit for you."
+entry_condition = { kind = "QuestStatus", quest_id = "reclaim_sun_relic", status = "Completed" }
+
+[[dialogues.nodes.choices]]
+id = "smith_done_tips"
+label = "Any craft tips for heavy plate?"
+next_node = "smith_tips"
+
+[[dialogues.nodes.choices]]
+id = "smith_done_bye"
+label = "Keep the forge hot, Greta."
+
+[[dialogues.nodes]]
+id = "smith_intro"
+text = "Mind the sparks, traveler. If you are marching up the north road for Aldric, check your pack with [I] before you cross the gate. Steel is stubborn, and so are the brigands."
+
+[[dialogues.nodes.choices]]
+id = "smith_ask_tips"
+label = "How should I fight armoured brigands?"
+next_node = "smith_tips"
+
+[[dialogues.nodes.choices]]
+id = "smith_ask_watchtower"
+label = "What is left inside the Old Watchtower?"
+next_node = "smith_watchtower"
+
+[[dialogues.nodes.choices]]
+id = "smith_bye"
+label = "I will keep that in mind."
+
+[[dialogues.nodes]]
+id = "smith_tips"
+text = "Swords bite cloth and leather, but steel plate laughs at slashes. Swap to your warhammer or switch to Gap-Seeker stance [4] to punch through the captain's armour. And rest with [R] when a hall is clear."
+
+[[dialogues.nodes.choices]]
+id = "smith_tips_bye"
+label = "Solid advice. Farewell."
+
+[[dialogues.nodes]]
+id = "smith_watchtower"
+text = "Old garrison kits still lie on the guardroom racks and in the cellar. Grab whatever fits your pack, and never let the big brute in the east yard catch you standing in his red swing arc."
+
+[[dialogues.nodes.choices]]
+id = "smith_watchtower_bye"
+label = "Thanks, Greta."
+
+
+[[dialogues]]
+id = "warden_bram"
+speaker_title = "Warden Bram - North Gate Watch"
+
+[[dialogues.nodes]]
+id = "warden_done"
+text = "The road feels quieter already with the Sun-Relic safe in the square. Fine work inside the Watchtower."
+entry_condition = { kind = "QuestStatus", quest_id = "reclaim_sun_relic", status = "Completed" }
+
+[[dialogues.nodes.choices]]
+id = "warden_done_bye"
+label = "Just doing my job."
+
+[[dialogues.nodes]]
+id = "warden_has_relic"
+text = "Is that the Sun-Relic glowing in your pack? Hurry south to Elder Aldric in the square before anything crawls out after you!"
+entry_condition = { kind = "HasItemAndQuestNotCompleted", quest_id = "reclaim_sun_relic", item_id = "oakhaven_sun_relic" }
+
+[[dialogues.nodes.choices]]
+id = "warden_has_bye"
+label = "On my way to Aldric now."
+
+[[dialogues.nodes]]
+id = "warden_intro"
+text = "Careful past this post. The stone arch ahead leads straight into the Watchtower Guardroom. Bump or click the heavy oak doors to throw them wide."
+
+[[dialogues.nodes.choices]]
+id = "warden_ask_path"
+label = "Which way to the Relic Sanctum?"
+next_node = "warden_path"
+
+[[dialogues.nodes.choices]]
+id = "warden_bye"
+label = "I am ready. Watch the gate."
+
+[[dialogues.nodes]]
+id = "warden_path"
+text = "Straight north through the Guardroom, then through the Barracks to the northernmost vault. Watch the iron grates to the west - rats squeeze right through them."
+
+[[dialogues.nodes.choices]]
+id = "warden_path_bye"
+label = "Got it. Heading in."
