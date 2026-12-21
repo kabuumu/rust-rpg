@@ -2,16 +2,17 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::combat::weapon_hit_fraction;
 use crate::equipment::{Equipment, InventoryGrid};
 use crate::grid::Footprint;
 use crate::items::{
-    ActorMagicState, AiArchetype, ContentRegistry, CreatureDef, EquipSocket, HitZone, StanceDef,
+    ActorMagicState, AiArchetype, ContentRegistry, CreatureDef, EquipSocket, HandSlot, HitZone,
+    StanceDef,
 };
 
 pub const BASE_WAIT_TICKS: u32 = 50;
 pub const BASE_DOOR_TICKS: u32 = 60;
 pub const BASE_PICKUP_TICKS: u32 = 50;
-pub const BASE_STANCE_TICKS: u32 = 25;
 pub const BASE_DROP_TICKS: u32 = 35;
 pub const BASE_OGRE_WINDUP_TICKS: u64 = 165;
 pub const BASE_OGRE_RECOVERY_TICKS: u32 = 115;
@@ -27,10 +28,27 @@ pub enum ActorActionKind {
     Move,
     Attack,
     Windup,
-    Stance,
+    Guard,
+    Stagger,
     Equip,
     Interact,
     Wait,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingAttack {
+    pub attack_id: u64,
+    pub target_ids: Vec<u64>,
+    pub start_tick: u64,
+    pub impact_tick: u64,
+    pub end_tick: u64,
+    pub resolved: bool,
+    pub weapon_def_id: String,
+    pub stance_id: String,
+    pub flanking: bool,
+    pub outcome_tag: Option<String>,
+    #[serde(default)]
+    pub ammo_def_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,7 +101,8 @@ pub struct Actor {
     pub action_target: Option<(f32, f32)>,
     pub vision_radius: u32,
     pub stance_id: String,
-    pub stagger_turns: u32,
+    pub combat_skill: u32,
+    pub aggression: f32,
     pub bleed_turns: u32,
     pub ai_archetype: AiArchetype,
     pub dialogue_id: Option<String>,
@@ -96,11 +115,15 @@ pub struct Actor {
     pub equipment: Equipment,
     pub inventory: InventoryGrid,
     pub telegraph: Option<TelegraphedAttack>,
+    pub pending_attack: Option<PendingAttack>,
+    pub stagger_until_tick: u64,
     pub magic_state: ActorMagicState,
     pub death_info: Option<DeathInfo>,
     /// Visual snapshot `(zone, def_id, material_id)` of armour/cloak worn at death so persistent
     /// corpses retain their recognizable silhouette while dropped items live in `ground_items`.
     pub corpse_armour_visuals: Vec<(Option<HitZone>, String, String)>,
+    #[serde(default)]
+    pub quest_boss_site_id: Option<u32>,
 }
 
 impl Actor {
@@ -193,7 +216,8 @@ impl Actor {
             action_target: None,
             vision_radius: def.vision_radius,
             stance_id: def.default_stance.clone(),
-            stagger_turns: 0,
+            combat_skill: def.combat_skill.clamp(1, 100),
+            aggression: def.aggression.clamp(0.0, 1.0),
             bleed_turns: 0,
             ai_archetype: def.ai_archetype,
             dialogue_id: def.dialogue_id.clone(),
@@ -206,9 +230,12 @@ impl Actor {
             equipment,
             inventory,
             telegraph: None,
+            pending_attack: None,
+            stagger_until_tick: 0,
             magic_state: ActorMagicState::default(),
             death_info: None,
             corpse_armour_visuals: Vec::new(),
+            quest_boss_site_id: None,
         };
         actor.refresh_derived_stats(reg);
         actor.hp = actor.max_hp;
@@ -241,19 +268,10 @@ impl Actor {
         }
     }
 
-    pub fn stagger_speed_penalty(&self) -> i32 {
-        if self.stagger_turns > 0 {
-            22
-        } else {
-            0
-        }
-    }
-
     pub fn effective_speed(&self, reg: &ContentRegistry) -> u32 {
         let raw = self.base_speed as i32
             - self.equipment.speed_penalty(reg)
             - self.low_stamina_penalty()
-            - self.stagger_speed_penalty()
             + self.equipment.accessory_totals(reg).speed_bonus;
         raw.clamp(25, 250) as u32
     }
@@ -298,6 +316,73 @@ impl Actor {
         BASE_WAIT_TICKS as u64
     }
 
+    /// Data-driven martial skill loaded from `data/creatures.toml`.
+    pub fn combat_skill(&self) -> u32 {
+        self.combat_skill.clamp(1, 100)
+    }
+
+    pub fn has_shield(&self, reg: &ContentRegistry) -> bool {
+        self.equipment
+            .off_weapon_def(reg)
+            .is_some_and(|w| w.weapon_class == "Shield")
+    }
+
+    /// True when the actor wields a shield or blocking weapon capable of auto-blocking/parrying.
+    pub fn can_active_guard(&self, reg: &ContentRegistry) -> bool {
+        self.has_shield(reg)
+            || self
+                .equipment
+                .main_weapon_def(reg)
+                .is_some_and(|w| w.block_chance > 0.0)
+    }
+
+    /// Exact contact tick inside an attack's duration using the shared weapon hit fraction.
+    pub fn attack_impact_tick(
+        &self,
+        start_tick: u64,
+        duration_ticks: u64,
+        reg: &ContentRegistry,
+    ) -> u64 {
+        let style = self
+            .equipment
+            .main_weapon_def(reg)
+            .map(|w| {
+                let has_off =
+                    self.equipment.off_hand.is_some() && !matches!(w.hand_slot, HandSlot::TwoHand);
+                w.attack_style.resolved(has_off).as_str()
+            })
+            .unwrap_or("slash_1h");
+        let frac = weapon_hit_fraction(style);
+        let offset = ((duration_ticks as f32) * frac).round() as u64;
+        start_tick + offset.max(1).min(duration_ticks.saturating_sub(1).max(1))
+    }
+
+    pub fn is_staggered_at(&self, tick: u64) -> bool {
+        self.stagger_until_tick > tick
+    }
+
+    pub fn is_mid_attack_at(&self, tick: u64) -> bool {
+        self.pending_attack
+            .as_ref()
+            .is_some_and(|pa| !pa.resolved && pa.impact_tick > tick)
+            || self
+                .telegraph
+                .as_ref()
+                .is_some_and(|t| t.executes_at_tick > tick)
+    }
+
+    pub fn is_idle_at(&self, tick: u64) -> bool {
+        !self.is_staggered_at(tick)
+            && !self.is_mid_attack_at(tick)
+            && (self.action_end_tick <= tick
+                || matches!(self.action_kind, ActorActionKind::Idle | ActorActionKind::Wait))
+    }
+
+    pub fn clear_transient_combat_state(&mut self) {
+        self.pending_attack = None;
+        self.stagger_until_tick = 0;
+    }
+
     pub fn weapon_reach(&self, reg: &ContentRegistry) -> u32 {
         self.equipment
             .main_weapon_def(reg)
@@ -311,6 +396,36 @@ impl Actor {
 
     pub fn is_friendly_npc(&self) -> bool {
         self.ai_archetype == AiArchetype::FriendlyNpc
+    }
+
+    pub fn ammo_count_for_type(&self, ammo_type: &str, reg: &ContentRegistry) -> u32 {
+        self.inventory
+            .iter_items()
+            .filter_map(|it| match &it.kind {
+                crate::items::ItemKind::Ammo(id) => reg
+                    .ammo
+                    .get(id)
+                    .filter(|d| d.ammo_type == ammo_type)
+                    .map(|_| it.quantity),
+                _ => None,
+            })
+            .sum()
+    }
+
+    pub fn consume_one_ammo(&mut self, ammo_type: &str, reg: &ContentRegistry) -> Option<String> {
+        let pos = self.inventory.placements.iter().position(|p| match &p.item.kind {
+            crate::items::ItemKind::Ammo(id) => {
+                p.item.quantity > 0 && reg.ammo.get(id).is_some_and(|d| d.ammo_type == ammo_type)
+            }
+            _ => false,
+        })?;
+        let def_id = self.inventory.placements[pos].item.def_id().to_string();
+        if self.inventory.placements[pos].item.quantity <= 1 {
+            self.inventory.placements.remove(pos);
+        } else {
+            self.inventory.placements[pos].item.quantity -= 1;
+        }
+        Some(def_id)
     }
 
     pub fn is_hostile_to(&self, other: &Actor) -> bool {

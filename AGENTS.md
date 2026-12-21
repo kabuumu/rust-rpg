@@ -35,10 +35,11 @@ These rules are permanent and non-negotiable across all phases of `frontier-rpg`
   8. Strict item conservation across pickup, single-slot armour swaps, accessory swaps, 2H/off-hand swaps, unequip, and drop, plus encumbrance & `arcane_interference` updates.
   9. Footprint-union FOV visibility.
   10. Rig math (`node --test rpg-server/tests/*.test.cjs`, run from `cargo test --workspace`): per-`attack_style` F3 forward weapon alignment, tip-anchored impact VFX, 2H/bow secondary-grip tolerance, arachnid leg travel & grounding, quadruped knee orientation, and door-leaf hinge rotation.
+  11. Simplified combat: idle (standing/waiting) facing defenders automatically roll block/parry scaled by skill; moving or acting leaves the defender open; attacking a defender mid-attack can interrupt their swing scaled by skill and damage; parried attackers are staggered and open for normal counter-attacks (no riposte bonus, no dodge/stance-switch actions).
 
 ## 5. Fresh Adversarial Browser Playtester Protocol
 - **Never grade your own UI in the same context.**
 - After `cargo test --workspace` passes with 0 warnings:
   1. Compile and launch `rpg-server` on localhost.
-  2. Spawn a fresh `browser` subagent with vision to actually play the game: inspect screenshots, verify 0 console errors and 0 failed requests, move the `2×2` player, pick up & equip single-slot body armour and accessories on the paper doll (5 body slots + 6 accessory slots), switch stances, fight `1×1` rats, open a linked door, fight a `2×2` armoured bandit, and engage/dodge a `4×4` hill ogre's telegraphed sweep.
+  2. Spawn a fresh `browser` subagent with vision to actually play the game: inspect screenshots, verify 0 console errors and 0 failed requests, move the `2×2` player, pick up & equip single-slot body armour and accessories on the paper doll (5 body slots + 6 accessory slots), fight `1×1` rats, open a linked door, fight a `2×2` armoured bandit (wait to auto-block/parry an attack, counter a staggered foe, and interrupt an enemy mid-swing), and engage/dodge a `4×4` hill ogre's telegraphed sweep.
   3. Fix every reported visual, UX, control, or gameplay defect, re-run tests, and re-verify with the browser critic before shutting down the server and reporting completion.

@@ -425,6 +425,8 @@ pub struct WeaponDef {
     pub block_mitigation: f32,
     pub is_ranged: bool,
     pub can_sweep: bool,
+    #[serde(default)]
+    pub ammo_type: Option<String>,
     pub weight_g: u32,
     pub base_durability: i32,
     pub droppable: bool,
@@ -489,6 +491,39 @@ fn default_consumable_silhouette() -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AmmoDef {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub ammo_type: String,
+    pub default_material: String,
+    pub bundle_size: u32,
+    pub max_stack: u32,
+    #[serde(default)]
+    pub pierce_bonus: i32,
+    #[serde(default)]
+    pub gap_find_bonus: f32,
+    pub weight_g_per_unit: u32,
+    pub loot_tier: u8,
+    #[serde(default = "default_ammo_silhouette")]
+    pub silhouette: String,
+    #[serde(default = "default_grid_1")]
+    pub grid_w: u8,
+    #[serde(default = "default_grid_1")]
+    pub grid_h: u8,
+    #[serde(default)]
+    pub icon_model_id: Option<String>,
+}
+
+fn default_ammo_silhouette() -> String {
+    "arrows".to_string()
+}
+
+fn default_quantity_1() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StanceDef {
     pub id: String,
     pub hotkey: u8,
@@ -516,6 +551,37 @@ fn default_model_scale() -> f32 {
     1.0
 }
 
+fn default_combat_skill() -> u32 {
+    40
+}
+
+fn default_aggression() -> f32 {
+    0.75
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CombatRules {
+    pub block_base: f32,
+    pub block_skill_scale: f32,
+    pub block_min: f32,
+    pub block_max: f32,
+    pub block_blunt_mitigation_factor: f32,
+    pub parry_base: f32,
+    pub parry_skill_diff_scale: f32,
+    pub parry_def_skill_scale: f32,
+    pub parry_def_skill_pivot: u32,
+    pub parry_min: f32,
+    pub parry_max: f32,
+    pub parry_stagger_ticks: u32,
+    pub interrupt_base: f32,
+    pub interrupt_skill_scale: f32,
+    pub interrupt_damage_hp_scale: f32,
+    pub interrupt_stagger_power_scale: f32,
+    pub interrupt_min: f32,
+    pub interrupt_max: f32,
+    pub interrupt_flinch_ticks: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreatureDef {
     pub id: String,
@@ -531,6 +597,10 @@ pub struct CreatureDef {
     pub base_attack_ticks: u32,
     pub vision_radius: u32,
     pub ai_archetype: AiArchetype,
+    #[serde(default = "default_combat_skill")]
+    pub combat_skill: u32,
+    #[serde(default = "default_aggression")]
+    pub aggression: f32,
     pub default_stance: String,
     pub main_hand: Option<String>,
     pub off_hand: Option<String>,
@@ -594,6 +664,7 @@ pub enum ItemKind {
     Armour(String),
     Accessory(String),
     Consumable(String),
+    Ammo(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -603,7 +674,13 @@ pub struct ItemInstance {
     pub material_id: String,
     pub durability: i32,
     pub max_durability: i32,
+    #[serde(default = "default_quantity_1")]
+    pub quantity: u32,
     pub magic_hook: Option<ItemMagicHook>,
+    #[serde(default)]
+    pub custom_name: Option<String>,
+    #[serde(default)]
+    pub quest_tag: Option<String>,
 }
 
 impl ItemInstance {
@@ -612,12 +689,17 @@ impl ItemInstance {
             ItemKind::Weapon(id)
             | ItemKind::Armour(id)
             | ItemKind::Accessory(id)
-            | ItemKind::Consumable(id) => id.as_str(),
+            | ItemKind::Consumable(id)
+            | ItemKind::Ammo(id) => id.as_str(),
         }
     }
 
     pub fn is_consumable(&self) -> bool {
         matches!(self.kind, ItemKind::Consumable(_))
+    }
+
+    pub fn is_ammo(&self) -> bool {
+        matches!(self.kind, ItemKind::Ammo(_))
     }
 
     pub fn durability_factor(&self) -> f32 {
@@ -629,6 +711,9 @@ impl ItemInstance {
     }
 
     pub fn display_name(&self, reg: &ContentRegistry) -> String {
+        if let Some(ref custom) = self.custom_name {
+            return custom.clone();
+        }
         let base = match &self.kind {
             ItemKind::Weapon(id) => reg
                 .weapons
@@ -650,6 +735,11 @@ impl ItemInstance {
                 .get(id)
                 .map(|c| c.name.as_str())
                 .unwrap_or(id.as_str()),
+            ItemKind::Ammo(id) => reg
+                .ammo
+                .get(id)
+                .map(|a| a.name.as_str())
+                .unwrap_or(id.as_str()),
         };
         let default_mat = match &self.kind {
             ItemKind::Weapon(id) => reg.weapons.get(id).map(|w| w.default_material.as_str()),
@@ -658,6 +748,7 @@ impl ItemInstance {
             ItemKind::Consumable(id) => {
                 reg.consumables.get(id).map(|c| c.default_material.as_str())
             }
+            ItemKind::Ammo(id) => reg.ammo.get(id).map(|a| a.default_material.as_str()),
         };
         if default_mat == Some(self.material_id.as_str()) {
             base.to_string()
@@ -681,6 +772,11 @@ impl ItemInstance {
                 .map(|a| (a.weight_kg * 1000.0).round() as u32)
                 .unwrap_or(0),
             ItemKind::Consumable(id) => reg.consumables.get(id).map(|c| c.weight_g).unwrap_or(0),
+            ItemKind::Ammo(id) => reg
+                .ammo
+                .get(id)
+                .map(|a| a.weight_g_per_unit * self.quantity)
+                .unwrap_or(0),
         }
     }
 
@@ -690,6 +786,7 @@ impl ItemInstance {
             ItemKind::Armour(id) => reg.armour.get(id).map(|a| a.equip_ticks).unwrap_or(120),
             ItemKind::Accessory(id) => reg.accessories.get(id).map(|a| a.equip_ticks).unwrap_or(60),
             ItemKind::Consumable(id) => reg.consumables.get(id).map(|c| c.use_ticks).unwrap_or(60),
+            ItemKind::Ammo(_) => 0,
         }
     }
 
@@ -714,6 +811,11 @@ impl ItemInstance {
                 .consumables
                 .get(id)
                 .map(|c| (c.grid_w.max(1), c.grid_h.max(1)))
+                .unwrap_or((1, 1)),
+            ItemKind::Ammo(id) => reg
+                .ammo
+                .get(id)
+                .map(|a| (a.grid_w.max(1), a.grid_h.max(1)))
                 .unwrap_or((1, 1)),
         }
     }
@@ -756,6 +858,15 @@ impl ItemInstance {
                         .unwrap_or_else(|| c.silhouette.clone())
                 })
                 .unwrap_or_else(|| "tonic".to_string()),
+            ItemKind::Ammo(id) => reg
+                .ammo
+                .get(id)
+                .map(|a| {
+                    a.icon_model_id
+                        .clone()
+                        .unwrap_or_else(|| a.silhouette.clone())
+                })
+                .unwrap_or_else(|| "arrows".to_string()),
         }
     }
 }
@@ -786,6 +897,11 @@ struct ConsumablesFile {
 }
 
 #[derive(Debug, Deserialize)]
+struct AmmoFile {
+    ammo: Vec<AmmoDef>,
+}
+
+#[derive(Debug, Deserialize)]
 struct StancesFile {
     stances: Vec<StanceDef>,
 }
@@ -800,9 +916,91 @@ struct QuestsFile {
     quests: Vec<QuestDef>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct DialoguesFile {
     dialogues: Vec<DialogueDef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorldParams {
+    pub macro_width: i32,
+    pub macro_height: i32,
+    pub chunk_size: u32,
+    pub village_count: usize,
+    pub dungeon_count: usize,
+    pub min_site_spacing: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorldNamingConfig {
+    pub village_prefixes: Vec<String>,
+    pub village_suffixes: Vec<String>,
+    pub dungeon_adjectives: Vec<String>,
+    pub dungeon_nouns: Vec<String>,
+    pub elder_names: Vec<String>,
+    pub smith_names: Vec<String>,
+    pub warden_names: Vec<String>,
+    pub relic_adjectives: Vec<String>,
+    pub relic_nouns: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VillageStyleDef {
+    pub id: String,
+    pub label: String,
+    pub building_count: usize,
+    pub square_radius: i32,
+    pub tree_density: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DungeonStyleDef {
+    pub id: String,
+    pub label: String,
+    pub room_count_min: usize,
+    pub room_count_max: usize,
+    pub has_grates: bool,
+    pub has_boss_wing: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuestTemplateDef {
+    pub id: String,
+    pub kind: String,
+    pub title_template: String,
+    pub summary_active_template: String,
+    pub summary_ready_template: String,
+    pub summary_completed_template: String,
+    pub target_item_id: String,
+    pub reward_item_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DialogueTemplatesDef {
+    pub elder_intro: String,
+    pub elder_active: String,
+    pub elder_turn_in: String,
+    pub elder_completed: String,
+    pub elder_boss_intro: String,
+    pub elder_boss_active: String,
+    pub elder_boss_turn_in: String,
+    pub elder_dispatch_turn_in: String,
+    pub smith_intro: String,
+    pub smith_tips: String,
+    pub smith_roads: String,
+    pub warden_intro: String,
+    pub warden_active: String,
+    pub warden_completed: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorldgenConfig {
+    pub world: WorldParams,
+    pub naming: WorldNamingConfig,
+    pub village_styles: Vec<VillageStyleDef>,
+    pub dungeon_styles: Vec<DungeonStyleDef>,
+    pub quest_templates: Vec<QuestTemplateDef>,
+    pub dialogue_templates: DialogueTemplatesDef,
 }
 
 /// Central immutable data registry loaded exclusively from `data/*.toml` and `data/models/*.json`.
@@ -813,12 +1011,15 @@ pub struct ContentRegistry {
     pub accessories: BTreeMap<String, AccessoryDef>,
     pub weapons: BTreeMap<String, WeaponDef>,
     pub consumables: BTreeMap<String, ConsumableDef>,
+    pub ammo: BTreeMap<String, AmmoDef>,
     pub stances: BTreeMap<String, StanceDef>,
     pub creatures: BTreeMap<String, CreatureDef>,
     pub quests: BTreeMap<String, QuestDef>,
     pub dialogues: BTreeMap<String, DialogueDef>,
     pub model_anatomies: BTreeMap<String, (Vec<HitZone>, Vec<EquipSocket>)>,
     pub tile_theme: TileThemeDef,
+    pub combat: CombatRules,
+    pub worldgen: WorldgenConfig,
 }
 
 impl ContentRegistry {
@@ -833,6 +1034,8 @@ impl ContentRegistry {
             .map_err(|e| format!("Failed reading weapons.toml: {e}"))?;
         let con_txt = fs::read_to_string(dir.join("consumables.toml"))
             .map_err(|e| format!("Failed reading consumables.toml: {e}"))?;
+        let ammo_txt = fs::read_to_string(dir.join("ammo.toml"))
+            .map_err(|e| format!("Failed reading ammo.toml: {e}"))?;
         let stn_txt = fs::read_to_string(dir.join("stances.toml"))
             .map_err(|e| format!("Failed reading stances.toml: {e}"))?;
         let cre_txt = fs::read_to_string(dir.join("creatures.toml"))
@@ -843,6 +1046,10 @@ impl ContentRegistry {
             .map_err(|e| format!("Failed reading quests.toml: {e}"))?;
         let dialogues_txt = fs::read_to_string(dir.join("dialogues.toml"))
             .map_err(|e| format!("Failed reading dialogues.toml: {e}"))?;
+        let combat_txt = fs::read_to_string(dir.join("combat.toml"))
+            .map_err(|e| format!("Failed reading combat.toml: {e}"))?;
+        let worldgen_txt = fs::read_to_string(dir.join("worldgen.toml"))
+            .map_err(|e| format!("Failed reading worldgen.toml: {e}"))?;
 
         let mat_file: MaterialsFile =
             toml::from_str(&mat_txt).map_err(|e| format!("Invalid materials.toml: {e}"))?;
@@ -854,6 +1061,8 @@ impl ContentRegistry {
             toml::from_str(&wep_txt).map_err(|e| format!("Invalid weapons.toml: {e}"))?;
         let con_file: ConsumablesFile =
             toml::from_str(&con_txt).map_err(|e| format!("Invalid consumables.toml: {e}"))?;
+        let ammo_file: AmmoFile =
+            toml::from_str(&ammo_txt).map_err(|e| format!("Invalid ammo.toml: {e}"))?;
         let stn_file: StancesFile =
             toml::from_str(&stn_txt).map_err(|e| format!("Invalid stances.toml: {e}"))?;
         let cre_file: CreaturesFile =
@@ -864,6 +1073,10 @@ impl ContentRegistry {
             toml::from_str(&quests_txt).map_err(|e| format!("Invalid quests.toml: {e}"))?;
         let dialogues_file: DialoguesFile =
             toml::from_str(&dialogues_txt).map_err(|e| format!("Invalid dialogues.toml: {e}"))?;
+        let combat: CombatRules =
+            toml::from_str(&combat_txt).map_err(|e| format!("Invalid combat.toml: {e}"))?;
+        let worldgen: WorldgenConfig =
+            toml::from_str(&worldgen_txt).map_err(|e| format!("Invalid worldgen.toml: {e}"))?;
 
         let mut model_anatomies = BTreeMap::new();
         let models_dir = dir.join("models");
@@ -908,6 +1121,10 @@ impl ContentRegistry {
         for c in con_file.consumables {
             consumables.insert(c.id.clone(), c);
         }
+        let mut ammo = BTreeMap::new();
+        for a in ammo_file.ammo {
+            ammo.insert(a.id.clone(), a);
+        }
         let mut stances = BTreeMap::new();
         for s in stn_file.stances {
             stances.insert(s.id.clone(), s);
@@ -931,18 +1148,47 @@ impl ContentRegistry {
             accessories,
             weapons,
             consumables,
+            ammo,
             stances,
             creatures,
             quests,
             dialogues,
             model_anatomies,
             tile_theme,
+            combat,
+            worldgen,
         };
         reg.validate()?;
         Ok(reg)
     }
 
     fn validate(&self) -> Result<(), String> {
+        let cr = &self.combat;
+        if !(0.0..=1.0).contains(&cr.block_min)
+            || !(0.0..=1.0).contains(&cr.block_max)
+            || cr.block_min > cr.block_max
+        {
+            return Err("combat.toml: block_min/block_max must satisfy 0 <= min <= max <= 1".into());
+        }
+        if !(0.0..=1.0).contains(&cr.parry_min)
+            || !(0.0..=1.0).contains(&cr.parry_max)
+            || cr.parry_min > cr.parry_max
+        {
+            return Err("combat.toml: parry_min/parry_max must satisfy 0 <= min <= max <= 1".into());
+        }
+        if !(0.0..=1.0).contains(&cr.interrupt_min)
+            || !(0.0..=1.0).contains(&cr.interrupt_max)
+            || cr.interrupt_min > cr.interrupt_max
+        {
+            return Err(
+                "combat.toml: interrupt_min/interrupt_max must satisfy 0 <= min <= max <= 1".into(),
+            );
+        }
+        if cr.parry_stagger_ticks == 0 || cr.interrupt_flinch_ticks == 0 {
+            return Err(
+                "combat.toml: parry_stagger_ticks and interrupt_flinch_ticks must be > 0".into(),
+            );
+        }
         for a in self.armour.values() {
             if !self.materials.contains_key(&a.default_material) {
                 return Err(format!(
@@ -996,6 +1242,14 @@ impl ContentRegistry {
                     w.id
                 ));
             }
+            if let Some(ref at) = w.ammo_type {
+                if !self.ammo.values().any(|a| a.ammo_type == *at) {
+                    return Err(format!(
+                        "Weapon '{}' requires ammo_type '{}' but no matching ammo is defined",
+                        w.id, at
+                    ));
+                }
+            }
         }
         for c in self.consumables.values() {
             if !self.materials.contains_key(&c.default_material) {
@@ -1014,7 +1268,52 @@ impl ContentRegistry {
                 ));
             }
         }
+        for a in self.ammo.values() {
+            if !self.materials.contains_key(&a.default_material) {
+                return Err(format!(
+                    "Ammo '{}' references unknown material '{}'",
+                    a.id, a.default_material
+                ));
+            }
+            if a.grid_w == 0 || a.grid_h == 0 {
+                return Err(format!(
+                    "Ammo '{}' must have grid_w >= 1 and grid_h >= 1",
+                    a.id
+                ));
+            }
+            if a.bundle_size == 0 || a.max_stack == 0 {
+                return Err(format!(
+                    "Ammo '{}' must have bundle_size >= 1 and max_stack >= 1",
+                    a.id
+                ));
+            }
+            if a.bundle_size > a.max_stack {
+                return Err(format!(
+                    "Ammo '{}' bundle_size ({}) cannot exceed max_stack ({})",
+                    a.id, a.bundle_size, a.max_stack
+                ));
+            }
+            if self.armour.contains_key(&a.id)
+                || self.accessories.contains_key(&a.id)
+                || self.weapons.contains_key(&a.id)
+                || self.consumables.contains_key(&a.id)
+            {
+                return Err(format!("Ammo '{}' duplicates another item id", a.id));
+            }
+        }
         for c in self.creatures.values() {
+            if !(1..=100).contains(&c.combat_skill) {
+                return Err(format!(
+                    "Creature '{}' combat_skill must be within 1..=100",
+                    c.id
+                ));
+            }
+            if !(0.0..=1.0).contains(&c.aggression) {
+                return Err(format!(
+                    "Creature '{}' aggression must be within 0..=1",
+                    c.id
+                ));
+            }
             if !self.model_anatomies.contains_key(&c.model_id) {
                 return Err(format!(
                     "Creature '{}' references unknown model_id '{}'",
@@ -1152,6 +1451,57 @@ impl ContentRegistry {
                 ));
             }
         }
+        let wg = &self.worldgen;
+        if wg.world.macro_width < 5 || wg.world.macro_height < 5 {
+            return Err("worldgen.toml: macro dimensions must be at least 5x5".into());
+        }
+        if wg.world.chunk_size < 32 {
+            return Err("worldgen.toml: chunk_size must be at least 32".into());
+        }
+        if wg.world.village_count < 2 || wg.world.dungeon_count < 2 {
+            return Err("worldgen.toml: village_count and dungeon_count must be >= 2".into());
+        }
+        let n = &wg.naming;
+        for (label, list) in [
+            ("village_prefixes", &n.village_prefixes),
+            ("village_suffixes", &n.village_suffixes),
+            ("dungeon_adjectives", &n.dungeon_adjectives),
+            ("dungeon_nouns", &n.dungeon_nouns),
+            ("elder_names", &n.elder_names),
+            ("smith_names", &n.smith_names),
+            ("warden_names", &n.warden_names),
+            ("relic_adjectives", &n.relic_adjectives),
+            ("relic_nouns", &n.relic_nouns),
+        ] {
+            if list.is_empty() {
+                return Err(format!("worldgen.toml: naming.{label} must not be empty"));
+            }
+        }
+        if wg.village_styles.is_empty() || wg.dungeon_styles.is_empty() {
+            return Err("worldgen.toml: village_styles and dungeon_styles must not be empty".into());
+        }
+        for qt in &wg.quest_templates {
+            if !self.has_item_def(&qt.target_item_id) {
+                return Err(format!(
+                    "worldgen.toml: quest template '{}' references unknown target_item_id '{}'",
+                    qt.id, qt.target_item_id
+                ));
+            }
+            if qt.reward_item_ids.is_empty() {
+                return Err(format!(
+                    "worldgen.toml: quest template '{}' must have at least one reward_item_id",
+                    qt.id
+                ));
+            }
+            for rid in &qt.reward_item_ids {
+                if !self.has_item_def(rid) {
+                    return Err(format!(
+                        "worldgen.toml: quest template '{}' references unknown reward_item_id '{}'",
+                        qt.id, rid
+                    ));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1160,6 +1510,7 @@ impl ContentRegistry {
             || self.accessories.contains_key(item_id)
             || self.weapons.contains_key(item_id)
             || self.consumables.contains_key(item_id)
+            || self.ammo.contains_key(item_id)
     }
 
     fn validate_dialogue_condition(
@@ -1190,6 +1541,15 @@ impl ContentRegistry {
                     ));
                 }
             }
+            DialogueCondition::HasQuestTagAndNotCompleted { quest_id, .. }
+            | DialogueCondition::BossDefeatedAndQuestNotCompleted { quest_id, .. } => {
+                if !self.quests.contains_key(quest_id) {
+                    return Err(format!(
+                        "Dialogue '{}' condition references unknown quest '{}'",
+                        dialogue_id, quest_id
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -1216,7 +1576,10 @@ impl ContentRegistry {
             material_id: mat.id.clone(),
             durability: max_dur.max(1),
             max_durability: max_dur.max(1),
+            quantity: 1,
             magic_hook: None,
+            custom_name: None,
+            quest_tag: None,
         })
     }
 
@@ -1242,7 +1605,10 @@ impl ContentRegistry {
             material_id: mat.id.clone(),
             durability: max_dur.max(1),
             max_durability: max_dur.max(1),
+            quantity: 1,
             magic_hook: None,
+            custom_name: None,
+            quest_tag: None,
         })
     }
 
@@ -1261,7 +1627,10 @@ impl ContentRegistry {
             material_id: def.material_id.clone(),
             durability: 1,
             max_durability: 1,
+            quantity: 1,
             magic_hook: def.magic_hook.clone(),
+            custom_name: None,
+            quest_tag: None,
         })
     }
 
@@ -1286,7 +1655,38 @@ impl ContentRegistry {
             material_id: mat.id.clone(),
             durability: 1,
             max_durability: 1,
+            quantity: 1,
             magic_hook: None,
+            custom_name: None,
+            quest_tag: None,
+        })
+    }
+
+    pub fn instantiate_ammo(
+        &self,
+        instance_id: u64,
+        ammo_id: &str,
+        material_override: Option<&str>,
+    ) -> Result<ItemInstance, String> {
+        let def = self
+            .ammo
+            .get(ammo_id)
+            .ok_or_else(|| format!("Unknown ammo '{ammo_id}'"))?;
+        let mat_id = material_override.unwrap_or(&def.default_material);
+        let mat = self
+            .materials
+            .get(mat_id)
+            .ok_or_else(|| format!("Unknown material '{mat_id}'"))?;
+        Ok(ItemInstance {
+            instance_id,
+            kind: ItemKind::Ammo(def.id.clone()),
+            material_id: mat.id.clone(),
+            durability: 1,
+            max_durability: 1,
+            quantity: def.bundle_size.max(1),
+            magic_hook: None,
+            custom_name: None,
+            quest_tag: None,
         })
     }
 
@@ -1304,6 +1704,8 @@ impl ContentRegistry {
             self.instantiate_accessory(instance_id, def_id)
         } else if self.consumables.contains_key(def_id) {
             self.instantiate_consumable(instance_id, def_id, material_override)
+        } else if self.ammo.contains_key(def_id) {
+            self.instantiate_ammo(instance_id, def_id, material_override)
         } else {
             Err(format!("Unknown item definition '{def_id}'"))
         }

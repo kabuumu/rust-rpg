@@ -44,6 +44,7 @@ pub fn state_hash(state: &GameState) -> u64 {
     mix_u64(&mut h, state.last_action_ticks);
     mix_u64(&mut h, state.next_actor_id);
     mix_u64(&mut h, state.next_item_id);
+    mix_u64(&mut h, state.next_attack_id);
     mix_u64(&mut h, state.rng.get_stream());
     mix_u64(&mut h, state.rng.get_word_pos() as u64);
     mix_bytes(
@@ -52,6 +53,7 @@ pub fn state_hash(state: &GameState) -> u64 {
             ZoneId::Keep => 0,
             ZoneId::Village => 1,
             ZoneId::Frontier => 2,
+            ZoneId::World => 3,
         }],
     );
 
@@ -89,8 +91,21 @@ pub fn state_hash(state: &GameState) -> u64 {
         mix_u64(&mut h, a.last_status_tick);
         mix_u64(&mut h, a.last_attack_tick.unwrap_or(u64::MAX));
         mix_str(&mut h, &a.stance_id);
-        mix_u64(&mut h, a.stagger_turns as u64);
         mix_u64(&mut h, a.bleed_turns as u64);
+        mix_u64(&mut h, a.stagger_until_tick);
+        if let Some(pa) = &a.pending_attack {
+            mix_bytes(&mut h, &[1, u8::from(pa.resolved)]);
+            mix_u64(&mut h, pa.attack_id);
+            mix_u64(&mut h, pa.start_tick);
+            mix_u64(&mut h, pa.impact_tick);
+            mix_u64(&mut h, pa.end_tick);
+            mix_u64(&mut h, pa.target_ids.len() as u64);
+            for &tid in &pa.target_ids {
+                mix_u64(&mut h, tid);
+            }
+        } else {
+            mix_bytes(&mut h, &[0]);
+        }
         if let Some(di) = &a.death_info {
             mix_bytes(&mut h, &[1]);
             mix_u64(&mut h, di.death_tick);
@@ -121,6 +136,13 @@ pub fn state_hash(state: &GameState) -> u64 {
         for it in eq_items {
             mix_u64(&mut h, it.instance_id);
             mix_i32(&mut h, it.durability);
+            mix_u64(&mut h, it.quantity as u64);
+            if let Some(ref cn) = it.custom_name {
+                mix_str(&mut h, cn);
+            }
+            if let Some(ref qt) = it.quest_tag {
+                mix_str(&mut h, qt);
+            }
         }
 
         mix_bytes(&mut h, &[a.inventory.width, a.inventory.height]);
@@ -131,6 +153,13 @@ pub fn state_hash(state: &GameState) -> u64 {
             mix_u64(&mut h, p.item.instance_id);
             mix_bytes(&mut h, &[p.x, p.y, p.w, p.h]);
             mix_i32(&mut h, p.item.durability);
+            mix_u64(&mut h, p.item.quantity as u64);
+            if let Some(ref cn) = p.item.custom_name {
+                mix_str(&mut h, cn);
+            }
+            if let Some(ref qt) = p.item.quest_tag {
+                mix_str(&mut h, qt);
+            }
         }
     }
 
@@ -142,6 +171,7 @@ pub fn state_hash(state: &GameState) -> u64 {
         mix_i32(&mut h, g.x);
         mix_i32(&mut h, g.y);
         mix_u64(&mut h, g.item.instance_id);
+        mix_u64(&mut h, g.item.quantity as u64);
     }
 
     mix_u64(&mut h, state.decals.len() as u64);
@@ -169,6 +199,25 @@ pub fn state_hash(state: &GameState) -> u64 {
         mix_u64(&mut h, dlg.npc_id);
         mix_str(&mut h, &dlg.dialogue_id);
         mix_str(&mut h, &dlg.node_id);
+    } else {
+        mix_bytes(&mut h, &[0]);
+    }
+
+    if let Some(world) = &state.world {
+        mix_bytes(&mut h, &[1]);
+        mix_i32(&mut h, world.current_cell.x);
+        mix_i32(&mut h, world.current_cell.y);
+        mix_u64(&mut h, state.cached_chunks.len() as u64);
+        for site in &world.sites {
+            mix_u64(&mut h, site.id as u64);
+            mix_bytes(&mut h, &[u8::from(site.boss_defeated)]);
+        }
+        for cell in &world.cells {
+            mix_bytes(
+                &mut h,
+                &[u8::from(cell.discovered) | (u8::from(cell.visited) << 1)],
+            );
+        }
     } else {
         mix_bytes(&mut h, &[0]);
     }

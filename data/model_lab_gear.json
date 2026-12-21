@@ -5,6 +5,7 @@
     { "id": "dagger", "label": "Dagger", "main_hand": "rondel_dagger", "armoured": true },
     { "id": "battle_axe", "label": "Battle Axe + Shield", "main_hand": "battle_axe", "off_hand": "heater_shield", "armoured": true },
     { "id": "war_pick", "label": "War Pick + Shield", "main_hand": "raven_warhammer", "off_hand": "heater_shield", "armoured": true },
+    { "id": "hunting_bow", "label": "Hunting Bow", "main_hand": "hunting_bow", "armoured": true },
     { "id": "unarmed", "label": "Unarmed", "armoured": false }
   ]
 }

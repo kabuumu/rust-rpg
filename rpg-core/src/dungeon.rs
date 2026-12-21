@@ -645,6 +645,7 @@ pub fn generate_village_slice(
         h: 2,
         target_zone: ZoneId::Keep,
         target_spawn: (6, 22),
+        target_macro: None,
         label: "Keep Gate".to_string(),
     }];
 

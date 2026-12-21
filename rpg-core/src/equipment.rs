@@ -202,6 +202,40 @@ impl InventoryGrid {
         Ok((x, y))
     }
 
+    /// Merges stackable ammo into existing matching stacks up to `max_stack`, placing any remainder via `auto_place_item`.
+    pub fn auto_place_or_stack_item(
+        &mut self,
+        mut item: ItemInstance,
+        reg: &ContentRegistry,
+    ) -> Result<(u8, u8), String> {
+        if let ItemKind::Ammo(ref ammo_id) = item.kind {
+            if let Some(def) = reg.ammo.get(ammo_id) {
+                let mut last_pos = None;
+                for p in &mut self.placements {
+                    if p.item.def_id() == ammo_id.as_str()
+                        && p.item.material_id == item.material_id
+                        && p.item.quantity < def.max_stack
+                    {
+                        let space = def.max_stack - p.item.quantity;
+                        let transfer = space.min(item.quantity);
+                        p.item.quantity += transfer;
+                        item.quantity -= transfer;
+                        last_pos = Some((p.x, p.y));
+                        if item.quantity == 0 {
+                            return Ok((p.x, p.y));
+                        }
+                    }
+                }
+                if item.quantity == 0 {
+                    if let Some(pos) = last_pos {
+                        return Ok(pos);
+                    }
+                }
+            }
+        }
+        self.auto_place_item(item, reg)
+    }
+
     pub fn remove_item(&mut self, item_id: u64) -> Option<ItemInstance> {
         self.placements
             .iter()
@@ -387,6 +421,12 @@ impl Equipment {
             }
             ItemKind::Consumable(_) => {
                 return Err("Consumables cannot be equipped; use them instead.".into());
+            }
+            ItemKind::Ammo(_) => {
+                return Err(
+                    "Ammunition is drawn automatically from your pack when firing a ranged weapon."
+                        .into(),
+                );
             }
             ItemKind::Armour(id) => {
                 let def = reg
@@ -623,7 +663,7 @@ impl Equipment {
                     }
                 }
             }
-            ItemKind::Consumable(_) => {}
+            ItemKind::Consumable(_) | ItemKind::Ammo(_) => {}
         }
         out
     }
@@ -637,6 +677,12 @@ impl Equipment {
     ) -> Result<(), String> {
         if item.is_consumable() {
             return Err("Consumables cannot be equipped; use them instead.".into());
+        }
+        if item.is_ammo() {
+            return Err(
+                "Ammunition is drawn automatically from your pack when firing a ranged weapon."
+                    .into(),
+            );
         }
         let allowed = Self::allowed_slots_for_item(item, available_zones, available_sockets, reg);
         if allowed.is_empty() {

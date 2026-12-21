@@ -5,6 +5,7 @@ pub enum ZoneId {
     Village,
     Keep,
     Frontier,
+    World,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -27,6 +28,8 @@ pub struct ZonePortal {
     pub h: u32,
     pub target_zone: ZoneId,
     pub target_spawn: (i32, i32),
+    #[serde(default)]
+    pub target_macro: Option<(i32, i32)>,
     pub label: String,
 }
 

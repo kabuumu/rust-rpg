@@ -408,8 +408,77 @@
       legLength,
       bodyZones,
     };
+    rig.bodyTargets = computeBodyTargets(rig, restPos, restRot);
     rigCache.set(model, rig);
     return rig;
+  }
+
+  // Derive 7 fine-grained anatomical target points directly from a rig's live posed (or rest) bone chains.
+  function computeBodyTargets(rig, worldPos, worldRot) {
+    const hScale = Math.max(0.55, (rig.height || 1.72) / 1.72);
+    const pointAlong = (seg, frac) => {
+      if (!seg) return [0, rig.pelvisY || 0.9, 0];
+      const p0 = worldPos[seg.nodeIdx] || seg.restPos;
+      const rot = worldRot[seg.nodeIdx] || seg.restRot;
+      const tangent = vecNormalize(quatRotateVec(rot, [0, 1, 0]));
+      return vecAdd(p0, vecScale(tangent, (seg.length || 0.2) * frac));
+    };
+
+    const headSeg = rig.head && rig.head.segs.length > 0 ? rig.head.segs[rig.head.segs.length - 1] : null;
+    const spineSegs = rig.spine ? rig.spine.segs : [];
+    const upperSpine = spineSegs.length > 0 ? spineSegs[spineSegs.length - 1] : null;
+    const lowerSpine = spineSegs.length > 0 ? spineSegs[0] : null;
+    const mainArmSeg = rig.mainArm && rig.mainArm.segs.length >= 2 ? rig.mainArm.segs[1] : (rig.mainArm ? rig.mainArm.segs[0] : null);
+    const offArmSeg = rig.offArm && rig.offArm.segs.length >= 2 ? rig.offArm.segs[1] : (rig.offArm ? rig.offArm.segs[0] : null);
+    const leadLegSeg = rig.leadLeg && rig.leadLeg.segs.length > 0 ? rig.leadLeg.segs[0] : null;
+    const rearLegSeg = rig.mainLeg && rig.mainLeg.segs.length >= 2
+      ? rig.mainLeg.segs[1]
+      : (rig.mainLeg && rig.mainLeg.segs.length > 0 ? rig.mainLeg.segs[0] : null);
+
+    return {
+      cranial: {
+        id: "cranial",
+        band: "high",
+        pos: headSeg ? pointAlong(headSeg, 0.55) : [0, rig.bodyZones.high.y, 0],
+        radius: 0.14 * hScale,
+      },
+      upper_trunk: {
+        id: "upper_trunk",
+        band: "mid",
+        pos: upperSpine ? pointAlong(upperSpine, 0.52) : [0, rig.bodyZones.mid.y + 0.12 * hScale, 0],
+        radius: 0.17 * hScale,
+      },
+      lower_trunk: {
+        id: "lower_trunk",
+        band: "mid",
+        pos: lowerSpine ? pointAlong(lowerSpine, 0.45) : [0, rig.bodyZones.mid.y - 0.14 * hScale, 0],
+        radius: 0.16 * hScale,
+      },
+      main_limb: {
+        id: "main_limb",
+        band: "high",
+        pos: mainArmSeg ? pointAlong(mainArmSeg, 0.35) : [0.28 * rig.mainSide * hScale, rig.bodyZones.mid.y + 0.08 * hScale, 0.18 * hScale],
+        radius: 0.11 * hScale,
+      },
+      off_limb: {
+        id: "off_limb",
+        band: "mid",
+        pos: offArmSeg ? pointAlong(offArmSeg, 0.35) : [-0.28 * rig.mainSide * hScale, rig.bodyZones.mid.y + 0.06 * hScale, 0.18 * hScale],
+        radius: 0.11 * hScale,
+      },
+      lead_leg: {
+        id: "lead_leg",
+        band: "low",
+        pos: leadLegSeg ? pointAlong(leadLegSeg, 0.78) : [-0.12 * rig.mainSide * hScale, rig.bodyZones.low.y, 0.14 * hScale],
+        radius: 0.13 * hScale,
+      },
+      rear_leg: {
+        id: "rear_leg",
+        band: "low",
+        pos: rearLegSeg ? pointAlong(rearLegSeg, 0.42) : [0.12 * rig.mainSide * hScale, rig.bodyZones.low.y * 0.65, -0.18 * hScale],
+        radius: 0.13 * hScale,
+      },
+    };
   }
 
   // --- Declarative Weapon Style & Zone Combat Profiles ---
@@ -488,7 +557,69 @@
       stanceSplit: 0.17,
       offHand: [-0.20, 1.20, 0.38],
     },
+    bow_2h: {
+      hand: [0.14, 1.00, 0.18],
+      blade: [0, 0, 1],
+      edge: [0, 1, 0],
+      torso: [4, 42, 0],
+      drop: 0.05,
+      stanceSplit: 0.22,
+      twoHanded: true,
+      isArchery: true,
+    },
   };
+
+  // Declarative archery firing profiles (zero hardcoded content IDs)
+  const ARCHERY_PROFILES = {
+    bow_2h: {
+      releaseT: 0.48,
+      hitT: 0.50,
+      cantDeg: 8,
+      defaultRestNockDist: 0.18,
+      defaultMaxDraw: 0.48,
+      defaultTipDist: 0.42,
+      defaultStringTop: [0, 0.56, -0.18],
+      defaultStringBottom: [0, -0.56, -0.18],
+      arrowNockStartT: 0.12,
+      arrowNockEndT: 0.48,
+      readyDir: [0.12, -0.38, 0.92],
+      guardDrawHand: [0.14, 1.00, 0.18],
+      highElbowPole: [0.78, 0.38, -0.50],
+      keys: [
+        { t: 0.00, raise: 0.00, draw: 0.00, stringDraw: 0.00, bowReach: 0.62, torso: [4, 42, 0], drop: 0.05, leadStep: 0.00, bowKick: 0.00, releaseRecoil: 0.00 },
+        { t: 0.16, raise: 0.78, draw: 0.08, stringDraw: 0.08, bowReach: 0.78, torso: [4, 48, 0], drop: 0.06, leadStep: 0.04, bowKick: 0.00, releaseRecoil: 0.00 },
+        { t: 0.30, raise: 0.96, draw: 0.62, stringDraw: 0.62, bowReach: 0.86, torso: [3, 54, 0], drop: 0.07, leadStep: 0.07, bowKick: 0.00, releaseRecoil: 0.00 },
+        { t: 0.42, raise: 1.00, draw: 1.00, stringDraw: 1.00, bowReach: 0.89, torso: [2, 58, 0], drop: 0.07, leadStep: 0.08, bowKick: 0.00, releaseRecoil: 0.00 },
+        { t: 0.48, raise: 1.00, draw: 1.00, stringDraw: 0.05, bowReach: 0.90, torso: [2, 58, 0], drop: 0.07, leadStep: 0.08, bowKick: 0.04, releaseRecoil: 0.12 },
+        { t: 0.54, raise: 0.98, draw: 0.00, stringDraw: 0.00, bowReach: 0.88, torso: [3, 55, 0], drop: 0.06, leadStep: 0.08, bowKick: 0.10, releaseRecoil: 1.00 },
+        { t: 0.70, raise: 0.82, draw: 0.00, stringDraw: 0.00, bowReach: 0.78, torso: [4, 50, 0], drop: 0.06, leadStep: 0.05, bowKick: 0.04, releaseRecoil: 0.55 },
+        { t: 0.85, raise: 0.35, draw: 0.00, stringDraw: 0.00, bowReach: 0.68, torso: [4, 45, 0], drop: 0.05, leadStep: 0.02, bowKick: 0.00, releaseRecoil: 0.15 },
+        { t: 1.00, raise: 0.00, draw: 0.00, stringDraw: 0.00, bowReach: 0.62, torso: [4, 42, 0], drop: 0.05, leadStep: 0.00, bowKick: 0.00, releaseRecoil: 0.00 },
+      ],
+    },
+  };
+
+  function sampleArcheryKeyframes(profile, u) {
+    const keys = profile.keys;
+    const t = clamp(u, 0, 1);
+    let i = 0;
+    while (i < keys.length - 2 && t > keys[i + 1].t) i++;
+    const a = keys[i];
+    const b = keys[i + 1];
+    const k = smoothstep(a.t, b.t, t);
+    const lerp = (x, y) => x + (y - x) * k;
+    return {
+      raise: lerp(a.raise, b.raise),
+      draw: lerp(a.draw, b.draw),
+      stringDraw: lerp(a.stringDraw, b.stringDraw),
+      bowReach: lerp(a.bowReach, b.bowReach),
+      torso: vecLerp(a.torso, b.torso, k),
+      drop: lerp(a.drop, b.drop),
+      leadStep: lerp(a.leadStep, b.leadStep),
+      bowKick: lerp(a.bowKick, b.bowKick),
+      releaseRecoil: lerp(a.releaseRecoil, b.releaseRecoil),
+    };
+  }
 
   function getGuardProfile(style) {
     return GUARD_PROFILES[style] || GUARD_PROFILES.slash_1h;
@@ -511,11 +642,19 @@
     const armS = rig.armLength / 0.52;
     const legS = rig.legLength / 0.76;
     const selfZoneY = rig.bodyZones[zKey].y;
-    const goalY = (typeof opts.targetY === "number" && Number.isFinite(opts.targetY)) ? opts.targetY : selfZoneY;
+    const hasTargetPt = Array.isArray(opts.targetPointLocal) && opts.targetPointLocal.length >= 3
+      && opts.targetPointLocal.every(Number.isFinite);
+    const goalXLocal = hasTargetPt ? opts.targetPointLocal[0] : 0;
+    const goalRx = goalXLocal * rig.mainSide;
+    const goalY = hasTargetPt
+      ? opts.targetPointLocal[1]
+      : ((typeof opts.targetY === "number" && Number.isFinite(opts.targetY)) ? opts.targetY : selfZoneY);
     // Canonical 1.72m-normalized targetY for base keyframe construction
     const targetY = selfZoneY / Math.max(0.25, H);
 
-    const targetDist = opts.targetDistance ?? 1.45;
+    const targetDist = hasTargetPt
+      ? clamp(opts.targetPointLocal[2] + (opts.targetBlocked ? 0.34 : 0.18), 0.90, 2.50)
+      : (opts.targetDistance ?? 1.45);
     const contactY = opts.contactY ?? (style === "unarmed" ? 0.06 : 0.64);
     const isThrust = style === "thrust_1h" || style === "thrust_2h" || style === "unarmed";
     const isBludgeon = style === "bludgeon_1h" || style === "bludgeon_2h";
@@ -993,9 +1132,9 @@
 
     const rawKeys = [gKey, wind1, wind2, hit, hold, follow, rec, { ...gKey, t: 1.0 }].map(scaleKey);
 
-    // Adapt body drop, torso pitch, hand elevation, and blade angle to hit an opponent of ANY height (e.g., Human vs Goblin or Goblin vs Human!)
+    // Adapt body drop, torso pitch, hand elevation, and blade angle to hit an opponent of ANY height or fine-grained target!
     const deltaY = goalY - selfZoneY;
-    if (Math.abs(deltaY) > 0.04) {
+    if (Math.abs(deltaY) > 0.02) {
       const kWind1 = rawKeys[1];
       const kWind2 = rawKeys[2];
       const kHit = rawKeys[3];
@@ -1063,6 +1202,45 @@
         kHold.lunge = kHit.lunge + 0.01 * legS;
         kHold.hand[2] = kHit.hand[2];
       }
+    }
+
+    // Procedural lateral steering toward fine-grained off-center targets (e.g. main_limb vs off_limb vs lead/rear leg)
+    if (hasTargetPt && Math.abs(goalRx) > 0.03) {
+      const kHit = rawKeys[3];
+      const kHold = rawKeys[4];
+      const kFollow = rawKeys[5];
+      const clampedRx = clamp(goalRx, -0.42 * armS, 0.42 * armS);
+      const handShiftRx = clamp(clampedRx * 0.44, -0.20 * armS, 0.24 * armS);
+      kHit.hand[0] = clamp(kHit.hand[0] + handShiftRx, -0.34 * armS, 0.44 * armS);
+      kHold.hand[0] = clamp(kHold.hand[0] + handShiftRx * 0.85, -0.36 * armS, 0.44 * armS);
+      const yawBias = clamp(clampedRx * 36, -16, 16);
+      kHit.torso[1] += yawBias;
+      kHold.torso[1] += yawBias;
+      kFollow.torso[1] += yawBias * 0.4;
+      if (contactY >= 0.20) {
+        const reqBladeRx = clamp((clampedRx - kHit.hand[0]) / contactY, -0.62, 0.62);
+        const by = kHit.blade[1];
+        const remHoriz = Math.max(0.08, 1 - by * by);
+        const clampedBx = clamp(reqBladeRx, -Math.sqrt(remHoriz) * 0.86, Math.sqrt(remHoriz) * 0.86);
+        const bz = Math.sqrt(Math.max(0.05, remHoriz - clampedBx * clampedBx));
+        kHit.blade = vecNormalize([clampedBx, by, bz]);
+        kHold.blade = vecNormalize([clamp(clampedBx - 0.10, -0.82, 0.82), kHold.blade[1], Math.max(0.25, bz)]);
+      }
+    }
+
+    // If this attack was parried, bounce weapon wide outward after impact instead of following through!
+    if (opts.attackOutcome === "parried") {
+      const kHold = rawKeys[4];
+      const kFollow = rawKeys[5];
+      const kRec = rawKeys[6];
+      kHold.hand = [clamp(kHold.hand[0] + 0.16 * armS, -0.20 * armS, 0.46 * armS), kHold.hand[1] + 0.08 * H, Math.max(0.18 * armS, kHold.hand[2] - 0.12 * armS)];
+      kHold.blade = vecNormalize([0.62, 0.56, 0.54]);
+      kHold.torso = [kHold.torso[0] - 12, kHold.torso[1] + 22, -6];
+      kFollow.hand = [0.40 * armS, 1.18 * H, 0.10 * armS];
+      kFollow.blade = vecNormalize([0.74, 0.52, 0.42]);
+      kFollow.torso = [-12, 34, -6];
+      kFollow.lunge = Math.max(-0.08 * legS, kFollow.lunge - 0.14 * legS);
+      kRec.torso = [0, 24, -2];
     }
 
     return {
@@ -1172,12 +1350,55 @@
     let cloakLagYaw = 0;
     let cloakLagPitch = 0;
     let hitT = 0.46;
+    const isArchery = Boolean(guard.isArchery && ARCHERY_PROFILES[style]);
+    const archeryProfile = isArchery ? ARCHERY_PROFILES[style] : null;
+    const isArcheryActive = isArchery && (mode === "attack" || mode === "guard" || mode === "guard_hold");
+    const archSample = isArchery
+      ? (mode === "attack" ? sampleArcheryKeyframes(archeryProfile, u) : archeryProfile.keys[0])
+      : null;
 
-    if (mode === "attack") {
+    // Shared 3D aiming target (same inputs as melee attacks)
+    let aimTargetLocal = null;
+    let aimYawRad = 0;
+    let aimPitchRad = 0;
+    if (isArcheryActive) {
+      hitT = archeryProfile.hitT;
+      if (Array.isArray(opts.targetPointLocal) && opts.targetPointLocal.length >= 3 && opts.targetPointLocal.every(Number.isFinite)) {
+        aimTargetLocal = [opts.targetPointLocal[0], opts.targetPointLocal[1], opts.targetPointLocal[2]];
+      } else if (typeof opts.targetY === "number" && Number.isFinite(opts.targetY)) {
+        aimTargetLocal = [0, opts.targetY, Math.max(0.8, opts.targetDistance ?? 4.0)];
+      } else {
+        aimTargetLocal = [0, rig.shoulderY * 0.96, Math.max(1.5, opts.targetDistance ?? 4.0)];
+      }
+      const refOrigin = [0, rig.shoulderY, 0];
+      const dRef = vecSub(aimTargetLocal, refOrigin);
+      const horizRef = Math.max(1e-4, Math.hypot(dRef[0], dRef[2]));
+      aimYawRad = clamp(Math.atan2(dRef[0], Math.max(0.05, dRef[2])), -35 * DEG2RAD, 35 * DEG2RAD);
+      aimPitchRad = clamp(Math.atan2(dRef[1], horizRef), -52 * DEG2RAD, 52 * DEG2RAD);
+    }
+
+    if (isArcheryActive && archSample) {
+      rootDy = -archSample.drop * legS + breath * 0.006 * H;
+      rootDz = 0;
+      const pitchBiasDeg = clamp(-aimPitchRad * (180 / Math.PI) * 0.32, -14, 16);
+      const coilBiasDeg = clamp(aimYawRad * S * (180 / Math.PI) * 0.45, -18, 18);
+      torsoPitchDeg = archSample.torso[0] + pitchBiasDeg * archSample.raise + breath * 0.6;
+      torsoCoilDeg = archSample.torso[1] + coilBiasDeg * archSample.raise;
+      torsoRollDeg = archSample.torso[2];
+      leadFootZ = (guard.stanceSplit + archSample.leadStep) * legS;
+      rearFootZ = -guard.stanceSplit * legS;
+      headExtraYawDeg = aimYawRad * (180 / Math.PI) * 0.50 * archSample.raise;
+      headExtraPitchDeg = -aimPitchRad * (180 / Math.PI) * 0.55 * archSample.raise;
+      cloakLagYaw = -archSample.draw * 0.14 * S;
+      cloakLagPitch = archSample.releaseRecoil * 0.16;
+    } else if (mode === "attack") {
       const built = buildStrikeKeyframes(rig, style, zone, {
         targetDistance: opts.targetDistance,
         targetY: opts.targetY,
+        targetPointLocal: opts.targetPointLocal,
         targetBlocked: Boolean(opts.targetBlocked),
+        attackOutcome: opts.attackOutcome || null,
+        offhandGripY: opts.offhandGripY,
         contactY,
       });
       hitT = built.hitT;
@@ -1287,58 +1508,160 @@
         handTarget = vecAdd(handTarget, [0.08 * armS * S * recoil, -0.14 * H * recoil, -0.06 * armS * recoil]);
       }
       cloakLagPitch = -0.35 * recoil;
-    } else if (mode === "block") {
-      // Active zone-aware defense scaled to this creature's actual High/Mid/Low body zones!
-      const parryW = u < 0.28
-        ? smootherstep(0, 0.28, u)
-        : u < 0.62
+    } else if (mode === "block" || mode === "parry" || mode === "guard_hold") {
+      // Procedural active defense: held High/Mid/Low guard, or dynamic weapon-intercepting Parry/Block!
+      const isGuardHold = mode === "guard_hold";
+      const isParry = mode === "parry";
+      const clashU = clamp(opts.clashProgress ?? 0.45, 0.20, 0.78);
+      const parryW = isGuardHold
+        ? Math.min(1.0, smootherstep(0, 0.22, Math.max(u, 0.22)))
+        : u < Math.min(0.28, clashU * 0.72)
+        ? smootherstep(0, Math.min(0.28, clashU * 0.72), u)
+        : u < Math.min(0.76, clashU + 0.24)
         ? 1.0
-        : 1 - smoothstep(0.62, 1.0, u);
-      const impactKick = u >= 0.42 && u <= 0.66
-        ? Math.sin(((u - 0.42) / 0.24) * Math.PI)
+        : 1 - smoothstep(Math.min(0.76, clashU + 0.24), 1.0, u);
+      const impactKick = (!isGuardHold && u >= clashU - 0.04 && u <= clashU + 0.22)
+        ? Math.sin(((u - (clashU - 0.04)) / 0.26) * Math.PI)
+        : 0;
+      const deflectBeat = (isParry && u >= clashU)
+        ? smootherstep(clashU, Math.min(1.0, clashU + 0.22), u) * (1 - smoothstep(Math.min(0.95, clashU + 0.34), 1.0, u))
         : 0;
 
+      const hasIntercept = Array.isArray(opts.interceptPointLocal) && opts.interceptPointLocal.length >= 3
+        && opts.interceptPointLocal.every(Number.isFinite);
+      const gBand = opts.guardBand || zone;
+      const aimY = hasIntercept
+        ? clamp(opts.interceptPointLocal[1], rig.bodyZones.low.y - 0.04 * H, rig.bodyZones.high.y + 0.06 * H)
+        : (gBand === "high" ? rig.bodyZones.high.y - 0.02 * H
+          : gBand === "low" ? rig.bodyZones.low.y + 0.06 * H
+          : rig.bodyZones.mid.y);
+      const aimXLocal = hasIntercept ? clamp(opts.interceptPointLocal[0], -0.32 * armS, 0.32 * armS) : 0;
+      const aimRx = aimXLocal * S;
+      const isLowDef = aimY < rig.pelvisY + 0.04 * H;
+      const isHighDef = aimY > rig.shoulderY - 0.06 * H;
+
       if (offhandIsShield) {
-        const shieldY = zone === "high" ? rig.bodyZones.high.y - 0.04 * H
-          : zone === "low" ? rig.bodyZones.low.y + 0.04 * H
-          : rig.bodyZones.mid.y;
-        const braceDrop = (zone === "low" ? 0.22 : 0.07) * legS;
-        rootDy = -guard.drop * legS - braceDrop * parryW;
-        rootDz = -0.05 * legS * impactKick;
-        torsoPitchDeg = guard.torso[0] + (zone === "low" ? 18 : 4) * parryW - 4 * impactKick;
-        torsoCoilDeg = guard.torso[1] + 18 * parryW;
+        const shieldY = clamp(aimY, rig.bodyZones.low.y + 0.04 * H, rig.bodyZones.high.y - 0.02 * H);
+        const braceDrop = (isLowDef ? 0.22 : 0.07) * legS;
+        rootDy = -guard.drop * legS - braceDrop * parryW + (isGuardHold ? breath * 0.006 * H : 0);
+        rootDz = -0.05 * legS * impactKick + 0.05 * legS * deflectBeat;
+        torsoPitchDeg = guard.torso[0] + (isLowDef ? 18 : 4) * parryW - 4 * impactKick;
+        torsoCoilDeg = guard.torso[1] + (18 + clamp(aimRx * 24, -10, 10)) * parryW - 14 * deflectBeat;
+        const shX = (-0.08 + clamp(aimRx * 0.35, -0.10, 0.10) - 0.08 * deflectBeat) * armS * S;
         offHandTarget = vecLerp(
           offHandTarget,
-          [-0.08 * armS * S, shieldY, (0.34 - 0.04 * impactKick) * armS],
+          [shX, shieldY + (isGuardHold ? breath * 0.008 * H : 0), (0.34 - 0.04 * impactKick + 0.06 * deflectBeat) * armS],
           parryW
         );
         shieldNormal = vecNormalize([
-          -0.12 * S,
-          zone === "high" ? 0.22 : zone === "low" ? -0.18 : 0.04,
-          0.96,
+          (-0.12 + clamp(aimRx * 0.55, -0.22, 0.22) - 0.26 * deflectBeat) * S,
+          isHighDef ? 0.22 : isLowDef ? -0.18 : 0.04,
+          0.95,
         ]);
-        handTarget = vecLerp(handTarget, [0.28 * armS * S, 1.08 * H, 0.16 * armS], parryW * 0.7);
+        handTarget = vecLerp(handTarget, [0.28 * armS * S, 1.08 * H, (0.16 + 0.06 * deflectBeat) * armS], parryW * 0.7);
       } else {
-        const parryDrop = (zone === "low" ? 0.14 : 0.06) * legS;
-        rootDy = -guard.drop * legS - parryDrop * parryW;
-        rootDz = -0.06 * legS * impactKick;
-        torsoPitchDeg = guard.torso[0] + (zone === "low" ? 14 : 4) * parryW - 5 * impactKick;
-        torsoCoilDeg = guard.torso[1] + (zone === "high" ? -12 : 12) * parryW;
-        const pHand = zone === "high"
-          ? [0.06 * armS * S, rig.bodyZones.high.y - 0.02 * H, (0.34 - 0.05 * impactKick) * armS]
-          : zone === "low"
-          ? [0.02 * armS * S, rig.bodyZones.low.y + 0.30 * H, (0.34 - 0.05 * impactKick) * armS]
-          : [-0.02 * armS * S, rig.bodyZones.mid.y, (0.36 - 0.05 * impactKick) * armS];
-        const pBlade = zone === "high"
-          ? (is2H && offhandGripY < 0 ? [0.68 * S, 0.62, 0.38] : [-0.88 * S, 0.32, 0.34])
-          : zone === "low"
-          ? [-0.30 * S, -0.88, 0.34]
-          : [-0.14 * S, 0.94, 0.30];
+        const parryDrop = (isLowDef ? 0.14 : 0.06) * legS;
+        rootDy = -guard.drop * legS - parryDrop * parryW + (isGuardHold ? breath * 0.006 * H : 0);
+        rootDz = -0.06 * legS * impactKick + 0.06 * legS * deflectBeat;
+        torsoPitchDeg = guard.torso[0] + (isLowDef ? 14 : 4) * parryW - 5 * impactKick;
+        torsoCoilDeg = guard.torso[1] + (isHighDef ? -12 : 12) * parryW - 18 * deflectBeat;
+
+        // Procedurally place hand + blade to intercept aimY / aimRx cleanly across the incoming attack line
+        const pHandRx = isHighDef
+          ? clamp(0.06 + aimRx * 0.35 + 0.10 * deflectBeat, -0.14, 0.26)
+          : isLowDef
+          ? clamp(0.02 + aimRx * 0.35 + 0.08 * deflectBeat, -0.14, 0.24)
+          : clamp(-0.02 + aimRx * 0.40 + 0.12 * deflectBeat, -0.16, 0.24);
+        const pHandY = isLowDef
+          ? Math.max(rig.bodyZones.low.y + 0.26 * H, aimY + 0.22 * H)
+          : isHighDef
+          ? clamp(aimY - 0.02 * H, rig.shoulderY - 0.04 * H, rig.bodyZones.high.y + 0.02 * H)
+          : clamp(aimY, rig.pelvisY + 0.04 * H, rig.shoulderY - 0.02 * H);
+        const pHand = [
+          pHandRx * armS * S,
+          pHandY + (isGuardHold ? breath * 0.008 * H : 0),
+          (0.35 - 0.05 * impactKick + 0.06 * deflectBeat) * armS,
+        ];
+        const pBlade = isHighDef
+          ? (is2H && offhandGripY < 0
+              ? vecNormalize([(0.68 - 0.32 * deflectBeat) * S, 0.62, 0.38 + 0.18 * deflectBeat])
+              : vecNormalize([(-0.86 + 0.48 * deflectBeat) * S, 0.32 + 0.16 * deflectBeat, 0.34 + 0.20 * deflectBeat]))
+          : isLowDef
+          ? vecNormalize([(-0.30 + 0.42 * deflectBeat) * S, -0.88, 0.34 + 0.14 * deflectBeat])
+          : vecNormalize([(-0.14 + 0.44 * deflectBeat) * S, 0.92 - 0.18 * deflectBeat, 0.32 + 0.18 * deflectBeat]);
         const pEdge = [0, 0, 1];
         handTarget = vecLerp(handTarget, pHand, parryW);
         bladeDir = vecNormalize(vecLerp(bladeDir, pBlade, parryW));
         edgeDir = vecNormalize(vecLerp(edgeDir, pEdge, parryW));
       }
+    } else if (mode === "dodge") {
+      // Procedural active evasion: backstep, duck under high swings, or lateral slip!
+      const dDir = opts.dodgeDir || "back";
+      const evadeW = u < 0.24
+        ? smootherstep(0, 0.24, u)
+        : u < 0.66
+        ? 1.0
+        : 1 - smoothstep(0.66, 1.0, u);
+      if (dDir === "duck") {
+        rootDy = -guard.drop * legS - 0.28 * legS * evadeW;
+        rootDz = -0.10 * legS * evadeW;
+        torsoPitchDeg = guard.torso[0] + 22 * evadeW;
+        torsoCoilDeg = guard.torso[1] + 10 * evadeW;
+        headExtraPitchDeg = 12 * evadeW;
+        leadFootZ = (guard.stanceSplit + 0.04 * evadeW) * legS;
+        rearFootZ = (-guard.stanceSplit - 0.08 * evadeW) * legS;
+        handTarget = [
+          handTarget[0] + 0.06 * armS * S * evadeW,
+          handTarget[1] - 0.26 * H * evadeW,
+          handTarget[2] + rootDz + 0.06 * armS * evadeW,
+        ];
+        offHandTarget = [
+          offHandTarget[0] - 0.06 * armS * S * evadeW,
+          offHandTarget[1] - 0.24 * H * evadeW,
+          offHandTarget[2] + rootDz + 0.06 * armS * evadeW,
+        ];
+      } else if (dDir === "slip_left" || dDir === "slip_right") {
+        const slipSign = dDir === "slip_left" ? 1 : -1;
+        rootDx = slipSign * 0.22 * legS * evadeW;
+        rootDy = -guard.drop * legS - 0.09 * legS * evadeW;
+        rootDz = -0.14 * legS * evadeW;
+        torsoPitchDeg = guard.torso[0] + 8 * evadeW;
+        torsoCoilDeg = guard.torso[1] + slipSign * S * 16 * evadeW;
+        torsoRollDeg = guard.torso[2] + slipSign * S * 12 * evadeW;
+        leadFootZ = (guard.stanceSplit - 0.06 * evadeW) * legS;
+        rearFootZ = (-guard.stanceSplit - 0.14 * evadeW) * legS;
+        handTarget = [handTarget[0] + rootDx, handTarget[1] - 0.06 * H * evadeW, handTarget[2] + rootDz];
+        offHandTarget = [offHandTarget[0] + rootDx, offHandTarget[1] - 0.06 * H * evadeW, offHandTarget[2] + rootDz];
+      } else {
+        // Explosive athletic backstep
+        rootDy = -guard.drop * legS - 0.10 * legS * evadeW;
+        rootDz = -0.32 * legS * evadeW;
+        torsoPitchDeg = guard.torso[0] - 8 * evadeW;
+        torsoCoilDeg = guard.torso[1] + 8 * evadeW;
+        leadFootZ = (guard.stanceSplit - 0.16 * evadeW) * legS;
+        rearFootZ = (-guard.stanceSplit - 0.30 * evadeW) * legS;
+        if (u > 0.06 && u < 0.36) {
+          rearFootLift = Math.sin(((u - 0.06) / 0.30) * Math.PI) * 0.06 * legS;
+        }
+        handTarget = [handTarget[0], handTarget[1] - 0.04 * H * evadeW, handTarget[2] + rootDz];
+        offHandTarget = [offHandTarget[0], offHandTarget[1] - 0.04 * H * evadeW, offHandTarget[2] + rootDz];
+      }
+      cloakLagPitch = -0.42 * evadeW;
+    } else if (mode === "stagger") {
+      // Parried / off-balance recoil: guard knocked wide open so riposte window reads clearly!
+      const recoil = u < 0.24
+        ? smootherstep(0, 0.24, u)
+        : 1 - smoothstep(0.24, 1.0, u);
+      rootDz = -0.14 * legS * recoil;
+      rootDy = -guard.drop * legS - 0.06 * legS * recoil;
+      torsoPitchDeg = guard.torso[0] - 18 * recoil;
+      torsoCoilDeg = guard.torso[1] - 28 * recoil;
+      torsoRollDeg = -8 * recoil;
+      headExtraPitchDeg = -14 * recoil;
+      handTarget = vecLerp(handTarget, [0.40 * armS * S, 1.22 * H, 0.12 * armS], recoil);
+      bladeDir = vecNormalize(vecLerp(bladeDir, [0.64 * S, 0.68, 0.35], recoil));
+      offHandTarget = vecLerp(offHandTarget, [-0.38 * armS * S, 1.14 * H, 0.10 * armS], recoil);
+      cloakLagPitch = -0.45 * recoil;
     }
 
     // 2. Evaluate World Positions & Rotations of All Bones (starting from rest pose)
@@ -1387,8 +1710,8 @@
     // 2b. Head (counter-rotates so fighter keeps eyes locked on the opponent!)
     if (rig.head) {
       propagateChainFromParent(rig.head);
-      const counterYaw = -spineYawRad * 0.78 + headExtraYawDeg * DEG2RAD;
-      const counterPitch = -spinePitchRad * 0.55 + headExtraPitchDeg * DEG2RAD;
+      const counterYaw = -spineYawRad * (isArcheryActive ? 0.92 : 0.78) + headExtraYawDeg * DEG2RAD;
+      const counterPitch = -spinePitchRad * (isArcheryActive ? 0.62 : 0.55) + headExtraPitchDeg * DEG2RAD;
       const headQ = quatFromEulerXYZ(counterPitch, counterYaw, 0);
       let curPos = worldPos[rig.head.segs[0].nodeIdx];
       for (const seg of rig.head.segs) {
@@ -1445,8 +1768,8 @@
         worldRot[foot.nodeIdx] = quatNormalize(quatMul(footTurn, foot.restRot));
       }
     };
-    solveLeg(rig.leadLeg, leadFootZ, leadFootLift, -0.04 * S);
-    solveLeg(rig.mainLeg, rearFootZ, rearFootLift, 0.05 * S);
+    solveLeg(rig.leadLeg, leadFootZ, leadFootLift, -0.04 * S + rootDx * 0.85);
+    solveLeg(rig.mainLeg, rearFootZ, rearFootLift, 0.05 * S + rootDx * 0.85);
 
     // 2e. Collision-Aware Main Arm + Weapon Matrix + Two-Handed Secondary Grip Solver!
     let weaponMainWorld = null;
@@ -1454,6 +1777,7 @@
     let weaponGripLocal = null;
     let weaponTipLocal = null;
     let weaponContactLocal = null;
+    let archeryData = null;
 
     if (rig.mainArm && rig.mainArm.segs.length >= 2) {
       propagateChainFromParent(rig.mainArm);
@@ -1545,7 +1869,7 @@
       };
 
       // Adaptive elbow pole + swivel-angle search around (shoulder -> target) so arms wrap naturally around torso & head!
-      const solveCollisionFreeArm = (shoulder, l1, l2, rawTarget, sideSign, upperR, lowerR, otherSegs = null, closeHilt = false) => {
+      const solveCollisionFreeArm = (shoulder, l1, l2, rawTarget, sideSign, upperR, lowerR, otherSegs = null, closeHilt = false, customPole = null) => {
         const maxReach = (l1 + l2) * 0.96;
         let target = pushPointClearOfBody(rawTarget, lowerR + 0.015, sideSign);
         const clampReach = (p) => {
@@ -1559,11 +1883,13 @@
           const relX = (tgt[0] - shoulder[0]) * sideSign;
           const cross = clamp((-relX - 0.04) / 0.26, 0, 1);
           const lift = clamp((tgt[1] - shoulder[1]) / 0.30, 0, 1);
-          const basePole = vecNormalize([
-            (0.65 - cross * 0.25) * sideSign,
-            -0.45 + lift * 0.25,
-            -0.42 + cross * 1.15 + lift * 0.35,
-          ]);
+          const basePole = customPole
+            ? vecNormalize(customPole)
+            : vecNormalize([
+                (0.65 - cross * 0.25) * sideSign,
+                -0.45 + lift * 0.25,
+                -0.42 + cross * 1.15 + lift * 0.35,
+              ]);
           const axis = vecNormalize(vecSub(tgt, shoulder), [0, -1, 0]);
           let bestIK = solveTwoBoneIK(shoulder, l1, l2, tgt, basePole);
           let bestEval = evalArmBodyPen(bestIK, upperR, lowerR, otherSegs, closeHilt);
@@ -1610,6 +1936,137 @@
       const mCapL = fitCaps.byNodeIdx.get(mLower.nodeIdx);
       const mRU = mCapU ? mCapU.r : 0.056;
       const mRL = mCapL ? mCapL.r : 0.040;
+
+      if (isArcheryActive && archSample && rig.offArm && rig.offArm.segs.length >= 2) {
+        const oUpper = rig.offArm.segs[0];
+        const oLower = rig.offArm.segs[1];
+        const oShoulder = worldPos[oUpper.nodeIdx];
+        const oMaxReach = (oUpper.length + oLower.length) * 0.96;
+        const oCapU = fitCaps.byNodeIdx.get(oUpper.nodeIdx);
+        const oCapL = fitCaps.byNodeIdx.get(oLower.nodeIdx);
+        const oRU = oCapU ? oCapU.r : 0.056;
+        const oRL = oCapL ? oCapL.r : 0.040;
+
+        // Compute clamped 3D aim direction from bow shoulder toward aimTargetLocal
+        const rawAimVec = vecSub(aimTargetLocal, oShoulder);
+        const rawHoriz = Math.max(1e-4, Math.hypot(rawAimVec[0], rawAimVec[2]));
+        const clampedYaw = clamp(Math.atan2(rawAimVec[0], Math.max(0.05, rawAimVec[2])), -35 * DEG2RAD, 35 * DEG2RAD);
+        const clampedPitch = clamp(Math.atan2(rawAimVec[1], rawHoriz), -52 * DEG2RAD, 52 * DEG2RAD);
+        const cp = Math.cos(clampedPitch);
+        const aimedDir = vecNormalize([Math.sin(clampedYaw) * cp, Math.sin(clampedPitch), Math.cos(clampedYaw) * cp]);
+        const readyDir = vecNormalize([
+          archeryProfile.readyDir[0] * S,
+          archeryProfile.readyDir[1],
+          archeryProfile.readyDir[2],
+        ]);
+        let bowDir = vecNormalize(vecLerp(readyDir, aimedDir, archSample.raise));
+        if (archSample.bowKick > 1e-4) {
+          bowDir = vecNormalize(vecAdd(bowDir, [0.02 * S * archSample.bowKick, -0.10 * archSample.bowKick, 0]));
+        }
+
+        // Bow arm extends toward target, nudged slightly across centerline for sighting alignment
+        const bowReachDist = oMaxReach * archSample.bowReach;
+        const sightShift = archSample.raise * 0.06 * armS * S;
+        const bowTargetRaw = vecAdd(
+          oShoulder,
+          vecAdd(vecScale(bowDir, bowReachDist), [sightShift, 0, 0])
+        );
+        const oSolved = solveCollisionFreeArm(oShoulder, oUpper.length, oLower.length, bowTargetRaw, -S, oRU, oRL);
+        const oIK = oSolved.ik;
+        worldPos[oUpper.nodeIdx] = oIK.rootPos;
+        worldRot[oUpper.nodeIdx] = rotateFrameToTangent(oUpper.restRot, vecSub(oIK.midPos, oIK.rootPos));
+        worldPos[oLower.nodeIdx] = oIK.midPos;
+        worldRot[oLower.nodeIdx] = rotateFrameToTangent(oLower.restRot, vecSub(oIK.endPos, oIK.midPos));
+
+        // Build right-handed canted bow matrix with +Z pointing straight along bowDir
+        const bowGripLocal = oIK.endPos.slice();
+        const cantRad = (archeryProfile.cantDeg || 0) * DEG2RAD;
+        const zAxis = bowDir;
+        const upHint = vecNormalize([Math.sin(cantRad) * S, Math.cos(cantRad), 0]);
+        let xAxis = vecCross(upHint, zAxis);
+        if (vecLen(xAxis) < 1e-4) xAxis = [1, 0, 0];
+        xAxis = vecNormalize(xAxis);
+        const yAxis = vecNormalize(vecCross(zAxis, xAxis));
+        const bowMat = mat4FromBasisOrigin(xAxis, yAxis, zAxis, bowGripLocal);
+
+        // Bowstring geometry params from item blueprint or declarative profile defaults
+        const restNockDist = Math.abs(
+          typeof opts.bowRestNockZ === "number" && Number.isFinite(opts.bowRestNockZ)
+            ? opts.bowRestNockZ
+            : -archeryProfile.defaultRestNockDist
+        );
+        const maxDraw = (
+          typeof opts.bowMaxDraw === "number" && Number.isFinite(opts.bowMaxDraw)
+            ? opts.bowMaxDraw
+            : archeryProfile.defaultMaxDraw
+        ) * Math.min(1.05, armS);
+        const tipDist = (typeof opts.tipY === "number" && Number.isFinite(opts.tipY) && opts.tipY > 0.1)
+          ? opts.tipY
+          : archeryProfile.defaultTipDist;
+
+        const nockLocal = vecAdd(bowGripLocal, vecScale(zAxis, -(restNockDist + archSample.stringDraw * maxDraw)));
+        const drawAnchor = vecAdd(
+          vecAdd(bowGripLocal, vecScale(zAxis, -(restNockDist + archSample.draw * maxDraw))),
+          vecScale(xAxis, 0.03 * S)
+        );
+        const recoilAnchor = vecAdd(
+          vecAdd(
+            bowGripLocal,
+            vecScale(zAxis, -(restNockDist + maxDraw * (0.95 + 0.14 * archSample.releaseRecoil)))
+          ),
+          vecAdd(vecScale(xAxis, 0.09 * S * archSample.releaseRecoil), vecScale(yAxis, 0.03 * archSample.releaseRecoil))
+        );
+        const gHand = archeryProfile.guardDrawHand;
+        const guardHandPos = [gHand[0] * armS * S, gHand[1] * H + breath * 0.008 * H, gHand[2] * armS];
+
+        let drawHandRaw = guardHandPos;
+        if (archSample.draw > 0.02 && archSample.releaseRecoil <= 0.15) {
+          drawHandRaw = vecLerp(guardHandPos, drawAnchor, clamp(Math.max(archSample.raise * 0.35, archSample.draw), 0, 1));
+        } else if (archSample.releaseRecoil > 0.02) {
+          const w = clamp(archSample.releaseRecoil, 0, 1);
+          drawHandRaw = vecLerp(guardHandPos, recoilAnchor, w);
+        } else if (archSample.raise > 0.02) {
+          const nockRest = vecAdd(bowGripLocal, vecScale(zAxis, -restNockDist));
+          drawHandRaw = vecLerp(guardHandPos, nockRest, clamp(archSample.raise, 0, 1));
+        }
+
+        // High-elbow pole hint for authentic archery draw posture
+        const drawWeight = clamp(Math.max(archSample.draw, archSample.releaseRecoil), 0, 1);
+        const neutralPole = [0.65 * S, -0.45, -0.42];
+        const archPole = [
+          archeryProfile.highElbowPole[0] * S,
+          archeryProfile.highElbowPole[1],
+          archeryProfile.highElbowPole[2],
+        ];
+        const blendedPole = vecNormalize(vecLerp(neutralPole, archPole, drawWeight));
+        const offArmSegs = [
+          { p0: vecLerp(oIK.rootPos, oIK.midPos, 0.20), p1: oIK.midPos, r: oRU },
+          { p0: vecLerp(oIK.midPos, oIK.endPos, 0.05), p1: vecLerp(oIK.midPos, oIK.endPos, 0.95), r: oRL },
+        ];
+        const mSolved = solveCollisionFreeArm(mShoulder, mUpper.length, mLower.length, drawHandRaw, S, mRU, mRL, offArmSegs, false, blendedPole);
+        const mIK = mSolved.ik;
+        worldPos[mUpper.nodeIdx] = mIK.rootPos;
+        worldRot[mUpper.nodeIdx] = rotateFrameToTangent(mUpper.restRot, vecSub(mIK.midPos, mIK.rootPos));
+        worldPos[mLower.nodeIdx] = mIK.midPos;
+        worldRot[mLower.nodeIdx] = rotateFrameToTangent(mLower.restRot, vecSub(mIK.endPos, mIK.midPos));
+
+        weaponMainWorld = null;
+        weaponOffWorld = bowMat;
+        weaponGripLocal = bowGripLocal;
+        weaponTipLocal = vecAdd(bowGripLocal, vecScale(zAxis, tipDist));
+        weaponContactLocal = vecAdd(bowGripLocal, vecScale(zAxis, Math.max(0.8, vecLen(rawAimVec))));
+        archeryData = {
+          bowMat,
+          gripLocal: bowGripLocal,
+          tipLocal: weaponTipLocal,
+          nockLocal,
+          aimDir: zAxis,
+          draw: archSample.stringDraw,
+          handDraw: archSample.draw,
+          arrowVisible: mode === "attack" && u >= archeryProfile.arrowNockStartT && u < archeryProfile.arrowNockEndT,
+          releaseT: archeryProfile.releaseT,
+        };
+      } else {
 
       // Clamp & clear main hand target
       let mTarget = pushPointClearOfBody(handTarget, mRL + 0.02, S);
@@ -1764,6 +2221,7 @@
           }
         }
       }
+      }
     }
 
     // 3. Build nodeWorldMats & GPU skinning jointMats
@@ -1828,6 +2286,8 @@
         )
       : null;
 
+    const bodyTargets = computeBodyTargets(rig, worldPos, worldRot);
+
     return {
       jointMats,
       nodeWorldMats,
@@ -1843,10 +2303,12 @@
         ? vecAdd(weaponGripLocal, vecScale(vecNormalize(vecSub(weaponTipLocal, weaponGripLocal)), offhandGripY))
         : null,
       bodyZones: rig.bodyZones,
+      bodyTargets,
       hitT,
       is2H,
       offhandIsShield,
       offhandGripY,
+      archery: archeryData,
       debugBones,
     };
   }
@@ -2266,6 +2728,7 @@
 
   const api = {
     analyzeSkinnedRig,
+    computeBodyTargets,
     computeRigCapsules,
     closestPointsSegSeg,
     detectPoseSelfCollisions,

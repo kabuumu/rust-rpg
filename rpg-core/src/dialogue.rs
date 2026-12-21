@@ -8,6 +8,15 @@ pub enum QuestStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind")]
+pub enum QuestObjective {
+    FetchItem { item_id: String },
+    FetchTaggedItem { quest_tag: String },
+    ClearSiteBoss { site_id: u32 },
+    TalkToSiteNpc { site_id: u32, npc_role: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuestDef {
     pub id: String,
     pub title: String,
@@ -17,13 +26,33 @@ pub struct QuestDef {
     pub summary_active: String,
     pub summary_ready: String,
     pub summary_completed: String,
+    #[serde(default)]
+    pub objective: Option<QuestObjective>,
+    #[serde(default)]
+    pub source_site_id: Option<u32>,
+    #[serde(default)]
+    pub target_site_id: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum DialogueCondition {
-    QuestStatus { quest_id: String, status: QuestStatus },
-    HasItemAndQuestNotCompleted { quest_id: String, item_id: String },
+    QuestStatus {
+        quest_id: String,
+        status: QuestStatus,
+    },
+    HasItemAndQuestNotCompleted {
+        quest_id: String,
+        item_id: String,
+    },
+    HasQuestTagAndNotCompleted {
+        quest_id: String,
+        quest_tag: String,
+    },
+    BossDefeatedAndQuestNotCompleted {
+        quest_id: String,
+        target_site_id: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

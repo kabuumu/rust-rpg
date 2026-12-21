@@ -1,0 +1,140 @@
+[world]
+macro_width = 11
+macro_height = 9
+chunk_size = 48
+village_count = 3
+dungeon_count = 3
+min_site_spacing = 3
+
+[naming]
+village_prefixes = [
+  "Oak", "Ash", "Briar", "Alder", "Thorn", "Raven",
+  "Mist", "Pine", "Crow", "Stone", "Willow", "Iron",
+  "Red", "Grey", "Elm", "Frost"
+]
+village_suffixes = [
+  "haven", "ford", "brook", "stead", "vale", "moor",
+  "wick", "mere", "crest", "hollow", "gate", "ridge",
+  "field", "cross"
+]
+dungeon_adjectives = [
+  "Ruined", "Sunken", "Ashen", "Broken", "Grim", "Blighted",
+  "Forgotten", "Iron", "Cursed", "Pale", "Shadow", "Hollow",
+  "Dread", "Shattered"
+]
+dungeon_nouns = [
+  "Watchtower", "Crypt", "Vault", "Keep", "Barrow", "Sanctum",
+  "Stronghold", "Catacombs", "Bastion", "Sepulchre", "Hold", "Hall",
+  "Delve", "Cairn"
+]
+elder_names = [
+  "Aldric", "Maren", "Oswin", "Rowena", "Halvar", "Beatrice",
+  "Godric", "Elspeth", "Dunstan", "Sigrid", "Cedric", "Hilda"
+]
+smith_names = [
+  "Greta", "Torin", "Bryn", "Garrick", "Freya", "Wulfric",
+  "Tamsin", "Orin", "Molda", "Haldor", "Sable", "Eirik"
+]
+warden_names = [
+  "Bram", "Isolde", "Corwin", "Astrid", "Marek", "Vera",
+  "Gideon", "Runa", "Thane", "Linnea", "Kael", "Nora"
+]
+relic_adjectives = [
+  "Sun", "Dawn", "Gilded", "Oath", "Amber", "Lantern",
+  "Hearth", "Star", "Silver", "Ward", "Vigil", "Crown"
+]
+relic_nouns = [
+  "Relic", "Chalice", "Censer", "Idol", "Sigil", "Lantern",
+  "Medallion", "Bell", "Urn", "Astrolabe", "Seal", "Tablet"
+]
+
+[[village_styles]]
+id = "hamlet_square"
+label = "Market Hamlet"
+building_count = 3
+square_radius = 6
+tree_density = 0.28
+
+[[village_styles]]
+id = "timber_crossroads"
+label = "Timber Crossroads"
+building_count = 4
+square_radius = 5
+tree_density = 0.36
+
+[[village_styles]]
+id = "frontier_post"
+label = "Frontier Outpost"
+building_count = 2
+square_radius = 6
+tree_density = 0.22
+
+[[dungeon_styles]]
+id = "watchtower_wing"
+label = "Watchtower Ruins"
+room_count_min = 5
+room_count_max = 6
+has_grates = true
+has_boss_wing = true
+
+[[dungeon_styles]]
+id = "sunken_vaults"
+label = "Sunken Vaults"
+room_count_min = 6
+room_count_max = 7
+has_grates = true
+has_boss_wing = true
+
+[[dungeon_styles]]
+id = "warlord_stronghold"
+label = "Warlord Stronghold"
+room_count_min = 6
+room_count_max = 8
+has_grates = true
+has_boss_wing = true
+
+[[quest_templates]]
+id = "fetch_relic"
+kind = "FetchRelic"
+title_template = "Relic of {dungeon}"
+summary_active_template = "Travel {direction} to {dungeon} and recover the {relic} for {elder} in {village}."
+summary_ready_template = "Return the {relic} to {elder} in {village}."
+summary_completed_template = "The {relic} from {dungeon} was restored to {elder} in {village}."
+target_item_id = "oakhaven_sun_relic"
+reward_item_ids = ["quicksilver_band", "silver_ward_amulet", "bloodstone_ring"]
+
+[[quest_templates]]
+id = "deliver_dispatch"
+kind = "DeliverParcel"
+title_template = "Road to {target_village}"
+summary_active_template = "Travel {direction} along the frontier road to {target_village} and report to {target_elder}."
+summary_ready_template = "Speak with {target_elder} in {target_village} to deliver the dispatch."
+summary_completed_template = "You delivered the dispatch from {village} to {target_elder} in {target_village}."
+target_item_id = "oath_reliquary"
+reward_item_ids = ["iron_girdle", "heraldic_mantle", "brass_lantern_charm"]
+
+[[quest_templates]]
+id = "clear_boss"
+kind = "ClearBoss"
+title_template = "Purge {dungeon}"
+summary_active_template = "Travel {direction} to {dungeon} and defeat its {boss_title} for {elder} in {village}."
+summary_ready_template = "Report the fall of {dungeon}'s {boss_title} to {elder} in {village}."
+summary_completed_template = "You defeated the {boss_title} of {dungeon} for {elder} in {village}."
+target_item_id = "oath_reliquary"
+reward_item_ids = ["bloodstone_ring", "quicksilver_band", "silver_ward_amulet"]
+
+[dialogue_templates]
+elder_intro = "A sellsword in {village}! Raiders out of {dungeon} ({direction}) stole our {relic}. Without its ward, the roads darken."
+elder_active = "Still searching {dungeon}? Follow the road {direction} (or check your map [M]). The {relic} lies inside its sanctum."
+elder_turn_in = "By the old lantern! You have the {relic} from {dungeon}! Will you restore it to {village}?"
+elder_completed = "{village} owes you a debt, sellsword. Let me bind your wounds whenever you pass through. Nearby: {nearby_sites}."
+elder_boss_intro = "The {boss_title} inside {dungeon} ({direction}) has terrorized {village}'s caravans. Will you slay them?"
+elder_boss_active = "Strike {direction} into {dungeon} and cut down its {boss_title}. Return to {village} when it is done."
+elder_boss_turn_in = "Word reached {village} that the {boss_title} of {dungeon} has fallen! Accept our vault's reward."
+elder_dispatch_turn_in = "You bring word from {village}? Thank you for braving the frontier road to {target_village}. Take this gift for your trouble."
+smith_intro = "Welcome to {village}, traveler. My forge stays hot if you're marching {direction} toward {dungeon}. Check [I] before you leave."
+smith_tips = "Blades bite cloth, but plate laughs at slashes. Bring blunt steel or aim for gaps against captains in {dungeon}. Rest with [R] when safe."
+smith_roads = "Open your map with [M] to trace the roads out of {village}. Beyond here lie {nearby_sites}."
+warden_intro = "Keep your blade close outside {village}. The road {direction} leads toward {target_village}. Could you carry word to {target_elder}?"
+warden_active = "Take the road {direction} to {target_village} and speak with {target_elder}. Open [M] anytime to check the frontier map."
+warden_completed = "Good work reaching {target_village}. The roads feel safer with both watches connected."

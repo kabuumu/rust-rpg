@@ -2170,7 +2170,7 @@
 
     const renderedDoors = new Set();
     const surfaces = state.surface_tags || [];
-    const isFrontier = state.zone_id === "Frontier";
+    const isFrontier = state.zone_id === "Frontier" || state.zone_id === "World";
 
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
@@ -2381,6 +2381,18 @@
       }
     }
 
+    // Highlight macro-world road exit portals cleanly on the ground
+    if (state.zone_id === "World" && Array.isArray(state.portals)) {
+      for (const pt of state.portals) {
+        if (!isExpOrVis(pt.x, pt.y)) continue;
+        mb.visState = 1.0;
+        mb.surfaceClass = SURF_ENV;
+        mb.texId = TEX_NONE;
+        mb.addFlatRect(pt.x + 0.08, 0.016, pt.y + 0.08, pt.x + pt.w - 0.08, pt.y + pt.h - 0.08, [196, 158, 78]);
+        mb.addFlatRect(pt.x + 0.24, 0.022, pt.y + 0.24, pt.x + pt.w - 0.24, pt.y + pt.h - 0.24, [238, 202, 114]);
+      }
+    }
+
     // 3D Floor Loot Props (single-source ItemModelBlueprint or Quaternius 3D weapon)
     const groundGltfDraws = [];
     for (const g of (state.ground_items || [])) {
@@ -2432,7 +2444,7 @@
 
   // Topology-driven eligibility & weapon metrics for integrating SwordplaySolver into the main 3D game
   function resolveActorSwordplaySpec(actor, qAssets, solver, idleHeight) {
-    if (!actor || !qAssets || !solver || actor.weapon_is_ranged) return null;
+    if (!actor || !qAssets || !solver) return null;
     const entry = qAssets.getActorEntry(actor);
     const gltfModel = qAssets.getActorModel(actor);
     if (!entry || !entry.attach_weapons || !gltfModel || !gltfModel.skin) return null;
@@ -2442,7 +2454,12 @@
     const mh = actor.visual_main_hand || null;
     const oh = actor.visual_off_hand || null;
     const attackStyle = (mh && mh.attack_style) || actor.attack_style || "unarmed";
-    if (attackStyle === "bow_2h") return null;
+    const isArchery = attackStyle === "bow_2h";
+    const baker = (typeof window !== "undefined" && window.ItemIconBaker) ? window.ItemIconBaker : null;
+    const mhBp = (mh && baker) ? baker.getItemBlueprint(mh) : null;
+    const bowstring = (mhBp && mhBp.bowstring) ? mhBp.bowstring : null;
+    const bowRestNockZ = (mhBp && Array.isArray(mhBp.offhand_grip_anchor)) ? mhBp.offhand_grip_anchor[2] : undefined;
+    const bowMaxDraw = (bowstring && typeof bowstring.max_draw === "number") ? bowstring.max_draw : undefined;
 
     const baseH = idleHeight || 1.7;
     const scale = entry.use_native_scale
@@ -2452,7 +2469,9 @@
     const isThrust = attackStyle === "thrust_1h" || attackStyle === "thrust_2h";
     const isBludgeon = attackStyle === "bludgeon_1h" || attackStyle === "bludgeon_2h";
     const vLen = (mh && typeof mh.visual_length === "number" && mh.visual_length > 0.05) ? mh.visual_length : 0;
-    const tipY = vLen > 0 ? vLen : (attackStyle === "unarmed" ? 0.12 : 0.85);
+    const tipY = isArchery
+      ? ((mhBp && Array.isArray(mhBp.tip_anchor)) ? mhBp.tip_anchor[2] : 0.42)
+      : (vLen > 0 ? vLen : (attackStyle === "unarmed" ? 0.12 : 0.85));
     const contactY = vLen > 0
       ? vLen * (isThrust ? 0.92 : isBludgeon ? 0.78 : 0.74)
       : (attackStyle === "unarmed" ? 0.06 : 0.64);
@@ -2471,7 +2490,84 @@
       hasOffhand,
       offhandIsShield,
       hasCloak,
+      isArchery,
+      bowstring,
+      bowRestNockZ,
+      bowMaxDraw,
     };
+  }
+
+  // Dynamic V-shaped bowstring + nocked arrow rendered directly from blueprint geometry & live solver pose
+  function appendArcheryProps(mb, modelMat, pose, itemView, visState) {
+    if (!pose || !pose.archery) return;
+    const arch = pose.archery;
+    const baker = (typeof window !== "undefined" && window.ItemIconBaker) ? window.ItemIconBaker : null;
+    const bp = (itemView && baker) ? baker.getItemBlueprint(itemView) : null;
+    const stringSpec = (bp && bp.bowstring) ? bp.bowstring : {
+      top: [0, 0.56, -0.18],
+      bottom: [0, -0.56, -0.18],
+      radius: 0.012,
+      max_draw: 0.52,
+      material_role: "trim",
+    };
+    const restNock = (bp && Array.isArray(bp.offhand_grip_anchor)) ? bp.offhand_grip_anchor : [0, 0, -0.18];
+    const maxDraw = typeof stringSpec.max_draw === "number" ? stringSpec.max_draw : 0.52;
+    const draw = typeof arch.draw === "number" ? arch.draw : 0;
+    const bowWorld = mat4Mul(modelMat, arch.bowMat);
+    const scaleNorm = vecLength([bowWorld[0], bowWorld[1], bowWorld[2]]) || 1;
+    const nockLocalBow = [restNock[0], restNock[1], restNock[2] - maxDraw * draw];
+    const nockW = transformVec3(bowWorld, nockLocalBow[0], nockLocalBow[1], nockLocalBow[2]);
+    const stringMat = (bp && baker)
+      ? baker.resolvePartMaterial(bp, { material_role: stringSpec.material_role || "trim" }, itemView, false, 0)
+      : { rgb: [222, 214, 194], metal: 0.05, surfClass: SURF_PROP };
+
+    const prevSurf = mb.surfaceClass;
+    const prevVis = mb.visState;
+    mb.visState = visState;
+    mb.surfaceClass = stringMat.surfClass !== undefined ? stringMat.surfClass : SURF_PROP;
+
+    const addSeg = (pA, pB, r, col, metal) => {
+      const d = [pB[0] - pA[0], pB[1] - pA[1], pB[2] - pA[2]];
+      const len = vecLength(d);
+      if (len < 1e-5) return;
+      const y = [d[0] / len, d[1] / len, d[2] / len];
+      const upRef = Math.abs(y[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+      const x = vecNormalize(vecCross(upRef, y));
+      const z = vecCross(x, y);
+      const m = [x[0], x[1], x[2], 0, y[0], y[1], y[2], 0, z[0], z[1], z[2], 0, pA[0], pA[1], pA[2], 1];
+      mb.addFrustum(m, r * 2, r * 2, r * 2, r * 2, len, 4, col, metal);
+    };
+
+    const strR = Math.max(0.008, (stringSpec.radius || 0.012) * scaleNorm);
+    for (const endLocal of [stringSpec.top, stringSpec.bottom]) {
+      const endW = transformVec3(bowWorld, endLocal[0], endLocal[1], endLocal[2]);
+      addSeg(nockW, endW, strR, stringMat.rgb, stringMat.metal || 0.0);
+    }
+
+    if (arch.arrowVisible) {
+      const fwdW = vecNormalize([bowWorld[8], bowWorld[9], bowWorld[10]]);
+      const upRef = Math.abs(fwdW[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+      const rightW = vecNormalize(vecCross(upRef, fwdW));
+      const upW = vecCross(fwdW, rightW);
+      const arrowLen = Math.max(0.68, Math.abs(restNock[2]) + maxDraw + 0.24) * scaleNorm;
+      const shaftR = 0.018 * scaleNorm;
+      const arrowMat = [
+        rightW[0], rightW[1], rightW[2], 0,
+        fwdW[0], fwdW[1], fwdW[2], 0,
+        upW[0], upW[1], upW[2], 0,
+        nockW[0], nockW[1], nockW[2], 1,
+      ];
+      mb.surfaceClass = SURF_PROP;
+      // Shaft
+      mb.addFrustum(arrowMat, shaftR * 2, shaftR * 2, shaftR * 2, shaftR * 2, arrowLen * 0.86, 4, [156, 118, 74], 0.0);
+      // Bodkin arrowhead protruding past grip
+      mb.addCone(mat4Translate(arrowMat, 0, arrowLen * 0.86, 0), shaftR * 2.5, shaftR * 1.9, arrowLen * 0.16, 4, [215, 224, 238], 0.72);
+      // Pale fletching at nock
+      mb.addFrustum(mat4Translate(arrowMat, 0, arrowLen * 0.03, 0), shaftR * 3.4, shaftR * 0.8, shaftR * 1.6, shaftR * 0.7, arrowLen * 0.16, 4, [242, 236, 214], 0.0);
+    }
+
+    mb.surfaceClass = prevSurf;
+    mb.visState = prevVis;
   }
 
   function resolveVictimZoneTargetY(victim, zone, qAssets, solver, attackerModel, attackerScale) {
@@ -2513,6 +2609,7 @@
 
   function appendMainGameSwordplayVfx(mb, solver, gltfModel, modelMat, pose, poseOpts, visState) {
     if (!pose || !solver || !poseOpts || poseOpts.mode !== "attack") return;
+    if (poseOpts.attackStyle === "bow_2h") return;
     const u = poseOpts.progress || 0;
     const hitT = pose.hitT || 0.46;
     const style = poseOpts.attackStyle || "slash_1h";
@@ -2630,8 +2727,19 @@
       }
     }
 
-    // Smooth daylight fill when outdoors in the Frontier village/road, fading into torchlight inside the dungeon
-    if (state.zone_id === "Frontier" && p && p.y >= 32 && activeBuildingId === null) {
+    // Smooth daylight fill when outdoors in the Frontier/World village/road, fading into torchlight inside dungeons
+    if (state.zone_id === "World" && p && state.is_outdoor && activeBuildingId === null) {
+      collectedLights.push({
+        x: p.x + p.w * 0.5,
+        y: 5.5,
+        z: p.y + p.h * 0.5,
+        radius: 22.0,
+        rgb: [255, 242, 210],
+        flicker: 0.0,
+        pulse_hz: 0.0,
+        phase: 0.0,
+      });
+    } else if (state.zone_id === "Frontier" && p && p.y >= 32 && activeBuildingId === null) {
       const outdoorBlend = Math.min(1.0, Math.max(0.0, (p.y - 31) / 4.0));
       if (outdoorBlend > 0.05) {
         collectedLights.push({
@@ -2789,6 +2897,20 @@
         addFloorBrackets(tgt.x, tgt.y, tgt.w, tgt.h, [234, 72, 56], 0.08, 0.34, 0.032);
         addFloorBrackets(tgt.x + 0.12, tgt.y + 0.12, Math.max(0.5, tgt.w - 0.24), Math.max(0.5, tgt.h - 0.24), [255, 206, 98], 0.04, 0.16, 0.035);
         if (p) {
+          if (mouseIntent.isRanged) {
+            const pcx = p.x + p.w * 0.5;
+            const pcz = p.y + p.h * 0.5;
+            const tcx = tgt.x + tgt.w * 0.5;
+            const tcz = tgt.y + tgt.h * 0.5;
+            const dist = Math.hypot(tcx - pcx, tcz - pcz);
+            const steps = Math.max(2, Math.floor(dist / 0.65));
+            for (let i = 1; i < steps; i++) {
+              const t = i / steps;
+              const mx = pcx + (tcx - pcx) * t;
+              const mz = pcz + (tcz - pcz) * t;
+              mb.addFlatRect(mx - 0.09, 0.04, mz - 0.09, mx + 0.09, mz + 0.09, i % 2 === 0 ? [255, 224, 118] : [242, 78, 58]);
+            }
+          }
           const sx = p.x + p.w * 0.5 + mouseIntent.dx * (p.w * 0.55);
           const sz = p.y + p.h * 0.5 + mouseIntent.dy * (p.h * 0.55);
           addFloorArrow(sx, sz, mouseIntent.dx, mouseIntent.dy, [234, 72, 56], [255, 214, 108]);
@@ -2858,12 +2980,21 @@
           } else if (a.action_kind === "Windup" && hasActiveSpan) {
             animType = "windup";
             animProgress = u;
+          } else if (a.action_kind === "Guard" && hasActiveSpan) {
+            animType = (curTick >= a.action_start_tick && curTick < a.action_end_tick) ? "guard" : null;
+            animProgress = u;
+          } else if (a.action_kind === "Stagger" && hasActiveSpan) {
+            animType = (curTick >= a.action_start_tick && curTick < a.action_end_tick) ? "stagger" : null;
+            animProgress = u;
           } else if (ov.staggerProgress !== undefined) {
             animType = "stagger";
             animProgress = ov.staggerProgress;
           } else if (a.anim_state === "staggered") {
             animType = "stagger";
             animProgress = 0.25;
+          } else if (a.anim_state === "guard") {
+            animType = "guard";
+            animProgress = 0.5;
           }
         }
       }
@@ -2974,11 +3105,12 @@
       if (Array.isArray(ov.facing)) {
         actorForRender = { ...actorForRender, facing: ov.facing };
       }
+      let poseOverride = null;
+      let activeModelMat = null;
       if (window.QuaterniusAssets && window.QuaterniusAssets.isReady()) {
         const bpForScale = ModelEngine.get(a.model_id);
         const idleH = bpForScale ? bpForScale.idleHeight : 1.7;
         const solver = window.SwordplaySolver || null;
-        let poseOverride = null;
 
         if (!isCorpse && solver && animType !== "walk") {
           const sw = resolveActorSwordplaySpec(actorForRender, window.QuaterniusAssets, solver, idleH);
@@ -2990,7 +3122,9 @@
               const extraVictimRad = attackVictim
                 ? Math.max(0, Math.min(attackVictim.w, attackVictim.h) * 0.5 - 0.5)
                 : 0;
-              const effDist = Math.max(0.95, Math.min(2.2, attackRawDist - extraVictimRad));
+              const effDist = sw.isArchery
+                ? Math.max(0.8, attackRawDist)
+                : Math.max(0.95, Math.min(2.2, attackRawDist - extraVictimRad));
               const targetY = resolveVictimZoneTargetY(
                 attackVictim, zone, window.QuaterniusAssets, solver, sw.gltfModel, sw.scale
               );
@@ -3007,10 +3141,35 @@
                 targetDistance: effDist / Math.max(0.2, sw.scale),
                 targetY,
                 targetBlocked: Boolean(ov.targetBlocked),
+                bowstring: sw.bowstring,
+                bowRestNockZ: sw.bowRestNockZ,
+                bowMaxDraw: sw.bowMaxDraw,
+              };
+            } else if (animType === "guard") {
+              swOpts = {
+                mode: "guard_hold",
+                zone: "mid",
+                progress: Math.max(0, Math.min(1, animProgress)),
+                attackStyle: sw.attackStyle,
+                contactY: sw.contactY,
+                tipY: sw.tipY,
+                hasOffhand: sw.hasOffhand,
+                offhandIsShield: sw.offhandIsShield,
+                hasCloak: sw.hasCloak,
+                bowstring: sw.bowstring,
+                bowRestNockZ: sw.bowRestNockZ,
+                bowMaxDraw: sw.bowMaxDraw,
               };
             } else if (animType === "stagger") {
+              const reactMode = ov.reactMode === "parry"
+                ? "parry"
+                : ov.reactMode === "block"
+                  ? "block"
+                  : ov.reactMode === "hit_react"
+                    ? "hit_react"
+                    : "stagger";
               swOpts = {
-                mode: ov.reactMode === "block" ? "block" : "hit_react",
+                mode: reactMode,
                 zone: ov.reactZone || "mid",
                 progress: Math.max(0, Math.min(1, animProgress)),
                 attackStyle: sw.attackStyle,
@@ -3019,6 +3178,9 @@
                 hasOffhand: sw.hasOffhand,
                 offhandIsShield: sw.offhandIsShield,
                 hasCloak: sw.hasCloak,
+                bowstring: sw.bowstring,
+                bowRestNockZ: sw.bowRestNockZ,
+                bowMaxDraw: sw.bowMaxDraw,
               };
             } else {
               swOpts = {
@@ -3031,17 +3193,25 @@
                 hasOffhand: sw.hasOffhand,
                 offhandIsShield: sw.offhandIsShield,
                 hasCloak: sw.hasCloak,
+                bowstring: sw.bowstring,
+                bowRestNockZ: sw.bowRestNockZ,
+                bowMaxDraw: sw.bowMaxDraw,
               };
             }
 
             if (swOpts) {
               poseOverride = solver.evaluateFighterPose(sw.gltfModel, swOpts);
-              if (poseOverride && animType === "attack") {
+              if (poseOverride) {
                 const bodyYaw = yawOverride !== undefined ? yawOverride : facingToYaw(actorForRender.facing);
                 let wModelMat = mat4RotateY(rootMat, bodyYaw);
                 wModelMat = mat4Translate(wModelMat, 0, -(sw.gltfModel.minY || 0) * sw.scale, 0);
                 wModelMat = mat4Scale(wModelMat, sw.scale, sw.scale, sw.scale);
-                appendMainGameSwordplayVfx(mb, solver, sw.gltfModel, wModelMat, poseOverride, swOpts, actorVisState);
+                activeModelMat = wModelMat;
+                if (poseOverride.archery) {
+                  appendArcheryProps(mb, wModelMat, poseOverride, actorForRender.visual_main_hand, actorVisState);
+                } else if (animType === "attack") {
+                  appendMainGameSwordplayVfx(mb, solver, sw.gltfModel, wModelMat, poseOverride, swOpts, actorVisState);
+                }
               }
             }
           }
@@ -3088,6 +3258,48 @@
           sceneState: state,
           fastForwardCorpse,
         });
+      }
+
+      // 3D projectile flight VFX for ranged attacks
+      const projReleaseT = (poseOverride && poseOverride.archery && typeof poseOverride.archery.releaseT === "number")
+        ? poseOverride.archery.releaseT
+        : 0.48;
+      const projEndT = Math.min(0.86, projReleaseT + 0.24);
+      if (!isCorpse && !a.staggered && a.action_kind !== "Stagger" && animType === "attack" && a.weapon_is_ranged && Array.isArray(activeTarget) && animProgress >= projReleaseT && animProgress <= projEndT) {
+        const ft = Math.max(0, Math.min(1, (animProgress - projReleaseT) / Math.max(0.05, projEndT - projReleaseT)));
+        let sx = cx, sy = 1.25, sz = cz;
+        if (poseOverride && poseOverride.archery && activeModelMat && poseOverride.archery.tipLocal) {
+          const launchW = transformVec3(activeModelMat, ...poseOverride.archery.tipLocal);
+          sx = launchW[0]; sy = launchW[1]; sz = launchW[2];
+        }
+        const ex = activeTarget[0], ey = strikeTarget ? strikeTarget.height : 1.15, ez = activeTarget[1];
+        const px = sx + (ex - sx) * ft;
+        const py = sy + (ey - sy) * ft + Math.sin(ft * Math.PI) * 0.25;
+        const pz = sz + (ez - sz) * ft;
+        const vdx = ex - sx;
+        const vdy = (ey - sy) + Math.cos(ft * Math.PI) * Math.PI * 0.25;
+        const vdz = ez - sz;
+        const vlen = Math.hypot(vdx, vdy, vdz) || 1;
+        const fwd = [vdx / vlen, vdy / vlen, vdz / vlen];
+        const upRef = Math.abs(fwd[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+        const right = vecNormalize(vecCross(upRef, fwd));
+        const up = vecCross(fwd, right);
+        const arrowMat = [
+          right[0], right[1], right[2], 0,
+          fwd[0], fwd[1], fwd[2], 0,
+          up[0], up[1], up[2], 0,
+          px, py, pz, 1,
+        ];
+        mb.visState = actorVisState;
+        mb.surfaceClass = SURF_EMISSIVE;
+        // Shaft
+        mb.addFrustum(mat4Translate(arrowMat, 0, -0.35, 0), 0.022, 0.022, 0.022, 0.022, 0.62, 4, [156, 118, 74], 0.0);
+        // Tip
+        mb.addCone(mat4Translate(arrowMat, 0, 0.27, 0), 0.052, 0.038, 0.16, 4, [215, 224, 238], 0.0);
+        // Fletching
+        mb.addFrustum(mat4Translate(arrowMat, 0, -0.44, 0), 0.068, 0.018, 0.028, 0.016, 0.14, 4, [242, 236, 214], 0.0);
+        // Motion tracer
+        mb.addFrustum(mat4Translate(arrowMat, 0, -0.92, 0), 0.012, 0.012, 0.03, 0.03, 0.5, 4, [255, 240, 180], 0.0);
       }
 
       // Subtle grounded contact shadow directly under feet (or under ragdoll torso for corpses)
@@ -4281,7 +4493,8 @@
           }
         }
       }
-      const envKey = `q${qFlag}:b${curBuildingId}:${state.zone_id || "Keep"}:${themeId}:${TileModelEngine.blueprints.size}:${state.state_hash}:${state.explored.length}:${(state.decals || []).length}:${(state.ground_items || []).length}:${(state.props || []).length}`;
+      const macroKey = state.world_map ? `${state.world_map.current_x},${state.world_map.current_y}` : "nomap";
+      const envKey = `q${qFlag}:b${curBuildingId}:${state.zone_id || "Keep"}:${macroKey}:${themeId}:${TileModelEngine.blueprints.size}:${state.state_hash}:${state.explored.length}:${(state.decals || []).length}:${(state.ground_items || []).length}:${(state.props || []).length}`;
       if (this.cachedHash !== envKey) {
         this.cachedEnv = buildStaticEnvironment(state);
         this.cachedHash = envKey;
@@ -4541,9 +4754,39 @@
         const rootMat = mat4Translate(mat4Identity(), item.x, 0.012, 0.0);
         const animType = opts.animMode && opts.animMode !== "static" ? opts.animMode : null;
         const animProg = opts.animProgress || 0;
+        let poseOverride = pose;
+        if (qReady && window.SwordplaySolver && animType !== "walk") {
+          const sw = resolveActorSwordplaySpec(actor, window.QuaterniusAssets, window.SwordplaySolver, item.bp.idleHeight);
+          if (sw) {
+            const solved = window.SwordplaySolver.evaluateFighterPose(sw.gltfModel, {
+              mode: animType === "attack" ? "attack" : "guard",
+              zone: "mid",
+              progress: animProg,
+              attackStyle: sw.attackStyle,
+              contactY: sw.contactY,
+              tipY: sw.tipY,
+              hasOffhand: sw.hasOffhand,
+              offhandIsShield: sw.offhandIsShield,
+              hasCloak: sw.hasCloak,
+              targetDistance: (sw.isArchery ? 4.5 : 1.45) / Math.max(0.2, sw.scale),
+              bowstring: sw.bowstring,
+              bowRestNockZ: sw.bowRestNockZ,
+              bowMaxDraw: sw.bowMaxDraw,
+            });
+            if (solved) {
+              poseOverride = solved;
+              if (solved.archery) {
+                let wModelMat = mat4RotateY(rootMat, -0.42);
+                wModelMat = mat4Translate(wModelMat, 0, -(sw.gltfModel.minY || 0) * sw.scale, 0);
+                wModelMat = mat4Scale(wModelMat, sw.scale, sw.scale, sw.scale);
+                appendArcheryProps(mb, wModelMat, solved, actor.visual_main_hand, 1.0);
+              }
+            }
+          }
+        }
         const qDraws = qReady ? window.QuaterniusAssets.buildActorDraws(actor, rootMat, 1.0, {
           yawOverride: -0.42,
-          poseOverride: pose,
+          poseOverride,
           animType,
           animProgress: animProg,
           timeSec: 0,
@@ -4641,9 +4884,39 @@
         const rootMat = mat4Translate(mat4Identity(), 0, 0.012, 0);
         const animType = opts.animMode && opts.animMode !== "static" ? opts.animMode : null;
         const animProg = opts.animProgress || 0;
+        let poseOverride = pose;
+        if (qReady && window.SwordplaySolver && animType !== "walk") {
+          const sw = resolveActorSwordplaySpec(actor, window.QuaterniusAssets, window.SwordplaySolver, bp.idleHeight);
+          if (sw) {
+            const solved = window.SwordplaySolver.evaluateFighterPose(sw.gltfModel, {
+              mode: animType === "attack" ? "attack" : "guard",
+              zone: "mid",
+              progress: animProg,
+              attackStyle: sw.attackStyle,
+              contactY: sw.contactY,
+              tipY: sw.tipY,
+              hasOffhand: sw.hasOffhand,
+              offhandIsShield: sw.offhandIsShield,
+              hasCloak: sw.hasCloak,
+              targetDistance: (sw.isArchery ? 4.5 : 1.45) / Math.max(0.2, sw.scale),
+              bowstring: sw.bowstring,
+              bowRestNockZ: sw.bowRestNockZ,
+              bowMaxDraw: sw.bowMaxDraw,
+            });
+            if (solved) {
+              poseOverride = solved;
+              if (solved.archery) {
+                let wModelMat = mat4RotateY(rootMat, ang.yaw);
+                wModelMat = mat4Translate(wModelMat, 0, -(sw.gltfModel.minY || 0) * sw.scale, 0);
+                wModelMat = mat4Scale(wModelMat, sw.scale, sw.scale, sw.scale);
+                appendArcheryProps(mb, wModelMat, solved, actor.visual_main_hand, 1.0);
+              }
+            }
+          }
+        }
         const gltfDraws = qReady ? window.QuaterniusAssets.buildActorDraws(actor, rootMat, 1.0, {
           yawOverride: ang.yaw,
-          poseOverride: pose,
+          poseOverride,
           animType,
           animProgress: animProg,
           timeSec: 0,
@@ -4774,415 +5047,6 @@
         const vy = Math.round((1 - (vyWorld / (orthoH * 0.5)) * 0.5 - 0.5) * VIRTUAL_H);
         return { id: p.bp.id, name: p.bp.name, vx, vy };
       });
-    }
-
-    renderDuel(targetCanvas, duelState, opts = {}) {
-      if (!core.gl || !duelState) return null;
-      const intW = RENDER_W;
-      const intH = RENDER_H;
-      const dist = Math.max(0.95, Math.min(2.6, duelState.distance ?? 1.45));
-      const camYawDeg = opts.camYawDeg ?? 18;
-      const camPitchDeg = opts.camPitchDeg ?? 16;
-      const zoom = Math.max(0.65, Math.min(1.65, opts.zoom ?? 1.0));
-      const showArcTrail = opts.showArcTrail !== false;
-      const showZoneRings = opts.showZoneRings !== false;
-      const showSkeleton = !!opts.showSkeleton;
-      const hoverZone = opts.hoverZone || null;
-      const activeZone = duelState.activeZone || null;
-      const attackerIdx = duelState.attackerIdx === 1 ? 1 : 0;
-
-      const mb = new MeshBuilder();
-      appendLabFloor(mb, -4.5, 4.5, -3.5, 3.5);
-
-      // Subtle fighting-measure strip, 0.5m distance ticks, and soft fighter ground shadows
-      mb.visState = 1.0;
-      mb.surfaceClass = SURF_PROP;
-      mb.addFlatRect(-dist * 0.5 - 0.25, 0.013, -0.025, dist * 0.5 + 0.25, 0.025, [132, 146, 174], 0.05);
-      for (let t = -2; t <= 2; t++) {
-        const tx = t * 0.5;
-        mb.addFlatRect(tx - 0.015, 0.015, -0.22, tx + 0.015, 0.22, t === 0 ? [210, 176, 98] : [118, 130, 152], 0.05);
-      }
-      mb.surfaceClass = SURF_ENV;
-      for (const sx of [-dist * 0.5, dist * 0.5]) {
-        const shadowMat = mat4Translate(mat4Identity(), sx, 0.011, 0.0);
-        mb.addFrustum(shadowMat, 0.72, 0.62, 0.72, 0.62, 0.004, 10, [36, 40, 50], 0.0);
-      }
-
-      const qAssets = window.QuaterniusAssets || null;
-      const solver = window.SwordplaySolver || null;
-      const qReady = !!(qAssets && qAssets.isReady());
-      const gltfDraws = [];
-
-      const fighters = [
-        {
-          idx: 0,
-          data: duelState.fighter1,
-          x: -dist * 0.5,
-          yaw: Math.PI * 0.5,
-          defaultTint: [236, 242, 255],
-        },
-        {
-          idx: 1,
-          data: duelState.fighter2,
-          x: dist * 0.5,
-          yaw: -Math.PI * 0.5,
-          defaultTint: [255, 224, 214],
-        },
-      ];
-
-      // Pre-resolve both fighters' models, scales, and rigs so attacker targets defender's true 3D zone height!
-      const preResolved = fighters.map((f) => {
-        const fd = f.data;
-        if (!fd || !fd.actor || !qReady) return null;
-        const entry = qAssets.getActorEntry(fd.actor);
-        const gltfModel = qAssets.getActorModel(fd.actor);
-        if (!entry || !gltfModel) return null;
-        const idleH = fd.idleHeight || 1.72;
-        const scale = entry.use_native_scale
-          ? (fd.actor.model_scale || 1.0) * (entry.scale_mult || 1.0)
-          : (idleH * (fd.actor.model_scale || 1.0) * (entry.scale_mult || 1.0)) / gltfModel.height;
-        const rig = solver ? solver.analyzeSkinnedRig(gltfModel) : null;
-        return { entry, gltfModel, idleH, scale, rig };
-      });
-
-      const fighterResults = [];
-
-      for (let fi = 0; fi < fighters.length; fi++) {
-        const f = fighters[fi];
-        const fd = f.data;
-        if (!fd || !fd.actor) {
-          fighterResults.push(null);
-          continue;
-        }
-        const rootMat = mat4Translate(mat4Identity(), f.x, 0.012, 0.0);
-        let pose = null;
-        let modelMat = mat4RotateY(rootMat, f.yaw);
-        const pr = preResolved[fi];
-        const oppPr = preResolved[fi === 0 ? 1 : 0];
-
-        if (pr) {
-          const { gltfModel, idleH, scale } = pr;
-          modelMat = mat4RotateY(rootMat, f.yaw);
-          modelMat = mat4Translate(modelMat, 0, -gltfModel.minY * scale, 0);
-          modelMat = mat4Scale(modelMat, scale, scale, scale);
-
-          const po = fd.poseOpts || {};
-          const isBlockedAttack = (po.mode === "attack" && duelState.defenderMode === "block");
-          let resolvedTargetY;
-          if (po.mode === "attack" && oppPr && oppPr.rig && oppPr.rig.bodyZones) {
-            const zKey = po.zone === "high" || po.zone === "low" ? po.zone : "mid";
-            const oppZone = oppPr.rig.bodyZones[zKey];
-            if (oppZone) {
-              const oppWorldY = (oppZone.y - oppPr.gltfModel.minY) * oppPr.scale;
-              resolvedTargetY = oppWorldY / Math.max(0.2, scale) + gltfModel.minY;
-            }
-          }
-
-          if (solver) {
-            pose = solver.evaluateFighterPose(gltfModel, {
-              ...po,
-              targetDistance: dist / Math.max(0.2, scale),
-              targetY: resolvedTargetY,
-              targetBlocked: isBlockedAttack,
-            });
-          }
-          const draws = qAssets.buildActorDraws(fd.actor, rootMat, 1.0, {
-            yawOverride: f.yaw,
-            idleHeight: idleH,
-            poseOverride: pose,
-            tintOverride: fd.tint || f.defaultTint,
-          });
-          if (draws && draws.length > 0) {
-            gltfDraws.push(...draws);
-          }
-
-          // Smooth blade-hugging motion ribbon (or linear thrust streak) + impact/parry sparks
-          if (pose && po.mode === "attack" && solver) {
-            const u = po.progress || 0;
-            const hitT = pose.hitT || 0.46;
-            const style = po.attackStyle || "slash_1h";
-            const isThrust = style === "thrust_1h" || style === "thrust_2h" || style === "unarmed";
-            const sweepStart = isThrust ? (hitT - 0.16) : (hitT - 0.12);
-            if (showArcTrail && u >= sweepStart && u <= hitT + 0.22) {
-              if (isThrust && pose.weaponTipLocal && pose.weaponGripLocal) {
-                // Crisp glowing kinetic thrust streak along the spear/dagger trajectory
-                const tipW = transformVec3(modelMat, ...pose.weaponTipLocal);
-                const gripW = transformVec3(modelMat, ...pose.weaponGripLocal);
-                const axis = vecNormalize([tipW[0] - gripW[0], tipW[1] - gripW[1], tipW[2] - gripW[2]]);
-                const streakLen = style === "thrust_2h" ? 0.52 : 0.30;
-                const segs = 6;
-                mb.visState = 1.0;
-                mb.surfaceClass = SURF_EMISSIVE;
-                for (let i = 0; i < segs; i++) {
-                  const f0 = i / segs;
-                  const f1 = (i + 1) / segs;
-                  const c0 = [tipW[0] - axis[0] * (1 - f0) * streakLen, tipW[1] - axis[1] * (1 - f0) * streakLen, tipW[2] - axis[2] * (1 - f0) * streakLen];
-                  const c1 = [tipW[0] - axis[0] * (1 - f1) * streakLen, tipW[1] - axis[1] * (1 - f1) * streakLen, tipW[2] - axis[2] * (1 - f1) * streakLen];
-                  const h0 = 0.022 + f0 * 0.036;
-                  const h1 = 0.022 + f1 * 0.036;
-                  const col = f1 > 0.72
-                    ? [255, 248, 210]
-                    : f1 > 0.40
-                    ? [250, 192, 96]
-                    : [198, 114, 58];
-                  mb.pushQuad([c0[0], c0[1] - h0, c0[2]], [c1[0], c1[1] - h1, c1[2]], [c1[0], c1[1] + h1, c1[2]], [c0[0], c0[1] + h0, c0[2]], col, 0.0);
-                  mb.pushQuad([c0[0], c0[1] + h0, c0[2]], [c1[0], c1[1] + h1, c1[2]], [c1[0], c1[1] - h1, c1[2]], [c0[0], c0[1] - h0, c0[2]], col, 0.0);
-                  mb.pushQuad([c0[0], c0[1], c0[2] - h0], [c1[0], c1[1], c1[2] - h1], [c1[0], c1[1], c1[2] + h1], [c0[0], c0[1], c0[2] + h0], col, 0.0);
-                  mb.pushQuad([c0[0], c0[1], c0[2] + h0], [c1[0], c1[1], c1[2] + h1], [c1[0], c1[1], c1[2] - h1], [c0[0], c0[1], c0[2] - h0], col, 0.0);
-                }
-              } else {
-                const trailTips = [];
-                const trailInner = [];
-                const samples = 14;
-                const span = 0.095;
-                for (let s = samples; s >= 0; s--) {
-                  const su = Math.max(sweepStart, u - (s / samples) * span);
-                  const sp = solver.evaluateFighterPose(gltfModel, {
-                    ...po,
-                    progress: su,
-                    targetDistance: dist / Math.max(0.2, scale),
-                    targetY: resolvedTargetY,
-                    targetBlocked: isBlockedAttack,
-                  });
-                  if (sp && sp.weaponTipLocal && sp.weaponContactLocal) {
-                    const tipW = transformVec3(modelMat, ...sp.weaponTipLocal);
-                    const midBlade = [
-                      sp.weaponContactLocal[0] * 0.55 + sp.weaponTipLocal[0] * 0.45,
-                      sp.weaponContactLocal[1] * 0.55 + sp.weaponTipLocal[1] * 0.45,
-                      sp.weaponContactLocal[2] * 0.55 + sp.weaponTipLocal[2] * 0.45,
-                    ];
-                    trailTips.push(tipW);
-                    trailInner.push(transformVec3(modelMat, ...midBlade));
-                  }
-                }
-                if (trailTips.length >= 2) {
-                  mb.visState = 1.0;
-                  mb.surfaceClass = SURF_EMISSIVE;
-                  for (let i = 0; i < trailTips.length - 1; i++) {
-                    const fade = (i + 1) / (trailTips.length - 1);
-                    const p0 = trailInner[i];
-                    const p1 = trailInner[i + 1];
-                    const q0 = trailTips[i];
-                    const q1 = trailTips[i + 1];
-                    const col = fade > 0.72
-                      ? [255, 246, 206]
-                      : fade > 0.40
-                      ? [248, 186, 92]
-                      : [192, 108, 56];
-                    mb.pushQuad(p0, p1, q1, q0, col, 0.0);
-                    mb.pushQuad(q0, q1, p1, p0, col, 0.0);
-                  }
-                }
-              }
-            }
-
-            // Impact / Parry spark burst centered at weapon contact point (or front shield face on block)
-            if (u >= hitT - 0.04 && u <= hitT + 0.16 && pose.weaponContactLocal) {
-              const rawContactW = transformVec3(modelMat, ...pose.weaponContactLocal);
-              const isBlock = duelState.defenderMode === "block";
-              const atkDirX = f.idx === 0 ? 1 : -1;
-              const defArmScale = (oppPr && oppPr.rig) ? Math.max(0.65, (oppPr.rig.armLength * oppPr.scale) / 0.52) : 1.0;
-              const shieldFrontX = (f.idx === 0 ? dist * 0.5 : -dist * 0.5) - atkDirX * (0.50 * defArmScale);
-              const contactW = isBlock
-                ? [
-                    f.idx === 0 ? Math.min(rawContactW[0], shieldFrontX) : Math.max(rawContactW[0], shieldFrontX),
-                    rawContactW[1],
-                    rawContactW[2] + 0.08,
-                  ]
-                : rawContactW;
-              const p = (u - (hitT - 0.04)) / 0.20;
-              const spread = 0.05 + p * (isBlock ? 0.24 : 0.15);
-              const sz = Math.max(0.018, 0.050 * (1.0 - p * 0.58));
-              mb.visState = 1.0;
-              mb.surfaceClass = SURF_EMISSIVE;
-              const coreCol = isBlock ? [188, 232, 255] : [255, 246, 205];
-              mb.addEllipsoid(mat4Translate(mat4Identity(), ...contactW), sz * 1.35, sz * 1.35, sz * 1.35, 6, coreCol, 0.0);
-              const dirs = [
-                [1, 0.5, 0.4], [-1, 0.4, 0.3], [0.4, 1.0, -0.3], [-0.5, -0.4, 0.7],
-                [0.7, -0.4, -0.5], [-0.4, 0.8, 0.5], [0.1, 0.2, 1.0], [0.1, -0.8, 0.4],
-              ];
-              for (let i = 0; i < dirs.length; i++) {
-                const d = dirs[i];
-                const col = isBlock
-                  ? (i % 2 === 0 ? [176, 224, 255] : [255, 245, 196])
-                  : (i % 2 === 0 ? [255, 226, 134] : [235, 76, 56]);
-                const pm = mat4Translate(
-                  mat4Identity(),
-                  contactW[0] + d[0] * spread,
-                  contactW[1] + d[1] * spread,
-                  contactW[2] + d[2] * spread
-                );
-                mb.addEllipsoid(pm, sz * 0.78, sz * 0.78, sz * 0.78, 4, col, 0.0);
-              }
-            }
-          }
-
-          fighterResults.push({ idx: f.idx, x: f.x, modelMat, pose, scale, gltfModel });
-          continue;
-        }
-        fighterResults.push({ idx: f.idx, x: f.x, modelMat, pose: null, scale: 1.0, gltfModel: null });
-      }
-
-      // Optional 3D target zone rings on the defending fighter
-      const defenderRes = fighterResults[attackerIdx === 0 ? 1 : 0];
-      if (showZoneRings && defenderRes && defenderRes.pose && defenderRes.pose.bodyZones) {
-        mb.visState = 1.0;
-        mb.surfaceClass = SURF_EMISSIVE;
-        for (const zKey of ["high", "mid", "low"]) {
-          const zDef = defenderRes.pose.bodyZones[zKey];
-          if (!zDef) continue;
-          const isHot = hoverZone === zKey || activeZone === zKey;
-          const segs = 14;
-          const r = zDef.radius + (isHot ? 0.035 : 0.01);
-          const col = hoverZone === zKey
-            ? [255, 228, 102]
-            : activeZone === zKey
-            ? [255, 118, 86]
-            : [108, 148, 212];
-          const thick = isHot ? 0.014 : 0.008;
-          for (let i = 0; i < segs; i++) {
-            const a0 = (i / segs) * Math.PI * 2;
-            const a1 = ((i + 1) / segs) * Math.PI * 2;
-            const p0 = transformVec3(defenderRes.modelMat, Math.cos(a0) * r, zDef.y, Math.sin(a0) * r);
-            const p1 = transformVec3(defenderRes.modelMat, Math.cos(a1) * r, zDef.y, Math.sin(a1) * r);
-            const d = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-            const len = Math.hypot(d[0], d[1], d[2]);
-            if (len < 1e-4) continue;
-            const yA = [d[0] / len, d[1] / len, d[2] / len];
-            const xA = vecNormalize(vecCross([0, 1, 0], yA));
-            const zA = vecCross(xA, yA);
-            const m = [xA[0], xA[1], xA[2], 0, yA[0], yA[1], yA[2], 0, zA[0], zA[1], zA[2], 0, p0[0], p0[1], p0[2], 1];
-            mb.addFrustum(m, thick, thick, thick, thick, len, 4, col, 0.0);
-          }
-        }
-      }
-
-      // Camera framing tailored to show both duelists large and crisp
-      const orthoH = Math.max(2.15, (dist * 0.56 + 1.65) / zoom);
-      const orthoW = orthoH * (intW / intH);
-      const pitchRad = camPitchDeg * DEG2RAD;
-      const yawRad = camYawDeg * DEG2RAD;
-
-      let mv = mat4Translate(mat4Identity(), 0, -0.04, -12.0);
-      mv = mat4RotateX(mv, pitchRad);
-      mv = mat4RotateY(mv, yawRad);
-      mv = mat4Translate(mv, 0, -0.88, 0);
-      const proj = mat4Ortho(-orthoW * 0.5, orthoW * 0.5, -orthoH * 0.5, orthoH * 0.5, 0.5, 36.0);
-
-      core.renderTwoPass(intW, intH, mv, proj, [new Float32Array(mb.verts)], {
-        useTorches: false,
-        lightLevel: 1.08,
-        depthThresh: 0.016,
-        isScene: true,
-        gltfDraws,
-      });
-
-      if (targetCanvas.width !== intW || targetCanvas.height !== intH) {
-        targetCanvas.width = intW;
-        targetCanvas.height = intH;
-      }
-      const ctx = targetCanvas.getContext("2d");
-      ctx.imageSmoothingEnabled = false;
-      ctx.clearRect(0, 0, intW, intH);
-      ctx.drawImage(core.canvas, 0, 0, intW, intH, 0, 0, intW, intH);
-
-      // Project world positions into virtual overlay coordinates (VIRTUAL_W x VIRTUAL_H)
-      const vp = mat4Mul(proj, mv);
-      const projectWorld = (wPos) => {
-        const x = vp[0] * wPos[0] + vp[4] * wPos[1] + vp[8] * wPos[2] + vp[12];
-        const y = vp[1] * wPos[0] + vp[5] * wPos[1] + vp[9] * wPos[2] + vp[13];
-        const w = vp[3] * wPos[0] + vp[7] * wPos[1] + vp[11] * wPos[2] + vp[15] || 1;
-        const nx = x / w;
-        const ny = y / w;
-        return {
-          vx: (nx * 0.5 + 0.5) * VIRTUAL_W,
-          vy: (0.5 - ny * 0.5) * VIRTUAL_H,
-        };
-      };
-
-      const defenderZones = {};
-      if (defenderRes && defenderRes.pose && defenderRes.pose.bodyZones) {
-        for (const zKey of ["high", "mid", "low"]) {
-          const zDef = defenderRes.pose.bodyZones[zKey];
-          const centerW = transformVec3(defenderRes.modelMat, 0, zDef.y, 0);
-          const topW = transformVec3(defenderRes.modelMat, 0, zDef.maxY, 0);
-          const botW = transformVec3(defenderRes.modelMat, 0, zDef.minY, 0);
-          const sideW = transformVec3(defenderRes.modelMat, zDef.radius + 0.08, zDef.y, 0);
-          const c2 = projectWorld(centerW);
-          const t2 = projectWorld(topW);
-          const b2 = projectWorld(botW);
-          const s2 = projectWorld(sideW);
-          const halfW = Math.max(22, Math.abs(s2.vx - c2.vx) + 12);
-          const minVy = Math.min(t2.vy, b2.vy);
-          const maxVy = Math.max(t2.vy, b2.vy);
-          defenderZones[zKey] = {
-            zone: zKey,
-            label: zDef.label,
-            vx: c2.vx,
-            vy: c2.vy,
-            x0: c2.vx - halfW,
-            x1: c2.vx + halfW,
-            y0: minVy,
-            y1: maxVy,
-          };
-        }
-      }
-
-      const anchors = fighterResults.map((fr, idx) => {
-        const fx = fr ? fr.x : (idx === 0 ? -dist * 0.5 : dist * 0.5);
-        const foot = projectWorld([fx, 0.0, 0]);
-        const head = projectWorld([fx, 1.88, 0]);
-        return { idx, foot, head };
-      });
-
-      const skeletonOverlay = [];
-      if (showSkeleton) {
-        for (const fr of fighterResults) {
-          if (!fr || !fr.pose || !Array.isArray(fr.pose.debugBones)) continue;
-          const segs = fr.pose.debugBones.map((seg) => ({
-            a: projectWorld(transformVec3(fr.modelMat, ...seg.start)),
-            b: projectWorld(transformVec3(fr.modelMat, ...seg.end)),
-          }));
-          const contact = fr.pose.weaponContactLocal
-            ? projectWorld(transformVec3(fr.modelMat, ...fr.pose.weaponContactLocal))
-            : null;
-          const grip = fr.pose.weaponGripLocal
-            ? projectWorld(transformVec3(fr.modelMat, ...fr.pose.weaponGripLocal))
-            : null;
-          skeletonOverlay.push({ idx: fr.idx, segs, contact, grip });
-        }
-      }
-
-      const selfCollisions = { totalCount: 0, maxPenetrationCm: 0, items: [] };
-      if (solver && solver.detectPoseSelfCollisions) {
-        for (const fr of fighterResults) {
-          if (!fr || !fr.pose || !fr.gltfModel) continue;
-          const colRes = solver.detectPoseSelfCollisions(fr.gltfModel, fr.pose, { minPenetration: 0.025 });
-          for (const v of (colRes.violations || [])) {
-            const penCm = Math.round(v.penetration * 1000) / 10;
-            selfCollisions.totalCount += 1;
-            if (penCm > selfCollisions.maxPenetrationCm) selfCollisions.maxPenetrationCm = penCm;
-            selfCollisions.items.push({
-              fighterIdx: fr.idx,
-              kind: v.kind,
-              aName: v.aName,
-              bName: v.bName,
-              penetrationCm: penCm,
-              pA: projectWorld(transformVec3(fr.modelMat, ...v.pointA)),
-              pB: projectWorld(transformVec3(fr.modelMat, ...v.pointB)),
-            });
-          }
-        }
-      }
-
-      return {
-        defenderIdx: attackerIdx === 0 ? 1 : 0,
-        defenderZones,
-        anchors,
-        skeletonOverlay,
-        selfCollisions,
-        fighterPoses: fighterResults.map((fr) => (fr ? fr.pose : null)),
-      };
     }
   }
 

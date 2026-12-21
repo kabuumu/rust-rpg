@@ -553,3 +553,306 @@ test("human attacks stay finite and collision-free against dungeon enemy height 
   }
   assert.equal(colFailures.length, 0, `Extreme-height self-collisions:\n${colFailures.slice(0, 20).join("\n")}`);
 });
+
+test("computeBodyTargets derives 7 spatially ordered fine-grained targets from rig topology", () => {
+  const pose = solver.evaluateFighterPose(humanModel, {
+    mode: "guard",
+    attackStyle: "slash_1h",
+    hasOffhand: true,
+    offhandIsShield: true,
+  });
+  const t = pose.bodyTargets;
+  assert.ok(t, "pose exposes bodyTargets");
+  for (const id of ["cranial", "upper_trunk", "lower_trunk", "main_limb", "off_limb", "lead_leg", "rear_leg"]) {
+    assert.ok(t[id] && Array.isArray(t[id].pos) && t[id].pos.every(Number.isFinite), `target ${id} valid`);
+  }
+  assert.ok(t.cranial.pos[1] > t.upper_trunk.pos[1] + 0.15, "cranial above upper_trunk");
+  assert.ok(t.upper_trunk.pos[1] > t.lower_trunk.pos[1] + 0.12, "upper_trunk above lower_trunk");
+  assert.ok(t.lower_trunk.pos[1] > t.lead_leg.pos[1] + 0.15, "lower_trunk above lead_leg");
+  assert.ok(t.main_limb.pos[0] * t.off_limb.pos[0] < 0, "main_limb and off_limb on opposite sides");
+  assert.ok(t.lead_leg.pos[2] > t.rear_leg.pos[2] + 0.08, "lead_leg forward of rear_leg");
+});
+
+test("procedural 3D targetPointLocal aiming differentiates vertical and lateral targets without self-collision", () => {
+  const defenderPose = solver.evaluateFighterPose(humanModel, {
+    mode: "guard",
+    attackStyle: "slash_1h",
+    hasOffhand: true,
+    offhandIsShield: true,
+  });
+  const dist = 1.45;
+  // Convert defender-local [x,y,z] (facing -X) into attacker-local [x,y,z] (facing +X):
+  // attacker +Z = world +X, attacker +X = world -Z, defender +Z = world -X, defender +X = world +Z
+  const toAttackerLocal = (pt) => [-pt[0], pt[1], dist - pt[2]];
+
+  const loadouts = [
+    { label: "arming_sword+shield", style: "slash_1h", contactY: 0.64, tipY: 0.88, hasOffhand: true, offhandIsShield: true },
+    { label: "longsword_2h", style: "slash_2h", contactY: 0.88, tipY: 1.12, offhandGripY: -0.16, hasOffhand: false, offhandIsShield: false },
+    { label: "rondel_dagger", style: "thrust_1h", contactY: 0.42, tipY: 0.44, hasOffhand: false, offhandIsShield: false },
+  ];
+
+  const colFailures = [];
+  for (const cfg of loadouts) {
+    const contacts = {};
+    for (const [id, tgt] of Object.entries(defenderPose.bodyTargets)) {
+      const targetPt = toAttackerLocal(tgt.pos);
+      const sample0 = solver.evaluateFighterPose(humanModel, {
+        mode: "attack",
+        zone: tgt.band,
+        progress: 0,
+        attackStyle: cfg.style,
+        contactY: cfg.contactY,
+        tipY: cfg.tipY,
+        offhandGripY: cfg.offhandGripY,
+        hasOffhand: cfg.hasOffhand,
+        offhandIsShield: cfg.offhandIsShield,
+        targetPointLocal: targetPt,
+      });
+      const atHit = solver.evaluateFighterPose(humanModel, {
+        mode: "attack",
+        zone: tgt.band,
+        progress: sample0.hitT,
+        attackStyle: cfg.style,
+        contactY: cfg.contactY,
+        tipY: cfg.tipY,
+        offhandGripY: cfg.offhandGripY,
+        hasOffhand: cfg.hasOffhand,
+        offhandIsShield: cfg.offhandIsShield,
+        targetPointLocal: targetPt,
+      });
+      contacts[id] = atHit.weaponContactLocal;
+      for (let i = 0; i <= 10; i++) {
+        const u = i / 10;
+        const p = solver.evaluateFighterPose(humanModel, {
+          mode: "attack",
+          zone: tgt.band,
+          progress: u,
+          attackStyle: cfg.style,
+          contactY: cfg.contactY,
+          tipY: cfg.tipY,
+          offhandGripY: cfg.offhandGripY,
+          hasOffhand: cfg.hasOffhand,
+          offhandIsShield: cfg.offhandIsShield,
+          targetPointLocal: targetPt,
+        });
+        const col = solver.detectPoseSelfCollisions(humanModel, p, { minPenetration: 0.025 });
+        for (const v of col.violations) {
+          colFailures.push(`${cfg.label} target=${id}@${u.toFixed(2)}: ${v.kind} ${v.aName}/${v.bName} ${(v.penetration * 100).toFixed(1)}cm`);
+        }
+      }
+    }
+    assert.ok(contacts.cranial[1] > contacts.upper_trunk[1] + 0.12, `${cfg.label}: cranial aim above upper_trunk`);
+    assert.ok(contacts.upper_trunk[1] > contacts.lead_leg[1] + 0.20, `${cfg.label}: upper_trunk aim above lead_leg`);
+    assert.ok(
+      Math.abs(contacts.main_limb[0] - contacts.off_limb[0]) > 0.08,
+      `${cfg.label}: lateral aim separates main_limb (${contacts.main_limb[0].toFixed(2)}) vs off_limb (${contacts.off_limb[0].toFixed(2)})`
+    );
+  }
+  assert.equal(colFailures.length, 0, `Called-shot self-collisions:\n${colFailures.slice(0, 20).join("\n")}`);
+});
+
+test("guard_hold, active parry, dodge (4 dirs), and stagger stay collision-free and geometrically distinct", () => {
+  const loadouts = [
+    { label: "arming_sword+shield", style: "slash_1h", contactY: 0.64, tipY: 0.88, hasOffhand: true, offhandIsShield: true },
+    { label: "longsword_2h", style: "slash_2h", contactY: 0.88, tipY: 1.12, offhandGripY: -0.16, hasOffhand: false, offhandIsShield: false },
+  ];
+  const colFailures = [];
+
+  for (const cfg of loadouts) {
+    // Guard hold high vs low must visibly separate guard height
+    const gHigh = solver.evaluateFighterPose(humanModel, {
+      mode: "guard_hold",
+      guardBand: "high",
+      zone: "high",
+      progress: 0.5,
+      attackStyle: cfg.style,
+      contactY: cfg.contactY,
+      tipY: cfg.tipY,
+      offhandGripY: cfg.offhandGripY,
+      hasOffhand: cfg.hasOffhand,
+      offhandIsShield: cfg.offhandIsShield,
+    });
+    const gLow = solver.evaluateFighterPose(humanModel, {
+      mode: "guard_hold",
+      guardBand: "low",
+      zone: "low",
+      progress: 0.5,
+      attackStyle: cfg.style,
+      contactY: cfg.contactY,
+      tipY: cfg.tipY,
+      offhandGripY: cfg.offhandGripY,
+      hasOffhand: cfg.hasOffhand,
+      offhandIsShield: cfg.offhandIsShield,
+    });
+    const hY = cfg.offhandIsShield ? gHigh.weaponOffWorld[13] : gHigh.weaponGripLocal[1];
+    const lY = cfg.offhandIsShield ? gLow.weaponOffWorld[13] : gLow.weaponGripLocal[1];
+    assert.ok(hY > lY + 0.25, `${cfg.label}: guard_hold high (${hY.toFixed(2)}) clearly above low (${lY.toFixed(2)})`);
+
+    // Active parry with interceptPointLocal, dodge dirs, and stagger
+    const checks = [
+      { mode: "guard_hold", guardBand: "high", zone: "high" },
+      { mode: "guard_hold", guardBand: "mid", zone: "mid" },
+      { mode: "guard_hold", guardBand: "low", zone: "low" },
+      { mode: "parry", zone: "high", interceptPointLocal: [0.05, 1.50, 0.42] },
+      { mode: "parry", zone: "mid", interceptPointLocal: [-0.08, 1.12, 0.44] },
+      { mode: "parry", zone: "low", interceptPointLocal: [0.08, 0.62, 0.42] },
+      { mode: "dodge", dodgeDir: "back" },
+      { mode: "dodge", dodgeDir: "duck" },
+      { mode: "dodge", dodgeDir: "slip_left" },
+      { mode: "dodge", dodgeDir: "slip_right" },
+      { mode: "stagger" },
+    ];
+    for (const ch of checks) {
+      for (let i = 0; i <= 10; i++) {
+        const u = i / 10;
+        const p = solver.evaluateFighterPose(humanModel, {
+          ...ch,
+          progress: u,
+          attackStyle: cfg.style,
+          contactY: cfg.contactY,
+          tipY: cfg.tipY,
+          offhandGripY: cfg.offhandGripY,
+          hasOffhand: cfg.hasOffhand,
+          offhandIsShield: cfg.offhandIsShield,
+        });
+        assert.ok(p.jointMats.every(Number.isFinite), `${cfg.label} ${ch.mode}@${u} finite`);
+        const col = solver.detectPoseSelfCollisions(humanModel, p, { minPenetration: 0.025 });
+        for (const v of col.violations) {
+          colFailures.push(`${cfg.label} ${ch.mode}(${ch.dodgeDir || ch.guardBand || ch.zone || ""})@${u.toFixed(2)}: ${v.kind} ${v.aName}/${v.bName} ${(v.penetration * 100).toFixed(1)}cm`);
+        }
+      }
+    }
+
+    // Verify duck lowers cranial height & backstep pulls torso backward
+    const neutral = solver.evaluateFighterPose(humanModel, { mode: "guard", attackStyle: cfg.style, hasOffhand: cfg.hasOffhand, offhandIsShield: cfg.offhandIsShield });
+    const duck = solver.evaluateFighterPose(humanModel, { mode: "dodge", dodgeDir: "duck", progress: 0.45, attackStyle: cfg.style, hasOffhand: cfg.hasOffhand, offhandIsShield: cfg.offhandIsShield });
+    const back = solver.evaluateFighterPose(humanModel, { mode: "dodge", dodgeDir: "back", progress: 0.45, attackStyle: cfg.style, hasOffhand: cfg.hasOffhand, offhandIsShield: cfg.offhandIsShield });
+    assert.ok(duck.bodyTargets.cranial.pos[1] < neutral.bodyTargets.cranial.pos[1] - 0.18, `${cfg.label}: duck lowers head`);
+    assert.ok(back.bodyTargets.upper_trunk.pos[2] < neutral.bodyTargets.upper_trunk.pos[2] - 0.18, `${cfg.label}: backstep moves torso back`);
+  }
+
+  assert.equal(colFailures.length, 0, `Active defense/dodge/stagger self-collisions:\n${colFailures.slice(0, 20).join("\n")}`);
+});
+
+test("bow_2h archery firing sequence and 3D aiming stay collision-free across human and goblin", () => {
+  const frames = [0.0, 0.16, 0.30, 0.42, 0.54, 0.70, 0.85, 1.0];
+  const models = [
+    { label: "human", model: humanModel },
+    { label: "goblin", model: goblinModel },
+  ];
+  const colFailures = [];
+
+  for (const { label, model } of models) {
+    const restPose = solver.evaluateFighterPose(model, {
+      mode: "attack",
+      progress: 0.0,
+      attackStyle: "bow_2h",
+      targetDistance: 4.5,
+      bowRestNockZ: -0.18,
+      bowMaxDraw: 0.52,
+      tipY: 0.42,
+    });
+    const fullDraw = solver.evaluateFighterPose(model, {
+      mode: "attack",
+      progress: 0.42,
+      attackStyle: "bow_2h",
+      targetDistance: 4.5,
+      bowRestNockZ: -0.18,
+      bowMaxDraw: 0.52,
+      tipY: 0.42,
+    });
+    const released = solver.evaluateFighterPose(model, {
+      mode: "attack",
+      progress: 0.54,
+      attackStyle: "bow_2h",
+      targetDistance: 4.5,
+      bowRestNockZ: -0.18,
+      bowMaxDraw: 0.52,
+      tipY: 0.42,
+    });
+
+    assert.ok(restPose && restPose.archery, `${label}: rest archery metadata present`);
+    assert.ok(fullDraw && fullDraw.archery, `${label}: fullDraw archery metadata present`);
+    assert.ok(released && released.archery, `${label}: released archery metadata present`);
+    assert.equal(restPose.weaponMainWorld, null, `${label}: bow held in off-hand, not main-hand`);
+    assert.ok(restPose.weaponOffWorld, `${label}: weaponOffWorld set for bow`);
+    assert.ok(fullDraw.archery.draw >= 0.95, `${label}: full draw string >= 0.95 (got ${fullDraw.archery.draw})`);
+    assert.equal(fullDraw.archery.arrowVisible, true, `${label}: arrow visible at full draw`);
+    assert.ok(released.archery.draw <= 0.05, `${label}: released string <= 0.05 (got ${released.archery.draw})`);
+    assert.equal(released.archery.arrowVisible, false, `${label}: arrow hidden after release`);
+
+    // Nock must pull cleanly behind bow grip along -aimDir at full draw
+    const nockDelta = [
+      fullDraw.archery.nockLocal[0] - fullDraw.archery.gripLocal[0],
+      fullDraw.archery.nockLocal[1] - fullDraw.archery.gripLocal[1],
+      fullDraw.archery.nockLocal[2] - fullDraw.archery.gripLocal[2],
+    ];
+    const alongAim = nockDelta[0] * fullDraw.archery.aimDir[0]
+      + nockDelta[1] * fullDraw.archery.aimDir[1]
+      + nockDelta[2] * fullDraw.archery.aimDir[2];
+    assert.ok(alongAim < -0.45, `${label}: nock pulled behind bow grip along -aimDir (got ${alongAim.toFixed(3)})`);
+
+    // Zero self-collisions across all 8 frames
+    for (const u of frames) {
+      const p = solver.evaluateFighterPose(model, {
+        mode: "attack",
+        progress: u,
+        attackStyle: "bow_2h",
+        targetDistance: 4.5,
+        bowRestNockZ: -0.18,
+        bowMaxDraw: 0.52,
+        tipY: 0.42,
+      });
+      assert.ok(p.jointMats.every(Number.isFinite), `${label}: bow_2h@${u} finite`);
+      const col = solver.detectPoseSelfCollisions(model, p, { minPenetration: 0.025 });
+      for (const v of col.violations) {
+        colFailures.push(`${label} bow_2h@${u.toFixed(2)}: ${v.kind} ${v.aName}/${v.bName} ${(v.penetration * 100).toFixed(1)}cm`);
+      }
+    }
+  }
+
+  // Verify 3D aiming differentiates elevation (high > mid > low) and lateral targets at close & far range
+  const rig = solver.analyzeSkinnedRig(humanModel);
+  const shY = rig.shoulderY;
+  const highAim = solver.evaluateFighterPose(humanModel, {
+    mode: "attack", progress: 0.42, attackStyle: "bow_2h",
+    targetPointLocal: [0, shY + 0.85, 2.2], bowRestNockZ: -0.18, bowMaxDraw: 0.52, tipY: 0.42,
+  });
+  const midAim = solver.evaluateFighterPose(humanModel, {
+    mode: "attack", progress: 0.42, attackStyle: "bow_2h",
+    targetPointLocal: [0, shY, 2.2], bowRestNockZ: -0.18, bowMaxDraw: 0.52, tipY: 0.42,
+  });
+  const lowAim = solver.evaluateFighterPose(humanModel, {
+    mode: "attack", progress: 0.42, attackStyle: "bow_2h",
+    targetPointLocal: [0, shY - 0.95, 2.2], bowRestNockZ: -0.18, bowMaxDraw: 0.52, tipY: 0.42,
+  });
+  assert.ok(highAim.archery.aimDir[1] > midAim.archery.aimDir[1] + 0.20, "bow pitches up for high target");
+  assert.ok(midAim.archery.aimDir[1] > lowAim.archery.aimDir[1] + 0.20, "bow pitches down for low target");
+
+  const leftAim = solver.evaluateFighterPose(humanModel, {
+    mode: "attack", progress: 0.42, attackStyle: "bow_2h",
+    targetPointLocal: [0.65, shY, 2.2], bowRestNockZ: -0.18, bowMaxDraw: 0.52, tipY: 0.42,
+  });
+  const rightAim = solver.evaluateFighterPose(humanModel, {
+    mode: "attack", progress: 0.42, attackStyle: "bow_2h",
+    targetPointLocal: [-0.65, shY, 2.2], bowRestNockZ: -0.18, bowMaxDraw: 0.52, tipY: 0.42,
+  });
+  assert.ok(leftAim.archery.aimDir[0] > rightAim.archery.aimDir[0] + 0.30, "bow yaws toward lateral targets");
+
+  // Alignment accuracy at close (1.5m) and far (6.0m) distances
+  for (const dist of [1.5, 6.0]) {
+    const tgt = [0.25, shY - 0.35, dist];
+    const p = solver.evaluateFighterPose(humanModel, {
+      mode: "attack", progress: 0.42, attackStyle: "bow_2h",
+      targetPointLocal: tgt, bowRestNockZ: -0.18, bowMaxDraw: 0.52, tipY: 0.42,
+    });
+    const sh = rig.offArm.segs[0];
+    const shPos = p.worldPos[sh.nodeIdx];
+    const d = [tgt[0] - shPos[0], tgt[1] - shPos[1], tgt[2] - shPos[2]];
+    const dLen = Math.hypot(d[0], d[1], d[2]) || 1;
+    const dot = (p.archery.aimDir[0] * d[0] + p.archery.aimDir[1] * d[1] + p.archery.aimDir[2] * d[2]) / dLen;
+    assert.ok(dot > 0.985, `aim alignment dot at ${dist}m: ${dot.toFixed(4)}`);
+  }
+
+  assert.equal(colFailures.length, 0, `bow_2h self-collisions:\n${colFailures.slice(0, 20).join("\n")}`);
+});

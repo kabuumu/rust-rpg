@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actor::Actor;
 use crate::grid::{Footprint, TileGrid, TileKind};
-use crate::items::{ArmourClass, ContentRegistry, HitZone, StanceDef, WeaponDef};
+use crate::items::{ArmourClass, CombatRules, ContentRegistry, HitZone, StanceDef, WeaponDef};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArmourResolution {
@@ -23,6 +23,10 @@ pub struct ArmourResolution {
 pub struct AttackOutcome {
     pub hit_zone: HitZone,
     pub blocked: bool,
+    #[serde(default)]
+    pub parried: bool,
+    #[serde(default)]
+    pub interrupted: bool,
     pub block_mitigated: i32,
     pub total_damage: i32,
     pub shock_damage: i32,
@@ -31,6 +35,166 @@ pub struct AttackOutcome {
     pub bleed_applied: u32,
     pub armour: Option<ArmourResolution>,
     pub notes: Vec<String>,
+}
+
+/// Shared hit-impact fraction of an attack's total duration.
+pub fn weapon_hit_fraction(attack_style: &str) -> f32 {
+    if attack_style == "bow_2h" {
+        0.58
+    } else if attack_style == "bludgeon_2h"
+        || attack_style == "slash_2h"
+        || attack_style == "bludgeon_1h"
+    {
+        0.48
+    } else {
+        0.45
+    }
+}
+
+/// Defense resolution outcome rolled when an idle, facing defender is attacked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefenseResult {
+    /// Defender had no active block (not idle, rear-flanked, staggered, can't block, or failed roll).
+    Open,
+    /// Defender blocked the attack, mitigating damage by their shield/weapon mitigation.
+    Blocked { with_shield: bool },
+    /// Defender cleanly parried the strike (0 damage, staggers attacker).
+    Parried,
+}
+
+/// Computes `(block_chance, parry_chance)` from data-driven `CombatRules` and skill difference.
+/// `parry_chance` is conditional on the block succeeding.
+pub fn block_and_parry_chances(
+    attacker_skill: u32,
+    defender_skill: u32,
+    guard_item_block_chance: f32,
+    rules: &CombatRules,
+) -> (f32, f32) {
+    let delta = defender_skill as f32 - attacker_skill as f32;
+    let block_chance = (rules.block_base + guard_item_block_chance + rules.block_skill_scale * delta)
+        .clamp(rules.block_min, rules.block_max);
+    let parry_chance = (rules.parry_base
+        + rules.parry_skill_diff_scale * delta
+        + rules.parry_def_skill_scale * (defender_skill as f32 - rules.parry_def_skill_pivot as f32))
+        .clamp(rules.parry_min, rules.parry_max);
+    (block_chance, parry_chance)
+}
+
+/// Rolls automatic block/parry defense for an idle, facing defender using `rng`.
+pub fn roll_defense(
+    attacker: &Actor,
+    defender: &Actor,
+    reg: &ContentRegistry,
+    rng: &mut ChaCha8Rng,
+) -> DefenseResult {
+    roll_defense_for_attack(attacker, defender, false, reg, rng)
+}
+
+/// Rolls automatic defense; ranged attacks may only be blocked with a shield and never parried.
+pub fn roll_defense_for_attack(
+    attacker: &Actor,
+    defender: &Actor,
+    is_ranged: bool,
+    reg: &ContentRegistry,
+    rng: &mut ChaCha8Rng,
+) -> DefenseResult {
+    let with_shield = defender.has_shield(reg);
+    if is_ranged && !with_shield {
+        return DefenseResult::Open;
+    }
+    let guard_item = if with_shield {
+        defender.equipment.off_weapon_def(reg)
+    } else {
+        defender.equipment.main_weapon_def(reg)
+    };
+    let Some(bdef) = guard_item else {
+        return DefenseResult::Open;
+    };
+    if !with_shield && bdef.block_chance <= 0.0 {
+        return DefenseResult::Open;
+    }
+    let (block_chance, parry_chance) = block_and_parry_chances(
+        attacker.combat_skill(),
+        defender.combat_skill(),
+        bdef.block_chance,
+        &reg.combat,
+    );
+    if rng.gen::<f32>() >= block_chance {
+        return DefenseResult::Open;
+    }
+    if !is_ranged && rng.gen::<f32>() < parry_chance {
+        DefenseResult::Parried
+    } else {
+        DefenseResult::Blocked { with_shield }
+    }
+}
+
+/// Computes the probability of interrupting a mid-attack defender given skill difference,
+/// damage relative to max HP, weapon stagger power, and defender stagger resistance.
+pub fn interrupt_chance(
+    attacker_skill: u32,
+    defender_skill: u32,
+    damage: i32,
+    defender_max_hp: i32,
+    weapon_stagger_power: i32,
+    stagger_resist_pct: u32,
+    rules: &CombatRules,
+) -> f32 {
+    if damage <= 0 {
+        return 0.0;
+    }
+    let delta = defender_skill as f32 - attacker_skill as f32;
+    let dmg_ratio = damage as f32 / defender_max_hp.max(1) as f32;
+    let raw = (rules.interrupt_base - rules.interrupt_skill_scale * delta
+        + rules.interrupt_damage_hp_scale * dmg_ratio
+        + rules.interrupt_stagger_power_scale * weapon_stagger_power as f32)
+        .clamp(rules.interrupt_min, rules.interrupt_max);
+    let resist = 1.0 - (stagger_resist_pct.min(100) as f32 / 100.0);
+    (raw * resist).clamp(0.0, 1.0)
+}
+
+/// Rolls whether a hit dealing `damage > 0` interrupts a mid-attack defender.
+pub fn roll_interrupt(
+    attacker: &Actor,
+    defender: &Actor,
+    weapon: &WeaponDef,
+    damage: i32,
+    reg: &ContentRegistry,
+    rng: &mut ChaCha8Rng,
+) -> bool {
+    let resist_pct = defender.equipment.accessory_totals(reg).stagger_resist_pct;
+    let chance = interrupt_chance(
+        attacker.combat_skill(),
+        defender.combat_skill(),
+        damage,
+        defender.max_hp,
+        weapon.stagger_power,
+        resist_pct,
+        &reg.combat,
+    );
+    chance > 0.0 && rng.gen::<f32>() < chance
+}
+
+/// Returns `true` when `attacker_fp` lies within `defender`'s frontal defense arc.
+pub fn is_in_front_arc(
+    attacker_fp: Footprint,
+    defender_fp: Footprint,
+    defender_facing: (i32, i32),
+) -> bool {
+    let (acx, acy) = attacker_fp.center_f32();
+    let (dcx, dcy) = defender_fp.center_f32();
+    let to_att_x = acx - dcx;
+    let to_att_y = acy - dcy;
+    let len = (to_att_x * to_att_x + to_att_y * to_att_y)
+        .sqrt()
+        .max(0.001);
+    let f_len = ((defender_facing.0 * defender_facing.0 + defender_facing.1 * defender_facing.1)
+        as f32)
+        .sqrt()
+        .max(0.001);
+    let dot = (to_att_x / len) * (defender_facing.0 as f32 / f_len)
+        + (to_att_y / len) * (defender_facing.1 as f32 / f_len);
+    dot >= -0.25
 }
 
 pub fn pick_hit_zone(
@@ -75,8 +239,8 @@ pub fn pick_hit_zone(
     }
 }
 
-/// Resolves an attack through shield/parry block, the single armour piece covering the struck
-/// zone (Slash/Pierce/Blunt, Gap-Seeker coverage, blunt shock transmission), and the global accessory ward.
+/// Resolves an open attack through the single armour piece covering the struck zone
+/// (Slash/Pierce/Blunt, Gap-Seeker coverage, blunt shock transmission) and the global accessory ward.
 pub fn resolve_attack(
     attacker: &Actor,
     defender: &mut Actor,
@@ -87,6 +251,32 @@ pub fn resolve_attack(
     reg: &ContentRegistry,
     rng: &mut ChaCha8Rng,
 ) -> AttackOutcome {
+    resolve_attack_with_defense(
+        attacker,
+        defender,
+        weapon,
+        attacker_stance,
+        defender_stance,
+        flanking_bonus,
+        DefenseResult::Open,
+        reg,
+        rng,
+    )
+}
+
+/// Resolves an attack with an already-rolled `DefenseResult`.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_attack_with_defense(
+    attacker: &Actor,
+    defender: &mut Actor,
+    weapon: &WeaponDef,
+    attacker_stance: Option<&StanceDef>,
+    _defender_stance: Option<&StanceDef>,
+    flanking_bonus: bool,
+    defense: DefenseResult,
+    reg: &ContentRegistry,
+    rng: &mut ChaCha8Rng,
+) -> AttackOutcome {
     let hit_zone = pick_hit_zone(defender, attacker_stance, reg, rng);
     let mut notes = Vec::new();
 
@@ -94,7 +284,6 @@ pub fn resolve_attack(
     let pierce_mult = attacker_stance.map(|s| s.pierce_mult).unwrap_or(1.0);
     let blunt_mult = attacker_stance.map(|s| s.blunt_mult).unwrap_or(1.0);
     let stance_gap = attacker_stance.map(|s| s.gap_find_bonus).unwrap_or(0.0);
-    let stagger_mult = attacker_stance.map(|s| s.stagger_mult).unwrap_or(1.0);
 
     let weapon_df = attacker
         .equipment
@@ -114,51 +303,56 @@ pub fn resolve_attack(
         notes.push("Flanking".to_string());
     }
 
-    // Directional Shield or weapon parry block check
+    if let DefenseResult::Parried = defense {
+        let raw_mit = (rem_slash + rem_pierce + rem_blunt).round() as i32;
+        notes.push("Parried!".to_string());
+        return AttackOutcome {
+            hit_zone,
+            blocked: true,
+            parried: true,
+            interrupted: false,
+            block_mitigated: raw_mit.max(0),
+            total_damage: 0,
+            shock_damage: 0,
+            impact_force: 0.2,
+            stagger_applied: 0,
+            bleed_applied: 0,
+            armour: None,
+            notes,
+        };
+    }
+
     let mut blocked = false;
     let mut block_mitigated = 0;
-    let (acx, acy) = attacker.footprint.center_f32();
-    let (dcx, dcy) = defender.footprint.center_f32();
-    let to_att_x = acx - dcx;
-    let to_att_y = acy - dcy;
-    let len = (to_att_x * to_att_x + to_att_y * to_att_y)
-        .sqrt()
-        .max(0.001);
-    let f_len = ((defender.facing.0 * defender.facing.0 + defender.facing.1 * defender.facing.1)
-        as f32)
-        .sqrt()
-        .max(0.001);
-    let dot = (to_att_x / len) * (defender.facing.0 as f32 / f_len)
-        + (to_att_y / len) * (defender.facing.1 as f32 / f_len);
-    let in_front_arc = dot >= -0.25;
+    let in_front_arc = is_in_front_arc(attacker.footprint, defender.footprint, defender.facing);
 
     if !in_front_arc && !flanking_bonus {
         notes.push("Rear Flank".to_string());
     }
 
-    if !flanking_bonus && in_front_arc {
-        let shield_or_main = defender
-            .equipment
-            .off_weapon_def(reg)
-            .or_else(|| defender.equipment.main_weapon_def(reg));
-        if let Some(bdef) = shield_or_main {
-            let def_block_bonus = defender_stance.map(|s| s.block_bonus).unwrap_or(0.0);
-            let mut chance = (bdef.block_chance + def_block_bonus).clamp(0.0, 0.85);
-            if defender.stagger_turns > 0 {
-                chance *= 0.45;
-            }
-            if chance > 0.0 && rng.gen::<f32>() < chance {
-                blocked = true;
-                let mit = bdef.block_mitigation.clamp(0.1, 0.85);
-                let before = rem_slash + rem_pierce + rem_blunt;
-                rem_slash *= 1.0 - mit;
-                rem_pierce *= 1.0 - mit;
-                rem_blunt *= 1.0 - mit * 0.75;
-                let after = rem_slash + rem_pierce + rem_blunt;
-                block_mitigated = (before - after).round() as i32;
-                notes.push(format!("Blocked ({})", bdef.name));
-            }
+    match defense {
+        DefenseResult::Blocked { with_shield } => {
+            blocked = true;
+            let bdef = if with_shield {
+                defender.equipment.off_weapon_def(reg)
+            } else {
+                defender.equipment.main_weapon_def(reg)
+            };
+            let mit = bdef
+                .map(|w| w.block_mitigation)
+                .unwrap_or(0.35)
+                .clamp(0.1, 0.85);
+            let before = rem_slash + rem_pierce + rem_blunt;
+            rem_slash *= 1.0 - mit;
+            rem_pierce *= 1.0 - mit;
+            rem_blunt *= (1.0 - mit * reg.combat.block_blunt_mitigation_factor).max(0.0);
+            let after = rem_slash + rem_pierce + rem_blunt;
+            block_mitigated = (before - after).round() as i32;
+            let label = bdef.map(|w| w.name.as_str()).unwrap_or("Guard");
+            notes.push(format!("Blocked ({label})"));
         }
+        DefenseResult::Open => {}
+        DefenseResult::Parried => unreachable!(),
     }
 
     let total_gap_find = (weapon.gap_find_bonus + stance_gap).max(0.0);
@@ -247,28 +441,6 @@ pub fn resolve_attack(
 
     defender.hp = (defender.hp - total_damage).max(0);
 
-    let stagger_val = weapon.stagger_power as f32 * stagger_mult + (shock_damage as f32 * 0.8);
-    let stagger_applied = if !blocked && stagger_val >= 18.0 && total_damage >= 4 {
-        1
-    } else if stagger_val >= 28.0 && total_damage >= 8 {
-        1
-    } else {
-        0
-    };
-    let stagger_applied = if stagger_applied > 0
-        && ward.stagger_resist_pct > 0
-        && rng.gen_range(0..100u32) < ward.stagger_resist_pct
-    {
-        notes.push("Stagger resisted".to_string());
-        0
-    } else {
-        stagger_applied
-    };
-    if stagger_applied > 0 {
-        defender.stagger_turns = (defender.stagger_turns + stagger_applied).min(2);
-        notes.push("Staggered".to_string());
-    }
-
     let mut bleed_applied = if !blocked && rem_slash >= 5.0 && total_damage >= 5 {
         2
     } else {
@@ -304,11 +476,13 @@ pub fn resolve_attack(
     AttackOutcome {
         hit_zone,
         blocked,
+        parried: false,
+        interrupted: false,
         block_mitigated,
         total_damage,
         shock_damage,
         impact_force,
-        stagger_applied,
+        stagger_applied: 0,
         bleed_applied,
         armour: armour_res,
         notes,

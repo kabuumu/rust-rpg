@@ -81,7 +81,10 @@ fn test_frontier_cottage_entry_and_npc_conversation() {
     for _ in 0..3 {
         step_action(&mut state, &reg, PlayerAction::Move { dx: 0, dy: -1 });
     }
-    assert_eq!(state.player().unwrap().footprint, Footprint::new(22, 50, 2, 2));
+    assert_eq!(
+        state.player().unwrap().footprint,
+        Footprint::new(22, 50, 2, 2)
+    );
 
     // Bump north into Elder Aldric -> automatically opens conversation without attacking
     step_action(&mut state, &reg, PlayerAction::Move { dx: 0, dy: -1 });
@@ -101,7 +104,10 @@ fn test_frontier_cottage_entry_and_npc_conversation() {
             choice_id: "ask_dangers".to_string(),
         },
     );
-    assert_eq!(state.active_dialogue.as_ref().unwrap().node_id, "lore_dangers");
+    assert_eq!(
+        state.active_dialogue.as_ref().unwrap().node_id,
+        "lore_dangers"
+    );
 
     step_action(
         &mut state,
@@ -124,7 +130,13 @@ fn test_frontier_cottage_entry_and_npc_conversation() {
 
     // Verify player cannot attack friendly NPC
     let elder_hp_before = state.actors.iter().find(|a| a.id == elder_id).unwrap().hp;
-    step_action(&mut state, &reg, PlayerAction::Attack { target_id: elder_id });
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::Attack {
+            target_id: elder_id,
+        },
+    );
     let elder_hp_after = state.actors.iter().find(|a| a.id == elder_id).unwrap().hp;
     assert_eq!(elder_hp_before, elder_hp_after);
 }
@@ -145,7 +157,13 @@ fn test_frontier_full_quest_completable_by_player() {
     for _ in 0..3 {
         step_action(&mut state, &reg, PlayerAction::Move { dx: 0, dy: -1 });
     }
-    step_action(&mut state, &reg, PlayerAction::TalkTo { target_id: elder_id });
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::TalkTo {
+            target_id: elder_id,
+        },
+    );
     step_action(
         &mut state,
         &reg,
@@ -161,9 +179,22 @@ fn test_frontier_full_quest_completable_by_player() {
     let navigate_and_fight = |state: &mut GameState, goal: Footprint, max_steps: usize| -> bool {
         for _ in 0..max_steps {
             let p = state.player().unwrap().clone();
-            assert!(p.is_alive(), "Player died during quest traversal at {:?}", p.footprint);
+            assert!(
+                p.is_alive(),
+                "Player died during quest traversal at {:?}",
+                p.footprint
+            );
+
             if p.footprint.edge_distance(goal) <= 1 {
                 return true;
+            }
+
+            if p.pending_attack
+                .as_ref()
+                .is_some_and(|pending| !pending.resolved)
+            {
+                step_action(state, &reg, PlayerAction::Wait);
+                continue;
             }
 
             // Heal with consumable if HP drops below 55%
@@ -186,11 +217,15 @@ fn test_frontier_full_quest_completable_by_player() {
             if let Some(foe) = state
                 .actors
                 .iter()
-                .filter(|a| a.is_alive() && a.is_hostile_to(&p) && p.footprint.edge_distance(a.footprint) <= reach)
+                .filter(|a| {
+                    a.is_alive()
+                        && a.is_hostile_to(&p)
+                        && p.footprint.edge_distance(a.footprint) <= reach
+                })
                 .min_by_key(|a| (p.footprint.edge_distance(a.footprint), a.id))
                 .cloned()
             {
-                // Switch to warhammer vs heavily armoured foes, or use Gap-Seeker stance
+                // Switch to warhammer vs heavily armoured foes
                 if foe.role == "captain" {
                     if let Some(wh) = p
                         .inventory
@@ -208,16 +243,6 @@ fn test_frontier_full_quest_completable_by_player() {
                         );
                         continue;
                     }
-                    if p.stance_id != "gap_seeker" {
-                        step_action(
-                            state,
-                            &reg,
-                            PlayerAction::SwitchStance {
-                                stance_id: "gap_seeker".to_string(),
-                            },
-                        );
-                        continue;
-                    }
                 }
                 if p.stamina < 14 {
                     step_action(state, &reg, PlayerAction::Wait);
@@ -230,8 +255,15 @@ fn test_frontier_full_quest_completable_by_player() {
             // Step toward goal (temporarily treating closed doors as passable for high-level pathing)
             let mut open_grid = state.grid.clone();
             for t in &mut open_grid.tiles {
-                if let TileKind::LinkedDoor { door_id, open: false } = *t {
-                    *t = TileKind::LinkedDoor { door_id, open: true };
+                if let TileKind::LinkedDoor {
+                    door_id,
+                    open: false,
+                } = *t
+                {
+                    *t = TileKind::LinkedDoor {
+                        door_id,
+                        open: true,
+                    };
                 }
             }
             let non_hostile_blockers: Vec<_> = state
@@ -297,7 +329,11 @@ fn test_frontier_full_quest_completable_by_player() {
         .map(|g| (g.x, g.y, g.item.instance_id))
         .expect("Quest target relic must be on the dungeon floor");
     assert!(
-        navigate_and_fight(&mut state, Footprint::new(relic_pos.0, relic_pos.1, 1, 1), 160),
+        navigate_and_fight(
+            &mut state,
+            Footprint::new(relic_pos.0, relic_pos.1, 1, 1),
+            160
+        ),
         "Failed reaching Oakhaven Sun-Relic in Northern Relic Sanctum"
     );
     assert_eq!(state.region.region_name, "Northern Relic Sanctum");
@@ -317,7 +353,12 @@ fn test_frontier_full_quest_completable_by_player() {
     assert!(state.is_quest_ready_to_turn_in(&quest.id, &reg));
 
     // Step 4: Return seamlessly south all the way back to Elder Aldric in Oakhaven Village Square
-    let elder_fp = state.actors.iter().find(|a| a.id == elder_id).unwrap().footprint;
+    let elder_fp = state
+        .actors
+        .iter()
+        .find(|a| a.id == elder_id)
+        .unwrap()
+        .footprint;
     assert!(
         navigate_and_fight(&mut state, elder_fp, 200),
         "Failed returning south to Elder Aldric in Oakhaven Square"
@@ -326,7 +367,13 @@ fn test_frontier_full_quest_completable_by_player() {
     assert_eq!(state.region.region_name, "Oakhaven Village Square");
 
     // Step 5: Talk to Elder Aldric and turn in the Sun-Relic
-    step_action(&mut state, &reg, PlayerAction::TalkTo { target_id: elder_id });
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::TalkTo {
+            target_id: elder_id,
+        },
+    );
     assert_eq!(
         state.active_dialogue.as_ref().unwrap().node_id,
         "turn_in",
@@ -350,5 +397,8 @@ fn test_frontier_full_quest_completable_by_player() {
         state.player_has_item_def(&quest.reward_item_id),
         "Player should receive the quest reward item"
     );
-    assert_eq!(state.active_dialogue.as_ref().unwrap().node_id, "completed_thanks");
+    assert_eq!(
+        state.active_dialogue.as_ref().unwrap().node_id,
+        "completed_thanks"
+    );
 }

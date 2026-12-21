@@ -1,0 +1,105 @@
+{
+  "id": "bow",
+  "name": "Yew Hunting Bow",
+  "scale": 1.0,
+  "rot_deg": [0, 18, -12],
+  "icon_rot_deg": [12, 26, -18],
+  "mount_socket": "OffHand",
+  "grip_offset": [0.0, 0.0, 0.0],
+  "grip_anchor": [0.0, 0.0, 0.0],
+  "offhand_grip_anchor": [0.0, 0.0, -0.18],
+  "tip_anchor": [0.0, 0.0, 0.42],
+  "bowstring": {
+    "top": [0.0, 0.56, -0.18],
+    "bottom": [0.0, -0.56, -0.18],
+    "radius": 0.012,
+    "max_draw": 0.52,
+    "material_role": "trim"
+  },
+  "grip_rot_deg": [0.0, 0.0, 0.0],
+  "hand_scale": 1.0,
+  "ground_rot_deg": [90.0, 0.0, 0.0],
+  "ground_scale": 0.9,
+  "materials": {
+    "wood": {
+      "rgb": [138, 92, 52],
+      "metalness": 0.02,
+      "roughness": 0.78
+    },
+    "grip": {
+      "rgb": [96, 62, 38],
+      "metalness": 0.0,
+      "roughness": 0.85
+    },
+    "trim": {
+      "rgb": [222, 214, 194],
+      "metalness": 0.05,
+      "roughness": 0.72
+    }
+  },
+  "parts": [
+    {
+      "material_role": "grip",
+      "offset": [0.0, -0.11, 0.0],
+      "kind": "frustum",
+      "bottom": [0.052, 0.062],
+      "top": [0.052, 0.062],
+      "height": 0.22,
+      "sides": 6
+    },
+    {
+      "material_role": "wood",
+      "offset": [0.0, 0.11, -0.01],
+      "rot_deg": [-14, 0, 0],
+      "kind": "frustum",
+      "bottom": [0.048, 0.056],
+      "top": [0.040, 0.046],
+      "height": 0.25,
+      "sides": 6
+    },
+    {
+      "material_role": "wood",
+      "offset": [0.0, 0.34, -0.07],
+      "rot_deg": [-26, 0, 0],
+      "kind": "frustum",
+      "bottom": [0.040, 0.046],
+      "top": [0.026, 0.032],
+      "height": 0.25,
+      "sides": 6
+    },
+    {
+      "material_role": "wood",
+      "offset": [0.0, -0.11, -0.01],
+      "rot_deg": [194, 0, 0],
+      "kind": "frustum",
+      "bottom": [0.048, 0.056],
+      "top": [0.040, 0.046],
+      "height": 0.25,
+      "sides": 6
+    },
+    {
+      "material_role": "wood",
+      "offset": [0.0, -0.34, -0.07],
+      "rot_deg": [206, 0, 0],
+      "kind": "frustum",
+      "bottom": [0.040, 0.046],
+      "top": [0.026, 0.032],
+      "height": 0.25,
+      "sides": 6
+    },
+    {
+      "material_role": "trim",
+      "offset": [0.0, 0.56, -0.18],
+      "kind": "ellipsoid",
+      "radii": [0.026, 0.026, 0.026],
+      "segments": 6
+    },
+    {
+      "material_role": "trim",
+      "offset": [0.0, -0.56, -0.18],
+      "kind": "ellipsoid",
+      "radii": [0.026, 0.026, 0.026],
+      "segments": 6
+    }
+  ]
+}

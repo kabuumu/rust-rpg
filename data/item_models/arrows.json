@@ -1,0 +1,103 @@
+{
+  "id": "arrows",
+  "name": "Bodkin Arrows",
+  "scale": 1.0,
+  "rot_deg": [0, 18, -16],
+  "icon_rot_deg": [14, 22, -20],
+  "grip_offset": [0.0, 0.0, 0.0],
+  "grip_anchor": [0.0, 0.0, 0.0],
+  "grip_rot_deg": [0.0, 0.0, 0.0],
+  "hand_scale": 0.9,
+  "ground_rot_deg": [90.0, 0.0, 22.0],
+  "ground_scale": 0.85,
+  "materials": {
+    "quiver": {
+      "rgb": [108, 70, 42],
+      "metalness": 0.02,
+      "roughness": 0.82
+    },
+    "shaft": {
+      "rgb": [156, 118, 74],
+      "metalness": 0.0,
+      "roughness": 0.78
+    },
+    "blade": {
+      "rgb": [182, 192, 206],
+      "metalness": 0.85,
+      "roughness": 0.28
+    },
+    "fletch": {
+      "rgb": [228, 224, 210],
+      "metalness": 0.0,
+      "roughness": 0.9
+    }
+  },
+  "parts": [
+    {
+      "material_role": "quiver",
+      "offset": [0.0, -0.34, 0.0],
+      "kind": "frustum",
+      "bottom": [0.16, 0.13],
+      "top": [0.22, 0.16],
+      "height": 0.44,
+      "sides": 6
+    },
+    {
+      "material_role": "shaft",
+      "offset": [-0.045, 0.02, 0.01],
+      "rot_deg": [0, 0, 5],
+      "kind": "frustum",
+      "bottom": [0.028, 0.028],
+      "top": [0.028, 0.028],
+      "height": 0.34,
+      "sides": 4
+    },
+    {
+      "material_role": "fletch",
+      "offset": [-0.072, 0.31, 0.01],
+      "rot_deg": [0, 0, 5],
+      "kind": "frustum",
+      "bottom": [0.088, 0.032],
+      "top": [0.044, 0.022],
+      "height": 0.13,
+      "sides": 4
+    },
+    {
+      "material_role": "shaft",
+      "offset": [0.0, 0.04, -0.01],
+      "kind": "frustum",
+      "bottom": [0.028, 0.028],
+      "top": [0.028, 0.028],
+      "height": 0.36,
+      "sides": 4
+    },
+    {
+      "material_role": "fletch",
+      "offset": [0.0, 0.36, -0.01],
+      "kind": "frustum",
+      "bottom": [0.092, 0.034],
+      "top": [0.046, 0.022],
+      "height": 0.14,
+      "sides": 4
+    },
+    {
+      "material_role": "shaft",
+      "offset": [0.05, 0.02, 0.02],
+      "rot_deg": [0, 0, -6],
+      "kind": "frustum",
+      "bottom": [0.028, 0.028],
+      "top": [0.028, 0.028],
+      "height": 0.34,
+      "sides": 4
+    },
+    {
+      "material_role": "blade",
+      "offset": [0.084, 0.34, 0.02],
+      "rot_deg": [0, 0, -6],
+      "kind": "cone",
+      "base": [0.058, 0.042],
+      "height": 0.13,
+      "sides": 4
+    }
+  ]
+}

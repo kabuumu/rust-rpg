@@ -1,0 +1,21 @@
+block_base = 0.40
+block_skill_scale = 0.01
+block_min = 0.05
+block_max = 0.90
+block_blunt_mitigation_factor = 0.75
+
+parry_base = 0.05
+parry_skill_diff_scale = 0.012
+parry_def_skill_scale = 0.004
+parry_def_skill_pivot = 50
+parry_min = 0.0
+parry_max = 0.60
+parry_stagger_ticks = 68
+
+interrupt_base = 0.20
+interrupt_skill_scale = 0.01
+interrupt_damage_hp_scale = 1.5
+interrupt_stagger_power_scale = 0.005
+interrupt_min = 0.05
+interrupt_max = 0.95
+interrupt_flinch_ticks = 32

@@ -1,0 +1,15 @@
+[[ammo]]
+id = "iron_arrows"
+name = "Bodkin Arrows"
+description = "Iron-tipped bodkin arrows fletched with grey goose feathers. Drawn automatically when firing a bow."
+ammo_type = "arrow"
+default_material = "iron"
+bundle_size = 20
+max_stack = 40
+pierce_bonus = 2
+gap_find_bonus = 0.05
+weight_g_per_unit = 35
+loot_tier = 1
+silhouette = "arrows"
+grid_w = 1
+grid_h = 2

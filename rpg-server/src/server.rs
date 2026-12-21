@@ -13,7 +13,8 @@ use rpg_core::items::{
 use rpg_core::model_schema::DungeonPropPlacement;
 use rpg_core::{
     state_hash, step_action, AccessoryKind, ContentRegistry, DeathInfo, GameEvent, GameState,
-    InitiativeEntry, PaperdollSlot, PlayerAction, QuestStatus, ZoneId, ZonePortal,
+    InitiativeEntry, PaperdollSlot, PlayerAction, QuestObjective, QuestStatus, SiteKind, ZoneId,
+    ZonePortal,
 };
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +23,6 @@ use crate::models;
 
 const CLIENT_HTML: &str = include_str!("client.html");
 const MODEL_LAB_HTML: &str = include_str!("model_lab.html");
-const DUEL_LAB_HTML: &str = include_str!("duel_lab.html");
 const SPRITE_BAKER_JS: &str = include_str!("sprite_baker.js");
 const QUATERNIUS_LOADER_JS: &str = include_str!("quaternius_loader.js");
 const SWORDPLAY_SOLVER_JS: &str = include_str!("swordplay_solver.js");
@@ -33,6 +33,7 @@ struct ServerState {
     data_dir: PathBuf,
     registry: ContentRegistry,
     game: GameState,
+    initial_zone: ZoneId,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +69,8 @@ struct ItemView {
     allowed_slots: Vec<PaperdollSlot>,
     durability: i32,
     max_durability: i32,
+    quantity: u32,
+    ammo_type: Option<String>,
     weight_g: u32,
     equip_ticks: u32,
     zone: Option<HitZone>,
@@ -172,6 +175,7 @@ struct ActorView {
     stance_name: String,
     stance_pose: String,
     anim_state: String,
+    guarding: bool,
     light_level: f32,
     light_radius: f32,
     model_id: String,
@@ -183,10 +187,11 @@ struct ActorView {
     visual_cloak: Option<EquippedVisualPiece>,
     visual_main_hand: Option<WeaponVisual>,
     visual_off_hand: Option<WeaponVisual>,
-    stagger_turns: u32,
+    staggered: bool,
     bleed_turns: u32,
     weapon_reach: u32,
     weapon_is_ranged: bool,
+    ammo_count: Option<u32>,
     weapon_silhouette: Option<String>,
     attack_style: Option<String>,
     action_start_tick: u64,
@@ -242,16 +247,6 @@ struct GroundItemView {
 }
 
 #[derive(Serialize)]
-struct StanceView {
-    id: String,
-    hotkey: u8,
-    name: String,
-    description: String,
-    time_multiplier: f32,
-    sweep_arc: bool,
-}
-
-#[derive(Serialize)]
 struct DecalView {
     x: i32,
     y: i32,
@@ -301,6 +296,48 @@ struct QuestView {
     ready_to_turn_in: bool,
     summary: String,
     target_item_id: String,
+    source_site_id: Option<u32>,
+    target_site_id: Option<u32>,
+}
+
+#[derive(Serialize)]
+struct MacroCellView {
+    x: i32,
+    y: i32,
+    terrain: String,
+    road_mask: u8,
+    site_id: Option<u32>,
+    site_kind: Option<String>,
+    site_name: Option<String>,
+    danger_band: u8,
+    discovered: bool,
+    visited: bool,
+    quest_marker: Option<String>,
+}
+
+#[derive(Serialize)]
+struct WorldSiteSummary {
+    id: u32,
+    kind: String,
+    name: String,
+    x: i32,
+    y: i32,
+    danger_band: u8,
+    visited: bool,
+    quest_marker: Option<String>,
+}
+
+#[derive(Serialize)]
+struct WorldMapView {
+    width: i32,
+    height: i32,
+    chunk_size: u32,
+    current_x: i32,
+    current_y: i32,
+    global_x: i64,
+    global_y: i64,
+    cells: Vec<MacroCellView>,
+    sites: Vec<WorldSiteSummary>,
 }
 
 #[derive(Serialize)]
@@ -313,6 +350,7 @@ struct GameView {
     state_hash: String,
     player_alive: bool,
     zone_id: String,
+    is_outdoor: bool,
     width: u32,
     height: u32,
     tiles: Vec<serde_json::Value>,
@@ -326,10 +364,10 @@ struct GameView {
     ground_items: Vec<GroundItemView>,
     decals: Vec<DecalView>,
     props: Vec<DungeonPropPlacement>,
-    stances: Vec<StanceView>,
     initiative_queue: Vec<InitiativeEntry>,
     active_dialogue: Option<ActiveDialogueView>,
     quests: Vec<QuestView>,
+    world_map: Option<WorldMapView>,
     region_name: String,
     can_rest: bool,
 }
@@ -673,6 +711,8 @@ fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry) -> ItemView {
                 allowed_slots,
                 durability: inst.durability,
                 max_durability: inst.max_durability,
+                quantity: inst.quantity,
+                ammo_type: def.and_then(|d| d.ammo_type.clone()),
                 weight_g: inst.weight_g(reg),
                 equip_ticks: inst.equip_ticks(reg),
                 zone: None,
@@ -724,6 +764,8 @@ fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry) -> ItemView {
                 allowed_slots,
                 durability: inst.durability,
                 max_durability: inst.max_durability,
+                quantity: inst.quantity,
+                ammo_type: None,
                 weight_g: inst.weight_g(reg),
                 equip_ticks: inst.equip_ticks(reg),
                 zone: def.map(|d| d.zone),
@@ -774,6 +816,8 @@ fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry) -> ItemView {
                 allowed_slots,
                 durability: inst.durability,
                 max_durability: inst.max_durability,
+                quantity: inst.quantity,
+                ammo_type: None,
                 weight_g: inst.weight_g(reg),
                 equip_ticks: inst.equip_ticks(reg),
                 zone: None,
@@ -821,6 +865,8 @@ fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry) -> ItemView {
                 allowed_slots,
                 durability: inst.durability,
                 max_durability: inst.max_durability,
+                quantity: inst.quantity,
+                ammo_type: None,
                 weight_g: inst.weight_g(reg),
                 equip_ticks: inst.equip_ticks(reg),
                 zone: None,
@@ -838,6 +884,55 @@ fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry) -> ItemView {
                 restore_stamina: def.map(|d| d.restore_stamina),
                 stops_bleeding: def.map(|d| d.stops_bleeding),
                 use_ticks: def.map(|d| d.use_ticks),
+                slash_res: None,
+                pierce_res: None,
+                blunt_res: None,
+                coverage: None,
+            }
+        }
+        ItemKind::Ammo(id) => {
+            let def = reg.ammo.get(id);
+            ItemView {
+                instance_id: inst.instance_id,
+                def_id: id.clone(),
+                name: inst.display_name(reg),
+                description: def.map(|d| d.description.clone()).unwrap_or_default(),
+                kind: "Ammo".to_string(),
+                material_id: inst.material_id.clone(),
+                material_name: mat_name,
+                color_hex,
+                color_rgb,
+                trim_rgb,
+                metalness,
+                roughness,
+                silhouette: def
+                    .map(|d| d.silhouette.clone())
+                    .unwrap_or_else(|| "arrows".to_string()),
+                icon_model_id,
+                grid_w,
+                grid_h,
+                allowed_slots,
+                durability: inst.durability,
+                max_durability: inst.max_durability,
+                quantity: inst.quantity,
+                ammo_type: def.map(|d| d.ammo_type.clone()),
+                weight_g: inst.weight_g(reg),
+                equip_ticks: inst.equip_ticks(reg),
+                zone: None,
+                armour_class: None,
+                blunt_transmission: None,
+                slot_kind: None,
+                mods: None,
+                hand_slot: None,
+                reach_tiles: None,
+                slash_dmg: None,
+                pierce_dmg: def.map(|d| d.pierce_bonus),
+                blunt_dmg: None,
+                is_ranged: None,
+                heal_hp: None,
+                restore_stamina: None,
+                stops_bleeding: None,
+                use_ticks: None,
                 slash_res: None,
                 pierce_res: None,
                 blunt_res: None,
@@ -1018,17 +1113,54 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
                 .unwrap_or_else(|| a.stance_id.clone());
             let stance_pose = derive_stance_pose(stance_def);
 
+            let incoming_attack = if a.is_alive() && a.can_active_guard(reg) {
+                state
+                    .actors
+                    .iter()
+                    .filter(|attacker| attacker.is_alive() && attacker.is_hostile_to(a))
+                    .filter_map(|attacker| {
+                        let pending = attacker.pending_attack.as_ref()?;
+                        (!pending.resolved
+                            && pending.impact_tick > state.world_tick
+                            && pending.target_ids.contains(&a.id))
+                        .then(|| (pending.impact_tick, attacker.footprint.center_f32()))
+                    })
+                    .min_by_key(|(impact_tick, _)| *impact_tick)
+            } else {
+                None
+            };
+            let auto_guarding = incoming_attack.is_some() && a.is_idle_at(state.world_tick);
+            let guarding = auto_guarding;
+            let (action_kind, action_start_tick, action_end_tick, action_target) = if auto_guarding
+            {
+                let (impact_tick, target) = incoming_attack.expect("incoming attack exists");
+                (
+                    ActorActionKind::Guard,
+                    state.world_tick,
+                    impact_tick.saturating_add(1),
+                    Some(target),
+                )
+            } else {
+                (
+                    a.action_kind,
+                    a.action_start_tick,
+                    a.action_end_tick,
+                    a.action_target,
+                )
+            };
             let anim_state = if !a.is_alive() {
                 "dead".to_string()
             } else if a.telegraph.is_some() {
                 "windup".to_string()
+            } else if a.is_staggered_at(state.world_tick) {
+                "staggered".to_string()
+            } else if auto_guarding {
+                "guard".to_string()
             } else if a
                 .last_attack_tick
                 .is_some_and(|t| state.world_tick.saturating_sub(t) <= 135)
             {
                 "attack".to_string()
-            } else if a.stagger_turns > 0 {
-                "staggered".to_string()
             } else {
                 "idle".to_string()
             };
@@ -1101,11 +1233,27 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
                 .and_then(|i| weapon_visual_from_inst(i, reg, true));
 
             let quest_marker = if a.is_friendly_npc() {
+                let cur_site_id = state
+                    .world
+                    .as_ref()
+                    .and_then(|w| w.site_at(w.current_cell))
+                    .map(|s| s.id);
                 let mut marker: Option<String> = None;
-                for q in reg.quests.values() {
-                    if q.giver_role == a.role {
-                        let st = state.quest_status(&q.id);
-                        if st != QuestStatus::Completed && state.player_has_item_def(&q.target_item_id) {
+                for q in state.all_quest_defs(reg) {
+                    let st = state.quest_status(&q.id);
+                    let ready = state.is_quest_ready_to_turn_in(&q.id, reg);
+                    if let Some(QuestObjective::TalkToSiteNpc { site_id, npc_role }) = &q.objective {
+                        if st == QuestStatus::Active
+                            && Some(*site_id) == cur_site_id
+                            && npc_role == &a.role
+                        {
+                            marker = Some("ready".to_string());
+                            break;
+                        }
+                    }
+                    let giver_here = q.source_site_id.is_none() || q.source_site_id == cur_site_id;
+                    if giver_here && q.giver_role == a.role {
+                        if st != QuestStatus::Completed && ready {
                             marker = Some("ready".to_string());
                             break;
                         } else if st == QuestStatus::NotStarted {
@@ -1144,6 +1292,7 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
                 stance_name,
                 stance_pose,
                 anim_state,
+                guarding,
                 light_level,
                 light_radius: a.light_radius(reg),
                 model_id: a.model_id.clone(),
@@ -1155,13 +1304,18 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
                 visual_cloak,
                 visual_main_hand,
                 visual_off_hand,
-                stagger_turns: a.stagger_turns,
+                staggered: a.is_staggered_at(state.world_tick),
                 bleed_turns: a.bleed_turns,
                 weapon_reach: a.weapon_reach(reg),
                 weapon_is_ranged: a
                     .equipment
                     .main_weapon_def(reg)
                     .is_some_and(|w| w.is_ranged),
+                ammo_count: a
+                    .equipment
+                    .main_weapon_def(reg)
+                    .and_then(|w| w.ammo_type.as_deref())
+                    .map(|at| a.ammo_count_for_type(at, reg)),
                 weapon_silhouette: a
                     .equipment
                     .main_weapon_def(reg)
@@ -1172,11 +1326,11 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
                         .as_str()
                         .to_string()
                 }),
-                action_start_tick: a.action_start_tick,
-                action_end_tick: a.action_end_tick,
-                action_kind: a.action_kind,
+                action_start_tick,
+                action_end_tick,
+                action_kind,
                 action_from: a.action_from,
-                action_target: a.action_target,
+                action_target,
                 base_speed: a.base_speed,
                 effective_speed: a.effective_speed(reg),
                 armour_speed_penalty: a.equipment.speed_penalty(reg),
@@ -1236,19 +1390,6 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
         })
         .collect();
 
-    let stances = reg
-        .ordered_stances()
-        .into_iter()
-        .map(|s| StanceView {
-            id: s.id.clone(),
-            hotkey: s.hotkey,
-            name: s.name.clone(),
-            description: s.description.clone(),
-            time_multiplier: s.time_multiplier,
-            sweep_arc: s.sweep_arc,
-        })
-        .collect();
-
     let decals = state
         .decals
         .iter()
@@ -1265,14 +1406,15 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
         ZoneId::Village => "Village".to_string(),
         ZoneId::Keep => "Keep".to_string(),
         ZoneId::Frontier => "Frontier".to_string(),
+        ZoneId::World => "World".to_string(),
     };
     let static_meshes = match state.zone_id {
         ZoneId::Village => build_village_static_meshes(),
-        ZoneId::Keep | ZoneId::Frontier => Vec::new(),
+        ZoneId::Keep | ZoneId::Frontier | ZoneId::World => Vec::new(),
     };
 
     let active_dialogue = state.active_dialogue.as_ref().and_then(|active| {
-        let dlg = reg.dialogues.get(&active.dialogue_id)?;
+        let dlg = state.get_dialogue_def(&active.dialogue_id, reg)?;
         let node = dlg.find_node(&active.node_id)?;
         let speaker_name = state
             .actors
@@ -1298,9 +1440,9 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
         })
     });
 
-    let quests: Vec<QuestView> = reg
-        .quests
-        .values()
+    let all_quests = state.all_quest_defs(reg);
+    let quests: Vec<QuestView> = all_quests
+        .iter()
         .map(|q| {
             let st = state.quest_status(&q.id);
             let ready = state.is_quest_ready_to_turn_in(&q.id, reg);
@@ -1333,9 +1475,86 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
                 ready_to_turn_in: ready,
                 summary,
                 target_item_id: q.target_item_id.clone(),
+                source_site_id: q.source_site_id,
+                target_site_id: q.target_site_id,
             }
         })
         .collect();
+
+    let world_map = state.world.as_ref().map(|world| {
+        let p_fp = state.player().map(|p| (p.footprint.x, p.footprint.y)).unwrap_or((0, 0));
+        let global = world.current_cell.to_global(p_fp.0, p_fp.1, world.chunk_size);
+        let site_marker = |sid: u32| -> Option<String> {
+            let mut m: Option<String> = None;
+            for q in &all_quests {
+                let st = state.quest_status(&q.id);
+                let ready = state.is_quest_ready_to_turn_in(&q.id, reg);
+                if st != QuestStatus::Completed && ready && q.source_site_id == Some(sid) {
+                    return Some("ready".to_string());
+                }
+                if st == QuestStatus::Active && q.target_site_id == Some(sid) {
+                    m = Some("active".to_string());
+                } else if st == QuestStatus::NotStarted
+                    && q.source_site_id == Some(sid)
+                    && m.is_none()
+                {
+                    m = Some("available".to_string());
+                }
+            }
+            m
+        };
+        let cells = world
+            .cells
+            .iter()
+            .map(|c| {
+                let site = c.site_id.and_then(|sid| world.site(sid));
+                MacroCellView {
+                    x: c.coord.x,
+                    y: c.coord.y,
+                    terrain: c.terrain.label().to_string(),
+                    road_mask: c.road_mask,
+                    site_id: c.site_id,
+                    site_kind: site.map(|s| match s.kind {
+                        SiteKind::Village => "Village".to_string(),
+                        SiteKind::Dungeon => "Dungeon".to_string(),
+                    }),
+                    site_name: site.map(|s| s.name.clone()),
+                    danger_band: c.danger_band,
+                    discovered: c.discovered,
+                    visited: c.visited,
+                    quest_marker: c.site_id.and_then(site_marker),
+                }
+            })
+            .collect();
+        let sites = world
+            .sites
+            .iter()
+            .map(|s| WorldSiteSummary {
+                id: s.id,
+                kind: match s.kind {
+                    SiteKind::Village => "Village".to_string(),
+                    SiteKind::Dungeon => "Dungeon".to_string(),
+                },
+                name: s.name.clone(),
+                x: s.coord.x,
+                y: s.coord.y,
+                danger_band: s.danger_band,
+                visited: world.cell(s.coord).is_some_and(|c| c.visited),
+                quest_marker: site_marker(s.id),
+            })
+            .collect();
+        WorldMapView {
+            width: world.width,
+            height: world.height,
+            chunk_size: world.chunk_size,
+            current_x: world.current_cell.x,
+            current_y: world.current_cell.y,
+            global_x: global.x,
+            global_y: global.y,
+            cells,
+            sites,
+        }
+    });
 
     GameView {
         seed: state.seed,
@@ -1346,6 +1565,7 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
         state_hash: format!("{:016x}", state_hash(state)),
         player_alive: state.player().is_some_and(|p| p.is_alive()),
         zone_id,
+        is_outdoor: state.is_outdoor,
         width: state.grid.width,
         height: state.grid.height,
         tiles,
@@ -1359,10 +1579,10 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
         ground_items,
         decals,
         props: state.props.clone(),
-        stances,
         initiative_queue,
         active_dialogue,
         quests,
+        world_map,
         region_name: state.region.region_name.clone(),
         can_rest: state.can_player_rest(),
     }
@@ -1379,11 +1599,13 @@ pub fn serve(
     println!("Listening on http://{addr}");
     let _ = io::stdout().flush();
 
+    let initial_zone = initial_state.zone_id;
     let forge = Arc::new(Mutex::new(ForgeRuntime::from_data_dir(&data_dir)));
     let shared = Arc::new(Mutex::new(ServerState {
         data_dir,
         registry,
         game: initial_state,
+        initial_zone,
     }));
 
     for stream in listener.incoming() {
@@ -1454,12 +1676,6 @@ fn handle_client(
             200,
             "text/html; charset=utf-8",
             MODEL_LAB_HTML.as_bytes(),
-        ),
-        ("GET", "/duel") | ("GET", "/duel/") => write_response(
-            &mut stream,
-            200,
-            "text/html; charset=utf-8",
-            DUEL_LAB_HTML.as_bytes(),
         ),
         ("GET", "/sprite_baker.js") => write_response(
             &mut stream,
@@ -1674,22 +1890,6 @@ fn handle_client(
                 }
             }
         }
-        ("GET", "/api/duel_catalog") => {
-            let (data_dir, registry) = {
-                let guard = shared.lock().unwrap();
-                (guard.data_dir.clone(), guard.registry.clone())
-            };
-            match models::build_duel_catalog_response(&data_dir, &registry) {
-                Ok(resp) => {
-                    let json = serde_json::to_vec(&resp).unwrap();
-                    write_response(&mut stream, 200, "application/json", &json)
-                }
-                Err(err) => {
-                    let msg = serde_json::json!({ "error": err }).to_string();
-                    write_response(&mut stream, 500, "application/json", msg.as_bytes())
-                }
-            }
-        }
         ("GET", "/favicon.ico") => write_response(&mut stream, 204, "image/x-icon", b""),
         ("GET", "/api/health") => {
             write_response(&mut stream, 200, "application/json", br#"{"ok":true}"#)
@@ -1726,7 +1926,13 @@ fn handle_client(
                 serde_json::from_slice(&body).unwrap_or(ResetRequest { seed: None });
             let mut guard = shared.lock().unwrap();
             let new_seed = req.seed.unwrap_or(guard.game.seed);
-            match GameState::new_frontier(new_seed, &guard.registry) {
+            let new_game_res = match guard.initial_zone {
+                ZoneId::Keep => GameState::new_watchtower(new_seed, &guard.registry),
+                ZoneId::Village => GameState::new_village(new_seed, &guard.registry),
+                ZoneId::Frontier => GameState::new_frontier(new_seed, &guard.registry),
+                ZoneId::World => GameState::new_world(new_seed, &guard.registry),
+            };
+            match new_game_res {
                 Ok(new_game) => {
                     guard.game = new_game;
                     let view = build_game_view(&guard.game, &guard.registry);
@@ -1794,9 +2000,63 @@ mod tests {
         let json = serde_json::to_string(&view).unwrap();
         assert!(json.contains("state_hash"));
         assert!(json.contains("zone_summaries"));
+        assert!(!json.contains("combat_decision"));
+        assert!(json.contains("\"guarding\":false"));
 
         let act: PlayerAction = serde_json::from_str(r#"{"type":"Move","dx":1,"dy":0}"#).unwrap();
         assert!(matches!(act, PlayerAction::Move { dx: 1, dy: 0 }));
+        assert!(serde_json::from_str::<PlayerAction>(r#"{"type":"Guard"}"#).is_err());
+        assert!(serde_json::from_str::<PlayerAction>(r#"{"type":"Dodge"}"#).is_err());
+        assert!(
+            serde_json::from_str::<PlayerAction>(r#"{"type":"SwitchStance","stance_id":"balanced"}"#)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn test_idle_player_guards_visually_during_incoming_windup() {
+        let reg = ContentRegistry::load_from_dir(&test_data_dir()).unwrap();
+        let mut state = GameState::new_watchtower(42, &reg).unwrap();
+        let bandit_id = state
+            .actors
+            .iter()
+            .find(|actor| actor.role == "skirmisher")
+            .unwrap()
+            .id;
+        for actor in &mut state.actors {
+            if !actor.is_player && actor.id != bandit_id {
+                actor.hp = 0;
+            }
+        }
+        let player_id = state.player().unwrap().id;
+        state.actors[0].footprint = rpg_core::grid::Footprint::new(28, 23, 2, 2);
+        let bandit = state
+            .actors
+            .iter_mut()
+            .find(|actor| actor.id == bandit_id)
+            .unwrap();
+        bandit.footprint = rpg_core::grid::Footprint::new(30, 23, 2, 2);
+        bandit.facing = (-1, 0);
+        bandit.pending_attack = Some(rpg_core::actor::PendingAttack {
+            attack_id: 1,
+            target_ids: vec![player_id],
+            start_tick: state.world_tick,
+            impact_tick: state.world_tick + 40,
+            end_tick: state.world_tick + 60,
+            resolved: false,
+            weapon_def_id: "test_weapon".into(),
+            stance_id: bandit.stance_id.clone(),
+            flanking: false,
+            outcome_tag: None,
+            ammo_def_id: None,
+        });
+        state.recompute_fov();
+
+        let view = build_game_view(&state, &reg);
+        let player = view.actors.iter().find(|actor| actor.is_player).unwrap();
+        assert_eq!(player.anim_state, "guard");
+        assert_eq!(player.action_kind, ActorActionKind::Guard);
+        assert!(player.guarding);
     }
 
     #[test]
@@ -2048,12 +2308,7 @@ mod tests {
         );
         assert!(!CANNON_ES_JS.is_empty());
         assert!(!RAGDOLL_PHYSICS_JS.is_empty());
-        assert!(!DUEL_LAB_HTML.is_empty());
         assert!(!SWORDPLAY_SOLVER_JS.is_empty());
-        assert!(DUEL_LAB_HTML.contains("__DUEL_LAB_STATUS"));
-        assert!(DUEL_LAB_HTML.contains("/api/duel_catalog"));
-        assert!(DUEL_LAB_HTML.contains("/swordplay_solver.js"));
-        assert!(SPRITE_BAKER_JS.contains("renderDuel"));
         assert!(SPRITE_BAKER_JS.contains("resolveActorSwordplaySpec"));
         assert!(CLIENT_HTML.contains("/cannon-es.js"));
         assert!(CLIENT_HTML.contains("/ragdoll_physics.js"));
@@ -2062,49 +2317,15 @@ mod tests {
     }
 
     #[test]
-    fn test_duel_catalog_and_longsword_recipe_compile() {
-        let dir = test_data_dir();
-        let reg = ContentRegistry::load_from_dir(&dir).unwrap();
-        let cat = models::build_duel_catalog_response(&dir, &reg).unwrap();
-        assert!(
-            cat.weapons.len() >= 6,
-            "expected multiple melee weapons for duel lab"
-        );
-        assert!(
-            cat.weapons.iter().any(|w| w.id == "longsword" && w.hand_slot == "TwoHand"),
-            "longsword 2H weapon must be present in duel catalog"
-        );
-        assert!(
-            cat.weapons.iter().any(|w| w.id == "spear" && w.hand_slot == "TwoHand"),
-            "spear 2H weapon must be present in duel catalog"
-        );
-        assert!(
-            !cat.offhand_weapons.is_empty(),
-            "offhand shield/dagger options required"
-        );
-        assert!(
-            cat.opponents.iter().any(|o| o.id == "human")
-                && cat.opponents.iter().any(|o| o.id == "goblin"),
-            "duel catalog must include both human and goblin opponents"
-        );
-        let mut forge = ForgeRuntime::from_data_dir(&dir);
-        let longsword_glb = forge
-            .compile_item_recipe("longsword")
-            .expect("compile longsword recipe");
-        assert_eq!(&longsword_glb[0..4], b"glTF");
-        assert!(longsword_glb.len() > 500);
-        let goblin_glb = forge
-            .compile_creature_recipe("goblin")
-            .expect("compile goblin creature recipe");
-        assert_eq!(&goblin_glb[0..4], b"glTF");
-        assert!(goblin_glb.len() > 1000);
-    }
-
-    #[test]
     fn test_game_view_keeps_persistent_corpses_with_death_info() {
         let reg = ContentRegistry::load_from_dir(&test_data_dir()).unwrap();
         let mut state = GameState::new_watchtower(42, &reg).unwrap();
-        let cap_id = state.actors.iter().find(|a| a.role == "captain").unwrap().id;
+        let cap_id = state
+            .actors
+            .iter()
+            .find(|a| a.role == "captain")
+            .unwrap()
+            .id;
         state.actors[0].footprint = rpg_core::grid::Footprint::new(28, 23, 2, 2);
         if let Some(cap) = state.actors.iter_mut().find(|a| a.id == cap_id) {
             cap.hp = 1;

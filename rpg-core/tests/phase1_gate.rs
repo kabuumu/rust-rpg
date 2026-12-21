@@ -43,9 +43,6 @@ fn test_deterministic_replay_and_state_hash() {
     let script = vec![
         PlayerAction::Move { dx: 1, dy: 0 },
         PlayerAction::Move { dx: 1, dy: 0 },
-        PlayerAction::SwitchStance {
-            stance_id: "overhead_heavy".into(),
-        },
         PlayerAction::PickupNearby,
         PlayerAction::Wait,
         PlayerAction::Move { dx: 0, dy: -1 },
@@ -436,12 +433,12 @@ fn test_footprint_union_fov() {
 }
 
 #[test]
-fn test_rat_multi_action_advantage_over_heavy_player() {
+fn test_rat_attack_resolves_before_a_committed_heavy_swing() {
     let reg = load_reg();
     let mut state = GameState::new_watchtower(42, &reg).unwrap();
     // Place player at (10, 19) next to a 1x1 Plague Rat at (10, 17) (dist 2 -> rat moves + bites)
     state.actors[0].footprint = Footprint::new(10, 19, 2, 2);
-    // Equip heavy Warhammer + Overhead Heavy stance
+    // Equip heavy Warhammer
     let hammer_id = state
         .player()
         .unwrap()
@@ -458,14 +455,7 @@ fn test_rat_multi_action_advantage_over_heavy_player() {
             slot: None,
         },
     );
-    step_action(
-        &mut state,
-        &reg,
-        PlayerAction::SwitchStance {
-            stance_id: "overhead_heavy".into(),
-        },
-    );
-    // Move rat adjacent so it attacks repeatedly while player swings/recovers
+    // Move the rat adjacent so its faster attack can resolve during the heavy swing.
     let rat_id = state.actors.iter().find(|a| a.role == "vermin").unwrap().id;
     if let Some(rat) = state.actors.iter_mut().find(|a| a.id == rat_id) {
         rat.footprint = Footprint::new(10, 18, 1, 1);
@@ -474,14 +464,34 @@ fn test_rat_multi_action_advantage_over_heavy_player() {
     }
 
     let events = step_action(&mut state, &reg, PlayerAction::Attack { target_id: rat_id });
-    let rat_attacks = events
-        .iter()
-        .filter(|e| matches!(e, GameEvent::AttackResolved { attacker_id, .. } if *attacker_id == rat_id))
-        .count();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        GameEvent::AttackStarted { attacker_id, .. } if *attacker_id == rat_id
+    )));
+    let impact_tick = |actor_id| {
+        events.iter().find_map(|event| match event {
+            GameEvent::AttackStarted {
+                attacker_id,
+                impact_tick,
+                ..
+            } if *attacker_id == actor_id => Some(*impact_tick),
+            _ => None,
+        })
+    };
+    let player_impact = impact_tick(state.player().unwrap().id).unwrap();
+    let rat_impact = impact_tick(rat_id).unwrap();
     assert!(
-        rat_attacks >= 2,
-        "Fast 1x1 rat should execute >= 2 attacks during slow Warhammer Overhead Heavy swing, got {rat_attacks}"
+        rat_impact < player_impact,
+        "Rat should threaten an earlier impact than the heavy swing"
     );
+    assert!(
+        state.world_tick >= rat_impact,
+        "the world should continue through the rat's attack instead of pausing for a choice"
+    );
+    assert!(events.iter().any(|e| matches!(
+        e,
+        GameEvent::AttackResolved { attacker_id, .. } if *attacker_id == rat_id
+    )));
 }
 
 #[test]
@@ -575,17 +585,6 @@ fn test_encumbrance_and_stance_speed_scaling() {
     assert!(heavy_spd < base_spd);
     assert!(heavy_atk > base_atk);
     assert!(heavy_mov > base_mov);
-
-    // Overhead Heavy stance costs strictly more ticks than Balanced
-    step_action(
-        &mut state,
-        &reg,
-        PlayerAction::SwitchStance {
-            stance_id: "overhead_heavy".into(),
-        },
-    );
-    let overhead_atk = state.player().unwrap().attack_ticks(&reg);
-    assert!(overhead_atk > heavy_atk);
 }
 
 #[test]
@@ -605,11 +604,18 @@ fn test_tick_accurate_bleed_and_telegraph_schedule() {
     let rat_hp0 = state.actors[rat_idx].hp;
     let ogre_hp0 = state.actors[ogre_idx].hp;
 
-    // Advance exactly 300 world ticks (6x Wait of 50t)
-    for _ in 0..6 {
+    // Advance at least 300 world ticks (Guarded Wait may pause early when a rat lunges to bite)
+    for _ in 0..20 {
+        if state.world_tick >= 300 {
+            break;
+        }
         step_action(&mut state, &reg, PlayerAction::Wait);
     }
-    assert_eq!(state.world_tick, 300);
+    assert!(
+        state.world_tick >= 300 && state.world_tick < 400,
+        "Expected world_tick in [300, 400), got {}",
+        state.world_tick
+    );
     assert_eq!(rat_hp0 - state.actors[rat_idx].hp, 3);
     assert_eq!(ogre_hp0 - state.actors[ogre_idx].hp, 3);
     assert_eq!(state.actors[rat_idx].bleed_turns, 0);
@@ -1832,13 +1838,7 @@ fn test_persistent_corpses_and_force_scaled_death_info() {
                 },
             );
         }
-        step_action(
-            &mut s,
-            &reg,
-            PlayerAction::SwitchStance {
-                stance_id: stance_id.to_string(),
-            },
-        );
+        s.actors[0].stance_id = stance_id.to_string();
 
         // Place player west of captain at (28, 23) vs captain at (30, 23) -> impulse dir ~ (+1, 0)
         s.actors[0].footprint = Footprint::new(28, 23, 2, 2);
@@ -1861,7 +1861,10 @@ fn test_persistent_corpses_and_force_scaled_death_info() {
         };
         let cap = s.actors.iter().find(|a| a.id == cap_id).unwrap();
         assert!(!cap.is_alive());
-        let di = cap.death_info.as_ref().expect("death_info recorded on corpse");
+        let di = cap
+            .death_info
+            .as_ref()
+            .expect("death_info recorded on corpse");
         assert!((di.impact_force - ev_force).abs() < 1e-4);
         assert_eq!(di.impulse_dir, ev_dir);
         assert!(
@@ -1929,4 +1932,492 @@ fn test_persistent_corpses_and_force_scaled_death_info() {
     assert!(!cap_after.is_alive());
     assert!(cap_after.death_info.is_some());
     assert_ne!(h_before_transition, 0);
+}
+
+#[test]
+fn test_idle_player_auto_blocks_and_moving_leaves_open() {
+    let reg = load_reg();
+
+    // 1. Waiting (idle) against a facing bandit yields blocked/parried outcomes.
+    let mut blocked_or_parried = 0usize;
+    let mut total_resolved = 0usize;
+    for seed in 1..=30u64 {
+        let mut s = GameState::new_watchtower(seed, &reg).unwrap();
+        let bandit_id = s
+            .actors
+            .iter()
+            .find(|a| a.role == "skirmisher")
+            .expect("watchtower has a bandit skirmisher")
+            .id;
+        for a in &mut s.actors {
+            if !a.is_player && a.id != bandit_id {
+                a.hp = 0;
+            }
+        }
+        s.actors[0].footprint = Footprint::new(28, 23, 2, 2);
+        s.actors[0].facing = (1, 0);
+        if let Some(b) = s.actors.iter_mut().find(|a| a.id == bandit_id) {
+            b.footprint = Footprint::new(30, 23, 2, 2);
+            b.facing = (-1, 0);
+            b.aggression = 1.0;
+            b.next_act_tick = 0;
+        }
+        s.recompute_fov();
+        for _ in 0..3 {
+            let evs = step_action(&mut s, &reg, PlayerAction::Wait);
+            for e in evs {
+                if let GameEvent::AttackResolved {
+                    attacker_id,
+                    outcome,
+                    ..
+                } = e
+                {
+                    if attacker_id == bandit_id {
+                        total_resolved += 1;
+                        if outcome.blocked || outcome.parried {
+                            blocked_or_parried += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        total_resolved > 0 && blocked_or_parried > 0,
+        "Idle (Waiting) player with shield must auto-block/parry; blocked_or_parried={blocked_or_parried}/{total_resolved}"
+    );
+
+    // 2. Moving when an enemy attack impacts leaves the player open (no block/parry).
+    let mut saw_move_open = false;
+    for seed in 1..=25u64 {
+        let mut s = GameState::new_watchtower(seed, &reg).unwrap();
+        let bandit_id = s
+            .actors
+            .iter()
+            .find(|a| a.role == "skirmisher")
+            .unwrap()
+            .id;
+        for a in &mut s.actors {
+            if !a.is_player && a.id != bandit_id {
+                a.hp = 0;
+            }
+        }
+        s.actors[0].footprint = Footprint::new(28, 23, 2, 2);
+        s.actors[0].facing = (1, 0);
+        if let Some(b) = s.actors.iter_mut().find(|a| a.id == bandit_id) {
+            b.footprint = Footprint::new(30, 23, 2, 2);
+            b.facing = (-1, 0);
+            b.aggression = 1.0;
+            b.next_act_tick = 0;
+            // Pre-stage an attack about to land mid-step
+            b.pending_attack = Some(rpg_core::actor::PendingAttack {
+                attack_id: 99,
+                target_ids: vec![1],
+                start_tick: 0,
+                impact_tick: 20,
+                end_tick: 60,
+                resolved: false,
+                weapon_def_id: "bandit_shortsword".into(),
+                stance_id: "balanced".into(),
+                flanking: false,
+                outcome_tag: None,
+                ammo_def_id: None,
+            });
+            b.next_act_tick = 60;
+        }
+        s.recompute_fov();
+        // Move vertically to stay within weapon reach while actively moving at impact_tick=20
+        let evs = step_action(&mut s, &reg, PlayerAction::Move { dx: 0, dy: 1 });
+        for e in evs {
+            if let GameEvent::AttackResolved {
+                attacker_id,
+                outcome,
+                ..
+            } = e
+            {
+                if attacker_id == bandit_id {
+                    assert!(
+                        !outcome.blocked && !outcome.parried,
+                        "Moving player must be open (no auto-block/parry), got {outcome:?}"
+                    );
+                    saw_move_open = true;
+                }
+            }
+        }
+    }
+    assert!(saw_move_open, "Expected bandit swing to impact while moving");
+}
+
+#[test]
+fn test_simplified_combat_block_parry_interrupt_and_counter() {
+    use rand::SeedableRng;
+    use rand_chacha::ChaCha8Rng;
+    use rpg_core::combat::{
+        block_and_parry_chances, interrupt_chance, resolve_attack_with_defense, roll_defense,
+        DefenseResult,
+    };
+
+    let reg = load_reg();
+
+    let setup_bandit_1v1 = |seed: u64| -> (GameState, u64) {
+        let mut s = GameState::new_watchtower(seed, &reg).unwrap();
+        let bandit_id = s
+            .actors
+            .iter()
+            .find(|a| a.role == "skirmisher")
+            .expect("watchtower has a bandit skirmisher")
+            .id;
+        for a in &mut s.actors {
+            if !a.is_player && a.id != bandit_id {
+                a.hp = 0;
+            }
+        }
+        s.actors[0].footprint = Footprint::new(28, 23, 2, 2);
+        s.actors[0].facing = (1, 0);
+        if let Some(b) = s.actors.iter_mut().find(|a| a.id == bandit_id) {
+            b.footprint = Footprint::new(30, 23, 2, 2);
+            b.facing = (-1, 0);
+            b.hp = 120;
+            b.max_hp = 120;
+            b.aggression = 1.0;
+            b.next_act_tick = 0;
+        }
+        s.recompute_fov();
+        (s, bandit_id)
+    };
+
+    // 1. Block vs Parry scales with defender skill across many deterministic seeds.
+    let (s_ref, b_id) = setup_bandit_1v1(42);
+    let att_ref = s_ref.actors[0].clone();
+    let mut def_low = s_ref.actors.iter().find(|a| a.id == b_id).unwrap().clone();
+    let mut def_high = def_low.clone();
+    def_low.combat_skill = 20;
+    def_high.combat_skill = 90;
+
+    let mut rng_low = ChaCha8Rng::seed_from_u64(101);
+    let mut rng_high = ChaCha8Rng::seed_from_u64(101);
+    let mut low_parries = 0usize;
+    let mut high_parries = 0usize;
+    for _ in 0..500 {
+        if matches!(
+            roll_defense(&att_ref, &def_low, &reg, &mut rng_low),
+            DefenseResult::Parried
+        ) {
+            low_parries += 1;
+        }
+        if matches!(
+            roll_defense(&att_ref, &def_high, &reg, &mut rng_high),
+            DefenseResult::Parried
+        ) {
+            high_parries += 1;
+        }
+    }
+    assert!(
+        high_parries > low_parries,
+        "High-skill defender ({high_parries}) must parry more than low-skill ({low_parries})"
+    );
+    let (b_low, p_low) = block_and_parry_chances(55, 20, 0.25, &reg.combat);
+    let (b_high, p_high) = block_and_parry_chances(55, 90, 0.25, &reg.combat);
+    assert!(b_high > b_low && p_high > p_low);
+
+    // 2. Blocked hit takes strictly less damage than open hit; parried hit takes 0 damage.
+    let weapon = reg.weapons.get("arming_sword").unwrap();
+    let mut def_open = def_low.clone();
+    let mut def_blk = def_low.clone();
+    let mut def_par = def_low.clone();
+    let o_open = resolve_attack_with_defense(
+        &att_ref,
+        &mut def_open,
+        weapon,
+        None,
+        None,
+        false,
+        DefenseResult::Open,
+        &reg,
+        &mut ChaCha8Rng::seed_from_u64(7),
+    );
+    let o_blk = resolve_attack_with_defense(
+        &att_ref,
+        &mut def_blk,
+        weapon,
+        None,
+        None,
+        false,
+        DefenseResult::Blocked { with_shield: true },
+        &reg,
+        &mut ChaCha8Rng::seed_from_u64(7),
+    );
+    let o_par = resolve_attack_with_defense(
+        &att_ref,
+        &mut def_par,
+        weapon,
+        None,
+        None,
+        false,
+        DefenseResult::Parried,
+        &reg,
+        &mut ChaCha8Rng::seed_from_u64(7),
+    );
+    assert!(o_blk.blocked && !o_blk.parried && o_blk.total_damage < o_open.total_damage);
+    assert!(o_par.parried && o_par.total_damage == 0);
+
+    // 3. Interrupt chance increases with damage and attacker skill.
+    let ic_low = interrupt_chance(40, 50, 5, 100, 8, 0, &reg.combat);
+    let ic_high_dmg = interrupt_chance(40, 50, 35, 100, 8, 0, &reg.combat);
+    let ic_high_skill = interrupt_chance(80, 50, 5, 100, 8, 0, &reg.combat);
+    assert!(ic_high_dmg > ic_low);
+    assert!(ic_high_skill > ic_low);
+
+    // 4. Live mid-attack interrupt cancels the bandit's pending attack and prevents its damage.
+    let mut saw_interrupt = false;
+    for seed in 1..=60u64 {
+        let (mut s, bid) = setup_bandit_1v1(seed);
+        let p_hp0 = s.actors[0].hp;
+        if let Some(b) = s.actors.iter_mut().find(|a| a.id == bid) {
+            b.combat_skill = 10;
+            b.pending_attack = Some(rpg_core::actor::PendingAttack {
+                attack_id: 55,
+                target_ids: vec![1],
+                start_tick: 0,
+                impact_tick: 70, // lands after player's arming sword impact (~40)
+                end_tick: 110,
+                resolved: false,
+                weapon_def_id: "bandit_shortsword".into(),
+                stance_id: "balanced".into(),
+                flanking: false,
+                outcome_tag: None,
+                ammo_def_id: None,
+            });
+            b.next_act_tick = 110;
+        }
+        s.actors[0].combat_skill = 95;
+        let evs = step_action(&mut s, &reg, PlayerAction::Attack { target_id: bid });
+        let interrupted = evs.iter().any(|e| {
+            matches!(
+                e,
+                GameEvent::AttackResolved {
+                    attacker_id: 1,
+                    outcome,
+                    ..
+                } if outcome.interrupted
+            )
+        });
+        if interrupted {
+            saw_interrupt = true;
+            assert_eq!(
+                s.actors[0].hp, p_hp0,
+                "Interrupted bandit must not deal damage from cancelled swing"
+            );
+            let b_after = s.actors.iter().find(|a| a.id == bid).unwrap();
+            assert!(
+                b_after
+                    .pending_attack
+                    .as_ref()
+                    .is_none_or(|pa| pa.outcome_tag.as_deref() == Some("interrupted"))
+            );
+            break;
+        }
+    }
+    assert!(saw_interrupt, "Expected at least one mid-attack interrupt across seeds");
+
+    // 5. Counter-attack on a staggered actor is never blocked/parried and has no riposte bonus.
+    let (mut s_cnt, bid_cnt) = setup_bandit_1v1(42);
+    if let Some(b) = s_cnt.actors.iter_mut().find(|a| a.id == bid_cnt) {
+        b.stagger_until_tick = 500;
+        b.next_act_tick = 500;
+    }
+    let evs_cnt = step_action(&mut s_cnt, &reg, PlayerAction::Attack { target_id: bid_cnt });
+    let cnt_outcome = evs_cnt.iter().find_map(|e| match e {
+        GameEvent::AttackResolved {
+            attacker_id: 1,
+            outcome,
+            ..
+        } => Some(outcome),
+        _ => None,
+    });
+    let cnt_outcome = cnt_outcome.expect("counter attack must resolve");
+    assert!(!cnt_outcome.blocked && !cnt_outcome.parried);
+    assert!(
+        !cnt_outcome.notes.iter().any(|n| n.contains("Riposte")),
+        "Counter attacks must not apply a riposte bonus: {:?}",
+        cnt_outcome.notes
+    );
+
+    // 6. Dodge and SwitchStance actions do not deserialize.
+    assert!(toml::from_str::<PlayerAction>("type = \"Dodge\"").is_err());
+    assert!(toml::from_str::<PlayerAction>("type = \"SwitchStance\"\nstance_id = \"balanced\"").is_err());
+
+    // 7. Deterministic state_hash across Wait -> block/parry -> counter sequence.
+    let run_seq = || {
+        let (mut st, bid) = setup_bandit_1v1(77);
+        step_action(&mut st, &reg, PlayerAction::Wait);
+        step_action(&mut st, &reg, PlayerAction::Wait);
+        step_action(&mut st, &reg, PlayerAction::Attack { target_id: bid });
+        state_hash(&st)
+    };
+    assert_eq!(run_seq(), run_seq());
+}
+
+#[test]
+fn test_ranged_bow_and_arrow_combat_and_ammo_conservation() {
+    let reg = load_reg();
+    let mut state = GameState::new_watchtower(101, &reg).unwrap();
+
+    // 1. Starter player has hunting_bow and iron_arrows (qty 20) in inventory.
+    let bow_id = state
+        .player()
+        .unwrap()
+        .inventory
+        .iter_items()
+        .find(|i| i.def_id() == "hunting_bow")
+        .expect("player starts with hunting_bow")
+        .instance_id;
+    let arrow_item = state
+        .player()
+        .unwrap()
+        .inventory
+        .iter_items()
+        .find(|i| i.def_id() == "iron_arrows")
+        .expect("player starts with iron_arrows");
+    assert_eq!(arrow_item.quantity, 20);
+    assert_eq!(
+        state.player().unwrap().ammo_count_for_type("arrow", &reg),
+        20
+    );
+    let arrow_id = arrow_item.instance_id;
+
+    // 2. Equipping arrows directly is rejected cleanly.
+    let equip_arrow_evs = step_action(
+        &mut state,
+        &reg,
+        PlayerAction::EquipItem {
+            instance_id: arrow_id,
+            slot: None,
+        },
+    );
+    assert!(equip_arrow_evs
+        .iter()
+        .any(|e| matches!(e, GameEvent::Error { .. })));
+
+    // 3. Equipping 2H hunting_bow displaces sword + shield into inventory with strict conservation.
+    let total_before = state.player().unwrap().equipment.all_items().len()
+        + state.player().unwrap().inventory.len();
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::EquipItem {
+            instance_id: bow_id,
+            slot: None,
+        },
+    );
+    let p = state.player().unwrap();
+    assert_eq!(
+        p.equipment.main_hand.as_ref().map(|i| i.def_id()),
+        Some("hunting_bow")
+    );
+    assert!(p.equipment.off_hand.is_none());
+    let total_after = p.equipment.all_items().len() + p.inventory.len();
+    assert_eq!(total_before, total_after);
+
+    // 4. Ranged attack at distance > 2 with clear LOS consumes 1 arrow, deals damage, and is deterministic.
+    let run_shot = || {
+        let mut s = GameState::new_watchtower(101, &reg).unwrap();
+        let bid = s
+            .player()
+            .unwrap()
+            .inventory
+            .iter_items()
+            .find(|i| i.def_id() == "hunting_bow")
+            .unwrap()
+            .instance_id;
+        step_action(
+            &mut s,
+            &reg,
+            PlayerAction::EquipItem {
+                instance_id: bid,
+                slot: None,
+            },
+        );
+        let target_id = s.actors.iter().find(|a| a.role == "skirmisher").unwrap().id;
+        // Clear line of sight on open floor at distance 6
+        s.actors[0].footprint = Footprint::new(22, 23, 2, 2);
+        if let Some(t) = s.actors.iter_mut().find(|a| a.id == target_id) {
+            t.footprint = Footprint::new(30, 23, 2, 2);
+            t.hp = 40;
+            t.max_hp = 40;
+        }
+        let p_fp = s.actors[0].footprint;
+        let t_fp = s
+            .actors
+            .iter()
+            .find(|a| a.id == target_id)
+            .unwrap()
+            .footprint;
+        assert!(p_fp.edge_distance(t_fp) > 2);
+        let pre_hp = s.actors.iter().find(|a| a.id == target_id).unwrap().hp;
+        let evs = step_action(&mut s, &reg, PlayerAction::Attack { target_id });
+        let resolved = evs.iter().find_map(|e| match e {
+            GameEvent::AttackResolved {
+                attacker_id,
+                defender_id,
+                is_ranged,
+                outcome,
+                ..
+            } if *attacker_id == s.actors[0].id && *defender_id == target_id => {
+                Some((*is_ranged, outcome.clone()))
+            }
+            _ => None,
+        });
+        let (is_ranged, outcome) = resolved.expect("ranged shot must resolve");
+        assert!(is_ranged);
+        assert!(!outcome.parried, "ranged attacks must never be parried");
+        let post_hp = s.actors.iter().find(|a| a.id == target_id).unwrap().hp;
+        assert!(post_hp < pre_hp || outcome.blocked);
+        assert_eq!(s.player().unwrap().ammo_count_for_type("arrow", &reg), 19);
+        state_hash(&s)
+    };
+    assert_eq!(run_shot(), run_shot());
+
+    // 5. No LOS blocks the ranged shot with 0 arrow & 0 stamina cost.
+    let target_id = state
+        .actors
+        .iter()
+        .find(|a| a.role == "skirmisher")
+        .unwrap()
+        .id;
+    state.actors[0].footprint = Footprint::new(22, 23, 2, 2);
+    if let Some(t) = state.actors.iter_mut().find(|a| a.id == target_id) {
+        t.footprint = Footprint::new(30, 23, 2, 2);
+    }
+    state.grid.set(26, 23, TileKind::Wall);
+    state.grid.set(26, 24, TileKind::Wall);
+    let stm_before = state.actors[0].stamina;
+    let tick_before = state.world_tick;
+    let evs = step_action(&mut state, &reg, PlayerAction::Attack { target_id });
+    assert!(evs.iter().any(|e| matches!(
+        e,
+        GameEvent::Info { message, .. } if message.contains("line of sight")
+    )));
+    assert_eq!(state.actors[0].stamina, stm_before);
+    assert_eq!(state.world_tick, tick_before);
+    assert_eq!(
+        state.player().unwrap().ammo_count_for_type("arrow", &reg),
+        20
+    );
+
+    // 6. Out of ammo rejects the shot with 0 stamina & 0 tick cost.
+    state.grid.set(26, 23, TileKind::Floor);
+    state.grid.set(26, 24, TileKind::Floor);
+    state.actors[0].inventory.remove_item(arrow_id);
+    assert_eq!(
+        state.player().unwrap().ammo_count_for_type("arrow", &reg),
+        0
+    );
+    let evs_empty = step_action(&mut state, &reg, PlayerAction::Attack { target_id });
+    assert!(evs_empty.iter().any(|e| matches!(
+        e,
+        GameEvent::Info { message, .. } if message.contains("Out of arrows")
+    )));
+    assert_eq!(state.actors[0].stamina, stm_before);
+    assert_eq!(state.world_tick, tick_before);
 }

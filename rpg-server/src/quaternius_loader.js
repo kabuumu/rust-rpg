@@ -463,6 +463,7 @@
           nodeName: n.name,
           nodeKind: (n.extras && n.extras.kind) || null,
           layerTag: (n.extras && n.extras.layer_tag) || null,
+          materialName: (matDef && matDef.name) || null,
           vao,
           ibo,
           indexType,
@@ -1012,7 +1013,7 @@
       return !!(entry && this.models.has(entry.url));
     }
 
-    buildWeaponDraw(itemView, baseMat, mode = "ground", visState = 1.0) {
+    buildWeaponDraw(itemView, baseMat, mode = "ground", visState = 1.0, opts = {}) {
       const entry = this.getWeaponEntry(itemView);
       if (!entry) return null;
       const model = this.models.get(entry.url);
@@ -1031,17 +1032,20 @@
         ? [itemView.color_rgb[0] / 255, itemView.color_rgb[1] / 255, itemView.color_rgb[2] / 255]
         : [1, 1, 1];
       const metalness = typeof itemView.metalness === "number" ? itemView.metalness : 0.25;
+      const hideMat = opts && opts.hideMaterialName ? opts.hideMaterialName : null;
 
-      return model.primitives.map((pr) => ({
-        prim: pr,
-        modelMat: pr.isSkinned ? mat : mat4Mul(mat, pr.nodeRest),
-        useSkinning: false,
-        jointMats: null,
-        tint,
-        metalness,
-        visState,
-        surfClass: 1.0, // SURF_PROP
-      }));
+      return model.primitives
+        .filter((pr) => !(hideMat && pr.materialName === hideMat))
+        .map((pr) => ({
+          prim: pr,
+          modelMat: pr.isSkinned ? mat : mat4Mul(mat, pr.nodeRest),
+          useSkinning: false,
+          jointMats: null,
+          tint,
+          metalness,
+          visState,
+          surfClass: 1.0, // SURF_PROP
+        }));
     }
 
     buildWeaponIconDraw(itemView, outW, outH) {
@@ -1419,11 +1423,19 @@
 
       if (entry.attach_weapons && !isCorpse && primaryPose) {
         if (actor.visual_main_hand && this.hasWeaponModel(actor.visual_main_hand)) {
-          const handWorld = primaryPose.weaponMainWorld
-            || (primaryPose.nodeWorldMats && primaryPose.nodeWorldMats.get(entry.hand_r || "hand_r"));
+          const isBow = actor.visual_main_hand.attack_style === "bow_2h";
+          const handWorld = isBow && entry.hand_l
+            ? (primaryPose.weaponOffWorld
+              || (primaryPose.nodeWorldMats && primaryPose.nodeWorldMats.get(entry.hand_l)))
+            : (primaryPose.weaponMainWorld
+              || (primaryPose.nodeWorldMats && primaryPose.nodeWorldMats.get(entry.hand_r || "hand_r")));
           if (handWorld) {
             const wBase = mat4Mul(modelMat, handWorld);
-            const wDraws = this.buildWeaponDraw(actor.visual_main_hand, wBase, "hand", visState);
+            const weaponEntry = this.getWeaponEntry(actor.visual_main_hand);
+            const wOpts = (isBow && primaryPose.archery && weaponEntry && weaponEntry.dynamic_string_material)
+              ? { hideMaterialName: weaponEntry.dynamic_string_material }
+              : {};
+            const wDraws = this.buildWeaponDraw(actor.visual_main_hand, wBase, isBow ? "offhand" : "hand", visState, wOpts);
             if (wDraws) draws.push(...wDraws);
           }
         }
