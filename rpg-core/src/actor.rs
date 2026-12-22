@@ -18,6 +18,13 @@ pub const BASE_OGRE_WINDUP_TICKS: u64 = 165;
 pub const BASE_OGRE_RECOVERY_TICKS: u32 = 115;
 pub const BASE_IDLE_TICKS: u32 = 50;
 pub const BASE_REST_TICKS: u64 = 400;
+pub const PATROL_DWELL_STEP_TICKS: u64 = 50;
+pub const PATROL_DWELL_STEPS: u64 = 3;
+pub const CHALLENGE_GRACE_TICKS: u64 = 260;
+
+fn default_patrol_dir() -> i8 {
+    1
+}
 /// Baseline radius of the player's torchlight pool (tiles); accessories add `light_radius_bonus`.
 pub const BASE_LIGHT_RADIUS: f32 = 7.2;
 
@@ -146,11 +153,21 @@ pub struct Actor {
     #[serde(default)]
     pub suspicious_target: Option<(i32, i32)>,
     #[serde(default)]
+    pub suspicious_wait_until_tick: u64,
+    #[serde(default)]
     pub patrol_waypoints: Vec<(i32, i32)>,
     #[serde(default)]
     pub patrol_index: usize,
+    #[serde(default = "default_patrol_dir")]
+    pub patrol_dir: i8,
+    #[serde(default)]
+    pub patrol_wait_until_tick: u64,
+    #[serde(default)]
+    pub patrol_scan_step: u8,
     #[serde(default)]
     pub challenged_player: bool,
+    #[serde(default)]
+    pub challenge_until_tick: u64,
     pub aggression: f32,
     pub bleed_turns: u32,
     pub ai_archetype: AiArchetype,
@@ -285,9 +302,14 @@ impl Actor {
             last_noise_heard_tick: 0,
             stealth_active: false,
             suspicious_target: None,
+            suspicious_wait_until_tick: 0,
             patrol_waypoints: Vec::new(),
             patrol_index: 0,
+            patrol_dir: 1,
+            patrol_wait_until_tick: 0,
+            patrol_scan_step: 0,
             challenged_player: false,
+            challenge_until_tick: 0,
             aggression: def.aggression.clamp(0.0, 1.0),
             bleed_turns: 0,
             ai_archetype: def.ai_archetype,

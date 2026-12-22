@@ -2004,13 +2004,24 @@
     };
 
     const heightScale = (stateSpec && typeof stateSpec.height === "number") ? stateSpec.height : 1.0;
+    const extinguished = Boolean(opts.extinguished);
     const savedTexId = mb.texId;
 
+    const isMatEmissive = (matKey) => {
+      if (!matKey) return false;
+      const mappedKey = matOverrides[matKey] || matKey;
+      const matDef = bp.materials && bp.materials[mappedKey];
+      return Boolean(matDef && (matDef.emissive || 0) >= 0.5);
+    };
+
     for (const part of bp.expandedParts) {
+      if (extinguished && isMatEmissive(part.material)) continue;
       const bMat = boneMats.get(part.bone);
       if (!bMat) continue;
       const sideMat = resolveTileMat(part.material);
-      const topMat = part.top_material ? resolveTileMat(part.top_material) : sideMat;
+      const topMat = (part.top_material && !(extinguished && isMatEmissive(part.top_material)))
+        ? resolveTileMat(part.top_material)
+        : sideMat;
       const pMat = applyLocalTransform(bMat, part.offset, part.rot_deg);
 
       if (bp.cull_adjacent_same_state && part.kind === "frustum" && (part.sides || 4) === 4) {
@@ -2033,7 +2044,7 @@
     }
     mb.texId = savedTexId;
 
-    if (bp.light_emitter) {
+    if (bp.light_emitter && !extinguished) {
       const le = bp.light_emitter;
       const off = le.offset || [0, 1.0, 0];
       const wPos = transformVec3(root, off[0], off[1], off[2]);
@@ -2388,7 +2399,8 @@
       if (!pBp) continue;
       const ox = pBp.footprint && pBp.footprint[0] > 1 ? prop.x + pBp.footprint[0] * 0.5 : prop.x + 0.5;
       const oz = pBp.footprint && pBp.footprint[1] > 1 ? prop.y + pBp.footprint[1] * 0.5 : prop.y + 0.5;
-      if (TileModelEngine.hasOscillation(pBp) || hasCutaway) {
+      const extinguished = Boolean(prop.extinguished);
+      if (TileModelEngine.hasOscillation(pBp) || hasCutaway || prop.extinguishable || prop.distractible) {
         dynamicProps.push({
           x: ox,
           z: oz,
@@ -2399,13 +2411,15 @@
           phaseOffset: (prop.x * 13 + prop.y * 7) * 0.31,
           buildingId: prop.building_id ?? null,
           cutawayRole: prop.cutaway_role || null,
+          extinguished,
         });
       } else {
         const pMat = mat4RotateY(mat4Translate(mat4Identity(), ox, 0, oz), (prop.yaw_deg || 0) * DEG2RAD);
         const le = appendTileBlueprintMesh(mb, pBp, pMat, visVal, {
           paletteOverrides: prop.palette_overrides || {},
+          extinguished,
         });
-        if (le) staticLights.push(le);
+        if (le && !extinguished) staticLights.push(le);
       }
     }
 
@@ -2723,7 +2737,38 @@
     }
   }
 
-  function buildDynamicScene(state, envData, hoverTile, displayTick, animOverrides, mouseIntent, liveDeathIds, showVisionCones, activeNoiseWaves, waveNowMs) {
+  function drawFlyingArrow(mb, sx, sy, sz, ex, ey, ez, ft, visState) {
+    const px = sx + (ex - sx) * ft;
+    const py = sy + (ey - sy) * ft + Math.sin(ft * Math.PI) * 0.25;
+    const pz = sz + (ez - sz) * ft;
+    const vdx = ex - sx;
+    const vdy = (ey - sy) + Math.cos(ft * Math.PI) * Math.PI * 0.25;
+    const vdz = ez - sz;
+    const vlen = Math.hypot(vdx, vdy, vdz) || 1;
+    const fwd = [vdx / vlen, vdy / vlen, vdz / vlen];
+    const upRef = Math.abs(fwd[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    const right = vecNormalize(vecCross(upRef, fwd));
+    const up = vecCross(fwd, right);
+    const arrowMat = [
+      right[0], right[1], right[2], 0,
+      fwd[0], fwd[1], fwd[2], 0,
+      up[0], up[1], up[2], 0,
+      px, py, pz, 1,
+    ];
+    mb.visState = visState;
+    mb.surfaceClass = SURF_EMISSIVE;
+    mb.texId = TEX_NONE;
+    // Shaft
+    mb.addFrustum(mat4Translate(arrowMat, 0, -0.35, 0), 0.022, 0.022, 0.022, 0.022, 0.62, 4, [156, 118, 74], 0.0);
+    // Tip
+    mb.addCone(mat4Translate(arrowMat, 0, 0.27, 0), 0.052, 0.038, 0.16, 4, [215, 224, 238], 0.0);
+    // Fletching
+    mb.addFrustum(mat4Translate(arrowMat, 0, -0.44, 0), 0.068, 0.018, 0.028, 0.016, 0.14, 4, [242, 236, 214], 0.0);
+    // Motion tracer
+    mb.addFrustum(mat4Translate(arrowMat, 0, -0.92, 0), 0.012, 0.012, 0.03, 0.03, 0.5, 4, [255, 240, 180], 0.0);
+  }
+
+  function buildDynamicScene(state, envData, hoverTile, displayTick, animOverrides, mouseIntent, liveDeathIds, showVisionCones, activeNoiseWaves, waveNowMs, activeProjectiles) {
     const mb = new MeshBuilder();
     const w = state.width;
     const h = state.height;
@@ -2796,8 +2841,9 @@
         timeSec,
         phaseOffset: dp.phaseOffset || 0,
         paletteOverrides: dp.paletteOverrides,
+        extinguished: Boolean(dp.extinguished),
       });
-      if (le && dp.vis >= 0.7) {
+      if (le && !dp.extinguished && dp.vis >= 0.7) {
         collectedLights.push(le);
       }
     }
@@ -2955,7 +3001,8 @@
     const waves = Array.isArray(activeNoiseWaves) ? activeNoiseWaves : [];
     const curNowMs = (waveNowMs !== undefined && waveNowMs !== null) ? waveNowMs : nowMs;
     const hasActiveWaves = waves.length > 0;
-    const showNoise = Boolean(isStealth || waves.some((wv) => wv.triggeredStealthBreak));
+    const hasDistractionWave = waves.some((wv) => Boolean(wv.isDistraction));
+    const showNoise = Boolean(isStealth || hasDistractionWave || waves.some((wv) => wv.triggeredStealthBreak));
     const shouldShowCones = Boolean(showVisionCones || showNoise);
     if (shouldShowCones) {
       const edgeW = 0.05;
@@ -3032,10 +3079,139 @@
         mb.texId = TEX_NONE;
       }
     }
+    // Subtle directional floor wedge/chevron for unaware patrolling actors when full cones are off,
+    // plus faint dotted patrol route markers when Shift/Alt is held or a patrolling actor is hovered.
+    {
+      const addFloorTriUp = (ax, az, bx, bz, cx, cz, y, col) => {
+        const crossY = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+        if (crossY <= 0) {
+          mb.pushTri([ax, y, az], [bx, y, bz], [cx, y, cz], col, 0.0);
+        } else {
+          mb.pushTri([ax, y, az], [cx, y, cz], [bx, y, bz], col, 0.0);
+        }
+      };
+      const addFloorBar = (x0, z0, x1, z1, halfW, y, col) => {
+        const dx = x1 - x0;
+        const dz = z1 - z0;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.001) return;
+        const nx = (-dz / len) * halfW;
+        const nz = (dx / len) * halfW;
+        addFloorTriUp(x0 + nx, z0 + nz, x1 + nx, z1 + nz, x1 - nx, z1 - nz, y, col);
+        addFloorTriUp(x0 + nx, z0 + nz, x1 - nx, z1 - nz, x0 - nx, z0 - nz, y, col);
+      };
+      const isTileSeen = (tx, ty) => {
+        if (tx < 0 || ty < 0 || tx >= w || ty >= h) return false;
+        if (!state.visible && (!state.explored || state.explored.length === 0)) return true;
+        const idx = ty * w + tx;
+        return Boolean((state.visible && state.visible[idx]) || (state.explored && state.explored[idx]));
+      };
+      const isActorVisible = (a) => {
+        if (!state.visible) return true;
+        return Boolean(
+          state.visible[a.y * w + a.x]
+          || state.visible[(a.y + a.h - 1) * w + (a.x + a.w - 1)]
+          || state.visible[a.y * w + (a.x + a.w - 1)]
+          || state.visible[(a.y + a.h - 1) * w + a.x]
+        );
+      };
+
+      const prevVis = mb.visState;
+      const prevSurf = mb.surfaceClass;
+      mb.visState = 1.0;
+      mb.surfaceClass = SURF_EMISSIVE;
+
+      const wedgeCol = [196, 152, 72];
+      const chevronCol = [226, 184, 92];
+      const routeDotCol = [202, 174, 110];
+      const routePipCol = [232, 198, 120];
+
+      for (const a of state.actors) {
+        if (!a.alive || a.is_player) continue;
+        const wps = Array.isArray(a.patrol_waypoints) ? a.patrol_waypoints : [];
+        if (wps.length < 2) continue;
+
+        const isHoveredActor = Boolean(
+          (mouseIntent && (mouseIntent.kind === "attack" || mouseIntent.kind === "talk") && mouseIntent.target && mouseIntent.target.id === a.id)
+          || (hoverTile && hoverTile.x >= a.x && hoverTile.x < a.x + a.w && hoverTile.y >= a.y && hoverTile.y < a.y + a.h)
+        );
+        const actorVis = isActorVisible(a);
+
+        // Subtle directional facing wedge + leading chevron for unaware patrolling actors
+        if (!shouldShowCones && actorVis && a.alert_state === "Unaware") {
+          const ov = overrides[a.id] || {};
+          const acx = (ov.drawX !== undefined ? ov.drawX : a.x) + a.w * 0.5;
+          const acz = (ov.drawY !== undefined ? ov.drawY : a.y) + a.h * 0.5;
+          const yaw = ov.yawOverride !== undefined ? ov.yawOverride : facingToYaw(ov.facing || a.facing);
+          const halfSpan = Math.max(a.w, a.h) * 0.5;
+          const rStart = halfSpan * 0.65;
+          const rEnd = halfSpan + 1.95;
+          const halfAngle = 0.44;
+          const segs = 3;
+          mb.texId = TEX_DITHER_OVERLAY;
+          for (let i = 0; i < segs; i++) {
+            const a0 = yaw - halfAngle + (2 * halfAngle * i) / segs;
+            const a1 = yaw - halfAngle + (2 * halfAngle * (i + 1)) / segs;
+            const x0i = acx + Math.sin(a0) * rStart;
+            const z0i = acz + Math.cos(a0) * rStart;
+            const x1i = acx + Math.sin(a1) * rStart;
+            const z1i = acz + Math.cos(a1) * rStart;
+            const x0o = acx + Math.sin(a0) * rEnd;
+            const z0o = acz + Math.cos(a0) * rEnd;
+            const x1o = acx + Math.sin(a1) * rEnd;
+            const z1o = acz + Math.cos(a1) * rEnd;
+            addFloorTriUp(x0i, z0i, x0o, z0o, x1o, z1o, 0.017, wedgeCol);
+            addFloorTriUp(x0i, z0i, x1o, z1o, x1i, z1i, 0.017, wedgeCol);
+          }
+          const tipX = acx + Math.sin(yaw) * (rEnd + 0.16);
+          const tipZ = acz + Math.cos(yaw) * (rEnd + 0.16);
+          const lX = acx + Math.sin(yaw - 0.34) * (rEnd - 0.24);
+          const lZ = acz + Math.cos(yaw - 0.34) * (rEnd - 0.24);
+          const rX = acx + Math.sin(yaw + 0.34) * (rEnd - 0.24);
+          const rZ = acz + Math.cos(yaw + 0.34) * (rEnd - 0.24);
+          addFloorBar(lX, lZ, tipX, tipZ, 0.045, 0.020, chevronCol);
+          addFloorBar(tipX, tipZ, rX, rZ, 0.045, 0.020, chevronCol);
+          mb.texId = TEX_NONE;
+        }
+
+        // Dotted patrol route preview when Shift/Alt held or hovering this patrolling actor
+        if (showVisionCones || isHoveredActor) {
+          mb.texId = TEX_DITHER_OVERLAY;
+          for (let i = 0; i < wps.length - 1; i++) {
+            const p0x = wps[i][0] + a.w * 0.5;
+            const p0z = wps[i][1] + a.h * 0.5;
+            const p1x = wps[i + 1][0] + a.w * 0.5;
+            const p1z = wps[i + 1][1] + a.h * 0.5;
+            const dist = Math.hypot(p1x - p0x, p1z - p0z);
+            const steps = Math.max(1, Math.floor(dist / 0.65));
+            for (let s = 1; s < steps; s++) {
+              const t = s / steps;
+              const mx = p0x + (p1x - p0x) * t;
+              const mz = p0z + (p1z - p0z) * t;
+              if (isTileSeen(Math.floor(mx), Math.floor(mz))) {
+                mb.addFlatRect(mx - 0.065, 0.022, mz - 0.065, mx + 0.065, mz + 0.065, routeDotCol);
+              }
+            }
+          }
+          mb.texId = TEX_NONE;
+          for (const [wx, wy] of wps) {
+            const px = wx + a.w * 0.5;
+            const pz = wy + a.h * 0.5;
+            if (isTileSeen(Math.floor(px), Math.floor(pz))) {
+              addFloorBrackets(px - 0.24, pz - 0.24, 0.48, 0.48, routePipCol, 0.024, 0.14, 0.042);
+            }
+          }
+        }
+      }
+
+      mb.visState = prevVis;
+      mb.surfaceClass = prevSurf;
+    }
     if (showNoise && hasActiveWaves) {
       const pxSize = 0.20;
       const halfBand = pxSize * 0.62;
       for (const wave of waves) {
+        if (curNowMs < wave.startMs) continue;
         const t = Math.max(0, Math.min(1, (curNowMs - wave.startMs) / Math.max(1, wave.durationMs)));
         if (t >= 1) continue;
         const progress = 1 - (1 - t) * (1 - t);
@@ -3051,15 +3227,18 @@
         const sx0 = Math.floor((ox - rOuter) / pxSize);
         const sx1 = Math.ceil((ox + rOuter) / pxSize);
         const vol = typeof wave.volume === "number" ? wave.volume : 100;
-        const isWhisper = vol <= 12;
-        const isSoft = vol <= 35;
+        const isDistract = Boolean(wave.isDistraction);
+        const isWhisper = !isDistract && vol <= 12;
+        const isSoft = !isDistract && vol <= 35;
         const useDither = isWhisper || isSoft || t > 0.55;
         mb.texId = useDither ? TEX_DITHER_OVERLAY : TEX_NONE;
-        const ringCol = isWhisper
-          ? [168, 178, 198]
-          : isSoft
-            ? [214, 206, 168]
-            : (t > 0.55 ? [228, 206, 140] : [248, 236, 186]);
+        const ringCol = isDistract
+          ? (t > 0.55 ? [242, 162, 58] : [255, 224, 128])
+          : isWhisper
+            ? [168, 178, 198]
+            : isSoft
+              ? [214, 206, 168]
+              : (t > 0.55 ? [228, 206, 140] : [248, 236, 186]);
         for (let sy = sy0; sy <= sy1; sy++) {
           const cz = sy * pxSize + pxSize * 0.5;
           const dz = cz - oz;
@@ -3088,6 +3267,26 @@
         mb.texId = TEX_NONE;
       }
     }
+    // High-contrast floor cue brackets on visible distractible props when sneaking or inspecting cones
+    if ((isStealth || showVisionCones) && Array.isArray(state.props)) {
+      const hoveredPropId = (mouseIntent && mouseIntent.kind === "distract" && mouseIntent.target) ? mouseIntent.target.id : -1;
+      mb.visState = 1.0;
+      mb.surfaceClass = SURF_EMISSIVE;
+      mb.texId = TEX_NONE;
+      for (const prop of state.props) {
+        if (!prop.distractible || !prop.id) continue;
+        if (prop.id === hoveredPropId) continue;
+        if (prop.x < 0 || prop.y < 0 || prop.x >= w || prop.y >= h) continue;
+        if (visible && !visible[prop.y * w + prop.x]) continue;
+        const isLit = Boolean(prop.extinguishable && !prop.extinguished);
+        // Dark contrast backing keeps brackets legible inside warm torchlight pools and cool shadows alike
+        addFloorBrackets(prop.x, prop.y, 1, 1, [16, 22, 30], 0.092, 0.31, 0.031);
+        const col = isLit ? [102, 232, 238] : [132, 198, 192];
+        addFloorBrackets(prop.x + 0.015, prop.y + 0.015, 0.97, 0.97, col, 0.056, 0.27, 0.035);
+      }
+      mb.texId = TEX_NONE;
+    }
+
     const pulseCol = (Math.floor(curTick / 16) % 2 === 0) ? [235, 76, 44] : [255, 152, 48];
     for (const a of state.actors) {
       if (!a.alive || !a.telegraph_tiles || a.telegraph_tiles.length === 0) continue;
@@ -3138,6 +3337,29 @@
           const sx = p.x + p.w * 0.5 + mouseIntent.dx * (p.w * 0.55);
           const sz = p.y + p.h * 0.5 + mouseIntent.dy * (p.h * 0.55);
           addFloorArrow(sx, sz, mouseIntent.dx, mouseIntent.dy, [234, 72, 56], [255, 214, 108]);
+        }
+      } else if (mouseIntent.kind === "distract" && mouseIntent.tile) {
+        const tgt = mouseIntent.target;
+        const isLit = Boolean(tgt && tgt.extinguishable && !tgt.extinguished);
+        const canFire = Boolean(mouseIntent.isRanged && mouseIntent.inRange && mouseIntent.hasLos);
+        const outerCol = !canFire ? [168, 108, 86] : (isLit ? [255, 198, 76] : [118, 214, 196]);
+        const innerCol = !canFire ? [220, 156, 128] : [255, 240, 178];
+        addFloorBrackets(mouseIntent.tile.x, mouseIntent.tile.y, 1, 1, outerCol, 0.07, 0.30, 0.032);
+        addFloorBrackets(mouseIntent.tile.x + 0.14, mouseIntent.tile.y + 0.14, 0.72, 0.72, innerCol, 0.035, 0.16, 0.035);
+        if (p && mouseIntent.isRanged) {
+          const pcx = p.x + p.w * 0.5;
+          const pcz = p.y + p.h * 0.5;
+          const tcx = mouseIntent.tile.x + 0.5;
+          const tcz = mouseIntent.tile.y + 0.5;
+          const dist = Math.hypot(tcx - pcx, tcz - pcz);
+          const steps = Math.max(2, Math.floor(dist / 0.65));
+          for (let i = 1; i < steps; i++) {
+            const t = i / steps;
+            const mx = pcx + (tcx - pcx) * t;
+            const mz = pcz + (tcz - pcz) * t;
+            const dotCol = canFire ? (i % 2 === 0 ? [255, 232, 138] : outerCol) : [168, 112, 92];
+            mb.addFlatRect(mx - 0.075, 0.04, mz - 0.075, mx + 0.075, mz + 0.075, dotCol);
+          }
         }
       } else if (mouseIntent.kind === "door" && mouseIntent.tile) {
         addFloorBrackets(mouseIntent.tile.x, mouseIntent.tile.y, 1, 1, [242, 193, 78], 0.07, 0.30, 0.032);
@@ -3297,7 +3519,7 @@
       const cx = drawX + a.w * 0.5 + offX;
       const cz = drawY + a.h * 0.5 + offZ;
 
-      let yawOverride;
+      let yawOverride = (!isCorpse && ov.yawOverride !== undefined) ? ov.yawOverride : undefined;
       let strikeTarget = null;
       let attackVictim = null;
       let attackRawDist = 1.45;
@@ -3502,33 +3724,7 @@
           sx = launchW[0]; sy = launchW[1]; sz = launchW[2];
         }
         const ex = activeTarget[0], ey = strikeTarget ? strikeTarget.height : 1.15, ez = activeTarget[1];
-        const px = sx + (ex - sx) * ft;
-        const py = sy + (ey - sy) * ft + Math.sin(ft * Math.PI) * 0.25;
-        const pz = sz + (ez - sz) * ft;
-        const vdx = ex - sx;
-        const vdy = (ey - sy) + Math.cos(ft * Math.PI) * Math.PI * 0.25;
-        const vdz = ez - sz;
-        const vlen = Math.hypot(vdx, vdy, vdz) || 1;
-        const fwd = [vdx / vlen, vdy / vlen, vdz / vlen];
-        const upRef = Math.abs(fwd[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-        const right = vecNormalize(vecCross(upRef, fwd));
-        const up = vecCross(fwd, right);
-        const arrowMat = [
-          right[0], right[1], right[2], 0,
-          fwd[0], fwd[1], fwd[2], 0,
-          up[0], up[1], up[2], 0,
-          px, py, pz, 1,
-        ];
-        mb.visState = actorVisState;
-        mb.surfaceClass = SURF_EMISSIVE;
-        // Shaft
-        mb.addFrustum(mat4Translate(arrowMat, 0, -0.35, 0), 0.022, 0.022, 0.022, 0.022, 0.62, 4, [156, 118, 74], 0.0);
-        // Tip
-        mb.addCone(mat4Translate(arrowMat, 0, 0.27, 0), 0.052, 0.038, 0.16, 4, [215, 224, 238], 0.0);
-        // Fletching
-        mb.addFrustum(mat4Translate(arrowMat, 0, -0.44, 0), 0.068, 0.018, 0.028, 0.016, 0.14, 4, [242, 236, 214], 0.0);
-        // Motion tracer
-        mb.addFrustum(mat4Translate(arrowMat, 0, -0.92, 0), 0.012, 0.012, 0.03, 0.03, 0.5, 4, [255, 240, 180], 0.0);
+        drawFlyingArrow(mb, sx, sy, sz, ex, ey, ez, ft, actorVisState);
       }
 
       // Soft feathered Bayer-dithered elliptical contact shadow directly under feet (or ragdoll torso)
@@ -3568,6 +3764,38 @@
           const fillW = Math.max(0.02, barW * hpRatio);
           const fillMat = mat4Translate(bgMat, -(barW - fillW) * 0.5, 0.02, 0.04);
           mb.addTaperedBox(fillMat, fillW, 0.04, fillW, 0.04, 0.10, 0, a.is_player ? [78, 168, 100] : [201, 74, 56], 0.0);
+        }
+      }
+    }
+
+    // 5. Standalone Arrow Projectiles & Impact Bursts (e.g. distraction shots on props)
+    const projectiles = Array.isArray(activeProjectiles) ? activeProjectiles : [];
+    for (const proj of projectiles) {
+      if (curNowMs < proj.startMs) continue;
+      if (curNowMs < proj.arriveMs) {
+        const ft = Math.max(0, Math.min(1, (curNowMs - proj.startMs) / Math.max(1, proj.arriveMs - proj.startMs)));
+        drawFlyingArrow(mb, proj.sx, proj.sy, proj.sz, proj.ex, proj.ey, proj.ez, ft, 1.0);
+      } else if (curNowMs < proj.burstEndMs) {
+        const bt = Math.max(0, Math.min(1, (curNowMs - proj.arriveMs) / Math.max(1, proj.burstEndMs - proj.arriveMs)));
+        mb.visState = 1.0;
+        mb.surfaceClass = SURF_EMISSIVE;
+        mb.texId = TEX_NONE;
+        const sparkCount = 6;
+        for (let i = 0; i < sparkCount; i++) {
+          const ang = (i / sparkCount) * Math.PI * 2 + 0.4;
+          const speed = proj.extinguished ? 0.55 : 0.72;
+          const spread = bt * speed;
+          const px = proj.ex + Math.cos(ang) * spread;
+          const pz = proj.ez + Math.sin(ang) * spread;
+          const lift = proj.extinguished
+            ? (i % 2 === 0 ? bt * 0.85 : Math.sin(bt * Math.PI) * 0.38)
+            : Math.sin(bt * Math.PI) * 0.46 + (i % 2) * bt * 0.18;
+          const py = proj.ey + lift;
+          const sz = Math.max(0.03, (1.0 - bt * 0.75) * (proj.extinguished && i % 2 === 0 ? 0.15 : 0.095));
+          const col = proj.extinguished
+            ? (i % 2 === 0 ? [154, 162, 176] : [255, 198, 92])
+            : (i % 2 === 0 ? [255, 224, 128] : [248, 152, 64]);
+          mb.addTaperedBox(mat4Translate(mat4Identity(), px, py, pz), sz, sz, sz, sz, sz, 0, col, 0.0);
         }
       }
     }
@@ -4851,7 +5079,11 @@
         }
       }
       const macroKey = state.world_map ? `${state.world_map.current_x},${state.world_map.current_y}` : "nomap";
-      const envKey = `q${qFlag}:b${curBuildingId}:${state.zone_id || "Keep"}:${macroKey}:${themeId}:${TileModelEngine.blueprints.size}:${state.state_hash}:${state.explored.length}:${(state.decals || []).length}:${(state.ground_items || []).length}:${(state.props || []).length}`;
+      const extKey = (state.props || [])
+        .filter((pr) => pr.extinguished)
+        .map((pr) => pr.id || `${pr.x},${pr.y}`)
+        .join(",");
+      const envKey = `q${qFlag}:b${curBuildingId}:${state.zone_id || "Keep"}:${macroKey}:${themeId}:${TileModelEngine.blueprints.size}:${state.state_hash}:${state.explored.length}:${(state.decals || []).length}:${(state.ground_items || []).length}:${(state.props || []).length}:x${extKey}`;
       if (this.cachedHash !== envKey) {
         this.cachedEnv = buildStaticEnvironment(state);
         this.cachedHash = envKey;
@@ -4909,7 +5141,8 @@
         opts.liveDeathIds,
         opts.showVisionCones,
         opts.activeNoiseWaves,
-        opts.nowMs
+        opts.nowMs,
+        opts.activeProjectiles
       );
 
       const p = state.actors.find((a) => a.is_player);

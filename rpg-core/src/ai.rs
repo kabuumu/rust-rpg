@@ -5,6 +5,7 @@ use crate::actor::Actor;
 use crate::grid::{Footprint, TileGrid};
 
 /// Deterministic footprint-aware A* next step from `mover_fp` toward `goal_fp`.
+/// Stops when `edge_distance(goal_fp) <= 1`.
 /// Uses `BTreeMap` and lexicographic `(f_score, g_score, y, x)` tie-breaking.
 pub fn next_footprint_step(
     grid: &TileGrid,
@@ -13,7 +14,58 @@ pub fn next_footprint_step(
     goal_fp: Footprint,
     actors: &[Actor],
 ) -> Option<(i32, i32)> {
-    if mover_fp.edge_distance(goal_fp) <= 1 {
+    next_footprint_step_with_dist(grid, mover_id, mover_fp, goal_fp, actors, 1)
+}
+
+/// Deterministic footprint-aware A* next step that reaches exact origin `(goal_fp.x, goal_fp.y)`.
+pub fn next_footprint_step_exact(
+    grid: &TileGrid,
+    mover_id: u64,
+    mover_fp: Footprint,
+    goal_fp: Footprint,
+    actors: &[Actor],
+) -> Option<(i32, i32)> {
+    next_footprint_step_inner(grid, mover_id, mover_fp, goal_fp, actors, 0, true)
+}
+
+/// Deterministic footprint-aware A* next step stopping within `stop_dist` edge distance of `goal_fp`.
+/// Uses `BTreeMap` and lexicographic `(f_score, g_score, y, x)` tie-breaking.
+pub fn next_footprint_step_with_dist(
+    grid: &TileGrid,
+    mover_id: u64,
+    mover_fp: Footprint,
+    goal_fp: Footprint,
+    actors: &[Actor],
+    stop_dist: u32,
+) -> Option<(i32, i32)> {
+    next_footprint_step_inner(grid, mover_id, mover_fp, goal_fp, actors, stop_dist, false)
+}
+
+fn next_footprint_step_inner(
+    grid: &TileGrid,
+    mover_id: u64,
+    mover_fp: Footprint,
+    goal_fp: Footprint,
+    actors: &[Actor],
+    stop_dist: u32,
+    exact: bool,
+) -> Option<(i32, i32)> {
+    let at_goal = |fp: Footprint| -> bool {
+        if exact {
+            fp.x == goal_fp.x && fp.y == goal_fp.y
+        } else {
+            fp.edge_distance(goal_fp) <= stop_dist
+        }
+    };
+    let dist_h = |fp: Footprint| -> i32 {
+        if exact {
+            (fp.x - goal_fp.x).abs().max((fp.y - goal_fp.y).abs())
+        } else {
+            fp.edge_distance(goal_fp) as i32
+        }
+    };
+
+    if at_goal(mover_fp) {
         return None;
     }
 
@@ -29,7 +81,7 @@ pub fn next_footprint_step(
     let mut open: BinaryHeap<Reverse<(i32, i32, i32, i32)>> = BinaryHeap::new();
 
     g_score.insert(start, 0);
-    let h0 = mover_fp.edge_distance(goal_fp) as i32;
+    let h0 = dist_h(mover_fp) * 10;
     open.push(Reverse((h0, 0, start.1, start.0)));
 
     let dirs: [(i32, i32); 8] = [
@@ -56,7 +108,7 @@ pub fn next_footprint_step(
             continue;
         }
         let cur_fp = Footprint::new(cx, cy, mover_fp.w, mover_fp.h);
-        if cur_fp.edge_distance(goal_fp) <= 1 {
+        if at_goal(cur_fp) {
             best_goal_node = Some(cur);
             break;
         }
@@ -83,7 +135,7 @@ pub fn next_footprint_step(
             if next_g < *g_score.get(&(nx, ny)).unwrap_or(&i32::MAX) {
                 g_score.insert((nx, ny), next_g);
                 came_from.insert((nx, ny), cur);
-                let h = nfp.edge_distance(goal_fp) as i32 * 10;
+                let h = dist_h(nfp) * 10;
                 open.push(Reverse((next_g + h, next_g, ny, nx)));
             }
         }

@@ -135,6 +135,8 @@ pub struct ActorView {
     pub attackable_by_player: bool,
     pub can_parley: bool,
     pub backstab_eligible: bool,
+    pub challenged_player: bool,
+    pub patrol_waypoints: Vec<(i32, i32)>,
     pub disposition: String,
     pub alert_state: String,
     pub stealth_active: bool,
@@ -1041,6 +1043,17 @@ pub fn build_game_view(
                             && !state.world_flags.contains("bloodstained"))),
                 backstab_eligible: !a.is_player
                     && player_ref.is_some_and(|p| can_backstab_target(p, a, reg)),
+                challenged_player: a.challenged_player,
+                patrol_waypoints: if state.zone_id == ZoneId::Dungeon
+                    && !a.is_player
+                    && a.is_alive()
+                    && a.disposition == Disposition::Hostile
+                    && state.is_footprint_visible(a.footprint)
+                {
+                    a.patrol_waypoints.clone()
+                } else {
+                    Vec::new()
+                },
                 disposition: format!("{:?}", a.disposition),
                 alert_state: format!("{:?}", a.alert_state),
                 stealth_active: a.stealth_active,

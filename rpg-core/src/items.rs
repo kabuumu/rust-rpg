@@ -1119,6 +1119,10 @@ pub struct DungeonLootSpawnDef {
     pub quest_tag: Option<String>,
 }
 
+fn default_distraction_volume() -> u32 {
+    100
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DungeonPropSpawnDef {
     pub pos: [i32; 2],
@@ -1129,6 +1133,16 @@ pub struct DungeonPropSpawnDef {
     pub solid: bool,
     #[serde(default)]
     pub light_radius: f32,
+    #[serde(default)]
+    pub distractible: bool,
+    #[serde(default)]
+    pub distraction_noise_radius: u32,
+    #[serde(default = "default_distraction_volume")]
+    pub distraction_volume: u32,
+    #[serde(default)]
+    pub distraction_label: Option<String>,
+    #[serde(default)]
+    pub extinguishable: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1865,6 +1879,29 @@ impl ContentRegistry {
                             door.door_id
                         ));
                     }
+                }
+            }
+        }
+
+        for pdef in &d.prop_spawns {
+            if !in_bounds(pdef.pos[0], pdef.pos[1]) {
+                return Err(format!(
+                    "dungeon.toml: prop spawn '{}' at ({}, {}) out of bounds",
+                    pdef.tile_model_id, pdef.pos[0], pdef.pos[1]
+                ));
+            }
+            if pdef.distractible {
+                if pdef.distraction_noise_radius == 0 {
+                    return Err(format!(
+                        "dungeon.toml: distractible prop '{}' at ({}, {}) must have distraction_noise_radius > 0",
+                        pdef.tile_model_id, pdef.pos[0], pdef.pos[1]
+                    ));
+                }
+                if pdef.distraction_volume > 100 {
+                    return Err(format!(
+                        "dungeon.toml: distractible prop '{}' at ({}, {}) distraction_volume ({}) must be <= 100",
+                        pdef.tile_model_id, pdef.pos[0], pdef.pos[1], pdef.distraction_volume
+                    ));
                 }
             }
         }

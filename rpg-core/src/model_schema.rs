@@ -485,6 +485,8 @@ pub struct TileVisualMapping {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DungeonPropPlacement {
+    #[serde(default)]
+    pub id: u32,
     pub x: i32,
     pub y: i32,
     pub tile_model_id: String,
@@ -498,6 +500,30 @@ pub struct DungeonPropPlacement {
     pub cutaway_role: Option<String>,
     #[serde(default)]
     pub light_radius: f32,
+    #[serde(default)]
+    pub distractible: bool,
+    #[serde(default)]
+    pub distraction_noise_radius: u32,
+    #[serde(default)]
+    pub distraction_volume: u32,
+    #[serde(default)]
+    pub distraction_label: Option<String>,
+    #[serde(default)]
+    pub extinguishable: bool,
+    #[serde(default)]
+    pub extinguished: bool,
+    #[serde(default)]
+    pub hit_count: u32,
+}
+
+impl DungeonPropPlacement {
+    pub fn effective_light_radius(&self) -> f32 {
+        if self.extinguished {
+            0.0
+        } else {
+            self.light_radius
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

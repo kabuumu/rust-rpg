@@ -17,6 +17,9 @@ goal_pedestal_pos = [28, 2]
 wall_tiles = [
   # Watchpost west cover baffle (leaves north y=35..=37 and south y=41..=43 open)
   [22, 38], [22, 39], [22, 40],
+  # Cloister Postern baffle wall (forces approach to Door #6 past the chokepoint guard at [10, 15];
+  # x=8..=10 stays 3 tiles wide so the distracted guard drops straight south without detouring west)
+  [11, 18], [12, 18], [13, 18], [14, 18],
   # Drainage Cellar internal divider wall separating 2x2 entry from 1x1 rat pocket
   [50, 44], [50, 45], [50, 46], [50, 47], [50, 49], [50, 50], [50, 51], [50, 52], [50, 53],
 ]
@@ -255,34 +258,45 @@ key_drop_tag = "hermit_key"
 role = "dungeon_sentry"
 pos = [28, 37]
 facing = [1, 0]
+patrol_waypoints = [[28, 37], [34, 37]]
 
 # Room 3: Garrison Hall Skirmisher & Captain
 [[actor_spawns]]
 role = "skirmisher"
 faction = "ironcrown_guard"
 pos = [22, 27]
-facing = [0, 1]
+facing = [1, 0]
+patrol_waypoints = [[22, 27], [34, 27]]
 
 [[actor_spawns]]
 role = "dungeon_captain"
 pos = [28, 22]
-facing = [0, 1]
+facing = [1, 0]
+patrol_waypoints = [[28, 22], [33, 22], [24, 22]]
 key_drop_item_id = "iron_signet_ring"
 key_drop_name = "Garrison Gate Key"
 key_drop_tag = "garrison_key"
 
-# Room 4: Shadow Cloister Patrol Guard
+# Room 4: Shadow Cloister Patrol Guard (keeps northern gap clear of postern guard's lure path)
 [[actor_spawns]]
 role = "dungeon_patrol"
 pos = [11, 32]
 facing = [0, -1]
-patrol_waypoints = [[11, 32], [11, 20]]
+patrol_waypoints = [[11, 32], [11, 26]]
+
+# Room 4: Shadow Cloister Postern Chokepoint Guard (must be distracted to reach Door #6 unseen)
+[[actor_spawns]]
+role = "dungeon_patrol"
+pos = [10, 15]
+facing = [-1, 0]
+patrol_waypoints = [[10, 15]]
 
 # Room 5: Tribute Chamber Quartermaster
 [[actor_spawns]]
 role = "dungeon_quartermaster"
 pos = [50, 29]
 facing = [0, 1]
+patrol_waypoints = [[50, 29], [53, 29], [53, 33], [50, 33]]
 key_drop_item_id = "iron_signet_ring"
 key_drop_name = "Tribute Gallery Key"
 key_drop_tag = "tribute_key"
@@ -361,6 +375,11 @@ tile_model_id = "brazier_iron"
 yaw_deg = 0.0
 solid = false
 light_radius = 3.5
+distractible = true
+extinguishable = true
+distraction_noise_radius = 12
+distraction_volume = 100
+distraction_label = "Iron Brazier"
 
 [[prop_spawns]]
 pos = [34, 46]
@@ -368,6 +387,11 @@ tile_model_id = "brazier_iron"
 yaw_deg = 0.0
 solid = false
 light_radius = 3.5
+distractible = true
+extinguishable = true
+distraction_noise_radius = 12
+distraction_volume = 100
+distraction_label = "Iron Brazier"
 
 [[prop_spawns]]
 pos = [28, 2]
@@ -381,6 +405,11 @@ tile_model_id = "brazier_iron"
 yaw_deg = 0.0
 solid = false
 light_radius = 3.5
+distractible = true
+extinguishable = true
+distraction_noise_radius = 12
+distraction_volume = 100
+distraction_label = "Iron Brazier"
 
 [[prop_spawns]]
 pos = [39, 3]
@@ -388,3 +417,135 @@ tile_model_id = "brazier_iron"
 yaw_deg = 0.0
 solid = false
 light_radius = 3.5
+distractible = true
+extinguishable = true
+distraction_noise_radius = 12
+distraction_volume = 100
+distraction_label = "Iron Brazier"
+
+# Distractible props across dungeon wings
+# Crossroads Watchpost
+[[prop_spawns]]
+pos = [20, 36]
+tile_model_id = "brazier_iron"
+yaw_deg = 0.0
+solid = false
+light_radius = 3.5
+distractible = true
+extinguishable = true
+distraction_noise_radius = 12
+distraction_volume = 100
+distraction_label = "Iron Brazier"
+
+[[prop_spawns]]
+pos = [36, 40]
+tile_model_id = "wood_crate"
+yaw_deg = 0.0
+solid = false
+distractible = true
+distraction_noise_radius = 10
+distraction_volume = 95
+distraction_label = "Supply Crate"
+
+# Garrison Hall
+[[prop_spawns]]
+pos = [20, 22]
+tile_model_id = "brazier_iron"
+yaw_deg = 0.0
+solid = false
+light_radius = 3.5
+distractible = true
+extinguishable = true
+distraction_noise_radius = 12
+distraction_volume = 100
+distraction_label = "Iron Brazier"
+
+[[prop_spawns]]
+pos = [38, 28]
+tile_model_id = "wood_barrel"
+yaw_deg = 0.0
+solid = false
+distractible = true
+distraction_noise_radius = 10
+distraction_volume = 95
+distraction_label = "Ale Barrel"
+
+# Shadow Cloister distraction lures (pull the Door #6 guard south out of the postern corridor)
+[[prop_spawns]]
+pos = [8, 22]
+tile_model_id = "brazier_iron"
+yaw_deg = 0.0
+solid = false
+light_radius = 3.5
+distractible = true
+extinguishable = true
+distraction_noise_radius = 14
+distraction_volume = 100
+distraction_label = "Cloister Brazier"
+
+[[prop_spawns]]
+pos = [12, 22]
+tile_model_id = "wood_crate"
+yaw_deg = 0.0
+solid = false
+distractible = true
+distraction_noise_radius = 12
+distraction_volume = 100
+distraction_label = "Supply Crate"
+
+# Tribute Chamber
+[[prop_spawns]]
+pos = [45, 22]
+tile_model_id = "brazier_iron"
+yaw_deg = 0.0
+solid = false
+light_radius = 3.5
+distractible = true
+extinguishable = true
+distraction_noise_radius = 12
+distraction_volume = 100
+distraction_label = "Iron Brazier"
+
+[[prop_spawns]]
+pos = [53, 25]
+tile_model_id = "wood_barrel"
+yaw_deg = 0.0
+solid = false
+distractible = true
+distraction_noise_radius = 10
+distraction_volume = 95
+distraction_label = "Tribute Barrel"
+
+# Ironcrown Throne Room
+[[prop_spawns]]
+pos = [37, 10]
+tile_model_id = "brazier_iron"
+yaw_deg = 0.0
+solid = false
+light_radius = 3.5
+distractible = true
+extinguishable = true
+distraction_noise_radius = 12
+distraction_volume = 100
+distraction_label = "Throne Brazier"
+
+[[prop_spawns]]
+pos = [38, 15]
+tile_model_id = "wood_crate"
+yaw_deg = 0.0
+solid = false
+distractible = true
+distraction_noise_radius = 10
+distraction_volume = 95
+distraction_label = "Armory Crate"
+
+# Drainage Cellar
+[[prop_spawns]]
+pos = [46, 51]
+tile_model_id = "wood_barrel"
+yaw_deg = 0.0
+solid = false
+distractible = true
+distraction_noise_radius = 10
+distraction_volume = 90
+distraction_label = "Cellar Barrel"

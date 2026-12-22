@@ -164,6 +164,45 @@ fn test_dungeon_spatial_safe_room_and_multi_path_invariants() {
                 a.name
             );
         }
+        if a.patrol_waypoints.len() >= 2 {
+            for pair in a.patrol_waypoints.windows(2) {
+                let (x0, y0) = pair[0];
+                let (x1, y1) = pair[1];
+                let mut cur = Footprint::new(x0, y0, a.footprint.w, a.footprint.h);
+                let goal = Footprint::new(x1, y1, a.footprint.w, a.footprint.h);
+                let first_step = rpg_core::ai::next_footprint_step_exact(
+                    &state.grid,
+                    a.id,
+                    cur,
+                    goal,
+                    &[],
+                );
+                assert!(
+                    first_step.is_some(),
+                    "patrol leg ({x0}, {y0}) -> ({x1}, {y1}) has no next_footprint_step_exact for '{}'",
+                    a.name
+                );
+                let mut steps = 0;
+                while cur != goal && steps < 64 {
+                    let Some((dx, dy)) = rpg_core::ai::next_footprint_step_exact(
+                        &state.grid,
+                        a.id,
+                        cur,
+                        goal,
+                        &[],
+                    ) else {
+                        break;
+                    };
+                    cur = cur.shifted(dx, dy);
+                    steps += 1;
+                }
+                assert_eq!(
+                    cur, goal,
+                    "patrol leg ({x0}, {y0}) -> ({x1}, {y1}) failed to reach exact goal for '{}' (stopped at {:?} after {steps} steps)",
+                    a.name, cur
+                );
+            }
+        }
     }
 
     // No living actors overlap
@@ -290,6 +329,37 @@ fn test_state_hash_sensitive_to_all_new_dungeon_fields() {
     assert_ne!(base, state_hash(&m), "patrol_index");
 
     let mut m = s1.clone();
+    m.actors[1].patrol_dir = -1;
+    assert_ne!(base, state_hash(&m), "patrol_dir");
+
+    let mut m = s1.clone();
+    m.actors[1].patrol_wait_until_tick = 150;
+    assert_ne!(base, state_hash(&m), "patrol_wait_until_tick");
+
+    let mut m = s1.clone();
+    m.actors[1].patrol_scan_step = 2;
+    assert_ne!(base, state_hash(&m), "patrol_scan_step");
+
+    let mut m = s1.clone();
+    m.actors[1].suspicious_wait_until_tick = 250;
+    assert_ne!(base, state_hash(&m), "suspicious_wait_until_tick");
+
+    let mut m = s1.clone();
+    let prop = m.props.iter_mut().find(|p| p.extinguishable).unwrap();
+    prop.extinguished = true;
+    assert_ne!(base, state_hash(&m), "props.extinguished");
+
+    let mut m = s1.clone();
+    let prop = m.props.iter_mut().find(|p| p.distractible).unwrap();
+    prop.hit_count += 1;
+    assert_ne!(base, state_hash(&m), "props.hit_count");
+    assert_ne!(base, state_hash(&m), "patrol_scan_step");
+
+    let mut m = s1.clone();
+    m.actors[1].challenge_until_tick = 260;
+    assert_ne!(base, state_hash(&m), "challenge_until_tick");
+
+    let mut m = s1.clone();
     m.actors[1].challenged_player = true;
     assert_ne!(base, state_hash(&m), "challenged_player");
 }
@@ -333,6 +403,49 @@ fn test_murder_hobo_full_playthrough() {
             if p.hp < (p.max_hp * 75) / 100 && state.can_player_rest() {
                 step_action(state, &reg, PlayerAction::Rest);
                 continue;
+            }
+            // Step out of any active telegraphed sweep hazard if a safe adjacent tile exists
+            let in_hazard = state.actors.iter().any(|a| {
+                a.is_alive()
+                    && a.telegraph.as_ref().is_some_and(|tel| {
+                        tel.target_tiles.iter().any(|&(tx, ty)| p.footprint.contains(tx, ty))
+                    })
+            });
+            if in_hazard {
+                let danger: BTreeSet<(i32, i32)> = state
+                    .actors
+                    .iter()
+                    .filter(|a| a.is_alive())
+                    .filter_map(|a| a.telegraph.as_ref())
+                    .flat_map(|tel| tel.target_tiles.iter().copied())
+                    .collect();
+                let escape_dir = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)]
+                    .into_iter()
+                    .find(|&(dx, dy)| {
+                        let nfp = p.footprint.shifted(dx, dy);
+                        state.grid.can_place_footprint(nfp)
+                            && !state.actors.iter().any(|a| a.is_alive() && a.id != p.id && a.footprint.overlaps(nfp))
+                            && !nfp.tiles().iter().any(|t| danger.contains(t))
+                    })
+                    .or_else(|| {
+                        let cur_overlap = p.footprint.tiles().iter().filter(|t| danger.contains(t)).count();
+                        [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)]
+                            .into_iter()
+                            .filter(|&(dx, dy)| {
+                                let nfp = p.footprint.shifted(dx, dy);
+                                state.grid.can_place_footprint(nfp)
+                                    && !state.actors.iter().any(|a| a.is_alive() && a.id != p.id && a.footprint.overlaps(nfp))
+                                    && nfp.tiles().iter().filter(|t| danger.contains(t)).count() < cur_overlap
+                            })
+                            .min_by_key(|&(dx, dy)| {
+                                let nfp = p.footprint.shifted(dx, dy);
+                                nfp.tiles().iter().filter(|t| danger.contains(t)).count()
+                            })
+                    });
+                if let Some((dx, dy)) = escape_dir {
+                    step_action(state, &reg, PlayerAction::Move { dx, dy });
+                    continue;
+                }
             }
             let reach = p.weapon_reach(&reg);
             if let Some(foe) = state
@@ -558,6 +671,63 @@ fn test_sneak_thief_ghost_playthrough_zero_detection() {
     // Shadow Cloister west gallery (completely shielded by pillars from Cloister Stalker)
     sneak_to(&mut state, (3, 38), 25);
     sneak_to(&mut state, (3, 15), 40);
+
+    // Door #6 is guarded by the stationary postern guard at [10, 15]:
+    // Equip hunting bow from stealth and shoot the Cloister Brazier at (8, 22) to lure the guard south.
+    let bow_id = state
+        .player()
+        .unwrap()
+        .inventory
+        .iter_items()
+        .find(|i| i.def_id() == "hunting_bow")
+        .expect("sneak thief starts with hunting_bow")
+        .instance_id;
+    let brazier_id = state
+        .props
+        .iter()
+        .find(|p| p.x == 8 && p.y == 22 && p.distractible)
+        .expect("Cloister Brazier at (8, 22)")
+        .id;
+    let postern_guard_id = state
+        .actors
+        .iter()
+        .find(|a| a.footprint.x == 10 && a.footprint.y == 15)
+        .expect("postern guard at [10, 15]")
+        .id;
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::EquipItem {
+            instance_id: bow_id,
+            slot: None,
+        },
+    );
+    step_action(&mut state, &reg, PlayerAction::ShootProp { prop_id: brazier_id });
+    assert!(
+        state.player().unwrap().stealth_active,
+        "shooting distraction prop must keep stealth active"
+    );
+    assert_eq!(state.telemetry.times_spotted, 0);
+
+    // Wait briefly until the distracted postern guard walks south clear of the north corridor
+    let mut cleared = false;
+    for _ in 0..12 {
+        let g = state.actors.iter().find(|a| a.id == postern_guard_id).unwrap();
+        if g.footprint.y >= 18 {
+            cleared = true;
+            break;
+        }
+        step_action(&mut state, &reg, PlayerAction::Wait);
+        assert_eq!(
+            state.telemetry.times_spotted, 0,
+            "spotted while waiting! player={:?} guard={:?} events={:?}",
+            state.player().unwrap().footprint,
+            state.actors.iter().find(|a| a.id == postern_guard_id).unwrap().footprint,
+            &state.event_history[state.event_history.len().saturating_sub(10)..]
+        );
+    }
+    assert!(cleared, "postern guard must leave the north corridor to investigate the brazier");
+
     sneak_to(&mut state, (13, 15), 25);
     step_action(&mut state, &reg, PlayerAction::PickLock { door_id: Some(6) });
     assert!(!state.doors.get(&6).unwrap().locked);
@@ -1507,4 +1677,1092 @@ fn test_captain_post_unbar_dialogue_and_pacified_skirmisher_talk() {
         sk_evs.iter().any(|e| matches!(e, GameEvent::Info { message, .. } if message.contains("stood down"))),
         "expected pacified response for skirmisher, got {sk_evs:?}"
     );
+}
+
+#[test]
+fn test_patrol_mechanics_no_stall_dwell_scan_ping_pong_and_no_overlap() {
+    let reg = load_reg();
+    let mut state = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    // Keep player safely inside Safe Antechamber with Door #1 closed so all 5 guards patrol freely.
+    let roles = [
+        "dungeon_patrol",
+        "dungeon_sentry",
+        "skirmisher",
+        "dungeon_captain",
+        "dungeon_quartermaster",
+    ];
+
+    struct PatrolTrace {
+        role: &'static str,
+        actor_id: u64,
+        waypoints: Vec<(i32, i32)>,
+        visited_exact: BTreeSet<(i32, i32)>,
+        scan_facings_at_wp: std::collections::BTreeMap<(i32, i32), BTreeSet<(i32, i32)>>,
+        reached_end: bool,
+        returned_to_start_after_end: bool,
+        saw_reverse_dir: bool,
+        saw_dwell: bool,
+    }
+
+    let mut traces: Vec<PatrolTrace> = roles
+        .iter()
+        .map(|&role| {
+            let a = state
+                .actors
+                .iter()
+                .find(|a| a.role == role)
+                .unwrap_or_else(|| panic!("missing patrolling role {role}"));
+            assert!(
+                a.patrol_waypoints.len() >= 2,
+                "expected at least 2 waypoints for {role}"
+            );
+            let mut visited_exact = BTreeSet::new();
+            visited_exact.insert((a.footprint.x, a.footprint.y));
+            PatrolTrace {
+                role,
+                actor_id: a.id,
+                waypoints: a.patrol_waypoints.clone(),
+                visited_exact,
+                scan_facings_at_wp: std::collections::BTreeMap::new(),
+                reached_end: false,
+                returned_to_start_after_end: false,
+                saw_reverse_dir: false,
+                saw_dwell: false,
+            }
+        })
+        .collect();
+
+    for _ in 0..80 {
+        step_action(&mut state, &reg, PlayerAction::Wait);
+
+        // No living actor overlaps blocked terrain or another living actor
+        for (i, a) in state.actors.iter().enumerate() {
+            if !a.is_alive() {
+                continue;
+            }
+            assert!(
+                state.grid.can_place_footprint(a.footprint),
+                "living actor '{}' entered blocked tile at {:?}",
+                a.name,
+                a.footprint
+            );
+            for (j, b) in state.actors.iter().enumerate() {
+                if i < j && b.is_alive() {
+                    assert!(
+                        !a.footprint.overlaps(b.footprint),
+                        "actors '{}' {:?} and '{}' {:?} overlapped during patrol",
+                        a.name,
+                        a.footprint,
+                        b.name,
+                        b.footprint
+                    );
+                }
+            }
+        }
+
+        for tr in &mut traces {
+            let a = state.actors.iter().find(|a| a.id == tr.actor_id).unwrap();
+            let pos = (a.footprint.x, a.footprint.y);
+            tr.visited_exact.insert(pos);
+            if a.patrol_dir < 0 {
+                tr.saw_reverse_dir = true;
+            }
+            if a.patrol_wait_until_tick > state.world_tick || a.patrol_scan_step > 0 {
+                tr.saw_dwell = true;
+            }
+            if tr.waypoints.contains(&pos) {
+                tr.scan_facings_at_wp
+                    .entry(pos)
+                    .or_default()
+                    .insert(a.facing);
+            }
+            let end_wp = *tr.waypoints.last().unwrap();
+            let start_wp = tr.waypoints[0];
+            if pos == end_wp {
+                tr.reached_end = true;
+            } else if tr.reached_end && pos == start_wp {
+                tr.returned_to_start_after_end = true;
+            }
+        }
+    }
+
+    let mut failures = Vec::new();
+    for tr in &traces {
+        let missing_wps: Vec<_> = tr
+            .waypoints
+            .iter()
+            .filter(|wp| !tr.visited_exact.contains(wp))
+            .copied()
+            .collect();
+        let max_scan_facings = tr
+            .scan_facings_at_wp
+            .values()
+            .map(|s| s.len())
+            .max()
+            .unwrap_or(0);
+        if !missing_wps.is_empty()
+            || !tr.saw_dwell
+            || max_scan_facings < 2
+            || !tr.saw_reverse_dir
+            || !tr.returned_to_start_after_end
+        {
+            let a = state.actors.iter().find(|a| a.id == tr.actor_id).unwrap();
+            failures.push(format!(
+                "{}: missing_wps={missing_wps:?}, saw_dwell={}, max_scan_facings={max_scan_facings}, saw_reverse_dir={}, returned_to_start={}, final_pos=({},{}), patrol_index={}, patrol_dir={}, visited_range=({:?})",
+                tr.role,
+                tr.saw_dwell,
+                tr.saw_reverse_dir,
+                tr.returned_to_start_after_end,
+                a.footprint.x,
+                a.footprint.y,
+                a.patrol_index,
+                a.patrol_dir,
+                tr.visited_exact
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "Patrol invariants failed for {} guards:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn test_post_investigation_return_to_nearest_waypoint_and_resume_patrol() {
+    let reg = load_reg();
+    // Case A: Noise-triggered Suspicious investigation returns to Unaware, resets dwell, snaps to nearest waypoint
+    let mut s = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let pat_idx = s.actors.iter().position(|a| a.role == "dungeon_patrol").unwrap();
+    let pat_id = s.actors[pat_idx].id;
+    // Place patrol near northern waypoint [11, 20] with stale patrol_index = 0 ([11, 32])
+    s.actors[pat_idx].footprint = Footprint::new(11, 22, 2, 2);
+    s.actors[pat_idx].patrol_index = 0;
+    s.actors[pat_idx].patrol_wait_until_tick = 9999;
+    s.actors[pat_idx].patrol_scan_step = 2;
+    s.actors[pat_idx].facing = (0, -1);
+    let mut evs = Vec::new();
+    emit_noise_with_volume(&mut s, Footprint::new(11, 20, 1, 1), 6, 100, &mut evs);
+    assert_eq!(s.actors[pat_idx].alert_state, AlertState::Suspicious);
+
+    let mut reset_observed = false;
+    for _ in 0..30 {
+        step_action(&mut s, &reg, PlayerAction::Wait);
+        let p = s.actors.iter().find(|a| a.id == pat_id).unwrap();
+        if p.alert_state == AlertState::Unaware {
+            assert_eq!(p.patrol_wait_until_tick, 0, "dwell timer must reset after investigation");
+            assert_eq!(p.patrol_index, 1, "should snap patrol_index to nearest waypoint [11, 20] (index 1)");
+            reset_observed = true;
+            break;
+        }
+    }
+    assert!(reset_observed, "guard must return to Unaware after reaching noise target");
+
+    // Verify it resumes patrolling after resetting
+    let pos_at_reset = {
+        let p = s.actors.iter().find(|a| a.id == pat_id).unwrap();
+        (p.footprint.x, p.footprint.y)
+    };
+    let mut moved_after_reset = false;
+    for _ in 0..15 {
+        step_action(&mut s, &reg, PlayerAction::Wait);
+        let p = s.actors.iter().find(|a| a.id == pat_id).unwrap();
+        if (p.footprint.x, p.footprint.y) != pos_at_reset {
+            moved_after_reset = true;
+            break;
+        }
+    }
+    assert!(moved_after_reset, "guard must resume patrolling after returning to Unaware");
+
+    // Case B: Corpse-discovery Suspicious investigation resets to Unaware & nearest waypoint
+    let mut s2 = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let p_id = s2.player().unwrap().id;
+    let pat_idx2 = s2.actors.iter().position(|a| a.role == "dungeon_patrol").unwrap();
+    let pat_id2 = s2.actors[pat_idx2].id;
+    let sen_idx2 = s2.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
+    s2.actors[sen_idx2].hp = 0;
+    s2.actors[sen_idx2].footprint = Footprint::new(11, 28, 2, 2);
+    s2.actors[sen_idx2].death_info = Some(rpg_core::DeathInfo {
+        death_tick: 0,
+        impact_tick: 0,
+        impulse_dir: [1.0, 0.0],
+        impact_force: 1.0,
+        hit_zone: rpg_core::HitZone::Torso,
+        attacker_id: Some(p_id),
+        weapon_name: None,
+    });
+    s2.actors[pat_idx2].footprint = Footprint::new(11, 31, 2, 2);
+    s2.actors[pat_idx2].facing = (0, -1);
+    s2.actors[pat_idx2].alert_state = AlertState::Unaware;
+    step_action(&mut s2, &reg, PlayerAction::Wait);
+    assert_eq!(
+        s2.actors.iter().find(|a| a.id == pat_id2).unwrap().alert_state,
+        AlertState::Suspicious
+    );
+    let mut reset2 = false;
+    for _ in 0..20 {
+        step_action(&mut s2, &reg, PlayerAction::Wait);
+        let p = s2.actors.iter().find(|a| a.id == pat_id2).unwrap();
+        if p.alert_state == AlertState::Unaware {
+            assert_eq!(p.patrol_wait_until_tick, 0);
+            reset2 = true;
+            break;
+        }
+    }
+    assert!(reset2, "corpse investigator must return to Unaware once reaching corpse");
+}
+
+#[test]
+fn test_envoy_challenge_grace_window_linger_attack_and_quartermaster_los() {
+    let reg = load_reg();
+
+    // 1. Sentry & Warlord hail at dist <= 7, hold during grace window for 2 steps closer + Wait, TalkTo succeeds
+    for (role, entry_pos, facing_override) in [
+        ("dungeon_sentry", (28, 43), Some((0, 1))),
+        ("dungeon_warlord", (28, 17), Some((0, 1))),
+    ] {
+        let mut s = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+        // Open Door #1 so Sentry has clean LOS from (28, 37) to (28, 43)
+        let _ = s.grid.toggle_linked_door(1, &[]);
+        let g_idx = s.actors.iter().position(|a| a.role == role).unwrap();
+        let g_id = s.actors[g_idx].id;
+        if let Some(f) = facing_override {
+            s.actors[g_idx].facing = f;
+        }
+        let g_start_pos = (s.actors[g_idx].footprint.x, s.actors[g_idx].footprint.y);
+        s.actors[0].footprint = Footprint::new(entry_pos.0, entry_pos.1, 2, 2);
+        let pre_hp = s.actors[0].hp;
+
+        step_action(&mut s, &reg, PlayerAction::Wait);
+        let g = s.actors.iter().find(|a| a.id == g_id).unwrap();
+        assert!(g.challenged_player, "{role} must challenge Envoy at {entry_pos:?}");
+        assert!(g.challenge_until_tick > s.world_tick, "{role} must set challenge_until_tick");
+        assert_eq!(g.alert_state, AlertState::Suspicious, "{role} must stay Suspicious during hail");
+        assert_eq!(s.telemetry.times_spotted, 0, "{role} hail must not increment times_spotted");
+
+        // Take 2 steps closer inside grace window
+        for _ in 0..2 {
+            step_action(&mut s, &reg, PlayerAction::Move { dx: 0, dy: -1 });
+            let g2 = s.actors.iter().find(|a| a.id == g_id).unwrap();
+            assert_eq!(g2.alert_state, AlertState::Suspicious, "{role} must stay Suspicious while Envoy approaches");
+            assert_eq!((g2.footprint.x, g2.footprint.y), g_start_pos, "{role} must hold post during grace window");
+            assert_eq!(s.actors[0].hp, pre_hp, "{role} must deal 0 damage during grace window");
+            assert_eq!(s.telemetry.times_spotted, 0);
+        }
+
+        // Wait once inside grace window -> still Suspicious & TalkTo succeeds
+        step_action(&mut s, &reg, PlayerAction::Wait);
+        let g3 = s.actors.iter().find(|a| a.id == g_id).unwrap();
+        assert_eq!(g3.alert_state, AlertState::Suspicious);
+        step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: g_id });
+        assert!(s.active_dialogue.is_some(), "TalkTo {role} must succeed during grace window");
+        assert_eq!(s.actors[0].hp, pre_hp);
+    }
+
+    // 2. Lingering past challenge_until_tick escalates to Alerted
+    let mut s_exp = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    let _ = s_exp.grid.toggle_linked_door(1, &[]);
+    let sen_idx = s_exp.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
+    let sen_id = s_exp.actors[sen_idx].id;
+    s_exp.actors[sen_idx].facing = (0, 1);
+    s_exp.actors[0].footprint = Footprint::new(28, 42, 2, 2);
+    step_action(&mut s_exp, &reg, PlayerAction::Wait);
+    assert_eq!(s_exp.actors.iter().find(|a| a.id == sen_id).unwrap().alert_state, AlertState::Suspicious);
+    let mut escalated = false;
+    for _ in 0..16 {
+        step_action(&mut s_exp, &reg, PlayerAction::Wait);
+        if s_exp.actors.iter().find(|a| a.id == sen_id).unwrap().alert_state == AlertState::Alerted {
+            escalated = true;
+            break;
+        }
+    }
+    assert!(escalated, "lingering past challenge_until_tick must escalate sentry to Alerted");
+    assert!(s_exp.telemetry.times_spotted >= 1);
+
+    // 3. Attacking a challenged guard immediately clears challenge_until_tick and flips to Alerted
+    let mut s_atk = GameState::new_dungeon(42, Some("player_murder_hobo"), &reg).unwrap();
+    s_atk.world_flags.remove("bloodstained");
+    let _ = s_atk.grid.toggle_linked_door(1, &[]);
+    let sen_idx_a = s_atk.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
+    let sen_id_a = s_atk.actors[sen_idx_a].id;
+    s_atk.actors[sen_idx_a].facing = (0, 1);
+    s_atk.actors[0].footprint = Footprint::new(28, 39, 2, 2); // adjacent to (28, 37)
+    step_action(&mut s_atk, &reg, PlayerAction::Wait);
+    let pre = s_atk.actors.iter().find(|a| a.id == sen_id_a).unwrap();
+    assert!(pre.challenged_player && pre.challenge_until_tick > 0);
+    step_action(&mut s_atk, &reg, PlayerAction::Attack { target_id: sen_id_a });
+    let post = s_atk.actors.iter().find(|a| a.id == sen_id_a).unwrap();
+    assert_eq!(post.challenge_until_tick, 0, "attacking challenged guard must clear challenge_until_tick");
+    assert_eq!(post.alert_state, AlertState::Alerted, "attacking challenged guard must flip to Alerted");
+
+    // 4. Quartermaster LOS & TalkTo reach (<= 6) from Envoy (46, 33) at ALL 4 waypoints
+    let s_qm = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    let envoy_fp = Footprint::new(46, 33, 2, 2);
+    let qm = s_qm.actors.iter().find(|a| a.role == "dungeon_quartermaster").unwrap();
+    assert_eq!(qm.patrol_waypoints.len(), 4);
+    for &(wx, wy) in &qm.patrol_waypoints {
+        let qm_fp = Footprint::new(wx, wy, 2, 2);
+        let dist = envoy_fp.edge_distance(qm_fp);
+        assert!(
+            dist <= 6,
+            "Quartermaster at ({wx}, {wy}) is edge_distance {dist} (> 6) from Envoy (46, 33)"
+        );
+        assert!(
+            has_line_of_sight(&s_qm.grid, envoy_fp, qm_fp),
+            "Envoy (46, 33) lacks LOS to Quartermaster at ({wx}, {wy})"
+        );
+    }
+}
+
+#[test]
+fn test_envoy_full_playthrough_after_active_patrol_cycles() {
+    let reg = load_reg();
+    let mut state = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    // Let guards patrol actively for 25 Wait turns before Envoy even starts moving
+    for _ in 0..25 {
+        step_action(&mut state, &reg, PlayerAction::Wait);
+    }
+    let hermit_id = state.actors.iter().find(|a| a.role == "dungeon_hermit").unwrap().id;
+    let walk_to = |state: &mut GameState, target: (i32, i32), open_list: &[u32], max_steps: usize| {
+        let goal = Footprint::new(target.0, target.1, 2, 2);
+        for _ in 0..max_steps {
+            let p = state.player().unwrap().clone();
+            if p.footprint.x == target.0 && p.footprint.y == target.1 {
+                return;
+            }
+            let open_grid = open_doors_grid(&state.grid, Some(open_list));
+            let blockers: Vec<_> = state
+                .actors
+                .iter()
+                .filter(|a| a.is_alive() && !a.is_player)
+                .cloned()
+                .collect();
+            if let Some((dx, dy)) = rpg_core::ai::next_footprint_step(
+                &open_grid,
+                p.id,
+                p.footprint,
+                goal,
+                &blockers,
+            ) {
+                step_action(state, &reg, PlayerAction::Move { dx, dy });
+            } else {
+                let ddx = (target.0 - p.footprint.x).signum();
+                let ddy = (target.1 - p.footprint.y).signum();
+                if ddx != 0 || ddy != 0 {
+                    step_action(state, &reg, PlayerAction::Move { dx: ddx, dy: ddy });
+                } else {
+                    break;
+                }
+            }
+        }
+    };
+
+    walk_to(&mut state, (26, 48), &[], 15);
+    step_action(&mut state, &reg, PlayerAction::TalkTo { target_id: hermit_id });
+    step_action(&mut state, &reg, PlayerAction::DialogueReply { choice_id: "ask_watchword".into() });
+    step_action(&mut state, &reg, PlayerAction::DialogueReply { choice_id: "watchword_ask_secret".into() });
+    step_action(&mut state, &reg, PlayerAction::CloseDialogue);
+
+    walk_to(&mut state, (28, 45), &[1], 15);
+    step_action(&mut state, &reg, PlayerAction::ToggleDoor { door_id: Some(1) });
+    walk_to(&mut state, (28, 42), &[1], 15);
+    let sentry_id = state.actors.iter().find(|a| a.role == "dungeon_sentry").unwrap().id;
+    step_action(&mut state, &reg, PlayerAction::TalkTo { target_id: sentry_id });
+    assert!(
+        state.active_dialogue.is_some(),
+        "Envoy should parley with actively patrolling Sentry (sentry at {:?}, alert {:?}, challenged {}, dist {})",
+        state.actors.iter().find(|a| a.id == sentry_id).unwrap().footprint,
+        state.actors.iter().find(|a| a.id == sentry_id).unwrap().alert_state,
+        state.actors.iter().find(|a| a.id == sentry_id).unwrap().challenged_player,
+        state.player().unwrap().footprint.edge_distance(state.actors.iter().find(|a| a.id == sentry_id).unwrap().footprint)
+    );
+    step_action(&mut state, &reg, PlayerAction::DialogueReply { choice_id: "sentry_persuade_watchword".into() });
+    step_action(&mut state, &reg, PlayerAction::CloseDialogue);
+
+    walk_to(&mut state, (41, 38), &[1, 4], 30);
+    step_action(&mut state, &reg, PlayerAction::ToggleDoor { door_id: Some(4) });
+    walk_to(&mut state, (46, 33), &[1, 4], 30);
+    let hark_id = state.actors.iter().find(|a| a.role == "dungeon_quartermaster").unwrap().id;
+    step_action(&mut state, &reg, PlayerAction::TalkTo { target_id: hark_id });
+    assert!(
+        state.active_dialogue.is_some(),
+        "Envoy should parley with actively patrolling Hark (hark at {:?}, dist {})",
+        state.actors.iter().find(|a| a.id == hark_id).unwrap().footprint,
+        state.player().unwrap().footprint.edge_distance(state.actors.iter().find(|a| a.id == hark_id).unwrap().footprint)
+    );
+    step_action(&mut state, &reg, PlayerAction::DialogueReply { choice_id: "hark_persuade_watchword".into() });
+    step_action(&mut state, &reg, PlayerAction::CloseDialogue);
+
+    walk_to(&mut state, (43, 15), &[1, 4, 8], 40);
+    walk_to(&mut state, (35, 15), &[1, 4, 8], 20);
+    let boss_id = state.actors.iter().find(|a| a.role == "dungeon_warlord").unwrap().id;
+    step_action(&mut state, &reg, PlayerAction::TalkTo { target_id: boss_id });
+    assert!(state.active_dialogue.is_some());
+    step_action(&mut state, &reg, PlayerAction::DialogueReply { choice_id: "varek_invoke_oath".into() });
+    step_action(&mut state, &reg, PlayerAction::CloseDialogue);
+
+    walk_to(&mut state, (28, 7), &[1, 4, 8, 9], 30);
+    walk_to(&mut state, (28, 3), &[1, 4, 8, 9], 20);
+    step_action(&mut state, &reg, PlayerAction::PickupNearby);
+
+    let v = state.victory.expect("Envoy after active patrols must achieve victory");
+    assert_eq!(v.telemetry.attacks_made, 0);
+    assert_eq!(v.telemetry.damage_dealt, 0);
+    assert_eq!(v.telemetry.enemies_killed, 0);
+    assert!(v.telemetry.persuasions_succeeded >= 3);
+}
+
+#[test]
+fn test_thief_ghost_run_after_active_patrol_cycles_and_backstab_patrolling_guard() {
+    let reg = load_reg();
+    // 1. Ghost run after letting guards actively patrol for 30 Wait turns
+    let mut state = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    step_action(&mut state, &reg, PlayerAction::ToggleStealth);
+    for _ in 0..30 {
+        step_action(&mut state, &reg, PlayerAction::Wait);
+    }
+
+    let sneak_to = |state: &mut GameState, target: (i32, i32), max_steps: usize| {
+        let goal = Footprint::new(target.0, target.1, 2, 2);
+        for _ in 0..max_steps {
+            let p = state.player().unwrap().clone();
+            if p.footprint.x == target.0 && p.footprint.y == target.1 {
+                return;
+            }
+            let open_grid = open_doors_grid(&state.grid, Some(&[1, 2, 6, 12]));
+            let blockers: Vec<_> = state
+                .actors
+                .iter()
+                .filter(|a| a.is_alive() && !a.is_player)
+                .cloned()
+                .collect();
+            let Some((dx, dy)) = rpg_core::ai::next_footprint_step(
+                &open_grid,
+                p.id,
+                p.footprint,
+                goal,
+                &blockers,
+            ) else {
+                let ddx = (target.0 - p.footprint.x).signum();
+                let ddy = (target.1 - p.footprint.y).signum();
+                if ddx != 0 || ddy != 0 {
+                    step_action(state, &reg, PlayerAction::Move { dx: ddx, dy: ddy });
+                } else {
+                    step_action(state, &reg, PlayerAction::Wait);
+                }
+                continue;
+            };
+            step_action(state, &reg, PlayerAction::Move { dx, dy });
+            assert_eq!(
+                state.telemetry.times_spotted, 0,
+                "Thief spotted at {:?} heading to {:?}! Last events: {:?}",
+                state.player().unwrap().footprint,
+                target,
+                &state.event_history[state.event_history.len().saturating_sub(5)..]
+            );
+        }
+        let p = state.player().unwrap();
+        assert_eq!((p.footprint.x, p.footprint.y), target);
+    };
+
+    sneak_to(&mut state, (28, 45), 20);
+    step_action(&mut state, &reg, PlayerAction::ToggleDoor { door_id: Some(1) });
+    sneak_to(&mut state, (28, 41), 15);
+    sneak_to(&mut state, (16, 38), 30);
+    step_action(&mut state, &reg, PlayerAction::PickLock { door_id: Some(2) });
+    assert!(!state.doors.get(&2).unwrap().locked);
+    sneak_to(&mut state, (3, 38), 25);
+    sneak_to(&mut state, (3, 15), 40);
+    let bow_id = state
+        .player()
+        .unwrap()
+        .inventory
+        .iter_items()
+        .find(|i| i.def_id() == "hunting_bow")
+        .unwrap()
+        .instance_id;
+    let brazier_id = state
+        .props
+        .iter()
+        .find(|p| p.x == 8 && p.y == 22 && p.distractible)
+        .unwrap()
+        .id;
+    let postern_guard_id = state
+        .actors
+        .iter()
+        .find(|a| a.role == "dungeon_patrol" && a.patrol_waypoints.len() == 1)
+        .unwrap()
+        .id;
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::EquipItem {
+            instance_id: bow_id,
+            slot: None,
+        },
+    );
+    step_action(&mut state, &reg, PlayerAction::ShootProp { prop_id: brazier_id });
+    assert!(state.player().unwrap().stealth_active);
+    for _ in 0..12 {
+        let g = state.actors.iter().find(|a| a.id == postern_guard_id).unwrap();
+        if g.footprint.y >= 18 {
+            break;
+        }
+        step_action(&mut state, &reg, PlayerAction::Wait);
+        assert_eq!(
+            state.telemetry.times_spotted, 0,
+            "spotted while waiting! player={:?} guard={:?} events={:?}",
+            state.player().unwrap().footprint,
+            state.actors.iter().find(|a| a.id == postern_guard_id).unwrap().footprint,
+            &state.event_history[state.event_history.len().saturating_sub(10)..]
+        );
+    }
+    sneak_to(&mut state, (13, 15), 25);
+    step_action(&mut state, &reg, PlayerAction::PickLock { door_id: Some(6) });
+    assert!(!state.doors.get(&6).unwrap().locked);
+    sneak_to(&mut state, (17, 15), 20);
+    sneak_to(&mut state, (19, 7), 20);
+    step_action(&mut state, &reg, PlayerAction::PickLock { door_id: Some(12) });
+    assert!(!state.doors.get(&12).unwrap().locked);
+    sneak_to(&mut state, (19, 3), 20);
+    sneak_to(&mut state, (26, 3), 20);
+    step_action(&mut state, &reg, PlayerAction::PickupNearby);
+    let v = state.victory.expect("Thief ghost run after active patrols must win");
+    assert_eq!(v.telemetry.times_spotted, 0);
+    assert!(v.telemetry.locks_picked >= 3);
+    assert_eq!(v.telemetry.doors_smashed, 0);
+
+    // 2. Backstabbing an actively patrolling guard mid-patrol from behind while Unaware keeps stealth ON
+    let mut bs = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let pat_id = bs.actors.iter().find(|a| a.role == "dungeon_patrol").unwrap().id;
+    for a in &mut bs.actors {
+        if !a.is_player && a.id != pat_id {
+            a.hp = 0;
+            a.death_info = None;
+        }
+    }
+    // Let dungeon_patrol step northward along its route
+    for _ in 0..8 {
+        step_action(&mut bs, &reg, PlayerAction::Wait);
+    }
+    let pi = bs.actors.iter().position(|a| a.id == pat_id).unwrap();
+    assert_eq!(bs.actors[pi].alert_state, AlertState::Unaware);
+    let (gx, gy) = (bs.actors[pi].footprint.x, bs.actors[pi].footprint.y);
+    let (fx, fy) = bs.actors[pi].facing;
+    let bx = gx - fx.signum() * 2;
+    let by = gy - fy.signum() * 2;
+    bs.actors[0].footprint = Footprint::new(bx, by, 2, 2);
+    bs.actors[0].stealth_active = true;
+    bs.recompute_fov();
+    assert!(
+        rpg_core::can_backstab_target(&bs.actors[0], &bs.actors[pi], &reg),
+        "player placed behind patrolling guard at ({bx},{by}) vs guard ({gx},{gy}) facing ({fx},{fy}) must be backstab-eligible"
+    );
+    step_action(&mut bs, &reg, PlayerAction::Attack { target_id: pat_id });
+    while bs.player().unwrap().pending_attack.as_ref().is_some_and(|pa| !pa.resolved) {
+        step_action(&mut bs, &reg, PlayerAction::Wait);
+    }
+    assert!(
+        !bs.actors[pi].is_alive(),
+        "backstab should one-shot patrolling dungeon_patrol (hp={}/{}, pos=({},{}), backstabs={}, spotted={}, stealth={}, events={:?})",
+        bs.actors[pi].hp,
+        bs.actors[pi].max_hp,
+        bs.actors[pi].footprint.x,
+        bs.actors[pi].footprint.y,
+        bs.telemetry.backstabs_landed,
+        bs.telemetry.times_spotted,
+        bs.player().unwrap().stealth_active,
+        &bs.event_history[bs.event_history.len().saturating_sub(6)..]
+    );
+    assert_eq!(bs.telemetry.backstabs_landed, 1);
+    assert_eq!(bs.telemetry.times_spotted, 0);
+    assert!(bs.player().unwrap().stealth_active, "unwitnessed patrol backstab must keep stealth ON");
+}
+
+#[test]
+fn test_murder_hobo_full_dungeon_clear_and_challenge_never_blocks_aggression() {
+    let reg = load_reg();
+    let mut state = GameState::new_dungeon(42, Some("player_murder_hobo"), &reg).unwrap();
+
+    // 1. Verify challenge_until_tick never blocks a bloodstained Murderhobo's aggression
+    {
+        let mut agg = GameState::new_dungeon(42, Some("player_murder_hobo"), &reg).unwrap();
+        agg.world_flags.insert("bloodstained".into());
+        let _ = agg.grid.toggle_linked_door(1, &[]);
+        let si = agg.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
+        let sid = agg.actors[si].id;
+        agg.actors[si].facing = (0, 1);
+        agg.actors[si].challenge_until_tick = agg.world_tick + 500;
+        agg.actors[0].footprint = Footprint::new(28, 42, 2, 2);
+        step_action(&mut agg, &reg, PlayerAction::Wait);
+        let s_after = agg.actors.iter().find(|a| a.id == sid).unwrap();
+        assert_eq!(s_after.challenge_until_tick, 0, "bloodstained must immediately clear challenge_until_tick");
+        assert_eq!(s_after.alert_state, AlertState::Alerted, "bloodstained Murderhobo must provoke instant Alerted");
+    }
+
+    // Helper: navigate & smash/open doors & hunt a specific target until dead
+    let hunt_target = |state: &mut GameState, target_id: u64, max_steps: usize| -> Result<(), String> {
+        for step in 0..max_steps {
+            let p = state.player().unwrap().clone();
+            if !p.is_alive() {
+                let target_name = state.actors.iter().find(|a| a.id == target_id).map(|a| a.name.clone()).unwrap_or_default();
+                return Err(format!(
+                    "DIED hunting {target_name} at step {step} in {} (pos {:?}, hp {}/{}, kills={}/{})",
+                    state.region.region_name,
+                    p.footprint,
+                    p.hp,
+                    p.max_hp,
+                    state.telemetry.enemies_killed,
+                    state.telemetry.npcs_killed
+                ));
+            }
+            let Some(tgt) = state.actors.iter().find(|a| a.id == target_id).cloned() else {
+                return Ok(());
+            };
+            if !tgt.is_alive() {
+                return Ok(());
+            }
+            if p.pending_attack.as_ref().is_some_and(|pa| !pa.resolved) {
+                step_action(state, &reg, PlayerAction::Wait);
+                continue;
+            }
+            if p.hp < (p.max_hp * 55) / 100 || p.bleed_turns > 0 {
+                if let Some(cid) = p.inventory.iter_items().find(|i| i.is_consumable()).map(|i| i.instance_id) {
+                    step_action(state, &reg, PlayerAction::UseItem { item_id: cid });
+                    continue;
+                }
+            }
+            if p.hp < (p.max_hp * 75) / 100 && state.can_player_rest() {
+                step_action(state, &reg, PlayerAction::Rest);
+                continue;
+            }
+            // Step out of any active telegraphed sweep hazard if a safe adjacent tile exists
+            let in_hazard = state.actors.iter().any(|a| {
+                a.is_alive()
+                    && a.telegraph.as_ref().is_some_and(|tel| {
+                        tel.target_tiles.iter().any(|&(tx, ty)| p.footprint.contains(tx, ty))
+                    })
+            });
+            if in_hazard {
+                let danger: BTreeSet<(i32, i32)> = state
+                    .actors
+                    .iter()
+                    .filter(|a| a.is_alive())
+                    .filter_map(|a| a.telegraph.as_ref())
+                    .flat_map(|tel| tel.target_tiles.iter().copied())
+                    .collect();
+                let escape_dir = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)]
+                    .into_iter()
+                    .find(|&(dx, dy)| {
+                        let nfp = p.footprint.shifted(dx, dy);
+                        state.grid.can_place_footprint(nfp)
+                            && !state.actors.iter().any(|a| a.is_alive() && a.id != p.id && a.footprint.overlaps(nfp))
+                            && !nfp.tiles().iter().any(|t| danger.contains(t))
+                    })
+                    .or_else(|| {
+                        let cur_overlap = p.footprint.tiles().iter().filter(|t| danger.contains(t)).count();
+                        [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)]
+                            .into_iter()
+                            .filter(|&(dx, dy)| {
+                                let nfp = p.footprint.shifted(dx, dy);
+                                state.grid.can_place_footprint(nfp)
+                                    && !state.actors.iter().any(|a| a.is_alive() && a.id != p.id && a.footprint.overlaps(nfp))
+                                    && nfp.tiles().iter().filter(|t| danger.contains(t)).count() < cur_overlap
+                            })
+                            .min_by_key(|&(dx, dy)| {
+                                let nfp = p.footprint.shifted(dx, dy);
+                                nfp.tiles().iter().filter(|t| danger.contains(t)).count()
+                            })
+                    });
+                if let Some((dx, dy)) = escape_dir {
+                    step_action(state, &reg, PlayerAction::Move { dx, dy });
+                    continue;
+                }
+            }
+            let reach = p.weapon_reach(&reg);
+            if let Some(foe) = state
+                .actors
+                .iter()
+                .filter(|a| {
+                    a.is_alive()
+                        && (a.id == target_id || a.is_hostile_to(&p))
+                        && p.footprint.edge_distance(a.footprint) <= reach
+                })
+                .min_by_key(|a| (p.footprint.edge_distance(a.footprint), a.id))
+                .cloned()
+            {
+                if p.stamina < 16 {
+                    step_action(state, &reg, PlayerAction::Wait);
+                } else {
+                    step_action(state, &reg, PlayerAction::Attack { target_id: foe.id });
+                }
+                continue;
+            }
+            let open_grid = open_doors_grid(&state.grid, None);
+            let other_living: Vec<_> = state
+                .actors
+                .iter()
+                .filter(|a| a.is_alive() && a.id != p.id && a.id != target_id)
+                .cloned()
+                .collect();
+            if let Some((dx, dy)) = rpg_core::ai::next_footprint_step(
+                &open_grid,
+                p.id,
+                p.footprint,
+                tgt.footprint,
+                &other_living,
+            ) {
+                let next_fp = p.footprint.shifted(dx, dy);
+                if let Some(d_id) = state.grid.adjacent_door_id(p.footprint).filter(|&id| {
+                    state.doors.get(&id).is_some_and(|d| !d.broken)
+                        && state
+                            .grid
+                            .door_tiles(id)
+                            .iter()
+                            .any(|&(tx, ty)| next_fp.overlaps(Footprint::new(tx, ty, 1, 1)))
+                }) {
+                    step_action(state, &reg, PlayerAction::SmashDoor { door_id: Some(d_id) });
+                } else {
+                    step_action(state, &reg, PlayerAction::Move { dx, dy });
+                }
+            } else {
+                step_action(state, &reg, PlayerAction::Wait);
+            }
+        }
+        let tgt = state.actors.iter().find(|a| a.id == target_id).unwrap();
+        Err(format!("TIMEOUT hunting {} (alive={}, pos={:?})", tgt.name, tgt.is_alive(), tgt.footprint))
+    };
+
+    // Hunt every non-vermin actor in the dungeon: Corvus, Sentry, Cloister Patrol, Skirmisher, Captain, Quartermaster, Warlord
+    // (Use a fresh bandage/tonic check: pick up Garrison Hall tonic at [33, 51] / [46, 47] if needed, or
+    // grab the nearby anti-plate raven_warhammer at [39, 22] in Garrison Hall before facing Warlord Varek.)
+    let targets = [
+        "dungeon_hermit",
+        "dungeon_sentry",
+        "dungeon_patrol",
+        "skirmisher",
+        "dungeon_captain",
+        "dungeon_quartermaster",
+        "dungeon_warlord",
+    ];
+    for role in targets {
+        if role == "dungeon_warlord" {
+            // Grab the nearby anti-plate raven_warhammer (39, 22) and a spare healing tonic before the boss fight
+            for (item_id, equip, min_y) in [
+                ("raven_warhammer", true, 0),
+                ("apothecary_tonic", false, 45),
+                ("linen_bandage", false, 45),
+            ] {
+                if let Some((iid, gpos)) = state
+                    .ground_items
+                    .iter()
+                    .find(|g| g.item.def_id() == item_id && g.y >= min_y)
+                    .map(|g| (g.item.instance_id, (g.x, g.y)))
+                {
+                    let gfp = Footprint::new(gpos.0, gpos.1, 1, 1);
+                    for _ in 0..80 {
+                        let p = state.player().unwrap().clone();
+                        if p.footprint.edge_distance(gfp) <= 1 {
+                            step_action(&mut state, &reg, PlayerAction::PickupItem { instance_id: iid });
+                            if equip {
+                                step_action(&mut state, &reg, PlayerAction::EquipItem { instance_id: iid, slot: None });
+                            }
+                            break;
+                        }
+                        let open_grid = open_doors_grid(&state.grid, None);
+                        if let Some((dx, dy)) = rpg_core::ai::next_footprint_step(&open_grid, p.id, p.footprint, gfp, &state.actors) {
+                            let next_fp = p.footprint.shifted(dx, dy);
+                            if let Some(d_id) = state.grid.adjacent_door_id(p.footprint).filter(|&id| {
+                                state.doors.get(&id).is_some_and(|d| !d.broken)
+                                    && state.grid.door_tiles(id).iter().any(|&(tx, ty)| next_fp.overlaps(Footprint::new(tx, ty, 1, 1)))
+                            }) {
+                                step_action(&mut state, &reg, PlayerAction::SmashDoor { door_id: Some(d_id) });
+                            } else {
+                                step_action(&mut state, &reg, PlayerAction::Move { dx, dy });
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let tid = state.actors.iter().find(|a| a.role == role).unwrap().id;
+        let hp_in = state.player().unwrap().hp;
+        let res = hunt_target(&mut state, tid, 260);
+        assert!(res.is_ok(), "Murderhobo failed clearing {role} (hp_in={hp_in}): {}", res.unwrap_err());
+    }
+
+    // Grab the Ironcrown Seal after wiping all 7 humanoid/boss actors
+    let goal_pos = reg.dungeon.goal_pos;
+    let goal_fp = Footprint::new(goal_pos[0], goal_pos[1], 1, 1);
+    for _ in 0..100 {
+        let p = state.player().unwrap().clone();
+        if p.footprint.edge_distance(goal_fp) <= 1 {
+            break;
+        }
+        let open_grid = open_doors_grid(&state.grid, None);
+        if let Some((dx, dy)) = rpg_core::ai::next_footprint_step(&open_grid, p.id, p.footprint, goal_fp, &state.actors) {
+            let next_fp = p.footprint.shifted(dx, dy);
+            if let Some(d_id) = state.grid.adjacent_door_id(p.footprint).filter(|&id| {
+                state.doors.get(&id).is_some_and(|d| !d.broken)
+                    && state.grid.door_tiles(id).iter().any(|&(tx, ty)| next_fp.overlaps(Footprint::new(tx, ty, 1, 1)))
+            }) {
+                step_action(&mut state, &reg, PlayerAction::SmashDoor { door_id: Some(d_id) });
+            } else {
+                step_action(&mut state, &reg, PlayerAction::Move { dx, dy });
+            }
+        } else {
+            step_action(&mut state, &reg, PlayerAction::Wait);
+        }
+    }
+    step_action(&mut state, &reg, PlayerAction::PickupNearby);
+
+    let p = state.player().unwrap();
+    let v = state.victory.as_ref().expect("Murderhobo full-clear must trigger VictorySummary");
+    assert_eq!(v.telemetry.npcs_killed, 1);
+    assert_eq!(v.telemetry.enemies_killed, 6, "all 6 hostile non-vermin dungeon foes should be dead");
+    assert!(v.telemetry.doors_smashed >= 3);
+    assert!(v.world_flags.contains(&"bloodstained".to_string()));
+    // Print stats cleanly with --nocapture if desired
+    let vermin_alive = state.actors.iter().filter(|a| a.is_alive() && a.role == "vermin").count();
+    let has_ranged = p
+        .inventory
+        .iter_items()
+        .any(|i| reg.weapons.get(i.def_id()).is_some_and(|w| w.is_ranged));
+    eprintln!(
+        "MURDERHOBO_FULL_CLEAR hp={}/{} kills={} npcs={} doors_smashed={} dmg_dealt={} attacks_made={} vermin_alive={} has_ranged={}",
+        p.hp,
+        p.max_hp,
+        v.telemetry.enemies_killed,
+        v.telemetry.npcs_killed,
+        v.telemetry.doors_smashed,
+        v.telemetry.damage_dealt,
+        v.telemetry.attacks_made,
+        vermin_alive,
+        has_ranged
+    );
+}
+
+#[test]
+fn test_stealth_guard_requires_distraction() {
+    let reg = load_reg();
+
+    // Helper: set up a sneak thief crouched in the shadowed NW corner of Shadow Cloister
+    let setup_cloister = || {
+        let mut s = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+        s.actors[0].footprint = Footprint::new(3, 15, 2, 2);
+        s.actors[0].stealth_active = true;
+        s.recompute_fov();
+        s
+    };
+
+    // 1. Without distraction, EVERY lane toward Door #6 (y = 14, 15, 16) gets spotted!
+    for row_y in [14, 15, 16] {
+        let mut s = setup_cloister();
+        s.actors[0].footprint = Footprint::new(3, row_y, 2, 2);
+        s.recompute_fov();
+        for _ in 0..12 {
+            step_action(&mut s, &reg, PlayerAction::Move { dx: 1, dy: 0 });
+            if s.telemetry.times_spotted > 0 {
+                break;
+            }
+        }
+        assert!(
+            s.telemetry.times_spotted > 0,
+            "sneaking along row y={row_y} toward Door #6 without distraction MUST be spotted"
+        );
+    }
+
+    // 1b. Waiting stationary for 20 turns does NOT make the stationary postern guard leave
+    let mut s_wait = setup_cloister();
+    let guard_id = s_wait
+        .actors
+        .iter()
+        .find(|a| a.footprint.x == 10 && a.footprint.y == 15)
+        .expect("postern guard at [10, 15]")
+        .id;
+    for _ in 0..20 {
+        step_action(&mut s_wait, &reg, PlayerAction::Wait);
+    }
+    let g_after_wait = s_wait.actors.iter().find(|a| a.id == guard_id).unwrap();
+    assert_eq!(g_after_wait.footprint, Footprint::new(10, 15, 2, 2));
+    assert_eq!(g_after_wait.facing, (-1, 0));
+
+    // 1c. South bypass around the baffle wall [10..=14, 18] is physically blocked for 2x2 actors
+    let s_path = setup_cloister();
+    let no_guard_grid = s_path.grid.clone();
+    assert!(
+        !no_guard_grid.can_place_footprint(Footprint::new(12, 17, 2, 2)),
+        "baffle wall at y=18 must prevent sneaking up south behind Door #6"
+    );
+
+    // 2. ShootProp rejects cleanly when a melee weapon is equipped, or prop is non-distractible / out of reach
+    let mut s = setup_cloister();
+    let brazier_id = s
+        .props
+        .iter()
+        .find(|p| p.x == 8 && p.y == 22 && p.distractible)
+        .expect("Cloister Brazier at (8, 22)")
+        .id;
+    let crate_id = s
+        .props
+        .iter()
+        .find(|p| p.x == 12 && p.y == 22 && p.distractible)
+        .expect("Supply Crate at (12, 22)")
+        .id;
+    let pedestal_id = s
+        .props
+        .iter()
+        .find(|p| p.tile_model_id == "relic_pedestal")
+        .expect("relic_pedestal")
+        .id;
+    let far_brazier_id = s
+        .props
+        .iter()
+        .find(|p| p.x == 39 && p.y == 3 && p.distractible)
+        .expect("far vault brazier")
+        .id;
+
+    let arrows_before = s.player().unwrap().ammo_count_for_type("arrow", &reg);
+    let tick_before = s.world_tick;
+    let evs_nobow = step_action(&mut s, &reg, PlayerAction::ShootProp { prop_id: brazier_id });
+    assert_eq!(s.world_tick, tick_before, "rejected ShootProp consumes 0 ticks");
+    assert_eq!(s.player().unwrap().ammo_count_for_type("arrow", &reg), arrows_before);
+    assert!(
+        evs_nobow.iter().any(|e| matches!(
+            e,
+            GameEvent::Info { message, .. } if message.contains("Equip a bow or ranged weapon")
+        )),
+        "expected bow-required message, got {evs_nobow:?}"
+    );
+    assert_eq!(s.props.iter().find(|p| p.id == brazier_id).unwrap().hit_count, 0);
+
+    // Equip hunting_bow
+    let bow_id = s
+        .player()
+        .unwrap()
+        .inventory
+        .iter_items()
+        .find(|i| i.def_id() == "hunting_bow")
+        .expect("hunting_bow")
+        .instance_id;
+    step_action(
+        &mut s,
+        &reg,
+        PlayerAction::EquipItem {
+            instance_id: bow_id,
+            slot: None,
+        },
+    );
+
+    // Reject non-distractible prop
+    let evs_nondis = step_action(&mut s, &reg, PlayerAction::ShootProp { prop_id: pedestal_id });
+    assert!(evs_nondis.iter().any(|e| matches!(
+        e,
+        GameEvent::Info { message, .. } if message.contains("cannot be used as a distraction")
+    )));
+    // Reject out-of-range / no-LOS prop
+    let tick_far = s.world_tick;
+    let evs_far = step_action(&mut s, &reg, PlayerAction::ShootProp { prop_id: far_brazier_id });
+    assert_eq!(s.world_tick, tick_far);
+    assert!(evs_far.iter().any(|e| matches!(e, GameEvent::Info { .. })));
+
+    // 3. Valid ShootProp extinguishes lit brazier, consumes 1 arrow, keeps stealth ON,
+    //    emits PropHit + NoiseEmitted(is_distraction: true), and lures guard away from Door #6
+    assert!(
+        !s.is_tile_in_shadow(8, 22),
+        "lit brazier tile must NOT be in shadow before shooting"
+    );
+    let arrows_pre_shot = s.player().unwrap().ammo_count_for_type("arrow", &reg);
+    let evs_shot = step_action(&mut s, &reg, PlayerAction::ShootProp { prop_id: brazier_id });
+    assert_eq!(
+        s.player().unwrap().ammo_count_for_type("arrow", &reg),
+        arrows_pre_shot - 1,
+        "ShootProp must consume exactly 1 arrow"
+    );
+    assert!(
+        s.player().unwrap().stealth_active,
+        "ShootProp must NOT break stealth"
+    );
+    assert_eq!(s.telemetry.times_spotted, 0);
+
+    let brazier = s.props.iter().find(|p| p.id == brazier_id).unwrap();
+    assert!(brazier.extinguished, "extinguishable brazier must snuff out");
+    assert_eq!(brazier.hit_count, 1);
+    assert_eq!(brazier.effective_light_radius(), 0.0);
+    assert!(
+        s.is_tile_in_shadow(8, 22),
+        "extinguished brazier tile must now be in shadow"
+    );
+
+    assert!(
+        evs_shot.iter().any(|e| matches!(
+            e,
+            GameEvent::PropHit { prop_id, extinguished: true, noise_radius, .. }
+                if *prop_id == brazier_id && *noise_radius >= 12
+        )),
+        "expected PropHit event, got {evs_shot:?}"
+    );
+    assert!(
+        evs_shot.iter().any(|e| matches!(
+            e,
+            GameEvent::NoiseEmitted { is_distraction: true, heard_by, .. }
+                if heard_by.contains(&guard_id)
+        )),
+        "expected NoiseEmitted(is_distraction: true) heard by postern guard, got {evs_shot:?}"
+    );
+
+    let g = s.actors.iter().find(|a| a.id == guard_id).unwrap();
+    assert_eq!(g.alert_state, AlertState::Suspicious);
+    assert_eq!(g.suspicious_target, Some((8, 22)));
+
+    // 4. Verify guard walks down to investigate, dwells scanning (suspicious_wait_until_tick > 0),
+    //    AND player can sneak past to Door #6 (13, 15) with times_spotted == 0!
+    let mut saw_dwell = false;
+    let mut guard_cleared_lane = false;
+    for _ in 0..20 {
+        let g = s.actors.iter().find(|a| a.id == guard_id).unwrap();
+        if g.footprint.y >= 18 {
+            guard_cleared_lane = true;
+        }
+        if g.suspicious_wait_until_tick > 0 {
+            saw_dwell = true;
+            break;
+        }
+        step_action(&mut s, &reg, PlayerAction::Wait);
+        assert_eq!(s.telemetry.times_spotted, 0);
+    }
+    assert!(guard_cleared_lane, "guard must walk south clear of y=14..17");
+    assert!(saw_dwell, "guard must dwell and scan upon reaching the distraction prop");
+
+    // 5. Chain a SECOND distraction while the guard is Suspicious -> redirects suspicious_target
+    let evs_chain = step_action(&mut s, &reg, PlayerAction::ShootProp { prop_id: crate_id });
+    assert!(
+        evs_chain.iter().any(|e| matches!(
+            e,
+            GameEvent::PropHit { prop_id, extinguished: false, .. } if *prop_id == crate_id
+        )),
+        "second non-extinguishable crate hit must emit PropHit(extinguished: false)"
+    );
+    let g_chained = s.actors.iter().find(|a| a.id == guard_id).unwrap();
+    assert_eq!(g_chained.alert_state, AlertState::Suspicious);
+    assert_eq!(g_chained.suspicious_target, Some((12, 22)));
+    assert_eq!(g_chained.suspicious_wait_until_tick, 0, "chained distraction must reset dwell timer");
+
+    // Slip east along y=15 straight to Door #6 (13, 15) unseen!
+    for _ in 0..12 {
+        if s.player().unwrap().footprint == Footprint::new(13, 15, 2, 2) {
+            break;
+        }
+        step_action(&mut s, &reg, PlayerAction::Move { dx: 1, dy: 0 });
+        assert_eq!(
+            s.telemetry.times_spotted, 0,
+            "must sneak past distracted guard to Door #6 unseen! player={:?} guard={:?}",
+            s.player().unwrap().footprint,
+            s.actors.iter().find(|a| a.id == guard_id).unwrap().footprint
+        );
+    }
+    assert_eq!(s.player().unwrap().footprint, Footprint::new(13, 15, 2, 2));
 }

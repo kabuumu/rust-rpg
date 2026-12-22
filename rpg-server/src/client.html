@@ -58,6 +58,15 @@
       background: transparent;
       pointer-events: auto;
     }
+    .hit-btn.stealth-active {
+      box-shadow: 0 0 0 2px #7d9be0, 0 0 9px rgba(125, 155, 224, 0.78);
+    }
+    .hit-btn.stealth-active.stealth-caution {
+      box-shadow: 0 0 0 2px #e6b44c, 0 0 9px rgba(230, 180, 76, 0.78);
+    }
+    .hit-btn.stealth-active.stealth-spotted {
+      box-shadow: 0 0 0 2px #e05a4d, 0 0 9px rgba(224, 90, 77, 0.78);
+    }
     .retro-stage {
       cursor: default;
     }
@@ -183,7 +192,25 @@
       let floatingPopups = [];
       let pendingAlertSignals = [];
       let activeNoiseWaves = [];
+      let activeProjectiles = [];
       let liveDeathIds = new Set();
+      let smoothedActorYaws = new Map();
+      let alertJustSnappedIds = new Set();
+      let hasActiveFacingLerp = false;
+      let shakeStartMs = 0;
+      let shakeUntilMs = 0;
+      let shakeMag = 0;
+      function shortestAngleDelta(from, to) {
+        let d = (to - from) % (Math.PI * 2);
+        if (d > Math.PI) d -= Math.PI * 2;
+        if (d < -Math.PI) d += Math.PI * 2;
+        return d;
+      }
+      function triggerScreenShake(magnitude, durationMs, nowMs = performance.now()) {
+        shakeStartMs = nowMs;
+        shakeUntilMs = Math.max(shakeUntilMs, nowMs + durationMs);
+        shakeMag = Math.max(shakeMag, magnitude);
+      }
       let modalMode = null; // null | "pause" | "paperdoll" | "log" | "journal" | "map" | "archetypes"
       let cursorActionMode = "auto"; // "auto" | "attack" | "talk" | "thievery"
       let shiftHeld = false;
@@ -797,8 +824,12 @@
         }
         for (const btn of hitButtons) {
           const el = document.createElement("button");
-          el.className = "hit-btn";
+          el.className = btn.className ? `hit-btn ${btn.className}` : "hit-btn";
           el.setAttribute("aria-label", btn.id);
+          if (btn.pressed !== undefined) {
+            el.setAttribute("aria-pressed", String(Boolean(btn.pressed)));
+            el.setAttribute("data-active", String(Boolean(btn.pressed)));
+          }
           el.style.left = `${(btn.x / VIRTUAL_W) * 100}%`;
           el.style.top = `${(btn.y / VIRTUAL_H) * 100}%`;
           el.style.width = `${(btn.w / VIRTUAL_W) * 100}%`;
@@ -936,6 +967,10 @@
             return ev.active ? "CROUCHED IN SHADOWS (STEALTH ON)" : "STOOD UP (STEALTH OFF)";
           case "PlayerSpotted":
             return "";
+          case "PropHit": {
+            const lbl = String(ev.label || "PROP").toUpperCase();
+            return ev.extinguished ? `DOUSED ${lbl} (DISTRACTION!)` : `HIT ${lbl} (DISTRACTION!)`;
+          }
           case "NoiseEmitted":
             return "";
           case "ActorPacified":
@@ -953,23 +988,64 @@
         const pNow = getPlayer();
         const trackNoise = Boolean(wasInStealth || (pNow && pNow.stealth_active));
         const delayedAlertIds = new Set();
+        let distractionFlightMs = 0;
+        for (const ev of events) {
+          if (ev && ev.type === "PropHit") {
+            const pOrigin = pNow || (preSnapshot ? Object.values(preSnapshot)[0] : null);
+            const sx = pOrigin ? pOrigin.x + pOrigin.w * 0.5 : ev.x + 0.5;
+            const sz = pOrigin ? pOrigin.y + pOrigin.h * 0.5 : ev.y + 0.5;
+            const ex = ev.x + 0.5;
+            const ez = ev.y + 0.5;
+            const flightMs = Math.max(150, Math.min(280, Math.hypot(ex - sx, ez - sz) * 28));
+            distractionFlightMs = Math.max(distractionFlightMs, flightMs);
+            activeProjectiles.push({
+              sx,
+              sy: 1.25,
+              sz,
+              ex,
+              ey: 0.78,
+              ez,
+              startMs: nowMs,
+              arriveMs: nowMs + flightMs,
+              burstEndMs: nowMs + flightMs + 320,
+              extinguished: Boolean(ev.extinguished),
+            });
+            if (activeProjectiles.length > 8) activeProjectiles.shift();
+            pendingAlertSignals.push({
+              actorId: null,
+              isDistraction: true,
+              wx: ex,
+              wy: 1.45,
+              wz: ez,
+              text: ev.extinguished ? "DOUSED!" : "CLANG!",
+              color: ev.extinguished ? "#ffd166" : "#f5deb3",
+              variant: "active",
+              compact: true,
+              triggerMs: nowMs + flightMs,
+              durationMs: 900,
+            });
+          }
+        }
         for (const ev of events) {
           if (ev && ev.type === "Moved") continue;
           if (ev && ev.type === "NoiseEmitted" && Array.isArray(ev.tiles) && ev.radius > 0) {
-            if (!trackNoise) continue;
-            const triggeredStealthBreak = Boolean(wasInStealth && !(pNow && pNow.stealth_active));
+            const isDistraction = Boolean(ev.is_distraction);
+            if (!trackNoise && !isDistraction) continue;
+            const triggeredStealthBreak = Boolean(!isDistraction && wasInStealth && !(pNow && pNow.stealth_active));
             const tileSet = new Set();
             for (const [tx, ty] of ev.tiles) tileSet.add(`${tx},${ty}`);
             const durationMs = Math.max(420, Math.min(920, ev.radius * 95));
+            const waveDelayMs = isDistraction ? distractionFlightMs : 0;
             activeNoiseWaves.push({
               originX: ev.origin_x,
               originZ: ev.origin_y,
               radius: ev.radius,
               volume: typeof ev.volume === "number" ? ev.volume : 100,
               tileSet,
-              startMs: nowMs,
+              startMs: nowMs + waveDelayMs,
               durationMs,
               triggeredStealthBreak,
+              isDistraction,
             });
             if (activeNoiseWaves.length > 8) activeNoiseWaves.shift();
             const reactions = Array.isArray(ev.reactions) && ev.reactions.length > 0
@@ -987,13 +1063,14 @@
                 const approxSenseR = Math.max(actor.w, actor.h) * 0.5 + 1.5;
                 const hitDist = Math.max(0.4, Math.min(ev.radius + 0.5, centerDist - approxSenseR));
                 const progress = Math.max(0, Math.min(0.96, hitDist / (ev.radius + 0.6)));
-                const delayMs = (1 - Math.sqrt(1 - progress)) * durationMs;
+                const delayMs = waveDelayMs + (1 - Math.sqrt(1 - progress)) * durationMs;
                 if (rx.turned) {
                   const isAlert = actor.alert_state === "Alerted";
                   const pre = preSnapshot && preSnapshot[actorId] ? preSnapshot[actorId] : null;
                   delayedAlertIds.add(actorId);
                   pendingAlertSignals.push({
                     actorId,
+                    isDistraction,
                     wx: acx,
                     wy: 2.35,
                     wz: acz,
@@ -1011,6 +1088,7 @@
                   // Faint rustle: does NOT turn the enemy; pops a subtle muted '?' pulse
                   pendingAlertSignals.push({
                     actorId: null,
+                    isDistraction,
                     wx: acx,
                     wy: 2.25,
                     wz: acz,
@@ -1054,12 +1132,14 @@
                 const sz = Math.max(hailer.w, hailer.h);
                 floatingPopups.push({
                   wx: hailer.x + hailer.w * 0.5,
-                  wy: sz >= 3 ? 3.05 : 2.35,
+                  wy: sz >= 3 ? 3.35 : 2.65,
                   wz: hailer.y + hailer.h * 0.5,
                   text: "HOLD! [T] PARLEY",
                   color: "#ffd166",
                   variant: "active",
                   compact: false,
+                  isHail: true,
+                  actorId: hailer.id,
                   startMs: nowMs,
                   durationMs: 3200,
                 });
@@ -1164,23 +1244,41 @@
                 const pRatio = (nowMs - fp.startMs) / fp.durationMs;
                 const pt = window.SceneRenderer.worldToVirtual(fp.wx, fp.wy + pRatio * 0.75, fp.wz);
                 if (pt) {
-                  const tx = Math.round(pt.vx);
-                  let ty = Math.round(pt.vy);
                   const pw = fp.compact ? Math.max(12, measureText(fp.text) + 8) : Math.max(20, measureText(fp.text) + 10);
+                  const ph = 11;
+                  const bx = Math.max(6, Math.min(VIRTUAL_W - pw - 6, Math.round(pt.vx - pw * 0.5)));
+                  const tx = bx + Math.floor(pw * 0.5);
+                  let ty = Math.round(pt.vy);
+                  if (fp.isHail && fp.actorId != null) {
+                    const hailActor = (state.actors || []).find((a) => a.id === fp.actorId && a.alive);
+                    if (hailActor && hailActor.challenged_player && hailActor.can_parley) {
+                      const bSize = Math.max(hailActor.w, hailActor.h);
+                      const badgePt = window.SceneRenderer.worldToVirtual(
+                        hailActor.x + hailActor.w * 0.5,
+                        bSize >= 3 ? 2.95 : 2.25,
+                        hailActor.y + hailActor.h * 0.5
+                      );
+                      if (badgePt) {
+                        const badgeTop = Math.max(6, Math.min(VIRTUAL_H - 12 - 6, Math.round(badgePt.vy) - 6));
+                        const maxPopupBottom = badgeTop - 3;
+                        ty = Math.min(ty, maxPopupBottom - (ph - 3));
+                      }
+                    }
+                  }
                   for (const prev of placed) {
                     if (Math.abs(tx - prev.tx) < (pw + prev.pw) * 0.5 + 2 && Math.abs(ty - prev.ty) < 12) {
                       ty = prev.ty - 13;
                     }
                   }
-                  ty = Math.max(18, ty);
-                  placed.push({ tx, ty, pw });
-                  drawNineSliceFrame(Math.round(tx - pw * 0.5), ty - 3, pw, 11, {
+                  const by = Math.max(6, Math.min(VIRTUAL_H - ph - 6, ty - 3));
+                  placed.push({ tx, ty: by + 3, pw });
+                  drawNineSliceFrame(bx, by, pw, ph, {
                     variant: fp.variant || "iron",
                     bg: fp.variant === "alert" ? "rgba(44, 14, 14, 0.96)" : fp.variant === "active" ? "rgba(40, 28, 12, 0.96)" : "rgba(14, 16, 22, 0.92)",
                     rivets: false,
                     thin: true,
                   });
-                  drawText(fp.text, tx, ty, fp.color, "#07080c", "center");
+                  drawText(fp.text, tx, by + 3, fp.color, "#07080c", "center");
                 }
               }
             }
@@ -1295,7 +1393,7 @@
         const dlgKey = state.active_dialogue
           ? `${state.active_dialogue.npc_id}:${state.active_dialogue.node_id}:${(state.active_dialogue.choices || []).length}`
           : "nodlg";
-        const key = `${modalMode || "none"}|${cursorActionMode}|${dlgKey}|${scaleMode}|${hitButtons.map((b) => `${b.id}@${b.x},${b.y},${b.w},${b.h}`).join("|")}`;
+        const key = `${modalMode || "none"}|${cursorActionMode}|${dlgKey}|${scaleMode}|${hitButtons.map((b) => `${b.id}@${b.x},${b.y},${b.w},${b.h}:${b.className || ""}`).join("|")}`;
         syncHitLayer(key);
 
         const primaryQuest = Array.isArray(state.quests) && state.quests.length > 0 ? state.quests[0] : null;
@@ -1655,6 +1753,17 @@
         return 0;
       }
 
+      function getPlayerPersuasionSkill(p) {
+        if (p && typeof p.persuasion_skill === "number") {
+          return p.persuasion_skill;
+        }
+        if (state && Array.isArray(state.archetypes) && state.archetype_id) {
+          const arch = state.archetypes.find((a) => a.role === state.archetype_id || a.id === state.archetype_id);
+          if (arch && typeof arch.persuasion_skill === "number") return arch.persuasion_skill;
+        }
+        return 0;
+      }
+
       function getLockpickOdds(doorInfo) {
         const dc = doorInfo && typeof doorInfo.lock_dc === "number" ? doorInfo.lock_dc : 50;
         const eff = getPlayerEffectiveStealth();
@@ -1689,6 +1798,12 @@
             const isDiag = dir.length === 2;
             drawGlyphPixels(cx, cy, isDiag ? SWORD_DIAG_NE : SWORD_CARD_E, pal, dirTransform(dir));
           }
+        } else if (kind === "distract") {
+          const canShoot = Boolean(intent && intent.isRanged && intent.inRange && intent.hasLos);
+          const dPal = canShoot
+            ? { "#": "#07080c", "R": "#f2c14e", "B": "#ff9842", "W": "#fff1c2" }
+            : { "#": "#07080c", "R": "#8f7a68", "B": "#a89886", "W": "#d8cfc4" };
+          drawGlyphPixels(cx, cy, GLYPH_RETICLE, dPal, null);
         } else if (kind === "talk") {
           drawGlyphPixels(cx, cy, GLYPH_TALK, pal, null);
         } else if (kind === "pick") {
@@ -2382,25 +2497,29 @@
         let eyeBg = "#12141b";
         let eyeLabel = "STANDING";
         let eyeColor = UI_PAL.muted;
+        let eyeBtnClass = "";
         if (rawStatus === "SPOTTED") {
           eyeGlyph = GLYPH_EYE_SPOTTED;
           eyeVariant = "alert";
-          eyeBg = "#341414";
+          eyeBg = "#461818";
           eyeLabel = "SPOTTED";
           eyeColor = UI_PAL.crimson;
+          if (sneaking) eyeBtnClass = "stealth-active stealth-spotted";
         } else if (sneaking) {
           if (inShadow && rawStatus !== "CAUTION") {
             eyeGlyph = GLYPH_EYE_HIDDEN;
             eyeVariant = "stealth";
-            eyeBg = "#182038";
+            eyeBg = "#1f2e54";
             eyeLabel = "HIDDEN";
             eyeColor = UI_PAL.indigo;
+            eyeBtnClass = "stealth-active";
           } else {
             eyeGlyph = GLYPH_EYE_CAUTION;
             eyeVariant = "active";
-            eyeBg = "#302412";
+            eyeBg = "#402e12";
             eyeLabel = "IN LIGHT";
             eyeColor = UI_PAL.amber;
+            eyeBtnClass = "stealth-active stealth-caution";
           }
         }
         const ex = 46, ey = 214, ew = 16, eh = 16;
@@ -2411,13 +2530,26 @@
           rivets: false,
           thin: true,
         });
+        if (sneaking) {
+          hudCtx.fillStyle = rawStatus === "SPOTTED" ? "#ff7d70" : (inShadow && rawStatus !== "CAUTION" ? "#a6c2ff" : "#ffd670");
+          hudCtx.fillRect(ex + 1, ey + 1, ew - 2, 1);
+          hudCtx.fillRect(ex + 1, ey + eh - 2, ew - 2, 1);
+          hudCtx.fillRect(ex + 1, ey + 1, 1, eh - 2);
+          hudCtx.fillRect(ex + ew - 2, ey + 1, 1, eh - 2);
+        }
         drawGlyphPixels(ex + 8, ey + 8, eyeGlyph, pal, null);
+        if (sneaking) {
+          hudCtx.fillStyle = rawStatus === "SPOTTED" ? "#ff7d70" : (inShadow && rawStatus !== "CAUTION" ? "#a6c2ff" : "#ffd670");
+          hudCtx.fillRect(ex + 12, ey + 2, 2, 2);
+        }
         hitButtons.push({
           id: "toggle-stealth",
           x: ex,
           y: ey,
           w: ew,
           h: eh,
+          className: eyeBtnClass,
+          pressed: sneaking,
           onClick: () => sendAction({ type: "ToggleStealth" }),
         });
         if (eyeHov) {
@@ -2582,18 +2714,53 @@
             || vis[a.y * w + a.x]
             || vis[(a.y + a.h - 1) * w + (a.x + a.w - 1)];
           if (!isVis) continue;
-          const isHovered = mouseIntent && mouseIntent.target && mouseIntent.target.id === a.id;
+          const isHovered = Boolean(
+            mouseIntent
+            && (mouseIntent.kind === "attack" || mouseIntent.kind === "talk")
+            && mouseIntent.target
+            && mouseIntent.target.id === a.id
+          );
           const actorSize = Math.max(a.w, a.h);
           if (!a.is_player && a.is_friendly_npc && a.quest_marker && !state.active_dialogue) {
             const pt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, 2.25, a.y + a.h * 0.5);
             if (pt) {
-              const mx = Math.round(pt.vx);
-              const my = Math.round(pt.vy);
+              const bx = Math.max(6, Math.min(VIRTUAL_W - 12 - 6, Math.round(pt.vx) - 6));
+              const by = Math.max(6, Math.min(VIRTUAL_H - 12 - 6, Math.round(pt.vy) - 6));
               const sym = a.quest_marker === "available" ? "!" : "?";
               const col = a.quest_marker === "active" ? UI_PAL.muted : UI_PAL.amber;
               const variant = a.quest_marker === "active" ? "iron" : "active";
-              drawNineSliceFrame(mx - 6, my - 6, 12, 12, { variant, bg: "rgba(18, 20, 26, 0.92)", rivets: false, thin: true });
-              drawText(sym, mx, my - 3, col, "#07080c", "center");
+              drawNineSliceFrame(bx, by, 12, 12, { variant, bg: "rgba(18, 20, 26, 0.92)", rivets: false, thin: true });
+              drawText(sym, bx + 6, by + 3, col, "#07080c", "center");
+            }
+          }
+          if (!a.is_player && !a.is_friendly_npc && !isHovered && !state.active_dialogue) {
+            const isChallenging = Boolean(a.challenged_player && a.can_parley);
+            const showAlertBadge = isChallenging || (state.zone_id === "Dungeon" && (a.alert_state === "Suspicious" || a.alert_state === "Alerted"));
+            if (showAlertBadge) {
+              const badgeY = actorSize >= 3 ? 2.95 : 2.25;
+              const pt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, badgeY, a.y + a.h * 0.5);
+              if (pt) {
+                const mx = Math.round(pt.vx);
+                const my = Math.round(pt.vy);
+                if (isChallenging) {
+                  const lbl = "[T]";
+                  const bw = Math.max(18, measureText(lbl) + 6);
+                  const bx = Math.max(6, Math.min(VIRTUAL_W - bw - 6, mx - Math.floor(bw * 0.5)));
+                  const by = Math.max(6, Math.min(VIRTUAL_H - 12 - 6, my - 6));
+                  drawNineSliceFrame(bx, by, bw, 12, { variant: "active", bg: "rgba(28, 22, 12, 0.94)", rivets: false, thin: true });
+                  drawText(lbl, bx + Math.floor(bw * 0.5), by + 3, UI_PAL.amber, "#07080c", "center");
+                } else if (a.alert_state === "Suspicious") {
+                  const bx = Math.max(6, Math.min(VIRTUAL_W - 12 - 6, mx - 6));
+                  const by = Math.max(6, Math.min(VIRTUAL_H - 12 - 6, my - 6));
+                  drawNineSliceFrame(bx, by, 12, 12, { variant: "active", bg: "rgba(18, 20, 26, 0.92)", rivets: false, thin: true });
+                  drawText("?", bx + 6, by + 3, UI_PAL.amber, "#07080c", "center");
+                } else {
+                  const bx = Math.max(6, Math.min(VIRTUAL_W - 12 - 6, mx - 6));
+                  const by = Math.max(6, Math.min(VIRTUAL_H - 12 - 6, my - 6));
+                  drawNineSliceFrame(bx, by, 12, 12, { variant: "alert", bg: "rgba(28, 12, 12, 0.94)", rivets: false, thin: true });
+                  drawText("!", bx + 6, by + 3, UI_PAL.crimson, "#07080c", "center");
+                }
+              }
             }
           }
           if (a.guarding) {
@@ -2612,9 +2779,11 @@
               } else if (a.disposition === "Pacified") {
                 line2 = `PACIFIED \u00b7 HP ${a.hp}/${a.max_hp}`;
               } else {
+                const isPatrolling = Boolean(Array.isArray(a.patrol_waypoints) && a.patrol_waypoints.length > 1);
                 const parts = [`HP ${a.hp}/${a.max_hp}`];
                 if (a.alert_state === "Unaware") {
                   parts.push("UNAWARE");
+                  if (isPatrolling) parts.push("PATROL");
                   variant = "stealth";
                 } else if (a.alert_state === "Suspicious") {
                   parts.push("SUSPICIOUS");
@@ -2623,12 +2792,45 @@
                   parts.push("ALERT");
                   variant = "alert";
                 }
-                if (mouseIntent && mouseIntent.isBackstab && mouseIntent.target && mouseIntent.target.id === a.id) {
+                if (mouseIntent && mouseIntent.isBackstab && mouseIntent.kind === "attack" && mouseIntent.target && mouseIntent.target.id === a.id) {
                   parts.push("BACKSTAB");
-                } else if (a.can_parley && a.alert_state !== "Alerted") {
+                } else if (cursorActionMode !== "attack" && a.challenged_player && a.can_parley) {
+                  parts.push("HAILING \u00b7 [T] PARLEY");
+                  variant = "active";
+                } else if (cursorActionMode !== "attack" && a.can_parley && a.alert_state !== "Alerted") {
                   parts.push("[T] PARLEY");
                 }
                 line2 = parts.join(" \u00b7 ");
+              }
+              drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 4, { align: "center", variant });
+            }
+          }
+        }
+        // Hover tooltip for distractible props (braziers, barrels, crates, etc.)
+        if (mouseIntent && mouseIntent.kind === "distract" && mouseIntent.target && !state.active_dialogue) {
+          const pr = mouseIntent.target;
+          const pIdx = pr.y * state.width + pr.x;
+          if (vis[pIdx]) {
+            const pt = window.SceneRenderer.worldToVirtual(pr.x + 0.5, 1.45, pr.y + 0.5);
+            if (pt) {
+              const line1 = String(pr.distraction_label || "PROP").toUpperCase();
+              const isLit = Boolean(pr.extinguishable && !pr.extinguished);
+              const nRad = pr.distraction_noise_radius || 0;
+              let line2;
+              let variant = "active";
+              if (!mouseIntent.isRanged) {
+                line2 = "EQUIP BOW TO DISTRACT";
+                variant = "iron";
+              } else if (!mouseIntent.inRange) {
+                line2 = `OUT OF RANGE (${mouseIntent.eDist}/${mouseIntent.reach}T)`;
+                variant = "alert";
+              } else if (!mouseIntent.hasLos) {
+                line2 = "NO LINE OF SIGHT";
+                variant = "alert";
+              } else {
+                line2 = isLit
+                  ? `DOUSE \u00b7 ${nRad}T NOISE`
+                  : `DISTRACT \u00b7 ${nRad}T NOISE`;
               }
               drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 4, { align: "center", variant });
             }
@@ -2660,8 +2862,8 @@
           if (pt) {
             const label = "GUARD";
             const tw = measureText(label) + 10;
-            const tx = Math.max(4, Math.min(VIRTUAL_W - tw - 4, Math.round(pt.vx - tw * 0.5)));
-            const ty = Math.max(18, Math.round(pt.vy - 11));
+            const tx = Math.max(6, Math.min(VIRTUAL_W - tw - 6, Math.round(pt.vx - tw * 0.5)));
+            const ty = Math.max(6, Math.min(VIRTUAL_H - 11 - 6, Math.round(pt.vy - 11)));
             drawNineSliceFrame(tx, ty, tw, 11, { variant: "stealth", bg: "rgba(14, 18, 28, 0.94)", rivets: false, thin: true });
             drawText(label, tx + Math.floor(tw * 0.5), ty + 3, "#a9d7ff", "#07080c", "center");
           }
@@ -3493,7 +3695,55 @@
               ...(overrides[sig.actorId] || {}),
               facing: sig.prevFacing,
             };
+            const fx = sig.prevFacing[0] || 0;
+            const fy = sig.prevFacing[1] || 0;
+            if (fx !== 0 || fy !== 0) {
+              smoothedActorYaws.set(sig.actorId, { yaw: Math.atan2(fx, fy), lastMs: performance.now() });
+            }
           }
+        }
+        return overrides;
+      }
+
+      function applySmoothedFacingYaws(overrides) {
+        hasActiveFacingLerp = false;
+        if (!state || !Array.isArray(state.actors)) return overrides;
+        const nowMs = performance.now();
+        const heldIds = new Set();
+        for (const sig of pendingAlertSignals) {
+          if (sig.actorId != null) heldIds.add(sig.actorId);
+        }
+        const liveIds = new Set();
+        for (const a of state.actors) {
+          if (!a.alive || a.is_player) continue;
+          liveIds.add(a.id);
+          const ov = overrides[a.id];
+          const f = (ov && Array.isArray(ov.facing)) ? ov.facing : a.facing;
+          if (!Array.isArray(f) || (f[0] === 0 && f[1] === 0)) continue;
+          const targetYaw = Math.atan2(f[0] || 0, f[1] || 0);
+          const isAlertHold = heldIds.has(a.id);
+          const isJustSnapped = alertJustSnappedIds.has(a.id);
+          const isCombatAnim = Boolean(ov && (ov.animType === "attack" || ov.animType === "windup" || ov.animType === "stagger"));
+          const prev = smoothedActorYaws.get(a.id);
+          if (!prev || isAlertHold || isJustSnapped || isCombatAnim) {
+            smoothedActorYaws.set(a.id, { yaw: targetYaw, lastMs: nowMs });
+            if (isJustSnapped) alertJustSnappedIds.delete(a.id);
+            continue;
+          }
+          const dt = Math.min(0.08, Math.max(0.001, (nowMs - prev.lastMs) / 1000));
+          const delta = shortestAngleDelta(prev.yaw, targetYaw);
+          if (Math.abs(delta) > 0.01) {
+            const alpha = 1 - Math.exp(-9.5 * dt);
+            const nextYaw = prev.yaw + delta * alpha;
+            smoothedActorYaws.set(a.id, { yaw: nextYaw, lastMs: nowMs });
+            overrides[a.id] = { ...(ov || {}), yawOverride: nextYaw };
+            hasActiveFacingLerp = true;
+          } else {
+            smoothedActorYaws.set(a.id, { yaw: targetYaw, lastMs: nowMs });
+          }
+        }
+        for (const id of smoothedActorYaws.keys()) {
+          if (!liveIds.has(id)) smoothedActorYaws.delete(id);
         }
         return overrides;
       }
@@ -3509,7 +3759,7 @@
               };
             }
           }
-          return applyPendingFacingHolds(overrides);
+          return applySmoothedFacingYaws(applyPendingFacingHolds(overrides));
         }
         const actors = getDisplayActors();
         const sampledPositions = new Map();
@@ -3583,7 +3833,7 @@
           }
           overrides[imp.defenderId] = cur;
         }
-        return applyPendingFacingHolds(overrides);
+        return applySmoothedFacingYaws(applyPendingFacingHolds(overrides));
       }
 
       function updateAnimStatus() {
@@ -3668,9 +3918,18 @@
             };
           }
         }
+        const nowMs = performance.now();
+        let shakeOffX = 0;
+        let shakeOffZ = 0;
+        if (nowMs < shakeUntilMs && shakeMag > 0) {
+          const tRem = Math.max(0, 1 - (nowMs - shakeStartMs) / Math.max(1, shakeUntilMs - shakeStartMs));
+          const amp = shakeMag * tRem;
+          shakeOffX = Math.sin(nowMs * 0.17) * amp;
+          shakeOffZ = Math.cos(nowMs * 0.23) * amp;
+        }
         window.SceneRenderer.render(gameCanvas, renderState, {
-          camX,
-          camZ,
+          camX: camX + shakeOffX,
+          camZ: camZ + shakeOffZ,
           zoomPreset,
           pixelScale,
           hoverTile: isAnyModalOpen() ? null : hoverTile,
@@ -3680,7 +3939,8 @@
           liveDeathIds,
           showVisionCones: shiftHeld || altHeld,
           activeNoiseWaves,
-          nowMs: performance.now(),
+          activeProjectiles,
+          nowMs,
         });
         updateAnimStatus();
       }
@@ -3715,6 +3975,36 @@
         if (Math.hypot(sdx, sdy) < 0.001) return "";
         const oct = ((Math.round(Math.atan2(sdy, sdx) / (Math.PI / 4)) % 8) + 8) % 8;
         return ["E", "SE", "S", "SW", "W", "NW", "N", "NE"][oct];
+      }
+
+      function hasClearLosToTile(fromFp, tx, ty) {
+        if (!state || !fromFp) return false;
+        const blocksSight = (gx, gy) => {
+          if (gx < 0 || gy < 0 || gx >= state.width || gy >= state.height) return true;
+          const t = state.tiles[gy * state.width + gx];
+          return t === "Wall" || t === "Pillar" || (t && typeof t === "object" && t.LinkedDoor && !t.LinkedDoor.open);
+        };
+        const bresenham = (x0, y0, x1, y1) => {
+          let x = x0, y = y0;
+          const dx = Math.abs(x1 - x0);
+          const dy = -Math.abs(y1 - y0);
+          const sx = x0 < x1 ? 1 : -1;
+          const sy = y0 < y1 ? 1 : -1;
+          let err = dx + dy;
+          while (true) {
+            if (x === x1 && y === y1) return true;
+            if (!(x === x0 && y === y0) && blocksSight(x, y)) return false;
+            const e2 = 2 * err;
+            if (e2 >= dy) { err += dy; x += sx; }
+            if (e2 <= dx) { err += dx; y += sy; }
+          }
+        };
+        for (let oy = 0; oy < fromFp.h; oy++) {
+          for (let ox = 0; ox < fromFp.w; ox++) {
+            if (bresenham(fromFp.x + ox, fromFp.y + oy, tx, ty)) return true;
+          }
+        }
+        return false;
       }
 
       function resolveMouseIntent(vx, vy) {
@@ -3768,11 +4058,17 @@
           const tcz = targetActor.y + targetActor.h * 0.5;
           const screenDir = computeScreenDir(px, pz, tcx, tcz);
           const isFriendlyLike = Boolean(targetActor.is_friendly_npc || targetActor.disposition === "Pacified");
+          const playerHasWeaponEquipped = Boolean((p.equipment && p.equipment.main_hand) || p.visual_main_hand);
+          const playerPersuasion = getPlayerPersuasionSkill(p);
+          const shouldAutoTalk = Boolean(
+            isFriendlyLike
+            || (targetActor.can_parley && (!playerHasWeaponEquipped || (targetActor.challenged_player && playerPersuasion >= 40)))
+          );
           const verb = cursorActionMode === "attack"
             ? "attack"
             : cursorActionMode === "talk"
               ? "talk"
-              : (isFriendlyLike ? "talk" : "attack");
+              : (shouldAutoTalk ? "talk" : "attack");
           if (verb === "talk") {
             const talkRange = (targetActor.is_friendly_npc || targetActor.disposition === "Pacified") ? 2 : 6;
             if (eDist <= talkRange) {
@@ -3832,7 +4128,8 @@
           }
         }
 
-        // 2. LinkedDoor (floor tile OR 3D vertical door-leaf hit-test, strictly gated to visible/explored tiles)
+        // 2. LinkedDoor (direct floor tile checked before props; 3D vertical leaf scan runs after distractible props
+        //    so a lit brazier/barrel in front of a closed door stays clickable)
         let doorHitTx = -1;
         let doorHitTy = -1;
         const vis = state.visible || [];
@@ -3845,6 +4142,73 @@
             doorHitTy = ty;
           }
         }
+
+        // 2b. Distractible props (visible footprint tile OR 3D vertical hit-test)
+        if (doorHitTx < 0 && Array.isArray(state.props) && state.props.length > 0) {
+          const sw = state.width;
+          let hitProp = state.props.find(
+            (pr) => pr && pr.distractible && pr.id > 0
+              && pr.x === tx && pr.y === ty
+              && pr.x >= 0 && pr.y >= 0 && pr.x < sw && pr.y < state.height
+              && vis[pr.y * sw + pr.x]
+          ) || null;
+          if (!hitProp && window.SceneRenderer.worldToVirtual) {
+            let bestPropDist = Infinity;
+            for (const pr of state.props) {
+              if (!pr || !pr.distractible || !pr.id) continue;
+              if (pr.x < 0 || pr.y < 0 || pr.x >= sw || pr.y >= state.height) continue;
+              if (!vis[pr.y * sw + pr.x]) continue;
+              for (const hy of [0.35, 0.70, 1.05, 1.35]) {
+                const pt = window.SceneRenderer.worldToVirtual(pr.x + 0.5, hy, pr.y + 0.5);
+                if (pt) {
+                  const d = Math.hypot(pt.vx - vx, pt.vy - vy);
+                  if (d < 17 && d < bestPropDist) {
+                    bestPropDist = d;
+                    hitProp = pr;
+                  }
+                }
+              }
+            }
+          }
+          if (hitProp) {
+            const ex = Math.max(0, hitProp.x - (p.x + p.w - 1), p.x - hitProp.x);
+            const ey = Math.max(0, hitProp.y - (p.y + p.h - 1), p.y - hitProp.y);
+            const eDist = Math.max(ex, ey);
+            const reach = Math.max(1, p.weapon_reach || 1);
+            const isRanged = Boolean(p.weapon_is_ranged);
+            const inRange = eDist <= reach;
+            const hasLos = hasClearLosToTile(p, hitProp.x, hitProp.y);
+            const rawLbl = String(hitProp.distraction_label || "PROP").toUpperCase();
+            let label;
+            if (!isRanged) {
+              label = "DISTRACT (BOW)";
+            } else if (!inRange) {
+              label = "OUT OF RANGE";
+            } else if (!hasLos) {
+              label = "NO LOS";
+            } else {
+              label = (hitProp.extinguishable && !hitProp.extinguished)
+                ? `DOUSE ${rawLbl}`
+                : `SHOOT ${rawLbl}`;
+            }
+            return {
+              kind: "distract",
+              isRanged,
+              inRange,
+              hasLos,
+              eDist,
+              reach,
+              target: hitProp,
+              tile: { x: hitProp.x, y: hitProp.y },
+              dx: Math.sign(hitProp.x + 0.5 - px),
+              dy: Math.sign(hitProp.y + 0.5 - pz),
+              screenDir: computeScreenDir(px, pz, hitProp.x + 0.5, hitProp.y + 0.5),
+              action: { type: "ShootProp", prop_id: hitProp.id },
+              label,
+            };
+          }
+        }
+
         if (doorHitTx < 0 && window.SceneRenderer.worldToVirtual) {
           let bestDoorDist = Infinity;
           const sw = state.width;
@@ -4124,7 +4488,7 @@
         hoverTile = (nextIntent.kind !== "ui" && picked) ? picked : null;
         mouseIntent = nextIntent;
         updateCursorStatus(nextIntent);
-        const intentKey = `${nextIntent.kind}:${nextIntent.dx}:${nextIntent.dy}:${nextIntent.screenDir}:${nextIntent.dest ? `${nextIntent.dest.x},${nextIntent.dest.y}` : ""}:${nextIntent.target ? nextIntent.target.id : ""}:${hoverTile ? `${hoverTile.x},${hoverTile.y}` : ""}`;
+        const intentKey = `${nextIntent.kind}:${nextIntent.dx}:${nextIntent.dy}:${nextIntent.screenDir}:${nextIntent.dest ? `${nextIntent.dest.x},${nextIntent.dest.y}` : ""}:${nextIntent.target ? nextIntent.target.id : ""}:${nextIntent.tile ? `${nextIntent.tile.x},${nextIntent.tile.y}` : ""}:${hoverTile ? `${hoverTile.x},${hoverTile.y}` : ""}`;
         if (forceScene || intentKey !== lastIntentKey) {
           lastIntentKey = intentKey;
           renderScene();
@@ -4175,7 +4539,12 @@
         playbackTimeline = null;
         floatingPopups = [];
         pendingAlertSignals = [];
+        smoothedActorYaws.clear();
+        alertJustSnappedIds.clear();
+        shakeUntilMs = 0;
+        shakeMag = 0;
         activeNoiseWaves.length = 0;
+        activeProjectiles.length = 0;
         liveDeathIds.clear();
         if (window.RagdollPhysics) window.RagdollPhysics.clear();
         const p = getPlayer();
@@ -4238,8 +4607,8 @@
           if (action && action.type === "ToggleStealth") {
             const postP = getPlayer();
             if (!postP || !postP.stealth_active) {
-              activeNoiseWaves.length = 0;
-              pendingAlertSignals = [];
+              activeNoiseWaves = activeNoiseWaves.filter((w) => w.isDistraction);
+              pendingAlertSignals = pendingAlertSignals.filter((sig) => sig.isDistraction);
             }
           }
           // Auto-clear lockpick mode once the targeted door is unlocked
@@ -4258,9 +4627,14 @@
             hoverTile = null;
             mouseIntent = null;
             lastIntentKey = "";
+            smoothedActorYaws.clear();
+            alertJustSnappedIds.clear();
+            shakeUntilMs = 0;
+            shakeMag = 0;
             liveDeathIds.clear();
             pendingAlertSignals = [];
             activeNoiseWaves.length = 0;
+            activeProjectiles.length = 0;
             attackZoneByKey.clear();
             lastStrikeZones.length = 0;
             if (window.RagdollPhysics) window.RagdollPhysics.clear();
@@ -4296,16 +4670,26 @@
           }
 
           const pendingImpacts = [];
+          const diedIds = new Set();
+          let doorBroken = false;
           for (const ev of (data.events || [])) {
             if (ev && ev.type === "ActorDied") {
               liveDeathIds.add(ev.actor_id);
+              diedIds.add(ev.actor_id);
             }
+            if (ev && ev.type === "DoorDamaged" && ev.broken) {
+              doorBroken = true;
+            }
+          }
+          for (const ev of (data.events || [])) {
             if (ev && ev.type === "AttackResolved") {
               const pre = preSnapshot[ev.defender_id] || { hp: 1, alive: true, x: 0, y: 0, w: 1, h: 1 };
               const strikeZone = getOrRollStrikeZone(ev.attacker_id, ev.tick);
               const blocked = Boolean(ev.outcome && ev.outcome.blocked);
               const parried = Boolean(ev.outcome && ev.outcome.parried);
               const interrupted = Boolean(ev.outcome && ev.outcome.interrupted);
+              const dmg = ev.outcome ? ev.outcome.total_damage : 0;
+              const lethal = Boolean(diedIds.has(ev.defender_id) || (pre.alive && dmg >= pre.hp));
               lastStrikeZones.push({
                 tick: ev.tick,
                 attackerId: ev.attacker_id,
@@ -4320,7 +4704,8 @@
                 impactTick: ev.impact_tick || (ev.tick + 1),
                 preHp: pre.hp,
                 preAlive: pre.alive,
-                damage: ev.outcome ? ev.outcome.total_damage : 0,
+                damage: dmg,
+                lethal,
                 strikeZone,
                 blocked,
                 parried,
@@ -4371,7 +4756,7 @@
               endTick: state.world_tick,
               ticksPerMs: Math.max(0.145, span / 950),
               lastMs: performance.now(),
-              hitstopUntil: 0,
+              hitstopUntil: doorBroken ? performance.now() + 70 : 0,
               pendingImpacts,
               preActors,
               preDecals,
@@ -4379,8 +4764,14 @@
               tracksById,
               preById,
             };
+            if (doorBroken) {
+              triggerScreenShake(0.14, 155);
+            }
             displayTick = prevTick;
           } else {
+            if (doorBroken) {
+              triggerScreenShake(0.14, 155);
+            }
             playbackTimeline = null;
             displayTick = state ? state.world_tick : 0;
           }
@@ -4424,7 +4815,12 @@
           camInit = false;
           liveDeathIds.clear();
           pendingAlertSignals = [];
+          smoothedActorYaws.clear();
+          alertJustSnappedIds.clear();
+          shakeUntilMs = 0;
+          shakeMag = 0;
           activeNoiseWaves.length = 0;
+          activeProjectiles.length = 0;
           attackZoneByKey.clear();
           lastStrikeZones.length = 0;
           if (window.RagdollPhysics) window.RagdollPhysics.clear();
@@ -4775,7 +5171,10 @@
             for (const imp of playbackTimeline.pendingImpacts) {
               if (!imp.triggered && displayTick >= imp.impactTick) {
                 imp.triggered = true;
-                playbackTimeline.hitstopUntil = nowMs + 45;
+                playbackTimeline.hitstopUntil = nowMs + (imp.lethal ? 72 : 45);
+                if (imp.lethal) {
+                  triggerScreenShake(0.14, 160, nowMs);
+                }
                 floatingPopups.push({
                   wx: imp.wx,
                   wy: imp.wy,
@@ -4854,6 +5253,7 @@
                 durationMs: sig.durationMs,
               });
               // Snap enemy facing and vision cone on the exact frame the ripple hits
+              if (sig.actorId != null) alertJustSnappedIds.add(sig.actorId);
               needsRender = true;
               needsHud = true;
             } else {
@@ -4865,12 +5265,25 @@
         if (activeNoiseWaves.length > 0) {
           const stealthOn = Boolean(p && p.stealth_active);
           activeNoiseWaves = activeNoiseWaves.filter(
-            (w) => (nowMs - w.startMs) < w.durationMs && (stealthOn || w.triggeredStealthBreak)
+            (w) => (nowMs - w.startMs) < w.durationMs && (stealthOn || w.triggeredStealthBreak || w.isDistraction)
           );
           if (activeNoiseWaves.length > 0) needsRender = true;
         }
+        if (activeProjectiles.length > 0) {
+          activeProjectiles = activeProjectiles.filter((pr) => nowMs < pr.burstEndMs);
+          if (activeProjectiles.length > 0) needsRender = true;
+        }
         if (window.SceneRenderer && window.SceneRenderer.isAnimating && window.SceneRenderer.isAnimating()) {
           needsRender = true;
+        }
+        if (hasActiveFacingLerp) {
+          needsRender = true;
+        }
+        if (shakeMag > 0) {
+          needsRender = true;
+          if (nowMs >= shakeUntilMs) {
+            shakeMag = 0;
+          }
         }
 
         const dispHp = hudHpPreview ? hudHpPreview.hp : (p ? p.hp : 0);

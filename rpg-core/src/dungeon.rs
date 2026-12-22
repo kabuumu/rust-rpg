@@ -120,11 +120,15 @@ pub fn generate_dungeon_from_config(
     }
 
     let mut props = Vec::new();
+    let mut next_prop_id: u32 = 1;
     for pdef in &cfg.prop_spawns {
         if pdef.solid {
             grid.set(pdef.pos[0], pdef.pos[1], TileKind::PropSolid);
         }
+        let pid = next_prop_id;
+        next_prop_id += 1;
         props.push(DungeonPropPlacement {
+            id: pid,
             x: pdef.pos[0],
             y: pdef.pos[1],
             tile_model_id: pdef.tile_model_id.clone(),
@@ -133,6 +137,13 @@ pub fn generate_dungeon_from_config(
             building_id: None,
             cutaway_role: None,
             light_radius: pdef.light_radius,
+            distractible: pdef.distractible,
+            distraction_noise_radius: pdef.distraction_noise_radius,
+            distraction_volume: pdef.distraction_volume,
+            distraction_label: pdef.distraction_label.clone(),
+            extinguishable: pdef.extinguishable,
+            extinguished: false,
+            hit_count: 0,
         });
     }
 
@@ -187,6 +198,10 @@ pub fn generate_dungeon_from_config(
         });
         actor.patrol_waypoints = sp.patrol_waypoints.iter().map(|p| (p[0], p[1])).collect();
         actor.patrol_index = 0;
+        actor.patrol_dir = 1;
+        actor.patrol_wait_until_tick = 0;
+        actor.patrol_scan_step = 0;
+        actor.challenge_until_tick = 0;
 
         if let Some(ref key_item_id) = sp.key_drop_item_id {
             let iid = *next_item_id;
@@ -884,6 +899,7 @@ fn frontier_prop(
     cutaway_role: Option<&str>,
 ) -> DungeonPropPlacement {
     DungeonPropPlacement {
+        id: 0,
         x,
         y,
         tile_model_id: tile_model_id.to_string(),
@@ -892,6 +908,13 @@ fn frontier_prop(
         building_id,
         cutaway_role: cutaway_role.map(str::to_string),
         light_radius: 0.0,
+        distractible: false,
+        distraction_noise_radius: 0,
+        distraction_volume: 0,
+        distraction_label: None,
+        extinguishable: false,
+        extinguished: false,
+        hit_count: 0,
     }
 }
 

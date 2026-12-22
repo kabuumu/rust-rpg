@@ -7,9 +7,10 @@ use serde::{Deserialize, Serialize};
 use crate::actor::{
     Actor, ActorActionKind, AlertState, DeathInfo, Disposition, PendingAttack, TelegraphedAttack,
     BASE_DOOR_TICKS, BASE_DROP_TICKS, BASE_IDLE_TICKS, BASE_OGRE_RECOVERY_TICKS,
-    BASE_OGRE_WINDUP_TICKS, BASE_PICKUP_TICKS, BASE_REST_TICKS,
+    BASE_OGRE_WINDUP_TICKS, BASE_PICKUP_TICKS, BASE_REST_TICKS, CHALLENGE_GRACE_TICKS,
+    PATROL_DWELL_STEPS, PATROL_DWELL_STEP_TICKS,
 };
-use crate::ai::next_footprint_step;
+use crate::ai::{next_footprint_step, next_footprint_step_exact};
 use crate::combat::{
     compute_ogre_telegraph_tiles, is_in_front_arc, resolve_attack_full,
     resolve_attack_with_defense, roll_defense_for_attack, roll_interrupt, AttackOutcome,
@@ -51,6 +52,9 @@ pub enum PlayerAction {
     },
     SmashDoor {
         door_id: Option<u32>,
+    },
+    ShootProp {
+        prop_id: u32,
     },
     ToggleStealth,
     PickupItem {
@@ -211,6 +215,19 @@ pub enum GameEvent {
         tiles: Vec<(i32, i32)>,
         heard_by: Vec<u64>,
         reactions: Vec<NoiseReaction>,
+        #[serde(default)]
+        is_distraction: bool,
+    },
+    PropHit {
+        tick: u64,
+        prop_id: u32,
+        x: i32,
+        y: i32,
+        tile_model_id: String,
+        label: String,
+        extinguished: bool,
+        noise_radius: u32,
+        volume: u32,
     },
     PlayerSpotted {
         tick: u64,
@@ -1773,6 +1790,9 @@ pub fn step_action(
         PlayerAction::SmashDoor { door_id } => {
             delta_t = execute_smash_door(state, reg, p_idx, door_id, &mut events);
         }
+        PlayerAction::ShootProp { prop_id } => {
+            delta_t = execute_shoot_prop(state, reg, p_idx, prop_id, &mut events);
+        }
         PlayerAction::ToggleStealth => {
             let currently_on = state.actors[p_idx].stealth_active;
             if !currently_on {
@@ -2891,6 +2911,18 @@ pub fn emit_noise(
     emit_noise_with_volume(state, origin_fp, radius, 100, events);
 }
 
+/// Emits a circular distraction sound wave (`is_distraction: true`) from `origin_fp`.
+/// Can redirect `Suspicious` actors in addition to alerting `Unaware` ones.
+pub fn emit_distraction_noise(
+    state: &mut GameState,
+    origin_fp: Footprint,
+    radius: u32,
+    volume: u32,
+    events: &mut Vec<GameEvent>,
+) {
+    emit_noise_inner(state, origin_fp, radius, volume, true, events);
+}
+
 /// Emits a circular sound wave with explicit `volume` (0..=100). Attenuates volume by
 /// distance and walls; faint rustles accumulate `noise_awareness` without turning the enemy,
 /// while loud noises (or accumulated rustles meeting the listener's threshold) turn them.
@@ -2899,6 +2931,17 @@ pub fn emit_noise_with_volume(
     origin_fp: Footprint,
     radius: u32,
     volume: u32,
+    events: &mut Vec<GameEvent>,
+) {
+    emit_noise_inner(state, origin_fp, radius, volume, false, events);
+}
+
+fn emit_noise_inner(
+    state: &mut GameState,
+    origin_fp: Footprint,
+    radius: u32,
+    volume: u32,
+    is_distraction: bool,
     events: &mut Vec<GameEvent>,
 ) {
     if state.zone_id != ZoneId::Dungeon || radius == 0 || volume == 0 {
@@ -2913,7 +2956,9 @@ pub fn emit_noise_with_volume(
         if a.is_player || !a.is_alive() || a.disposition == Disposition::Pacified {
             continue;
         }
-        if a.alert_state != AlertState::Unaware {
+        if a.alert_state == AlertState::Alerted
+            || (a.alert_state == AlertState::Suspicious && !is_distraction)
+        {
             continue;
         }
         let has_los = has_line_of_sight(&grid, a.footprint, origin_fp);
@@ -2934,12 +2979,19 @@ pub fn emit_noise_with_volume(
                 continue;
             }
             let threshold = noise_turn_threshold(a);
+            let was_suspicious = a.alert_state == AlertState::Suspicious;
             let new_awareness = a.noise_awareness.saturating_add(received).min(100);
             a.noise_awareness = new_awareness;
             a.last_noise_heard_tick = state.world_tick;
-            if received >= threshold || new_awareness >= threshold {
+            let should_turn = if was_suspicious {
+                is_distraction && received >= threshold
+            } else {
+                received >= threshold || new_awareness >= threshold
+            };
+            if should_turn {
                 a.alert_state = AlertState::Suspicious;
                 a.suspicious_target = Some((origin_fp.x, origin_fp.y));
+                a.suspicious_wait_until_tick = 0;
                 let (acx, acy) = a.footprint.center_f32();
                 let fdx = (ox - acx).round() as i32;
                 let fdy = (oy - acy).round() as i32;
@@ -2970,7 +3022,155 @@ pub fn emit_noise_with_volume(
         tiles,
         heard_by,
         reactions,
+        is_distraction,
     });
+}
+
+fn execute_shoot_prop(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    p_idx: usize,
+    prop_id: u32,
+    events: &mut Vec<GameEvent>,
+) -> u64 {
+    let now = state.world_tick;
+    let Some(prop_idx) = state.props.iter().position(|pr| pr.id == prop_id) else {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "No such target to distract.".into(),
+        });
+        return 0;
+    };
+    if !state.props[prop_idx].distractible {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "That cannot be used as a distraction.".into(),
+        });
+        return 0;
+    }
+
+    let Some(weapon) = state.actors[p_idx]
+        .equipment
+        .main_weapon_def(reg)
+        .filter(|w| w.is_ranged)
+        .cloned()
+    else {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "Equip a bow or ranged weapon to distract that.".into(),
+        });
+        return 0;
+    };
+
+    let p_fp = state.actors[p_idx].footprint;
+    let prop_x = state.props[prop_idx].x;
+    let prop_y = state.props[prop_idx].y;
+    let prop_fp = Footprint::new(prop_x, prop_y, 1, 1);
+
+    let dist = p_fp.edge_distance(prop_fp);
+    if dist > weapon.reach_tiles {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!(
+                "Target is out of reach (dist {}, weapon reach {}).",
+                dist, weapon.reach_tiles
+            ),
+        });
+        return 0;
+    }
+    if !has_line_of_sight(&state.grid, p_fp, prop_fp) {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "No clear line of sight to target.".into(),
+        });
+        return 0;
+    }
+
+    let stance = state.actors[p_idx].stance_def(reg).cloned();
+    let stam_cost = ((weapon.stamina_cost as f32)
+        * stance.as_ref().map(|s| s.stamina_mult).unwrap_or(1.0)
+        + state.actors[p_idx].equipment.stamina_penalty(reg) as f32)
+        .round() as i32;
+    if state.actors[p_idx].stamina < stam_cost {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "Too exhausted! Wait to catch your breath.".into(),
+        });
+        return 0;
+    }
+
+    if let Some(ammo_type) = weapon.ammo_type.as_deref() {
+        if state.actors[p_idx].ammo_count_for_type(ammo_type, reg) == 0 {
+            events.push(GameEvent::Info {
+                tick: now,
+                message: format!(
+                    "Out of {ammo_type}s! Equip a melee weapon or find more ammunition."
+                ),
+            });
+            return 0;
+        }
+        let _ = state.actors[p_idx].consume_one_ammo(ammo_type, reg);
+    }
+
+    state.actors[p_idx].stamina -= stam_cost;
+
+    let (pcx, pcy) = p_fp.center_f32();
+    let (tx, ty) = prop_fp.center_f32();
+    let fdx = (tx - pcx).round() as i32;
+    let fdy = (ty - pcy).round() as i32;
+    if fdx != 0 || fdy != 0 {
+        state.actors[p_idx].facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
+    }
+
+    // Do NOT break stealth_active: only the impact at the prop makes noise.
+    let prop = &mut state.props[prop_idx];
+    prop.hit_count += 1;
+    let tile_model_id = prop.tile_model_id.clone();
+    let label = prop
+        .distraction_label
+        .clone()
+        .unwrap_or_else(|| tile_model_id.replace('_', " "));
+    let noise_radius = prop.distraction_noise_radius;
+    let volume = prop.distraction_volume;
+    let newly_extinguished = if prop.extinguishable && !prop.extinguished {
+        prop.extinguished = true;
+        true
+    } else {
+        false
+    };
+
+    events.push(GameEvent::Info {
+        tick: now,
+        message: if newly_extinguished {
+            format!("Your arrow extinguishes the {label}!")
+        } else {
+            format!("Your arrow strikes the {label}, creating a distraction!")
+        },
+    });
+    events.push(GameEvent::PropHit {
+        tick: now,
+        prop_id,
+        x: prop_x,
+        y: prop_y,
+        tile_model_id,
+        label,
+        extinguished: newly_extinguished,
+        noise_radius,
+        volume,
+    });
+
+    emit_distraction_noise(state, prop_fp, noise_radius, volume, events);
+
+    let shot_ticks = state.actors[p_idx].scale_ticks(weapon.attack_ticks, 1.0, reg);
+    record_actor_action(
+        &mut state.actors[p_idx],
+        ActorActionKind::Attack,
+        now,
+        shot_ticks,
+        None,
+        Some((tx, ty)),
+    );
+    shot_ticks
 }
 
 fn execute_pick_lock(
@@ -3300,6 +3500,9 @@ fn execute_player_attack(
 
     state.actors[p_idx].stamina -= stam_cost;
     state.telemetry.attacks_made += 1;
+
+    // Attacking immediately breaks any active challenge grace window
+    state.actors[t_idx].challenge_until_tick = 0;
 
     // Provoking a non-hostile killable NPC flips them hostile, sets bloodstained, and alerts nearby ears
     if state.actors[t_idx].disposition != Disposition::Hostile {
@@ -3861,12 +4064,15 @@ fn resolve_pending_attack(
                 let d_id = state.actors[def_idx].id;
                 let d_name = state.actors[def_idx].name.clone();
                 state.actors[def_idx].alert_state = AlertState::Alerted;
+                state.actors[def_idx].challenge_until_tick = 0;
                 state.telemetry.times_spotted += 1;
                 events.push(GameEvent::PlayerSpotted {
                     tick: now,
                     spotter_id: d_id,
                     spotter_name: d_name,
                 });
+            } else {
+                state.actors[def_idx].challenge_until_tick = 0;
             }
             if let Some(pi) = state.player_idx() {
                 state.actors[pi].stealth_active = false;
@@ -3990,6 +4196,74 @@ fn handle_actor_death(
                 site.boss_defeated = true;
             }
         }
+    }
+}
+
+fn normalized_patrol_dir(dir: i8) -> i8 {
+    if dir < 0 {
+        -1
+    } else {
+        1
+    }
+}
+
+fn advance_ping_pong_index(len: usize, cur: usize, dir: i8) -> (usize, i8) {
+    if len <= 1 {
+        return (0, 1);
+    }
+    let mut d = normalized_patrol_dir(dir);
+    let mut next_i = cur as isize + d as isize;
+    if next_i < 0 {
+        d = 1;
+        next_i = 1;
+    } else if next_i >= len as isize {
+        d = -1;
+        next_i = (len as isize) - 2;
+    }
+    (next_i as usize, d)
+}
+
+fn nearest_patrol_waypoint_index(fp: Footprint, waypoints: &[(i32, i32)]) -> usize {
+    waypoints
+        .iter()
+        .enumerate()
+        .min_by_key(|&(idx, &(wx, wy))| {
+            let origin_cheb = (fp.x - wx).abs().max((fp.y - wy).abs()) as u32;
+            (origin_cheb, idx)
+        })
+        .map(|(idx, _)| idx)
+        .unwrap_or(0)
+}
+
+fn cardinal_or_diag_dir(from: (i32, i32), to: (i32, i32)) -> Option<(i32, i32)> {
+    let dx = (to.0 - from.0).signum();
+    let dy = (to.1 - from.1).signum();
+    if dx == 0 && dy == 0 {
+        None
+    } else {
+        Some((dx, dy))
+    }
+}
+
+fn left_perp_facing(f: (i32, i32)) -> (i32, i32) {
+    let (dx, dy) = (f.0.signum(), f.1.signum());
+    if dx == 0 && dy == 0 {
+        (0, -1)
+    } else {
+        (dy, -dx)
+    }
+}
+
+fn reset_actor_to_patrol(actor: &mut Actor) {
+    actor.suspicious_target = None;
+    actor.suspicious_wait_until_tick = 0;
+    actor.alert_state = AlertState::Unaware;
+    actor.noise_awareness = 0;
+    actor.patrol_wait_until_tick = 0;
+    actor.patrol_scan_step = 0;
+    if !actor.patrol_waypoints.is_empty() {
+        actor.patrol_index =
+            nearest_patrol_waypoint_index(actor.footprint, &actor.patrol_waypoints);
     }
 }
 
@@ -4127,12 +4401,17 @@ fn run_single_ai_step(
         }
         let aname = state.actors[a_idx].name.clone();
         state.actors[a_idx].challenged_player = true;
+        state.actors[a_idx].challenge_until_tick = now + CHALLENGE_GRACE_TICKS;
         state.actors[a_idx].alert_state = AlertState::Suspicious;
+        state.actors[a_idx].suspicious_target = None;
+        state.actors[a_idx].suspicious_wait_until_tick = 0;
+        state.actors[a_idx].patrol_wait_until_tick = 0;
+        state.actors[a_idx].patrol_scan_step = 0;
         events.push(GameEvent::Info {
             tick: now,
             message: format!("{aname} hails you: \"Hold! State your business before I strike!\""),
         });
-        let hold_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
+        let hold_ticks = PATROL_DWELL_STEP_TICKS;
         record_actor_action(
             &mut state.actors[a_idx],
             ActorActionKind::Wait,
@@ -4142,6 +4421,44 @@ fn run_single_ai_step(
             None,
         );
         return hold_ticks;
+    }
+
+    // Active Envoy challenge grace window: hold post facing player without escalating or patrolling
+    if state.zone_id == ZoneId::Dungeon && state.actors[a_idx].challenge_until_tick > 0 {
+        let bloodstained = state.world_flags.contains("bloodstained");
+        let hostile = state.actors[a_idx].disposition == Disposition::Hostile;
+        if bloodstained || !hostile {
+            state.actors[a_idx].challenge_until_tick = 0;
+        } else if now < state.actors[a_idx].challenge_until_tick {
+            if !has_line_of_sight(&state.grid, a_fp, p_fp) || dist > vision {
+                state.actors[a_idx].challenge_until_tick = 0;
+                if state.actors[a_idx].alert_state == AlertState::Suspicious
+                    && state.actors[a_idx].suspicious_target.is_none()
+                {
+                    state.actors[a_idx].suspicious_target = Some((p_fp.x, p_fp.y));
+                }
+            } else {
+                let (acx, acy) = a_fp.center_f32();
+                let (pcx, pcy) = p_fp.center_f32();
+                let fdx = (pcx - acx).round() as i32;
+                let fdy = (pcy - acy).round() as i32;
+                if fdx != 0 || fdy != 0 {
+                    state.actors[a_idx].facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
+                }
+                let hold_ticks = PATROL_DWELL_STEP_TICKS;
+                record_actor_action(
+                    &mut state.actors[a_idx],
+                    ActorActionKind::Wait,
+                    now,
+                    hold_ticks,
+                    None,
+                    None,
+                );
+                return hold_ticks;
+            }
+        } else {
+            state.actors[a_idx].challenge_until_tick = 0;
+        }
     }
 
     // Perception check (Dungeon uses vision cones, stealth, patrols & corpse discovery)
@@ -4165,6 +4482,7 @@ fn run_single_ai_step(
                 let aname = state.actors[a_idx].name.clone();
                 state.actors[a_idx].alert_state = AlertState::Alerted;
                 state.actors[a_idx].suspicious_target = None;
+                state.actors[a_idx].suspicious_wait_until_tick = 0;
                 state.actors[p_idx].stealth_active = false;
                 state.telemetry.times_spotted += 1;
                 events.push(GameEvent::PlayerSpotted {
@@ -4183,6 +4501,7 @@ fn run_single_ai_step(
             // Lost sight: search the last place the player could be seen instead of tracking forever
             state.actors[a_idx].alert_state = AlertState::Suspicious;
             state.actors[a_idx].suspicious_target = Some((p_fp.x, p_fp.y));
+            state.actors[a_idx].suspicious_wait_until_tick = 0;
             state.actors[a_idx].noise_awareness = 0;
         }
         if !sees_player && state.actors[a_idx].alert_state != AlertState::Alerted {
@@ -4208,6 +4527,7 @@ fn run_single_ai_step(
                     let aname = state.actors[a_idx].name.clone();
                     state.actors[a_idx].alert_state = AlertState::Suspicious;
                     state.actors[a_idx].suspicious_target = Some((cx, cy));
+                    state.actors[a_idx].suspicious_wait_until_tick = 0;
                     events.push(GameEvent::Info {
                         tick: now,
                         message: format!("{aname} discovers {cname}'s body and investigates!"),
@@ -4220,9 +4540,41 @@ fn run_single_ai_step(
                 if let Some((tx, ty)) = state.actors[a_idx].suspicious_target {
                     let goal_fp = Footprint::new(tx, ty, 1, 1);
                     if a_fp.edge_distance(goal_fp) <= 1 {
-                        state.actors[a_idx].suspicious_target = None;
-                        state.actors[a_idx].alert_state = AlertState::Unaware;
-                        state.actors[a_idx].noise_awareness = 0;
+                        let wait_until = state.actors[a_idx].suspicious_wait_until_tick;
+                        if wait_until == 0 {
+                            state.actors[a_idx].suspicious_wait_until_tick =
+                                now + PATROL_DWELL_STEP_TICKS * 4;
+                            state.actors[a_idx].facing =
+                                left_perp_facing(state.actors[a_idx].facing);
+                            let hold_ticks = PATROL_DWELL_STEP_TICKS;
+                            record_actor_action(
+                                &mut state.actors[a_idx],
+                                ActorActionKind::Wait,
+                                now,
+                                hold_ticks,
+                                None,
+                                None,
+                            );
+                            return hold_ticks;
+                        } else if now < wait_until {
+                            let cur_f = state.actors[a_idx].facing;
+                            let opp = (-cur_f.0.signum(), -cur_f.1.signum());
+                            if opp != (0, 0) {
+                                state.actors[a_idx].facing = opp;
+                            }
+                            let hold_ticks = PATROL_DWELL_STEP_TICKS;
+                            record_actor_action(
+                                &mut state.actors[a_idx],
+                                ActorActionKind::Wait,
+                                now,
+                                hold_ticks,
+                                None,
+                                None,
+                            );
+                            return hold_ticks;
+                        } else {
+                            reset_actor_to_patrol(&mut state.actors[a_idx]);
+                        }
                     } else {
                         let aid = state.actors[a_idx].id;
                         if let Some((dx, dy)) =
@@ -4258,28 +4610,124 @@ fn run_single_ai_step(
                             }
                         } else {
                             // No route (e.g. closed door): give up the search
-                            state.actors[a_idx].suspicious_target = None;
-                            state.actors[a_idx].alert_state = AlertState::Unaware;
+                            reset_actor_to_patrol(&mut state.actors[a_idx]);
                         }
                     }
                 }
             }
 
-            // Waypoint patrol loop for unaware actors
+            // Ping-pong waypoint patrol loop with dwell & facing scan for unaware actors
             if state.actors[a_idx].alert_state == AlertState::Unaware
                 && !state.actors[a_idx].patrol_waypoints.is_empty()
             {
-                let wp_idx = state.actors[a_idx].patrol_index
-                    % state.actors[a_idx].patrol_waypoints.len();
-                let (wx, wy) = state.actors[a_idx].patrol_waypoints[wp_idx];
+                let aid = state.actors[a_idx].id;
+                let targeted_by_stealthed_melee = state.actors[p_idx].is_alive()
+                    && state.actors[p_idx].stealth_active
+                    && state.actors[p_idx].pending_attack.as_ref().is_some_and(|pa| {
+                        !pa.resolved
+                            && pa.impact_tick > now
+                            && pa.target_ids.contains(&aid)
+                            && !reg.weapons.get(&pa.weapon_def_id).is_some_and(|w| w.is_ranged)
+                    });
+                if targeted_by_stealthed_melee {
+                    let hold_ticks = PATROL_DWELL_STEP_TICKS;
+                    record_actor_action(
+                        &mut state.actors[a_idx],
+                        ActorActionKind::Wait,
+                        now,
+                        hold_ticks,
+                        None,
+                        None,
+                    );
+                    return hold_ticks;
+                }
+                let wp_len = state.actors[a_idx].patrol_waypoints.len();
+                let mut wp_idx = state.actors[a_idx].patrol_index % wp_len;
+                let (mut wx, mut wy) = state.actors[a_idx].patrol_waypoints[wp_idx];
+
                 if a_fp.x == wx && a_fp.y == wy {
-                    let next_idx = (wp_idx + 1) % state.actors[a_idx].patrol_waypoints.len();
-                    state.actors[a_idx].patrol_index = next_idx;
-                } else {
+                    if wp_len == 1 {
+                        let hold_ticks = PATROL_DWELL_STEP_TICKS;
+                        record_actor_action(
+                            &mut state.actors[a_idx],
+                            ActorActionKind::Wait,
+                            now,
+                            hold_ticks,
+                            None,
+                            None,
+                        );
+                        return hold_ticks;
+                    }
+                    let scan_step = state.actors[a_idx].patrol_scan_step;
+                    let wait_until = state.actors[a_idx].patrol_wait_until_tick;
+                    if scan_step == 0 {
+                        state.actors[a_idx].patrol_wait_until_tick =
+                            now + PATROL_DWELL_STEP_TICKS * PATROL_DWELL_STEPS;
+                        state.actors[a_idx].patrol_scan_step = 1;
+                        state.actors[a_idx].facing =
+                            left_perp_facing(state.actors[a_idx].facing);
+                        let hold_ticks = PATROL_DWELL_STEP_TICKS;
+                        record_actor_action(
+                            &mut state.actors[a_idx],
+                            ActorActionKind::Wait,
+                            now,
+                            hold_ticks,
+                            None,
+                            None,
+                        );
+                        return hold_ticks;
+                    } else if now < wait_until {
+                        if scan_step == 1 {
+                            let cur_f = state.actors[a_idx].facing;
+                            let opp = (-cur_f.0.signum(), -cur_f.1.signum());
+                            if opp != (0, 0) {
+                                state.actors[a_idx].facing = opp;
+                            }
+                            state.actors[a_idx].patrol_scan_step = 2;
+                        } else if scan_step == 2 {
+                            let (next_idx, _) = advance_ping_pong_index(
+                                wp_len,
+                                wp_idx,
+                                state.actors[a_idx].patrol_dir,
+                            );
+                            let next_wp = state.actors[a_idx].patrol_waypoints[next_idx];
+                            if let Some(dir) = cardinal_or_diag_dir((wx, wy), next_wp) {
+                                state.actors[a_idx].facing = dir;
+                            }
+                            state.actors[a_idx].patrol_scan_step = 3;
+                        }
+                        let hold_ticks = PATROL_DWELL_STEP_TICKS;
+                        record_actor_action(
+                            &mut state.actors[a_idx],
+                            ActorActionKind::Wait,
+                            now,
+                            hold_ticks,
+                            None,
+                            None,
+                        );
+                        return hold_ticks;
+                    } else {
+                        state.actors[a_idx].patrol_wait_until_tick = 0;
+                        state.actors[a_idx].patrol_scan_step = 0;
+                        let (next_idx, next_dir) = advance_ping_pong_index(
+                            wp_len,
+                            wp_idx,
+                            state.actors[a_idx].patrol_dir,
+                        );
+                        state.actors[a_idx].patrol_index = next_idx;
+                        state.actors[a_idx].patrol_dir = next_dir;
+                        wp_idx = next_idx;
+                        let next_wp = state.actors[a_idx].patrol_waypoints[wp_idx];
+                        wx = next_wp.0;
+                        wy = next_wp.1;
+                    }
+                }
+
+                {
                     let aid = state.actors[a_idx].id;
                     let goal_fp = Footprint::new(wx, wy, a_fp.w, a_fp.h);
                     if let Some((dx, dy)) =
-                        next_footprint_step(&state.grid, aid, a_fp, goal_fp, &state.actors)
+                        next_footprint_step_exact(&state.grid, aid, a_fp, goal_fp, &state.actors)
                     {
                         let nfp = a_fp.shifted(dx, dy);
                         if state.grid.can_place_footprint(nfp)
@@ -4287,6 +4735,8 @@ fn run_single_ai_step(
                         {
                             state.actors[a_idx].footprint = nfp;
                             state.actors[a_idx].facing = (dx, dy);
+                            state.actors[a_idx].patrol_wait_until_tick = 0;
+                            state.actors[a_idx].patrol_scan_step = 0;
                             let mv_ticks = state.actors[a_idx].move_ticks(dx, dy, false, reg);
                             record_actor_action(
                                 &mut state.actors[a_idx],
@@ -4308,7 +4758,35 @@ fn run_single_ai_step(
                             });
                             return mv_ticks;
                         }
+                        let hold_ticks = PATROL_DWELL_STEP_TICKS;
+                        record_actor_action(
+                            &mut state.actors[a_idx],
+                            ActorActionKind::Wait,
+                            now,
+                            hold_ticks,
+                            None,
+                            None,
+                        );
+                        return hold_ticks;
                     }
+                    // No route (e.g. closed door or actor standing on waypoint): wait and reverse cleanly
+                    if wp_len >= 2 {
+                        let new_dir = -normalized_patrol_dir(state.actors[a_idx].patrol_dir);
+                        let (rev_idx, clamped_dir) =
+                            advance_ping_pong_index(wp_len, wp_idx, new_dir);
+                        state.actors[a_idx].patrol_index = rev_idx;
+                        state.actors[a_idx].patrol_dir = clamped_dir;
+                    }
+                    let hold_ticks = PATROL_DWELL_STEP_TICKS;
+                    record_actor_action(
+                        &mut state.actors[a_idx],
+                        ActorActionKind::Wait,
+                        now,
+                        hold_ticks,
+                        None,
+                        None,
+                    );
+                    return hold_ticks;
                 }
             }
 
@@ -4533,12 +5011,13 @@ pub fn is_tile_in_shadow_with_props(
     }
     let tile_fp = Footprint::new(x, y, 1, 1);
     for prop in props {
-        if prop.light_radius <= 0.0 {
+        let eff_r = prop.effective_light_radius();
+        if eff_r <= 0.0 {
             continue;
         }
         let dx = (x - prop.x) as f32;
         let dy = (y - prop.y) as f32;
-        if dx * dx + dy * dy <= prop.light_radius * prop.light_radius
+        if dx * dx + dy * dy <= eff_r * eff_r
             && has_line_of_sight(grid, Footprint::new(prop.x, prop.y, 1, 1), tile_fp)
         {
             return false;
@@ -4766,6 +5245,15 @@ fn open_npc_dialogue(
         state.actors[n_idx].facing = ((-fdx).clamp(-1, 1), (-fdy).clamp(-1, 1));
     }
 
+    // Refresh challenge grace window slightly when opening parley dialogue
+    if state.actors[n_idx].challenge_until_tick > 0
+        && state.actors[n_idx].disposition == Disposition::Hostile
+        && !state.world_flags.contains("bloodstained")
+    {
+        state.actors[n_idx].challenge_until_tick =
+            state.actors[n_idx].challenge_until_tick.max(now + 150);
+    }
+
     // Select first entry node whose entry_condition matches, or fallback to first node without condition
     let chosen_node = dlg
         .nodes
@@ -4915,6 +5403,7 @@ fn apply_dialogue_effect(
                 sp.disposition = Disposition::Pacified;
                 sp.alert_state = AlertState::Unaware;
                 sp.suspicious_target = None;
+                sp.challenge_until_tick = 0;
                 sp.telegraph = None;
                 sp.pending_attack = None;
                 state.telemetry.persuasions_succeeded += 1;
@@ -4934,6 +5423,7 @@ fn apply_dialogue_effect(
                 let sname = sp.name.clone();
                 sp.disposition = Disposition::Hostile;
                 sp.alert_state = AlertState::Alerted;
+                sp.challenge_until_tick = 0;
                 events.push(GameEvent::Info {
                     tick: now,
                     message: format!("{sname} turns hostile!"),
@@ -4957,6 +5447,7 @@ fn apply_dialogue_effect(
                         a.disposition = Disposition::Pacified;
                         a.alert_state = AlertState::Unaware;
                         a.suspicious_target = None;
+                        a.challenge_until_tick = 0;
                         a.telegraph = None;
                         a.pending_attack = None;
                         events.push(GameEvent::ActorPacified {
@@ -4991,6 +5482,7 @@ fn apply_dialogue_effect(
                     {
                         a.disposition = Disposition::Hostile;
                         a.alert_state = AlertState::Alerted;
+                        a.challenge_until_tick = 0;
                         count += 1;
                     }
                 }

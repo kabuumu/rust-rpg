@@ -22,7 +22,7 @@ pub use equipment::{AccessorySlot, EquipSlot, GridItemPlacement, InventoryGrid, 
 pub use game::{
     actor_hearing_radius, can_backstab_target, can_enemy_see_player,
     can_enemy_see_player_with_props, compute_enemy_hearing_range, compute_enemy_vision_cone,
-    compute_enemy_vision_cone_with_props, compute_noise_tiles, emit_noise,
+    compute_enemy_vision_cone_with_props, compute_noise_tiles, emit_distraction_noise, emit_noise,
     emit_noise_with_volume, is_footprint_in_shadow_with_props, is_in_vision_cone,
     is_tile_in_shadow_with_props, move_noise_profile, move_noise_radius, noise_turn_threshold,
     step_action, GameEvent, GameState, InitiativeEntry, NoiseReaction, PlayerAction,

@@ -170,9 +170,14 @@ pub fn state_hash(state: &GameState) -> u64 {
         } else {
             mix_bytes(&mut h, &[0]);
         }
+        mix_u64(&mut h, a.suspicious_wait_until_tick);
         mix_u64(&mut h, a.noise_awareness as u64);
         mix_u64(&mut h, a.last_noise_heard_tick);
         mix_u64(&mut h, a.patrol_index as u64);
+        mix_u64(&mut h, a.patrol_dir as u64);
+        mix_u64(&mut h, a.patrol_wait_until_tick);
+        mix_u64(&mut h, a.patrol_scan_step as u64);
+        mix_u64(&mut h, a.challenge_until_tick);
         if let Some(pa) = &a.pending_attack {
             mix_bytes(&mut h, &[1, u8::from(pa.resolved)]);
             mix_u64(&mut h, pa.attack_id);
@@ -252,6 +257,32 @@ pub fn state_hash(state: &GameState) -> u64 {
         mix_i32(&mut h, g.y);
         mix_u64(&mut h, g.item.instance_id);
         mix_u64(&mut h, g.item.quantity as u64);
+    }
+
+    let mut p_indices: Vec<usize> = (0..state.props.len()).collect();
+    p_indices.sort_by_key(|&i| {
+        let pr = &state.props[i];
+        (pr.id, pr.x, pr.y)
+    });
+    mix_u64(&mut h, p_indices.len() as u64);
+    for idx in p_indices {
+        let pr = &state.props[idx];
+        mix_u64(&mut h, pr.id as u64);
+        mix_i32(&mut h, pr.x);
+        mix_i32(&mut h, pr.y);
+        mix_str(&mut h, &pr.tile_model_id);
+        mix_bytes(
+            &mut h,
+            &[
+                u8::from(pr.distractible),
+                u8::from(pr.extinguishable),
+                u8::from(pr.extinguished),
+            ],
+        );
+        mix_u64(&mut h, pr.distraction_noise_radius as u64);
+        mix_u64(&mut h, pr.distraction_volume as u64);
+        mix_u64(&mut h, pr.hit_count as u64);
+        mix_f32(&mut h, pr.effective_light_radius());
     }
 
     mix_u64(&mut h, state.decals.len() as u64);

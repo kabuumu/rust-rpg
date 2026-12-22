@@ -31,6 +31,7 @@ fn make_prop(
     cutaway_role: Option<&str>,
 ) -> DungeonPropPlacement {
     DungeonPropPlacement {
+        id: 0,
         x,
         y,
         tile_model_id: tile_model_id.to_string(),
@@ -39,6 +40,13 @@ fn make_prop(
         building_id,
         cutaway_role: cutaway_role.map(str::to_string),
         light_radius: 0.0,
+        distractible: false,
+        distraction_noise_radius: 0,
+        distraction_volume: 0,
+        distraction_label: None,
+        extinguishable: false,
+        extinguished: false,
+        hit_count: 0,
     }
 }
 
