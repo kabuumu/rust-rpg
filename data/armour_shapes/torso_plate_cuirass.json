@@ -182,8 +182,8 @@
     {
       "material_role": "primary",
       "offset": [
-        0.08,
-        0.28,
+        0.04,
+        0.18,
         0.0
       ],
       "mirror_on_right_bone": true,
@@ -200,8 +200,8 @@
     {
       "material_role": "highlight",
       "offset": [
-        -0.36,
-        0.42,
+        -0.32,
+        0.30,
         0.0
       ],
       "rot_deg": [
@@ -227,8 +227,8 @@
     {
       "material_role": "primary",
       "offset": [
-        0.16,
-        0.14,
+        0.12,
+        0.06,
         0.0
       ],
       "rot_deg": [
@@ -254,8 +254,8 @@
     {
       "material_role": "trim",
       "offset": [
-        0.18,
-        0.11,
+        0.14,
+        0.03,
         0.0
       ],
       "rot_deg": [

@@ -1,6 +1,6 @@
 {
   "id": "heater_shield",
-  "name": "Heater Shield",
+  "name": "Wooden Round Shield",
   "scale": 1.0,
   "rot_deg": [
     8,
@@ -56,94 +56,50 @@
   "parts": [
     {
       "material_role": "trim",
-      "offset": [
-        0,
-        0.12,
-        0
-      ],
+      "offset": [0, 0, -0.02],
+      "rot_deg": [90, 0, 0],
       "kind": "frustum",
-      "bottom": [
-        0.46,
-        0.06
-      ],
-      "top": [
-        0.5,
-        0.06
-      ],
-      "height": 0.34,
-      "sides": 4
+      "bottom": [0.60, 0.60],
+      "top": [0.60, 0.60],
+      "height": 0.04,
+      "sides": 6
     },
     {
       "material_role": "trim",
-      "offset": [
-        0,
-        -0.22,
-        0
-      ],
+      "offset": [0, 0, -0.02],
+      "rot_deg": [90, 0, 30],
       "kind": "frustum",
-      "bottom": [
-        0.16,
-        0.06
-      ],
-      "top": [
-        0.46,
-        0.06
-      ],
-      "height": 0.36,
-      "sides": 4
+      "bottom": [0.60, 0.60],
+      "top": [0.60, 0.60],
+      "height": 0.04,
+      "sides": 6
     },
     {
       "material_role": "primary",
-      "offset": [
-        0,
-        0.12,
-        0.015
-      ],
+      "offset": [0, 0, -0.006],
+      "rot_deg": [90, 0, 0],
       "kind": "frustum",
-      "bottom": [
-        0.4,
-        0.05
-      ],
-      "top": [
-        0.44,
-        0.05
-      ],
-      "height": 0.28,
-      "sides": 4
+      "bottom": [0.52, 0.52],
+      "top": [0.52, 0.52],
+      "height": 0.04,
+      "sides": 6
     },
     {
       "material_role": "primary",
-      "offset": [
-        0,
-        -0.2,
-        0.015
-      ],
+      "offset": [0, 0, -0.006],
+      "rot_deg": [90, 0, 30],
       "kind": "frustum",
-      "bottom": [
-        0.13,
-        0.05
-      ],
-      "top": [
-        0.4,
-        0.05
-      ],
-      "height": 0.32,
-      "sides": 4
+      "bottom": [0.52, 0.52],
+      "top": [0.52, 0.52],
+      "height": 0.04,
+      "sides": 6
     },
     {
       "material_role": "accent",
-      "offset": [
-        0,
-        0.04,
-        0.04
-      ],
+      "offset": [0, 0, 0.036],
       "kind": "ellipsoid",
-      "radii": [
-        0.08,
-        0.09,
-        0.04
-      ],
-      "segments": 6
+      "radii": [0.095, 0.095, 0.055],
+      "segments": 8
     }
   ],
   "grip_anchor": [
@@ -153,7 +109,7 @@
   ],
   "tip_anchor": [
     0.0,
-    0.12,
-    0.06
+    0.0,
+    0.08
   ]
 }

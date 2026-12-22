@@ -13,11 +13,35 @@ fn workspace_root() -> PathBuf {
 #[test]
 fn js_rig_math_suite_passes() {
     let root = workspace_root();
-    for script in [
-        "rpg-server/tests/ik_pipeline.test.cjs",
-        "rpg-server/tests/ragdoll_physics.test.cjs",
-        "rpg-server/tests/swordplay_solver.test.cjs",
+    let has_quaternius = root
+        .join("assets/quaternius/quaternius_manifest.json")
+        .is_file()
+        && root.join("assets/quaternius/monsters/Puglin.glb").is_file();
+    let has_dist = root
+        .join("asset-forge/dist/creatures/human_fighter.glb")
+        .is_file()
+        && root.join("asset-forge/dist/creatures/goblin.glb").is_file();
+    for (script, ready, reason) in [
+        (
+            "rpg-server/tests/ik_pipeline.test.cjs",
+            has_quaternius,
+            "assets/quaternius not present",
+        ),
+        (
+            "rpg-server/tests/ragdoll_physics.test.cjs",
+            has_quaternius,
+            "assets/quaternius not present",
+        ),
+        (
+            "rpg-server/tests/swordplay_solver.test.cjs",
+            has_dist,
+            "asset-forge/dist not generated",
+        ),
     ] {
+        if !ready {
+            eprintln!("skipping {script}: {reason}");
+            continue;
+        }
         let output = Command::new("node")
             .arg("--test")
             .arg(root.join(script))

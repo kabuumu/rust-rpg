@@ -279,7 +279,7 @@
     "ogre": {
       "url": "/api/forge/creature/asymmetric_brute.glb",
       "layer_mode": "tagged",
-      "scale_mult": 1.0,
+      "scale_mult": 1.16,
       "tint": [
         210,
         235,

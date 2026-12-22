@@ -164,7 +164,11 @@ pub fn roll_interrupt(
     reg: &ContentRegistry,
     rng: &mut ChaCha8Rng,
 ) -> bool {
-    let resist_pct = defender.equipment.accessory_totals(reg).stagger_resist_pct;
+    let innate = reg
+        .creatures
+        .get(&defender.def_id)
+        .map_or(0, |c| c.interrupt_resist_pct);
+    let resist_pct = innate + defender.equipment.accessory_totals(reg).stagger_resist_pct;
     let chance = interrupt_chance(
         attacker.combat_skill(),
         defender.combat_skill(),

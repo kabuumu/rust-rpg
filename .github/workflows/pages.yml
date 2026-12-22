@@ -29,6 +29,11 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
+      - name: Test
+        run: cargo test --workspace
+        env:
+          RUSTFLAGS: "-D warnings"
+
       - name: Build static web bundle
         run: ./scripts/build_web.sh web-dist
 

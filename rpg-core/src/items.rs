@@ -646,6 +646,9 @@ pub struct CreatureDef {
     pub archetype_label: Option<String>,
     #[serde(default)]
     pub archetype_summary: Option<String>,
+    /// Innate % resistance to losing a swing or telegraph when hit (0 = none, 100 = immune).
+    #[serde(default)]
+    pub interrupt_resist_pct: u32,
     #[serde(default = "default_aggression")]
     pub aggression: f32,
     pub default_stance: String,

@@ -8,8 +8,8 @@
     "trim": { "rgb": [108, 80, 54], "metalness": 0.05, "roughness": 0.82 }
   },
   "parts": [
-    { "material_role": "trim", "offset": [0, 0.34, 0], "kind": "frustum", "bottom": [0.40, 0.22], "top": [0.40, 0.22], "height": 0.08, "sides": 4 },
-    { "material_role": "primary", "offset": [-0.12, 0.12, 0], "mirror_x": true, "kind": "frustum", "bottom": [0.16, 0.18], "top": [0.19, 0.21], "height": 0.36, "sides": 6 },
-    { "material_role": "primary", "offset": [-0.12, -0.22, 0], "mirror_x": true, "kind": "frustum", "bottom": [0.13, 0.15], "top": [0.16, 0.17], "height": 0.34, "sides": 6 }
+    { "material_role": "trim", "offset": [0, 0.34, 0], "kind": "frustum", "bottom": [0.44, 0.24], "top": [0.44, 0.24], "height": 0.10, "sides": 4 },
+    { "material_role": "primary", "offset": [-0.11, 0.10, 0], "mirror_x": true, "kind": "frustum", "bottom": [0.19, 0.21], "top": [0.22, 0.23], "height": 0.38, "sides": 6 },
+    { "material_role": "primary", "offset": [-0.11, -0.22, 0], "mirror_x": true, "kind": "frustum", "bottom": [0.15, 0.17], "top": [0.19, 0.20], "height": 0.34, "sides": 6 }
   ]
 }

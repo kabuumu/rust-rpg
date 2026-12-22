@@ -1962,6 +1962,7 @@
     const stateSpec = (stateName && bp.states && bp.states[stateName]) || null;
     const matOverrides = (stateSpec && stateSpec.material_overrides) || {};
     const palOverrides = opts.paletteOverrides || {};
+    const texOverrides = opts.textureOverrides || {};
     const timeSec = opts.timeSec || 0;
     const phaseOffset = opts.phaseOffset || 0;
 
@@ -1988,7 +1989,7 @@
       const matDef = (bp.materials && bp.materials[mappedKey]) || { rgb: [140, 145, 155], metalness: 0.0 };
       const ovRgb = palOverrides[mappedKey] || palOverrides[matKey];
       const res = resolveMaterialColorAndClass(matDef, ovRgb, defaultSurf, timeSec, phaseOffset);
-      res.texId = resolveTexId(matDef.texture);
+      res.texId = resolveTexId(texOverrides[mappedKey] || texOverrides[matKey] || matDef.texture);
       if (res.surfClass !== SURF_EMISSIVE && bp.shade_variation) {
         res.rgb = applyShadeVariation(res.rgb, bp.shade_variation, opts.tileHashVal || 0, opts.wallNeighbors || 0);
       }
@@ -2324,6 +2325,11 @@
                 : null;
               const isBroken = Boolean(dInfo && dInfo.broken);
               const isLocked = Boolean(dInfo && dInfo.locked && !dInfo.broken && !open);
+              const isReinforced = Boolean(dInfo && (dInfo.key_tag || dInfo.max_hp >= 50));
+              const doorPal = isReinforced
+                ? { ...(dMap.palette_overrides || {}), wood: [74, 80, 92], iron: [118, 126, 140], brass: [178, 152, 92] }
+                : dMap.palette_overrides;
+              const doorTex = isReinforced ? { wood: "metal" } : null;
               hingedDoors.push({
                 doorId: did,
                 tileModelId: dMap.tile_model_id,
@@ -2332,7 +2338,8 @@
                 open,
                 broken: isBroken,
                 locked: isLocked,
-                paletteOverrides: dMap.palette_overrides,
+                paletteOverrides: doorPal,
+                textureOverrides: doorTex,
               });
             }
           }
@@ -2836,6 +2843,7 @@
         stateName: door.open ? "open" : "closed",
         stateBlend: { from: "closed", to: "open", t },
         paletteOverrides: door.paletteOverrides,
+        textureOverrides: door.textureOverrides,
       });
       if (door.locked && !door.open && door.vis >= 0.7) {
         const pulse = 0.75 + 0.25 * Math.sin(nowMs * 0.005 + door.doorId);
@@ -3161,6 +3169,7 @@
     // 4. Visible Multi-Tile 3D Actors + Persistent Ragdoll Corpses + Contact Shadows
     let actorDrawCount = 0;
     const gltfDraws = [...staticGltfDraws];
+    const contactShadows = [];
     for (const a of state.actors) {
       const ov = overrides[a.id] || {};
       const visAlive = ov.alive !== undefined ? ov.alive : a.alive;
@@ -3522,24 +3531,26 @@
         mb.addFrustum(mat4Translate(arrowMat, 0, -0.92, 0), 0.012, 0.012, 0.03, 0.03, 0.5, 4, [255, 240, 180], 0.0);
       }
 
-      // Subtle grounded contact shadow directly under feet (or under ragdoll torso for corpses)
-      mb.visState = actorVisState;
-      mb.surfaceClass = SURF_ENV;
+      // Soft feathered Bayer-dithered elliptical contact shadow directly under feet (or ragdoll torso)
       let scx = cx;
       let scz = cz;
-      let sw = a.w * 0.24;
-      let sz = a.h * 0.16;
-      if (isCorpse && window.RagdollPhysics) {
-        const rag = window.RagdollPhysics.get(a.id);
-        if (rag) {
-          const rpos = rag.getRootWorldPos();
-          scx = rpos[0];
-          scz = rpos[2];
-          sw = Math.max(0.24, a.w * 0.28);
-          sz = Math.max(0.20, a.h * 0.22);
+      let sw = Math.max(0.32, a.w * 0.34);
+      let sz = Math.max(0.28, a.h * 0.30);
+      let sStrength = 0.44;
+      if (isCorpse) {
+        sStrength = 0.38;
+        sw = Math.max(0.38, a.w * 0.42);
+        sz = Math.max(0.32, a.h * 0.36);
+        if (window.RagdollPhysics) {
+          const rag = window.RagdollPhysics.get(a.id);
+          if (rag) {
+            const rpos = rag.getRootWorldPos();
+            scx = rpos[0];
+            scz = rpos[2];
+          }
         }
       }
-      mb.addFlatRect(scx - sw, 0.015, scz - sz, scx + sw, scz + sz, [34, 38, 48], 0.0);
+      contactShadows.push({ x: scx, y: 0.014, z: scz, rx: sw, rz: sz, strength: sStrength });
 
       // Tiny pixel-locked HP bar above wounded or hovered living actor
       if (!isCorpse) {
@@ -3561,7 +3572,7 @@
       }
     }
 
-    return { verts: new Float32Array(mb.verts), actorDrawCount, lights: collectedLights, gltfDraws };
+    return { verts: new Float32Array(mb.verts), actorDrawCount, lights: collectedLights, gltfDraws, contactShadows };
   }
 
   // --- Unified David Holland / t3ssel8r WebGL2 Shaders ---
@@ -3879,13 +3890,19 @@
   uniform mat4 uModel;
   uniform float uUseSkinning;
   uniform float uNormalOffset;
-  uniform mat4 uJointMats[72];
+  // 72 joints x 3 rows = 216 vec4 (WebGL2 only guarantees 256 vertex uniform vectors)
+  uniform vec4 uJointRows[216];
 
   out vec3 vWorldPos;
   out vec3 vViewNorm;
   out vec2 vUv;
   out float vLinearDepth;
   out vec4 vColor;
+
+  mat4 jointMat(float j) {
+    int i = int(j) * 3;
+    return transpose(mat4(uJointRows[i], uJointRows[i + 1], uJointRows[i + 2], vec4(0.0, 0.0, 0.0, 1.0)));
+  }
 
   void main() {
     vec4 localPos = vec4(aPos + aNorm * uNormalOffset, 1.0);
@@ -3894,10 +3911,10 @@
       float wSum = aWeights.x + aWeights.y + aWeights.z + aWeights.w;
       if (wSum > 0.001) {
         mat4 skinMat =
-          aWeights.x * uJointMats[int(aJoints.x)] +
-          aWeights.y * uJointMats[int(aJoints.y)] +
-          aWeights.z * uJointMats[int(aJoints.z)] +
-          aWeights.w * uJointMats[int(aJoints.w)];
+          aWeights.x * jointMat(aJoints.x) +
+          aWeights.y * jointMat(aJoints.y) +
+          aWeights.z * jointMat(aJoints.z) +
+          aWeights.w * jointMat(aJoints.w);
         localPos = skinMat * localPos;
         localNorm = mat3(skinMat) * localNorm;
       }
@@ -4034,6 +4051,63 @@
 
     outAlbedoMetal = vec4(clamp(col, 0.0, 1.0), packedA);
     outNormDepth = vec4(n * 0.5 + 0.5, vLinearDepth);
+  }`;
+
+  const PASS_SHADOW_VS = `#version 300 es
+  precision highp float;
+  layout(location=0) in vec2 aCorner;
+  uniform mat4 uModelView;
+  uniform mat4 uProj;
+  uniform vec4 uShadowCenterRx; // xyz = world center, w = rx
+  uniform vec2 uShadowRzStr;    // x = rz, y = strength
+  out vec2 vLocal;
+  void main() {
+    vLocal = aCorner;
+    vec3 wp = vec3(
+      uShadowCenterRx.x + aCorner.x * uShadowCenterRx.w,
+      uShadowCenterRx.y,
+      uShadowCenterRx.z + aCorner.y * uShadowRzStr.x
+    );
+    gl_Position = uProj * (uModelView * vec4(wp, 1.0));
+  }`;
+
+  const PASS_SHADOW_FS = `#version 300 es
+  precision highp float;
+  in vec2 vLocal;
+  uniform vec2 uShadowRzStr;
+  out vec4 outAlbedoMetal;
+  float shadowBayer4x4(ivec2 p) {
+    int x = p.x & 3;
+    int y = p.y & 3;
+    int idx = (y << 2) | x;
+    int m = 0;
+    if (idx == 0) m = 0;
+    else if (idx == 1) m = 8;
+    else if (idx == 2) m = 2;
+    else if (idx == 3) m = 10;
+    else if (idx == 4) m = 12;
+    else if (idx == 5) m = 4;
+    else if (idx == 6) m = 14;
+    else if (idx == 7) m = 6;
+    else if (idx == 8) m = 3;
+    else if (idx == 9) m = 11;
+    else if (idx == 10) m = 1;
+    else if (idx == 11) m = 9;
+    else if (idx == 12) m = 15;
+    else if (idx == 13) m = 7;
+    else if (idx == 14) m = 13;
+    else m = 5;
+    return (float(m) + 0.5) / 16.0;
+  }
+  void main() {
+    float r = length(vLocal);
+    if (r >= 1.0) discard;
+    float feather = smoothstep(1.0, 0.18, r);
+    float b = shadowBayer4x4(ivec2(gl_FragCoord.xy));
+    if (feather < b * 0.92 + 0.04) discard;
+    float stepRing = r < 0.48 ? 1.0 : (r < 0.76 ? 0.66 : 0.40);
+    float dark = 1.0 - clamp(uShadowRzStr.y * stepRing, 0.0, 0.55);
+    outAlbedoMetal = vec4(vec3(dark, dark * 1.01, dark * 1.06), 1.0);
   }`;
 
   const PASS2_VS = `#version 300 es
@@ -4288,6 +4362,16 @@
     fragColor = vec4(clamp(litCol, 0.0, 1.0), 1.0);
   }`;
 
+  const jointRows = new Float32Array(72 * 12);
+  function packJointRows(m) {
+    for (let j = 0; j < 72; j++) {
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 4; c++) jointRows[j * 12 + r * 4 + c] = m[j * 16 + c * 4 + r];
+      }
+    }
+    return jointRows;
+  }
+
   function compileShader(gl, type, src) {
     const sh = gl.createShader(type);
     gl.shaderSource(sh, src);
@@ -4348,14 +4432,21 @@
 
       this.prog1 = createProgram(gl, PASS1_VS, PASS1_FS);
       this.prog1Gltf = createProgram(gl, PASS1_GLTF_VS, PASS1_GLTF_FS);
+      this.progShadow = createProgram(gl, PASS_SHADOW_VS, PASS_SHADOW_FS);
       this.prog2 = createProgram(gl, PASS2_VS, PASS2_FS);
+      this.shadowUniforms = {
+        uModelView: gl.getUniformLocation(this.progShadow, "uModelView"),
+        uProj: gl.getUniformLocation(this.progShadow, "uProj"),
+        uShadowCenterRx: gl.getUniformLocation(this.progShadow, "uShadowCenterRx"),
+        uShadowRzStr: gl.getUniformLocation(this.progShadow, "uShadowRzStr"),
+      };
       this.gltfUniforms = {
         uModelView: gl.getUniformLocation(this.prog1Gltf, "uModelView"),
         uProj: gl.getUniformLocation(this.prog1Gltf, "uProj"),
         uModel: gl.getUniformLocation(this.prog1Gltf, "uModel"),
         uUseSkinning: gl.getUniformLocation(this.prog1Gltf, "uUseSkinning"),
         uNormalOffset: gl.getUniformLocation(this.prog1Gltf, "uNormalOffset"),
-        uJointMats: gl.getUniformLocation(this.prog1Gltf, "uJointMats"),
+        uJointRows: gl.getUniformLocation(this.prog1Gltf, "uJointRows"),
         uBaseColorTex: gl.getUniformLocation(this.prog1Gltf, "uBaseColorTex"),
         uHasTex: gl.getUniformLocation(this.prog1Gltf, "uHasTex"),
         uBaseColorFactor: gl.getUniformLocation(this.prog1Gltf, "uBaseColorFactor"),
@@ -4497,7 +4588,7 @@
           gl.uniform1f(u.uUseSkinning, d.useSkinning ? 1.0 : 0.0);
           gl.uniform1f(u.uNormalOffset, d.normalOffset ?? 0.0);
           if (d.useSkinning && d.jointMats) {
-            gl.uniformMatrix4fv(u.uJointMats, false, d.jointMats);
+            gl.uniform4fv(u.uJointRows, packJointRows(d.jointMats));
           }
           if (pr.tex) {
             gl.activeTexture(gl.TEXTURE2);
@@ -4528,6 +4619,26 @@
           }
         }
         gl.bindVertexArray(null);
+      }
+
+      if (opts.contactShadows && opts.contactShadows.length > 0 && this.progShadow) {
+        const su = this.shadowUniforms;
+        gl.useProgram(this.progShadow);
+        gl.uniformMatrix4fv(su.uModelView, false, mv);
+        gl.uniformMatrix4fv(su.uProj, false, proj);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+        gl.depthMask(false);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.DST_COLOR, gl.ZERO);
+        gl.bindVertexArray(this.quadVao);
+        for (const sh of opts.contactShadows) {
+          gl.uniform4f(su.uShadowCenterRx, sh.x, sh.y, sh.z, sh.rx);
+          gl.uniform2f(su.uShadowRzStr, sh.rz, sh.strength);
+          gl.drawArrays(gl.TRIANGLES, 0, 6);
+        }
+        gl.disable(gl.BLEND);
+        gl.depthMask(true);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
       }
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -4602,20 +4713,23 @@
       if (!core.gl) return null;
 
       const actorForMesh = facing === actor.facing ? actor : { ...actor, facing };
+      const bakeActor = portraitZoom
+        ? { ...actorForMesh, visual_main_hand: null, visual_off_hand: null }
+        : actorForMesh;
       const bp = ModelEngine.get(actor.model_id);
       const estH = (bp ? bp.idleHeight : 1.7) * (actor.model_scale || 1.0);
-      const orthoH = portraitZoom ? Math.max(0.76, estH * 0.56) : Math.max(1.25, estH * 1.32);
+      const orthoH = portraitZoom ? Math.max(0.56, estH * 0.36) : Math.max(1.25, estH * 1.32);
       const halfH = orthoH * 0.5;
       const texelWorld = orthoH / res;
 
-      const rawCenterY = portraitZoom ? -estH * 0.72 : -estH * 0.44;
+      const rawCenterY = portraitZoom ? -estH * 0.84 : -estH * 0.44;
       const snappedY = Math.round(rawCenterY / texelWorld) * texelWorld;
       let mv = mat4Translate(mat4Identity(), 0, snappedY, -4.0);
-      mv = mat4RotateX(mv, portraitZoom ? 16 * DEG2RAD : PAPERDOLL_PITCH_RAD);
+      mv = mat4RotateX(mv, portraitZoom ? 8 * DEG2RAD : PAPERDOLL_PITCH_RAD);
       const proj = mat4Ortho(-halfH, halfH, -halfH, halfH, 0.5, 10.0);
 
       if (window.QuaterniusAssets && window.QuaterniusAssets.isReady()) {
-        const qDraws = window.QuaterniusAssets.buildActorDraws(actorForMesh, mat4Identity(), 1.0, {
+        const qDraws = window.QuaterniusAssets.buildActorDraws(bakeActor, mat4Identity(), 1.0, {
           poseOverride,
           animType: opts.animType || null,
           animProgress: opts.animProgress || 0,
@@ -4632,7 +4746,7 @@
         });
       } else {
         const mb = new MeshBuilder();
-        appendBlueprintMesh(mb, actorForMesh, fIdx, mat4Identity(), 1.0, {
+        appendBlueprintMesh(mb, bakeActor, fIdx, mat4Identity(), 1.0, {
           poseOverride,
           animType: opts.animType || null,
           animProgress: opts.animProgress || 0,
@@ -4840,6 +4954,7 @@
           cursorViewDepth: cOcc ? cOcc.viewDepth : 0.0,
         },
         gltfDraws: [...(this.cachedEnv.groundGltfDraws || []), ...(dyn.gltfDraws || [])],
+        contactShadows: dyn.contactShadows || [],
       });
 
       if (targetCanvas.width !== displayW || targetCanvas.height !== displayH) {

@@ -21,68 +21,64 @@ texture = "leather_boiled"
 roughness = 0.76
 metallic = 0.02
 
-# Beveled oak heater shield body centered at grip
+# Circular oak wooden round shield plank body
 [[parts]]
-kind = "profile_extrude"
-offset = [0.0, 0.0, 0.02]
-rotation = [0.0, 0.0, 0.0]
+kind = "lathe"
+offset = [0.0, 0.0, 0.01]
+rotation = [90.0, 0.0, 0.0]
 material_id = "wood_oak"
-thickness = 0.036
-bevel = 0.008
-points = [
-  [-0.24, 0.28],
-  [0.24, 0.28],
-  [0.25, 0.02],
-  [0.18, -0.18],
-  [0.0, -0.34],
-  [-0.18, -0.18],
-  [-0.25, 0.02],
+segments = 12
+hard_edges = true
+closed = true
+profile = [
+  [0.000, -0.014],
+  [0.275, -0.014],
+  [0.275, 0.014],
+  [0.000, 0.014],
 ]
 
-# Outer iron rim reinforcement
+# Outer circular iron rim reinforcement ring
 [[parts]]
-kind = "profile_extrude"
-offset = [0.0, 0.0, 0.015]
-rotation = [0.0, 0.0, 0.0]
+kind = "lathe"
+offset = [0.0, 0.0, 0.008]
+rotation = [90.0, 0.0, 0.0]
 material_id = "iron_hammered"
-thickness = 0.028
-bevel = 0.006
-points = [
-  [-0.26, 0.30],
-  [0.26, 0.30],
-  [0.27, 0.02],
-  [0.20, -0.19],
-  [0.0, -0.365],
-  [-0.20, -0.19],
-  [-0.27, 0.02],
+segments = 12
+hard_edges = true
+closed = true
+profile = [
+  [0.258, -0.022],
+  [0.305, -0.020],
+  [0.305, 0.020],
+  [0.258, 0.022],
 ]
 
 # Central faceted iron shield boss protruding forward (+Z)
 [[parts]]
 kind = "lathe"
-offset = [0.0, 0.02, 0.035]
+offset = [0.0, 0.0, 0.024]
 rotation = [90.0, 0.0, 0.0]
 material_id = "iron_hammered"
-segments = 6
+segments = 8
 hard_edges = true
 closed = true
 profile = [
-  [0.085, 0.00],
-  [0.072, 0.02],
-  [0.045, 0.048],
-  [0.000, 0.062],
+  [0.095, 0.00],
+  [0.080, 0.024],
+  [0.050, 0.052],
+  [0.000, 0.068],
 ]
 
 # Rear leather grip handle at origin
 [[parts]]
 kind = "lathe"
-offset = [0.0, -0.08, -0.025]
+offset = [0.0, -0.08, -0.032]
 rotation = [0.0, 0.0, 0.0]
 material_id = "leather_boiled"
 segments = 6
 hard_edges = true
 closed = true
 profile = [
-  [0.018, 0.00],
-  [0.018, 0.16],
+  [0.020, 0.00],
+  [0.020, 0.16],
 ]

@@ -3257,7 +3257,7 @@ fn execute_player_attack(
         return 0;
     }
 
-    if weapon.is_ranged && !has_line_of_sight(&state.grid, p_fp, t_fp) {
+    if !has_line_of_sight(&state.grid, p_fp, t_fp) {
         events.push(GameEvent::Info {
             tick: now,
             message: "No clear line of sight to target.".into(),
@@ -3274,7 +3274,7 @@ fn execute_player_attack(
     if state.actors[p_idx].stamina < stam_cost {
         events.push(GameEvent::Info {
             tick: now,
-            message: "Too exhausted! Wait or switch to a lighter stance.".into(),
+            message: "Too exhausted! Wait to catch your breath.".into(),
         });
         return 0;
     }
@@ -3324,6 +3324,7 @@ fn execute_player_attack(
                 && a.is_alive()
                 && a.is_hostile_to(&state.actors[p_idx])
                 && p_fp.edge_distance(a.footprint) <= weapon.reach_tiles
+                && has_line_of_sight(&state.grid, p_fp, a.footprint)
             {
                 target_ids.push(a.id);
             }
@@ -3553,7 +3554,7 @@ fn resolve_pending_attack(
             });
             continue;
         }
-        if weapon.is_ranged && !has_line_of_sight(&state.grid, att_fp, def_fp) {
+        if !has_line_of_sight(&state.grid, att_fp, def_fp) {
             events.push(GameEvent::AttackWhiffed {
                 tick: now,
                 attacker_id: state.actors[att_idx].id,
@@ -3764,10 +3765,8 @@ fn resolve_pending_attack(
             });
         }
         if let Some(msg) = interrupted_msg {
-            events.push(GameEvent::Info {
-                tick: now,
-                message: msg,
-            });
+            // Avoid duplicating AttackResolved in the combat log; keep message only if useful for tests/telemetry
+            let _ = msg;
         }
 
         if !state.actors[def_idx].is_alive() {
@@ -4131,7 +4130,7 @@ fn run_single_ai_step(
         state.actors[a_idx].alert_state = AlertState::Suspicious;
         events.push(GameEvent::Info {
             tick: now,
-            message: format!("{aname} hails you: \"Hold! Press [T] to parley before I strike!\""),
+            message: format!("{aname} hails you: \"Hold! State your business before I strike!\""),
         });
         let hold_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
         record_actor_action(
@@ -4178,7 +4177,15 @@ fn run_single_ai_step(
                     message: format!("{aname} spotted you!"),
                 });
             }
-        } else if state.actors[a_idx].alert_state != AlertState::Alerted {
+        } else if state.actors[a_idx].alert_state == AlertState::Alerted
+            && !has_line_of_sight(&state.grid, a_fp, p_fp)
+        {
+            // Lost sight: search the last place the player could be seen instead of tracking forever
+            state.actors[a_idx].alert_state = AlertState::Suspicious;
+            state.actors[a_idx].suspicious_target = Some((p_fp.x, p_fp.y));
+            state.actors[a_idx].noise_awareness = 0;
+        }
+        if !sees_player && state.actors[a_idx].alert_state != AlertState::Alerted {
             // Corpse discovery check for unaware actors
             if state.actors[a_idx].alert_state == AlertState::Unaware {
                 let my_faction = state.actors[a_idx].faction.clone();
@@ -4249,6 +4256,10 @@ fn run_single_ai_step(
                                 });
                                 return mv_ticks;
                             }
+                        } else {
+                            // No route (e.g. closed door): give up the search
+                            state.actors[a_idx].suspicious_target = None;
+                            state.actors[a_idx].alert_state = AlertState::Unaware;
                         }
                     }
                 }
@@ -4342,9 +4353,10 @@ fn run_single_ai_step(
     }
 
     let reach = state.actors[a_idx].weapon_reach(reg);
+    let has_los = has_line_of_sight(&state.grid, a_fp, p_fp);
 
     // TelegraphedBrute winds up a visible multi-tile smash scheduled at exact tick
-    if ai_type == AiArchetype::TelegraphedBrute && dist <= reach + 1 {
+    if ai_type == AiArchetype::TelegraphedBrute && dist <= reach + 1 && has_los {
         let target_tiles = compute_ogre_telegraph_tiles(&state.grid, a_fp, p_fp, reach);
         if !target_tiles.is_empty() {
             let tile_count = target_tiles.len();
@@ -4387,7 +4399,7 @@ fn run_single_ai_step(
     }
 
     // Standard melee attack or hold (idle so it can auto-block/parry) if in reach
-    if dist <= reach {
+    if dist <= reach && has_los {
         // Face player before engaging
         let (acx, acy) = a_fp.center_f32();
         let (pcx, pcy) = p_fp.center_f32();

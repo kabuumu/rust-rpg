@@ -142,7 +142,7 @@
         stealthLo: "#202b47",
         bone: "#eae3d2",
         muted: "#9a9387",
-        dim: "#6d685f",
+        dim: "#8e887d",
         amber: "#d9a84e",
         crimson: "#cf4e42",
         indigo: "#7d9be0",
@@ -1112,18 +1112,38 @@
           const dispMaxHp = hudHpPreview ? hudHpPreview.maxHp : maxHp;
           drawHealthGlobe(dispHp, dispMaxHp, performance.now());
 
+          // Compact visible stamina bar directly above the bottom-left dock beside the health orb
+          if (!isAnyModalOpen() && p) {
+            const stRatio = maxStm > 0 ? Math.max(0, Math.min(1, stm / maxStm)) : 0;
+            const stX = BL_DOCK_RECT.x;
+            const stY = 203;
+            const stW = BL_DOCK_RECT.w;
+            const stH = 6;
+            hudCtx.fillStyle = "#07080c";
+            hudCtx.fillRect(stX, stY, stW, stH);
+            hudCtx.fillStyle = "#1a1814";
+            hudCtx.fillRect(stX + 1, stY + 1, stW - 2, stH - 2);
+            const fillW = Math.round((stW - 2) * stRatio);
+            if (fillW > 0) {
+              hudCtx.fillStyle = stRatio < 0.25 ? "#cf5c3a" : "#d9a84e";
+              hudCtx.fillRect(stX + 1, stY + 1, fillW, stH - 2);
+              hudCtx.fillStyle = stRatio < 0.25 ? "#f28a68" : "#f2d282";
+              hudCtx.fillRect(stX + 1, stY + 1, fillW, 1);
+            }
+          }
+
           if (!isAnyModalOpen() && p && p.bleed_turns > 0) {
             const bTxt = `BLEEDING (${p.bleed_turns}) · [H] HEAL`;
             const bW = measureText(bTxt) + 12;
-            drawNineSliceFrame(42, 195, bW, 13, { variant: "alert", bg: "rgba(38, 12, 12, 0.94)", rivets: false, thin: true });
-            drawText(bTxt, 48, 199, UI_PAL.bone, "#07080c");
+            drawNineSliceFrame(42, 188, bW, 13, { variant: "alert", bg: "rgba(38, 12, 12, 0.94)", rivets: false, thin: true });
+            drawText(bTxt, 48, 192, UI_PAL.bone, "#07080c");
           }
 
           if (!isAnyModalOpen() && p && p.weapon_is_ranged) {
             const cnt = typeof p.ammo_count === "number" ? p.ammo_count : 0;
             const aTxt = `ARROWS · ${cnt}`;
             const aW = measureText(aTxt) + 12;
-            const ay = p.bleed_turns > 0 ? 180 : 195;
+            const ay = p.bleed_turns > 0 ? 173 : 188;
             drawNineSliceFrame(42, ay, aW, 13, { variant: cnt > 0 ? "iron" : "alert", bg: "rgba(18, 20, 26, 0.94)", rivets: false, thin: true });
             drawText(aTxt, 48, ay + 4, cnt > 0 ? UI_PAL.bone : "#f09080", "#07080c");
           }
@@ -1190,12 +1210,17 @@
             const t = v.telemetry || {};
             const mx = 84, my = 26, mw = 260, mh = 186;
             drawNineSliceFrame(mx, my, mw, mh, { variant: "active", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
-            drawText("VAULT CONQUERED", 214, my + 10, UI_PAL.bone, "#07080c", "center");
-            const sub = `${fitLabel(v.archetype_name || v.archetype_id || "", 18)} \u00b7 ${fitLabel(v.goal_item_name || "", 20)}`;
+            const totalKills = (t.enemies_killed || 0) + (t.npcs_killed || 0);
+            const heading = totalKills === 0 && (t.persuasions_succeeded || 0) > 0
+              ? "SEAL CLAIMED BY PARLEY"
+              : totalKills === 0 && (t.times_spotted || 0) === 0
+                ? "SEAL CLAIMED UNSEEN"
+                : "VAULT CONQUERED";
+            drawText(heading, 214, my + 10, UI_PAL.bone, "#07080c", "center");
+            const sub = `${fitLabel(v.archetype_name || v.archetype_id || "", 24)} \u00b7 ${fitLabel(v.goal_item_name || "", 20)}`;
             drawText(sub, 214, my + 20, UI_PAL.muted, "#07080c", "center");
             drawDivider(mx + 14, my + 31, mw - 28);
 
-            const totalKills = (t.enemies_killed || 0) + (t.npcs_killed || 0);
             const ledgerRows = [
               ["KILLS", String(totalKills)],
               ["DOORS SMASHED", String(t.doors_smashed || 0)],
@@ -2730,49 +2755,63 @@
 
       function drawArchetypeModal() {
         const list = Array.isArray(state.archetypes) ? state.archetypes : [];
-        drawNineSliceFrame(28, 28, 372, 184, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
-        drawText("SUNKEN VAULT OF IRONCROWN - CHOOSE ARCHETYPE", 214, 38, UI_PAL.bone, "#07080c", "center");
-        drawButton("close-archetypes", 376, 34, 16, 12, "X", {
+        drawNineSliceFrame(18, 22, 392, 196, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
+        drawText("SUNKEN VAULT OF IRONCROWN - CHOOSE ARCHETYPE", 214, 32, UI_PAL.bone, "#07080c", "center");
+        drawButton("close-archetypes", 386, 28, 16, 12, "X", {
           onClick: () => { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); },
         });
-        drawDivider(40, 49, 348);
+        drawDivider(30, 43, 368);
         if (list.length === 0) {
           drawText("NO ARCHETYPES LOADED", 214, 114, UI_PAL.muted, "#07080c", "center");
           return;
         }
-        const cw = 110;
+        const cw = 118;
         const gap = 8;
         const totalW = list.length * cw + (list.length - 1) * gap;
         const startX = Math.floor((VIRTUAL_W - totalW) * 0.5);
         for (let i = 0; i < Math.min(3, list.length); i++) {
           const a = list[i];
           const cx = startX + i * (cw + gap);
-          const cy = 56;
-          const ch = 136;
+          const cy = 50;
+          const ch = 132;
           const isCurrent = state.zone_id === "Dungeon" && state.archetype_id === a.role;
           drawNineSliceFrame(cx, cy, cw, ch, {
             variant: isCurrent ? "active" : "iron",
             bg: isCurrent ? "rgba(32, 28, 20, 0.95)" : "rgba(21, 23, 30, 0.95)",
             rivets: true,
           });
-          drawText(fitLabel(a.label || a.name, 18), cx + Math.floor(cw * 0.5), cy + 9, UI_PAL.bone, "#07080c", "center");
-          drawText(fitLabel(a.name, 18), cx + Math.floor(cw * 0.5), cy + 19, UI_PAL.amber, "#07080c", "center");
-          const sumLines = wrapText(a.summary || "", 19).slice(0, 4);
+          drawText(fitLabel(a.label || a.name, 21), cx + Math.floor(cw * 0.5), cy + 9, UI_PAL.bone, "#07080c", "center");
+          drawText(fitLabel(a.name, 21), cx + Math.floor(cw * 0.5), cy + 19, UI_PAL.amber, "#07080c", "center");
+          const sumLines = wrapText(a.summary || "", 20).slice(0, 4);
           for (let j = 0; j < sumLines.length; j++) {
             drawText(sumLines[j], cx + 8, cy + 32 + j * 8, UI_PAL.muted, "#07080c");
           }
           drawDivider(cx + 8, cy + 68, cw - 16);
           drawText(`CMB ${a.combat_skill}`, cx + 10, cy + 75, UI_PAL.bone, "#07080c");
-          drawText(`MGT ${a.might_skill}`, cx + 60, cy + 75, UI_PAL.bone, "#07080c");
+          drawText(`MGT ${a.might_skill}`, cx + 64, cy + 75, UI_PAL.bone, "#07080c");
           drawText(`STL ${a.stealth_skill}`, cx + 10, cy + 87, UI_PAL.indigo, "#07080c");
-          drawText(`PRS ${a.persuasion_skill}`, cx + 60, cy + 87, UI_PAL.sage, "#07080c");
-          drawButton(`launch-arch-${a.role}`, cx + 10, cy + 110, cw - 20, 17, isCurrent ? "RESTART" : "PLAY", {
+          drawText(`PRS ${a.persuasion_skill}`, cx + 64, cy + 87, UI_PAL.sage, "#07080c");
+          drawButton(`launch-arch-${a.role}`, cx + 10, cy + 106, cw - 20, 17, isCurrent ? "RESTART" : "PLAY", {
             active: isCurrent,
             variant: isCurrent ? "active" : "iron",
             onClick: () => resetGame(state.seed, "dungeon", a.role),
           });
         }
-        drawText("ESC TO CLOSE", 214, 198, UI_PAL.dim, "#07080c", "center");
+        drawButton("launch-frontier", 136, 189, 156, 15, "EXPLORE THE FRONTIER", {
+          active: state.zone_id !== "Dungeon",
+          variant: state.zone_id !== "Dungeon" ? "active" : "iron",
+          onClick: () => {
+            if (state.zone_id !== "Dungeon") {
+              modalMode = null;
+              syncCursorVisibility();
+              renderScene();
+              renderHud();
+            } else {
+              resetGame(state.seed, null, null);
+            }
+          },
+        });
+        drawText("ESC TO CLOSE", 214, 207, UI_PAL.dim, "#07080c", "center");
       }
 
       function drawDialogueBox(dlg) {
@@ -2781,7 +2820,7 @@
         const tx = bx + 68;
         const tw = bw - 76;
         const choices = (Array.isArray(dlg.choices) ? dlg.choices : []).slice(0, 4);
-        const proseLines = wrapText(dlg.text || "", 58).slice(0, 5);
+        const proseLines = wrapText(dlg.text || "", 55).slice(0, 5);
         const wrappedChoices = choices.map((ch, i) => {
           const badge = ch.skill_check_label
             ? `[${ch.skill_check_label}${ch.fail_consequence && !ch.will_succeed ? " -> " + ch.fail_consequence : ""}] `
@@ -2814,7 +2853,7 @@
               portraitZoom: true,
             });
             if (spr && spr.width > 0 && spr.height > 0) {
-              hudCtx.drawImage(spr, px + 2, py + 7, 50, 50);
+              hudCtx.drawImage(spr, px + 2, py + 12, 50, 50);
             }
           } catch (_) {}
         }
@@ -2823,7 +2862,7 @@
         drawText(fitLabel(shortName, 11), px + Math.floor(pw * 0.5), py + ph + 4, "#cfa65e", "#08090d", "center");
 
         // Header & close button
-        drawText(fitLabel(dlg.speaker_title || dlg.speaker_name || "", 52), tx, by + 7, "#f2c14e", "#08090d");
+        drawText(fitLabel(dlg.speaker_title || dlg.speaker_name || "", 46), tx, by + 7, "#f2c14e", "#08090d");
         drawButton("close-dlg", bx + bw - 23, by + 6, 16, 12, "X", {
           onClick: () => sendAction({ type: "CloseDialogue" }),
         });
@@ -2893,19 +2932,19 @@
             {
               flag: "learned_watchword",
               title: "WATCHWORD: 'ASHEN CROWN'",
-              detail: "Auto-offered to Ironcrown Sentry & Quartermaster Hark (-15 DC).",
+              detail: "Auto-offered to Ironcrown Sentry & Quartermaster Hark (-20 DC).",
               color: "#7ef0b0",
             },
             {
               flag: "learned_boss_secret",
               title: "WARLORD VAREK'S IRON OATH",
-              detail: "Auto-offered to Varek: sworn never to bar a peaceful envoy (-20 DC).",
+              detail: "Auto-offered to Varek: sworn never to bar a peaceful envoy (-25 DC).",
               color: "#7ef0b0",
             },
             {
               flag: "tribute_ledger",
               title: "HARK'S TRIBUTE LEDGER",
-              detail: "Auto-offered to Ironcrown Captain (-15 DC) & Warlord Varek (-20 DC).",
+              detail: "Auto-offered to Ironcrown Captain (-25 DC) & Warlord Varek (-25 DC).",
               color: "#ffe28a",
             },
             {
@@ -2923,12 +2962,15 @@
           ];
           const recorded = noteDefs.filter((n) => flags.includes(n.flag));
           if (recorded.length === 0) {
-            drawText("No notes recorded yet. Speak with Brother Corvus in the Antechamber.", 58, y, "#9aa3b2");
+            for (const ln of wrapText("No notes recorded yet. Speak with Brother Corvus in the Antechamber.", 58)) {
+              drawText(ln, 58, y, "#9aa3b2");
+              y += 8;
+            }
           } else {
             for (const note of recorded) {
               drawText(note.title, 58, y, note.color);
               y += 8;
-              const lines = wrapText(note.detail, 60).slice(0, 2);
+              const lines = wrapText(note.detail, 56).slice(0, 2);
               for (const ln of lines) {
                 drawText(ln, 62, y, "#cfd6e0");
                 y += 7;
@@ -2953,7 +2995,7 @@
               const stTxt = q.status === "NotStarted"
                 ? "AVAILABLE"
                 : q.status === "Ready"
-                  ? "READY TO TURN IN"
+                  ? "DELIVER"
                   : q.status.toUpperCase();
               drawText(fitLabel(q.title, 36), 56, y, "#f5e6c4");
               drawText(stTxt, 372, y, stCol, "#08090d", "right");
@@ -2972,7 +3014,7 @@
           state.zone_id === "Dungeon"
             ? "WASD MOVE  [TAB] SNEAK  [P] PICK  [B] SMASH  [T] PARLEY  [K] HIT"
             : "WASD MOVE  [M] MAP  [SPACE] WAIT  [H] HEAL  [I] GEAR  [L] LOG",
-          50,
+          56,
           192,
           "#9a8a6c"
         );
@@ -3139,10 +3181,22 @@
         let rowY = 50;
         const maxY = 200;
         for (let i = 0; i < eventLog.length && rowY <= maxY; i++) {
-          const wrapped = wrapText(eventLog[i], 64);
+          const entry = eventLog[i];
+          const upper = String(entry || "").toUpperCase();
+          let rowCol = i === 0 ? UI_PAL.amber : UI_PAL.muted;
+          if (i > 0) {
+            if (upper.startsWith("YOU ->") || upper.startsWith("YOU SHOT") || upper.startsWith("YOU INTERRUPTED") || upper.includes("SLAIN!")) {
+              rowCol = "#8fd9a8";
+            } else if (upper.includes("-> YOU") || upper.includes("SHOT YOU") || upper.includes("INTERRUPTED YOU") || upper.includes("SWINGS!")) {
+              rowCol = "#ff968a";
+            } else if (upper.includes("PARRIED") || upper.includes("BLOCKED")) {
+              rowCol = "#86d9ff";
+            }
+          }
+          const wrapped = wrapText(entry, 64);
           for (let j = 0; j < wrapped.length && rowY <= maxY; j++) {
             const prefix = j === 0 ? "> " : "  ";
-            drawText(`${prefix}${wrapped[j]}`, 46, rowY, i === 0 ? UI_PAL.amber : UI_PAL.muted);
+            drawText(`${prefix}${wrapped[j]}`, 46, rowY, rowCol);
             rowY += 9;
           }
         }
@@ -4638,7 +4692,7 @@
             let bestD = 999;
             for (const a of (state.actors || [])) {
               if (!a.alive || a.is_player) continue;
-              const maxR = a.is_friendly_npc ? 2 : (a.can_parley && a.alert_state !== "Alerted" ? 6 : 0);
+              const maxR = a.is_friendly_npc ? 2 : ((a.can_parley && a.alert_state !== "Alerted") || a.disposition === "Pacified" ? 6 : 0);
               if (maxR <= 0) continue;
               const ex = Math.max(0, a.x - (p.x + p.w - 1), p.x - (a.x + a.w - 1));
               const ey = Math.max(0, a.y - (p.y + p.h - 1), p.y - (a.y + a.h - 1));

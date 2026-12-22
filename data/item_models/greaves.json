@@ -8,8 +8,9 @@
     "trim": { "rgb": [184, 148, 76], "metalness": 0.78, "roughness": 0.35 }
   },
   "parts": [
-    { "material_role": "primary", "offset": [-0.12, 0.14, 0], "mirror_x": true, "kind": "frustum", "bottom": [0.17, 0.18], "top": [0.20, 0.21], "height": 0.34, "sides": 6 },
-    { "material_role": "trim", "offset": [-0.12, -0.02, 0.03], "mirror_x": true, "kind": "ellipsoid", "radii": [0.10, 0.08, 0.09], "segments": 6 },
-    { "material_role": "primary", "offset": [-0.12, -0.24, 0], "mirror_x": true, "kind": "frustum", "bottom": [0.13, 0.14], "top": [0.17, 0.18], "height": 0.36, "sides": 6 }
+    { "material_role": "trim", "offset": [0, 0.34, 0], "kind": "frustum", "bottom": [0.44, 0.24], "top": [0.44, 0.24], "height": 0.08, "sides": 4 },
+    { "material_role": "primary", "offset": [-0.11, 0.12, 0], "mirror_x": true, "kind": "frustum", "bottom": [0.20, 0.21], "top": [0.22, 0.23], "height": 0.36, "sides": 6 },
+    { "material_role": "trim", "offset": [-0.11, -0.02, 0.04], "mirror_x": true, "kind": "ellipsoid", "radii": [0.115, 0.085, 0.095], "segments": 6 },
+    { "material_role": "primary", "offset": [-0.11, -0.24, 0], "mirror_x": true, "kind": "frustum", "bottom": [0.16, 0.17], "top": [0.20, 0.21], "height": 0.36, "sides": 6 }
   ]
 }

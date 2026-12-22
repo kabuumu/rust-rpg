@@ -84,6 +84,23 @@ metalness = 0.15
 roughness = 0.70
 
 [[materials]]
+id = "yew_wood"
+name = "Seasoned Yew"
+density = 0.48
+slash_mult = 0.92
+pierce_mult = 0.86
+blunt_mult = 0.96
+rigidity = 0.68
+durability_mult = 1.00
+noise_mult = 0.30
+arcane_interference = 0.04
+color_hex = "#9a5d36"
+color_rgb = [154, 93, 54]
+trim_rgb = [212, 188, 142]
+metalness = 0.05
+roughness = 0.68
+
+[[materials]]
 id = "bronze"
 name = "Cast Bronze"
 density = 0.85

@@ -12,38 +12,38 @@
       "offset": [
         0.0,
         -0.82,
-        0.0
+        -0.02
       ],
       "kind": "frustum",
       "bottom": [
-        0.64,
-        0.05
+        0.66,
+        0.15
       ],
       "top": [
-        0.5,
-        0.05
+        0.52,
+        0.12
       ],
       "height": 0.82,
-      "sides": 4
+      "sides": 6
     },
     {
       "material_role": "trim",
       "offset": [
         0.0,
         -0.84,
-        0.0
+        -0.02
       ],
       "kind": "frustum",
       "bottom": [
-        0.66,
-        0.06
+        0.68,
+        0.16
       ],
       "top": [
-        0.64,
-        0.055
+        0.66,
+        0.155
       ],
       "height": 0.06,
-      "sides": 4
+      "sides": 6
     },
     {
       "material_role": "trim",
@@ -55,9 +55,9 @@
       "mirror_x": true,
       "kind": "ellipsoid",
       "radii": [
-        0.045,
-        0.045,
-        0.03
+        0.05,
+        0.05,
+        0.035
       ],
       "segments": 6
     }
