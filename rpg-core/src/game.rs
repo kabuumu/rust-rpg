@@ -1247,6 +1247,30 @@ impl GameState {
             .any(|(x, y)| self.grid.idx(x, y).is_some_and(|idx| self.visible[idx]))
     }
 
+    pub fn is_footprint_explored_or_visible(&self, fp: Footprint) -> bool {
+        fp.tiles().into_iter().any(|(x, y)| {
+            self.grid
+                .idx(x, y)
+                .is_some_and(|idx| self.visible[idx] || self.explored[idx])
+        })
+    }
+
+    /// Environmental shadow check decoupled from the player's personal ambient light radius.
+    /// In dungeons, tiles are in shadow if marked in `shadow_tiles` or not lit by any light-emitting prop.
+    pub fn is_tile_in_shadow(&self, x: i32, y: i32) -> bool {
+        if self.zone_id != ZoneId::Dungeon {
+            return self.grid.is_shadow(x, y);
+        }
+        is_tile_in_shadow_with_props(&self.grid, &self.props, x, y)
+    }
+
+    pub fn is_footprint_in_shadow(&self, fp: Footprint) -> bool {
+        if self.zone_id != ZoneId::Dungeon {
+            return self.grid.is_shadow(fp.x, fp.y);
+        }
+        is_footprint_in_shadow_with_props(&self.grid, &self.props, fp)
+    }
+
     pub fn recompute_fov(&mut self) {
         if let Some(p) = self.player() {
             let vis = compute_footprint_fov(&self.grid, p.footprint, p.vision_radius);
@@ -1465,67 +1489,97 @@ pub fn step_action(
                     && state.actors.iter().all(|a| {
                         !a.is_alive() || a.id == p_id || a.id == npc_id || !a.footprint.overlaps(dest)
                     });
-                if dest_clear_of_others {
-                    if let Some(npc_dest) =
-                        find_yield_footprint(state, p_id, npc_id, npc_fp, dest, dx, dy)
+                let yield_pair = if dest_clear_of_others {
+                    find_yield_footprint(state, p_id, npc_id, npc_fp, dest, dx, dy)
+                        .map(|npc_dest| (dest, npc_dest, true))
+                } else {
+                    None
+                };
+                // Fallback direct position swap for narrow doorways / pacified NPCs / off-axis bumps.
+                let swap_pair = yield_pair.or_else(|| {
+                    let p_swap = Footprint::new(npc_fp.x, npc_fp.y, p_fp.w, p_fp.h);
+                    let npc_swap = Footprint::new(p_fp.x, p_fp.y, npc_fp.w, npc_fp.h);
+                    let others_clear = |cand: Footprint| {
+                        state.actors.iter().all(|a| {
+                            !a.is_alive()
+                                || a.id == p_id
+                                || a.id == npc_id
+                                || !a.footprint.overlaps(cand)
+                        })
+                    };
+                    if !p_swap.overlaps(npc_swap)
+                        && state.grid.can_place_footprint(p_swap)
+                        && state.grid.can_place_footprint(npc_swap)
+                        && others_clear(p_swap)
+                        && others_clear(npc_swap)
                     {
-                        let n_dx = (npc_dest.x - npc_fp.x).clamp(-1, 1);
-                        let n_dy = (npc_dest.y - npc_fp.y).clamp(-1, 1);
-                        state.actors[npc_idx].footprint = npc_dest;
-                        if n_dx != 0 || n_dy != 0 {
-                            state.actors[npc_idx].facing = (n_dx, n_dy);
-                        }
-                        let npc_mv = state.actors[npc_idx].move_ticks(n_dx, n_dy, true, reg);
-                        record_actor_action(
-                            &mut state.actors[npc_idx],
-                            ActorActionKind::Move,
-                            now,
-                            npc_mv,
-                            Some((npc_fp.x, npc_fp.y)),
-                            None,
-                        );
-                        events.push(GameEvent::Moved {
-                            tick: now,
-                            actor_id: npc_id,
-                            from_x: npc_fp.x,
-                            from_y: npc_fp.y,
-                            x: npc_dest.x,
-                            y: npc_dest.y,
-                            duration_ticks: npc_mv,
-                            nudged: true,
-                        });
-                        state.actors[p_idx].footprint = dest;
-                        let base_mv = state.actors[p_idx].move_ticks(dx, dy, false, reg);
-                        delta_t = if state.actors[p_idx].stealth_active {
-                            ((base_mv as f32) * 1.20).round() as u64
-                        } else {
-                            base_mv
-                        };
-                        record_actor_action(
-                            &mut state.actors[p_idx],
-                            ActorActionKind::Move,
-                            now,
-                            delta_t,
-                            Some((p_fp.x, p_fp.y)),
-                            None,
-                        );
-                        let (noise_r, noise_vol) = move_noise_profile(&state.actors[p_idx], reg);
-                        emit_noise_with_volume(state, dest, noise_r, noise_vol, &mut events);
-                        events.push(GameEvent::Moved {
-                            tick: now,
-                            actor_id: p_id,
-                            from_x: p_fp.x,
-                            from_y: p_fp.y,
-                            x: dest.x,
-                            y: dest.y,
-                            duration_ticks: delta_t,
-                            nudged: false,
-                        });
-                    } else if state.actors[npc_idx].is_friendly_npc() {
-                        open_npc_dialogue(state, reg, p_idx, npc_id, &mut events);
+                        Some((p_swap, npc_swap, false))
+                    } else {
+                        None
                     }
+                });
+                if let Some((player_dest, npc_dest, _yielded)) = swap_pair {
+                    let n_dx = (npc_dest.x - npc_fp.x).clamp(-1, 1);
+                    let n_dy = (npc_dest.y - npc_fp.y).clamp(-1, 1);
+                    state.actors[npc_idx].footprint = npc_dest;
+                    if n_dx != 0 || n_dy != 0 {
+                        state.actors[npc_idx].facing = (n_dx, n_dy);
+                    }
+                    let npc_mv = state.actors[npc_idx].move_ticks(n_dx, n_dy, true, reg);
+                    record_actor_action(
+                        &mut state.actors[npc_idx],
+                        ActorActionKind::Move,
+                        now,
+                        npc_mv,
+                        Some((npc_fp.x, npc_fp.y)),
+                        None,
+                    );
+                    events.push(GameEvent::Moved {
+                        tick: now,
+                        actor_id: npc_id,
+                        from_x: npc_fp.x,
+                        from_y: npc_fp.y,
+                        x: npc_dest.x,
+                        y: npc_dest.y,
+                        duration_ticks: npc_mv,
+                        nudged: true,
+                    });
+                    state.actors[p_idx].footprint = player_dest;
+                    let p_dx = (player_dest.x - p_fp.x).clamp(-1, 1);
+                    let p_dy = (player_dest.y - p_fp.y).clamp(-1, 1);
+                    let base_mv = state.actors[p_idx].move_ticks(p_dx, p_dy, false, reg);
+                    delta_t = if state.actors[p_idx].stealth_active {
+                        ((base_mv as f32) * 1.20).round() as u64
+                    } else {
+                        base_mv
+                    };
+                    record_actor_action(
+                        &mut state.actors[p_idx],
+                        ActorActionKind::Move,
+                        now,
+                        delta_t,
+                        Some((p_fp.x, p_fp.y)),
+                        None,
+                    );
+                    let (noise_r, noise_vol) = move_noise_profile(&state.actors[p_idx], reg);
+                    emit_noise_with_volume(state, player_dest, noise_r, noise_vol, &mut events);
+                    events.push(GameEvent::Moved {
+                        tick: now,
+                        actor_id: p_id,
+                        from_x: p_fp.x,
+                        from_y: p_fp.y,
+                        x: player_dest.x,
+                        y: player_dest.y,
+                        duration_ticks: delta_t,
+                        nudged: false,
+                    });
                 } else if state.actors[npc_idx].is_friendly_npc() {
                     open_npc_dialogue(state, reg, p_idx, npc_id, &mut events);
+                } else {
+                    events.push(GameEvent::Info {
+                        tick: now,
+                        message: "Path blocked.".into(),
+                    });
                 }
             } else if let Some(door_id) = closed_door_on_footprint(&state.grid, dest) {
                 if try_unlock_with_key(state, door_id, now, &mut events) {
@@ -2882,6 +2936,7 @@ pub fn emit_noise_with_volume(
             let threshold = noise_turn_threshold(a);
             let new_awareness = a.noise_awareness.saturating_add(received).min(100);
             a.noise_awareness = new_awareness;
+            a.last_noise_heard_tick = state.world_tick;
             if received >= threshold || new_awareness >= threshold {
                 a.alert_state = AlertState::Suspicious;
                 a.suspicious_target = Some((origin_fp.x, origin_fp.y));
@@ -2965,7 +3020,7 @@ fn execute_pick_lock(
         });
         return 0;
     }
-    let in_shadow = state.grid.is_shadow(p_fp.x, p_fp.y);
+    let in_shadow = state.is_footprint_in_shadow(p_fp);
     let eff = state.actors[p_idx].effective_stealth(in_shadow, reg);
     if eff < lock_dc as i32 {
         events.push(GameEvent::Info {
@@ -3026,14 +3081,10 @@ fn execute_smash_door(
         return 0;
     };
     let coords = state.grid.door_tiles(id);
-    if coords.is_empty()
-        || !coords
-            .iter()
-            .any(|&(tx, ty)| Footprint::new(tx, ty, 1, 1).edge_distance(p_fp) <= 1)
-    {
+    if coords.is_empty() {
         events.push(GameEvent::Info {
             tick: now,
-            message: "Move closer to smash that door.".into(),
+            message: "No adjacent door to smash.".into(),
         });
         return 0;
     }
@@ -3048,6 +3099,21 @@ fn execute_smash_door(
         events.push(GameEvent::Info {
             tick: now,
             message: "Cannot smash a heavy door with a ranged weapon.".into(),
+        });
+        return 0;
+    }
+    let max_reach = weapon.reach_tiles.max(1);
+    let in_reach = coords.iter().any(|&(tx, ty)| {
+        let dfp = Footprint::new(tx, ty, 1, 1);
+        dfp.edge_distance(p_fp) <= max_reach
+            && (max_reach <= 1 || has_line_of_sight(&state.grid, p_fp, dfp))
+    });
+    if !in_reach {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!(
+                "Door is out of reach (weapon reach {max_reach}). Move closer to smash it."
+            ),
         });
         return 0;
     }
@@ -3100,13 +3166,7 @@ fn execute_smash_door(
         state.telemetry.doors_smashed += 1;
         state.decals.insert(door_pos, DecalKind::Scorch);
         let fps = state.living_footprints();
-        if let Ok(open) = state.grid.toggle_linked_door(id, &fps) {
-            events.push(GameEvent::DoorToggled {
-                tick: now,
-                door_id: id,
-                open,
-            });
-        }
+        let _ = state.grid.toggle_linked_door(id, &fps);
         events.push(GameEvent::Info {
             tick: now,
             message: format!("Smashed {label} apart ({dmg} dmg)!"),
@@ -3270,21 +3330,18 @@ fn execute_player_attack(
         }
     }
 
-    let (is_backstab, backstab_mult) = if !weapon.is_ranged
-        && state.actors[p_idx].stealth_active
-        && state.actors[t_idx].alert_state == AlertState::Unaware
-        && !is_in_front_arc(p_fp, t_fp, state.actors[t_idx].facing)
-    {
-        let in_shadow = state.grid.is_shadow(p_fp.x, p_fp.y);
-        let eff_stealth = state.actors[p_idx].effective_stealth(in_shadow, reg);
-        let mult = 1.5 + (eff_stealth as f32 / 35.0);
-        (true, mult)
-    } else {
-        if weapon.is_ranged && state.actors[p_idx].stealth_active {
-            state.actors[p_idx].stealth_active = false;
-        }
-        (false, 1.0)
-    };
+    let (is_backstab, backstab_mult) =
+        if can_backstab_target(&state.actors[p_idx], &state.actors[t_idx], reg) {
+            let in_shadow = state.is_footprint_in_shadow(p_fp);
+            let eff_stealth = state.actors[p_idx].effective_stealth(in_shadow, reg);
+            let mult = 1.5 + (eff_stealth as f32 / 35.0);
+            (true, mult)
+        } else {
+            if weapon.is_ranged && state.actors[p_idx].stealth_active {
+                state.actors[p_idx].stealth_active = false;
+            }
+            (false, 1.0)
+        };
 
     start_actor_attack(
         state,
@@ -3752,6 +3809,7 @@ fn resolve_pending_attack(
                     if let Some(pi) = p_idx_opt {
                         let p_snap = state.actors[pi].clone();
                         let grid_ref = &state.grid;
+                        let props_ref = &state.props;
                         let mut spotted_by: Option<(usize, u64, String)> = None;
                         for (wi, w) in state.actors.iter().enumerate() {
                             if w.is_player
@@ -3761,7 +3819,11 @@ fn resolve_pending_attack(
                             {
                                 continue;
                             }
-                            let sees_player = can_enemy_see_player(grid_ref, w, &p_snap, reg);
+                            let sees_player = if state.zone_id == ZoneId::Dungeon {
+                                can_enemy_see_player_with_props(grid_ref, props_ref, w, &p_snap, reg)
+                            } else {
+                                can_enemy_see_player(grid_ref, w, &p_snap, reg)
+                            };
                             let sees_victim = is_in_vision_cone(
                                 grid_ref,
                                 w,
@@ -4049,7 +4111,13 @@ fn run_single_ai_step(
         && !state.actors[a_idx].challenged_player
         && !state.world_flags.contains("bloodstained")
         && dist <= 7
-        && can_enemy_see_player(&state.grid, &state.actors[a_idx], &state.actors[p_idx], reg)
+        && can_enemy_see_player_with_props(
+            &state.grid,
+            &state.props,
+            &state.actors[a_idx],
+            &state.actors[p_idx],
+            reg,
+        )
     {
         let (acx, acy) = a_fp.center_f32();
         let (pcx, pcy) = p_fp.center_f32();
@@ -4081,8 +4149,17 @@ fn run_single_ai_step(
     if state.zone_id == ZoneId::Dungeon
         || state.actors[a_idx].alert_state != AlertState::Alerted
     {
-        let sees_player =
-            can_enemy_see_player(&state.grid, &state.actors[a_idx], &state.actors[p_idx], reg);
+        let sees_player = if state.zone_id == ZoneId::Dungeon {
+            can_enemy_see_player_with_props(
+                &state.grid,
+                &state.props,
+                &state.actors[a_idx],
+                &state.actors[p_idx],
+                reg,
+            )
+        } else {
+            can_enemy_see_player(&state.grid, &state.actors[a_idx], &state.actors[p_idx], reg)
+        };
         if sees_player {
             if state.actors[a_idx].alert_state != AlertState::Alerted {
                 let aid = state.actors[a_idx].id;
@@ -4226,9 +4303,10 @@ fn run_single_ai_step(
 
             if state.actors[a_idx].alert_state == AlertState::Unaware
                 && state.actors[a_idx].noise_awareness > 0
+                && now.saturating_sub(state.actors[a_idx].last_noise_heard_tick) >= 150
             {
                 state.actors[a_idx].noise_awareness =
-                    state.actors[a_idx].noise_awareness.saturating_sub(3);
+                    state.actors[a_idx].noise_awareness.saturating_sub(1);
             }
             let idle_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
             record_actor_action(
@@ -4245,9 +4323,10 @@ fn run_single_ai_step(
         if !(ai_type == AiArchetype::VerminFlanker && dist <= 14) {
             if state.actors[a_idx].alert_state == AlertState::Unaware
                 && state.actors[a_idx].noise_awareness > 0
+                && now.saturating_sub(state.actors[a_idx].last_noise_heard_tick) >= 150
             {
                 state.actors[a_idx].noise_awareness =
-                    state.actors[a_idx].noise_awareness.saturating_sub(3);
+                    state.actors[a_idx].noise_awareness.saturating_sub(1);
             }
             let idle_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
             record_actor_action(
@@ -4414,8 +4493,70 @@ pub fn is_in_vision_cone(grid: &TileGrid, viewer: &Actor, target_fp: Footprint, 
     dot >= 0.35
 }
 
+/// Single source of truth for whether `attacker` attacking `target` right now lands a backstab.
+pub fn can_backstab_target(attacker: &Actor, target: &Actor, reg: &ContentRegistry) -> bool {
+    let Some(weapon) = attacker.equipment.main_weapon_def(reg) else {
+        return false;
+    };
+    !weapon.is_ranged
+        && attacker.is_alive()
+        && attacker.stealth_active
+        && target.is_alive()
+        && target.id != attacker.id
+        && target.can_be_attacked_by_player()
+        && target.alert_state == AlertState::Unaware
+        && !is_in_front_arc(attacker.footprint, target.footprint, target.facing)
+}
+
+/// Returns `true` when `(x, y)` is in environmental shadow based strictly on `shadow_tiles`
+/// and static light-emitting props (never the player's personal ambient light radius).
+pub fn is_tile_in_shadow_with_props(
+    grid: &TileGrid,
+    props: &[DungeonPropPlacement],
+    x: i32,
+    y: i32,
+) -> bool {
+    if grid.is_shadow(x, y) {
+        return true;
+    }
+    let tile_fp = Footprint::new(x, y, 1, 1);
+    for prop in props {
+        if prop.light_radius <= 0.0 {
+            continue;
+        }
+        let dx = (x - prop.x) as f32;
+        let dy = (y - prop.y) as f32;
+        if dx * dx + dy * dy <= prop.light_radius * prop.light_radius
+            && has_line_of_sight(grid, Footprint::new(prop.x, prop.y, 1, 1), tile_fp)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn is_footprint_in_shadow_with_props(
+    grid: &TileGrid,
+    props: &[DungeonPropPlacement],
+    fp: Footprint,
+) -> bool {
+    fp.tiles()
+        .into_iter()
+        .all(|(x, y)| is_tile_in_shadow_with_props(grid, props, x, y))
+}
+
 pub fn can_enemy_see_player(
     grid: &TileGrid,
+    enemy: &Actor,
+    player: &Actor,
+    reg: &ContentRegistry,
+) -> bool {
+    can_enemy_see_player_with_props(grid, &[], enemy, player, reg)
+}
+
+pub fn can_enemy_see_player_with_props(
+    grid: &TileGrid,
+    props: &[DungeonPropPlacement],
     enemy: &Actor,
     player: &Actor,
     reg: &ContentRegistry,
@@ -4433,7 +4574,11 @@ pub fn can_enemy_see_player(
     if !player.stealth_active {
         return is_in_vision_cone(grid, enemy, player.footprint, enemy.vision_radius) || dist <= 4;
     }
-    let in_shadow = grid.is_shadow(player.footprint.x, player.footprint.y);
+    let in_shadow = if props.is_empty() {
+        grid.is_shadow(player.footprint.x, player.footprint.y)
+    } else {
+        is_footprint_in_shadow_with_props(grid, props, player.footprint)
+    };
     let eff_stealth = player.effective_stealth(in_shadow, reg);
     let spot_dist = (enemy.vision_radius as i32
         - (eff_stealth - enemy.perception_skill as i32).max(0) / 8)
@@ -4444,6 +4589,16 @@ pub fn can_enemy_see_player(
 /// Exact deterministic tile list for an enemy's frontal vision cone while player is sneaking.
 pub fn compute_enemy_vision_cone(
     grid: &TileGrid,
+    enemy: &Actor,
+    player_eff_stealth_lit: i32,
+    player_sneaking: bool,
+) -> Vec<(i32, i32)> {
+    compute_enemy_vision_cone_with_props(grid, &[], enemy, player_eff_stealth_lit, player_sneaking)
+}
+
+pub fn compute_enemy_vision_cone_with_props(
+    grid: &TileGrid,
+    props: &[DungeonPropPlacement],
     enemy: &Actor,
     player_eff_stealth_lit: i32,
     player_sneaking: bool,
@@ -4461,7 +4616,12 @@ pub fn compute_enemy_vision_cone(
     for y in y0..=y1 {
         for x in x0..=x1 {
             let tfp = Footprint::new(x, y, 1, 1);
-            let eff = if grid.is_shadow(x, y) {
+            let in_shadow = if props.is_empty() {
+                grid.is_shadow(x, y)
+            } else {
+                is_tile_in_shadow_with_props(grid, props, x, y)
+            };
+            let eff = if in_shadow {
                 player_eff_stealth_lit + 20
             } else {
                 player_eff_stealth_lit
@@ -4526,7 +4686,7 @@ fn open_npc_dialogue(
     let Some(n_idx) = state
         .actors
         .iter()
-        .position(|a| a.id == target_id && a.is_alive() && a.dialogue_id.is_some())
+        .position(|a| a.id == target_id && a.is_alive())
     else {
         events.push(GameEvent::Info {
             tick: now,
@@ -4534,6 +4694,22 @@ fn open_npc_dialogue(
         });
         return;
     };
+
+    if state.actors[n_idx].dialogue_id.is_none() {
+        let name = state.actors[n_idx].name.clone();
+        let msg = if state.actors[n_idx].disposition == Disposition::Pacified {
+            format!("{name} has stood down and lowers their weapon.")
+        } else if state.actors[n_idx].is_friendly_npc() {
+            format!("{name} nods quietly.")
+        } else {
+            format!("{name} refuses to parley.")
+        };
+        events.push(GameEvent::Info {
+            tick: now,
+            message: msg,
+        });
+        return;
+    }
 
     let p_fp = state.actors[p_idx].footprint;
     let n_fp = state.actors[n_idx].footprint;
@@ -4823,10 +4999,12 @@ fn apply_dialogue_effect(
             };
             let coords = state.grid.door_tiles(door_id);
             if !coords.is_empty() {
-                let is_open = matches!(
-                    state.grid.get(coords[0].0, coords[0].1),
-                    Some(TileKind::LinkedDoor { open: true, .. })
-                );
+                let is_open = coords.iter().all(|&(tx, ty)| {
+                    matches!(
+                        state.grid.get(tx, ty),
+                        Some(TileKind::LinkedDoor { open: true, .. })
+                    )
+                });
                 if !is_open {
                     let fps = state.living_footprints();
                     if let Ok(open) = state.grid.toggle_linked_door(door_id, &fps) {

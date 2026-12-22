@@ -20,11 +20,13 @@ pub use dialogue::{
 };
 pub use equipment::{AccessorySlot, EquipSlot, GridItemPlacement, InventoryGrid, PaperdollSlot};
 pub use game::{
-    actor_hearing_radius, can_enemy_see_player, compute_enemy_hearing_range,
-    compute_enemy_vision_cone, compute_noise_tiles, emit_noise, emit_noise_with_volume,
-    is_in_vision_cone, move_noise_profile, move_noise_radius, noise_turn_threshold, step_action,
-    GameEvent, GameState, InitiativeEntry, NoiseReaction, PlayerAction, PlaythroughTelemetry,
-    VictorySummary,
+    actor_hearing_radius, can_backstab_target, can_enemy_see_player,
+    can_enemy_see_player_with_props, compute_enemy_hearing_range, compute_enemy_vision_cone,
+    compute_enemy_vision_cone_with_props, compute_noise_tiles, emit_noise,
+    emit_noise_with_volume, is_footprint_in_shadow_with_props, is_in_vision_cone,
+    is_tile_in_shadow_with_props, move_noise_profile, move_noise_radius, noise_turn_threshold,
+    step_action, GameEvent, GameState, InitiativeEntry, NoiseReaction, PlayerAction,
+    PlaythroughTelemetry, VictorySummary,
 };
 pub use grid::{DoorState, TileSurface, ZoneId, ZonePortal};
 pub use hash::state_hash;

@@ -2322,6 +2322,7 @@
               const dInfo = Array.isArray(state.doors)
                 ? state.doors.find((d) => d.door_id === did)
                 : null;
+              const isBroken = Boolean(dInfo && dInfo.broken);
               const isLocked = Boolean(dInfo && dInfo.locked && !dInfo.broken && !open);
               hingedDoors.push({
                 doorId: did,
@@ -2329,6 +2330,7 @@
                 mat: dMat,
                 vis: visVal,
                 open,
+                broken: isBroken,
                 locked: isLocked,
                 paletteOverrides: dMap.palette_overrides,
               });
@@ -2793,11 +2795,42 @@
       }
     }
 
-    // 1b. Hinged doors ease between their closed/open state poses when toggled
+    // 1b. Hinged doors ease between closed/open poses; destroyed doors render as broken frames + splintered rubble
     const nowMs = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
     for (const door of ((envData && envData.hingedDoors) || [])) {
       const bp = TileModelEngine.get(door.tileModelId);
       if (!bp) continue;
+      if (door.broken) {
+        const mats = (bp.def && bp.def.materials) || {};
+        const jambCol = (mats.jamb && mats.jamb.rgb) || [88, 94, 108];
+        const woodCol = (mats.wood && mats.wood.rgb) || [142, 92, 52];
+        const ironCol = (mats.iron && mats.iron.rgb) || [152, 160, 174];
+        mb.visState = door.vis;
+        mb.surfaceClass = SURF_ENV;
+        mb.texId = TEX_NONE;
+        // Left & right standing jamb posts (intact frame, no swung leaves)
+        for (const sx of [-0.96, 0.96]) {
+          const jMat = mat4Mul(door.mat, mat4Translate(mat4Identity(), sx, 0.0, 0.0));
+          mb.addTaperedBox(jMat, 0.12, 0.26, 0.10, 0.24, 1.38, 0.0, jambCol, 0.05);
+          // Jagged splinter stub clinging to the hinge post
+          const stubX = sx < 0 ? sx + 0.11 : sx - 0.11;
+          const stubRot = sx < 0 ? 0.14 : -0.18;
+          const sMat = mat4Mul(door.mat, mat4RotateZ(mat4Translate(mat4Identity(), stubX, 0.02, 0.02), stubRot));
+          mb.addTaperedBox(sMat, 0.18, 0.12, 0.09, 0.08, 0.42, 0.0, woodCol, 0.0);
+        }
+        // Fallen splintered planks & bent iron strap on the threshold floor
+        const debris = [
+          [-0.44, 0.03, 0.28, 0.35, 0.62, 0.12, 0.04, woodCol, 0.0],
+          [0.36, 0.03, -0.24, -0.48, 0.54, 0.11, 0.04, woodCol, 0.0],
+          [0.08, 0.035, 0.42, 0.92, 0.40, 0.08, 0.035, woodCol, 0.0],
+          [-0.18, 0.04, -0.36, -1.15, 0.36, 0.09, 0.03, ironCol, 0.7],
+        ];
+        for (const [dx, dy, dz, yaw, lw, ld, lh, col, metal] of debris) {
+          const dMat = mat4Mul(door.mat, mat4RotateY(mat4Translate(mat4Identity(), dx, dy, dz), yaw));
+          mb.addTaperedBox(dMat, lw, ld, lw * 0.92, ld * 0.92, lh, 0.0, col, metal);
+        }
+        continue;
+      }
       const t = DoorSwing.progress(door.doorId, door.open, nowMs);
       appendTileBlueprintMesh(mb, bp, door.mat, door.vis, {
         stateName: door.open ? "open" : "closed",
@@ -2920,47 +2953,75 @@
       const edgeW = 0.05;
       const coneFillCol = [212, 162, 66];
       const coneEdgeCol = [232, 182, 82];
-      const tileSet = new Set();
-      const tiles = [];
+      const hearEdgeCol = [156, 174, 198];
+      const visionSet = new Set();
+      const visionTiles = [];
+      const hearingSet = new Set();
+      const hearingTiles = [];
       for (const a of state.actors) {
         if (!a.alive) continue;
-        const lists = showNoise
-          ? [a.vision_cone_tiles, a.hearing_range_tiles]
-          : [a.vision_cone_tiles];
-        for (const list of lists) {
-          if (!Array.isArray(list)) continue;
-          for (const [tx, ty] of list) {
+        if (Array.isArray(a.vision_cone_tiles)) {
+          for (const [tx, ty] of a.vision_cone_tiles) {
             if (state.visible && !state.visible[ty * w + tx]) continue;
             const key = `${tx},${ty}`;
-            if (!tileSet.has(key)) {
-              tileSet.add(key);
-              tiles.push([tx, ty]);
+            if (!visionSet.has(key)) {
+              visionSet.add(key);
+              visionTiles.push([tx, ty]);
+            }
+          }
+        }
+        if (showNoise && Array.isArray(a.hearing_range_tiles)) {
+          for (const [tx, ty] of a.hearing_range_tiles) {
+            if (state.visible && !state.visible[ty * w + tx]) continue;
+            const key = `${tx},${ty}`;
+            if (!hearingSet.has(key)) {
+              hearingSet.add(key);
+              hearingTiles.push([tx, ty]);
             }
           }
         }
       }
-      if (tiles.length > 0) {
-        // Soft Bayer-dithered amber interior fill so flagstones remain clearly visible underneath
+      if (visionTiles.length > 0) {
+        // Directional sight cones: soft Bayer-dithered amber fill + crisp amber outer perimeter
         mb.texId = TEX_DITHER_OVERLAY;
-        for (const [tx, ty] of tiles) {
+        for (const [tx, ty] of visionTiles) {
           mb.addFlatRect(tx + 0.02, 0.016, ty + 0.02, tx + 0.98, ty + 0.98, coneFillCol);
         }
         mb.texId = TEX_NONE;
-        // Crisp thin outer perimeter outline only along exposed edges of the combined danger zone
-        for (const [tx, ty] of tiles) {
-          if (!tileSet.has(`${tx},${ty - 1}`)) {
+        for (const [tx, ty] of visionTiles) {
+          if (!visionSet.has(`${tx},${ty - 1}`)) {
             mb.addFlatRect(tx + 0.02, 0.020, ty + 0.02, tx + 0.98, ty + 0.02 + edgeW, coneEdgeCol);
           }
-          if (!tileSet.has(`${tx},${ty + 1}`)) {
+          if (!visionSet.has(`${tx},${ty + 1}`)) {
             mb.addFlatRect(tx + 0.02, 0.020, ty + 0.98 - edgeW, tx + 0.98, ty + 0.98, coneEdgeCol);
           }
-          if (!tileSet.has(`${tx - 1},${ty}`)) {
+          if (!visionSet.has(`${tx - 1},${ty}`)) {
             mb.addFlatRect(tx + 0.02, 0.020, ty + 0.02, tx + 0.02 + edgeW, ty + 0.98, coneEdgeCol);
           }
-          if (!tileSet.has(`${tx + 1},${ty}`)) {
+          if (!visionSet.has(`${tx + 1},${ty}`)) {
             mb.addFlatRect(tx + 0.98 - edgeW, 0.020, ty + 0.02, tx + 0.98, ty + 0.98, coneEdgeCol);
           }
         }
+      }
+      if (hearingTiles.length > 0) {
+        // Separate subtle cool-grey hearing/proximity perimeter ring (never merged into amber sight cone)
+        const hearEdgeW = 0.032;
+        mb.texId = TEX_DITHER_OVERLAY;
+        for (const [tx, ty] of hearingTiles) {
+          if (!hearingSet.has(`${tx},${ty - 1}`) && !visionSet.has(`${tx},${ty - 1}`)) {
+            mb.addFlatRect(tx + 0.04, 0.015, ty + 0.04, tx + 0.96, ty + 0.04 + hearEdgeW, hearEdgeCol);
+          }
+          if (!hearingSet.has(`${tx},${ty + 1}`) && !visionSet.has(`${tx},${ty + 1}`)) {
+            mb.addFlatRect(tx + 0.04, 0.015, ty + 0.96 - hearEdgeW, tx + 0.96, ty + 0.96, hearEdgeCol);
+          }
+          if (!hearingSet.has(`${tx - 1},${ty}`) && !visionSet.has(`${tx - 1},${ty}`)) {
+            mb.addFlatRect(tx + 0.04, 0.015, ty + 0.04, tx + 0.04 + hearEdgeW, ty + 0.96, hearEdgeCol);
+          }
+          if (!hearingSet.has(`${tx + 1},${ty}`) && !visionSet.has(`${tx + 1},${ty}`)) {
+            mb.addFlatRect(tx + 0.96 - hearEdgeW, 0.015, ty + 0.04, tx + 0.96, ty + 0.96, hearEdgeCol);
+          }
+        }
+        mb.texId = TEX_NONE;
       }
     }
     if (showNoise && hasActiveWaves) {
@@ -3184,7 +3245,11 @@
       if (!isCorpse) {
         mb.visState = 1.0;
         mb.surfaceClass = SURF_EMISSIVE;
-        const fCol = a.is_player ? [79, 163, 227] : [214, 104, 83];
+        const fCol = a.is_player
+          ? [79, 163, 227]
+          : (a.is_friendly_npc || a.disposition === "Pacified" || a.disposition === "Neutral")
+            ? [108, 198, 142]
+            : [214, 104, 83];
         const fx0 = drawX + 0.06, fx1 = drawX + a.w - 0.06;
         const fz0 = drawY + 0.06, fz1 = drawY + a.h - 0.06;
         const fb = 0.05;

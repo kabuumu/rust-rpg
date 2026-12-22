@@ -496,6 +496,8 @@ pub struct DungeonPropPlacement {
     pub building_id: Option<u16>,
     #[serde(default)]
     pub cutaway_role: Option<String>,
+    #[serde(default)]
+    pub light_radius: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -360,12 +360,14 @@ pos = [23, 46]
 tile_model_id = "brazier_iron"
 yaw_deg = 0.0
 solid = false
+light_radius = 3.5
 
 [[prop_spawns]]
 pos = [34, 46]
 tile_model_id = "brazier_iron"
 yaw_deg = 0.0
 solid = false
+light_radius = 3.5
 
 [[prop_spawns]]
 pos = [28, 2]
@@ -378,9 +380,11 @@ pos = [18, 3]
 tile_model_id = "brazier_iron"
 yaw_deg = 0.0
 solid = false
+light_radius = 3.5
 
 [[prop_spawns]]
 pos = [39, 3]
 tile_model_id = "brazier_iron"
 yaw_deg = 0.0
 solid = false
+light_radius = 3.5

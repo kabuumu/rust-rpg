@@ -7,10 +7,10 @@ use rpg_core::items::{
 };
 use rpg_core::model_schema::DungeonPropPlacement;
 use rpg_core::{
-    compute_enemy_hearing_range, compute_enemy_vision_cone, state_hash, AccessoryKind, AlertState,
-    ContentRegistry, DeathInfo, Disposition, DoorState, GameEvent, GameState, InitiativeEntry,
-    PaperdollSlot, PlaythroughTelemetry, QuestObjective, QuestStatus, SiteKind, VictorySummary,
-    ZoneId, ZonePortal,
+    can_backstab_target, compute_enemy_hearing_range, compute_enemy_vision_cone_with_props,
+    state_hash, AccessoryKind, AlertState, ContentRegistry, DeathInfo, Disposition, DoorState,
+    GameEvent, GameState, InitiativeEntry, PaperdollSlot, PlaythroughTelemetry, QuestObjective,
+    QuestStatus, SiteKind, VictorySummary, ZoneId, ZonePortal,
 };
 use serde::Serialize;
 
@@ -134,6 +134,7 @@ pub struct ActorView {
     pub is_friendly_npc: bool,
     pub attackable_by_player: bool,
     pub can_parley: bool,
+    pub backstab_eligible: bool,
     pub disposition: String,
     pub alert_state: String,
     pub stealth_active: bool,
@@ -358,6 +359,7 @@ pub struct GameView {
     pub explored: Vec<bool>,
     pub shadow_tiles: Vec<bool>,
     pub stealth_status: String,
+    pub player_in_shadow: bool,
     pub player_effective_stealth: i32,
     pub actors: Vec<ActorView>,
     pub ground_items: Vec<GroundItemView>,
@@ -750,18 +752,16 @@ pub fn build_game_view(
         .map(|t| serde_json::to_value(t).unwrap_or(serde_json::Value::Null))
         .collect();
 
-    let player_fp = state.player().map(|p| p.footprint);
-    let player_sneaking = state.player().is_some_and(|p| p.stealth_active);
-    let player_eff_stealth_lit = state
-        .player()
+    let player_ref = state.player();
+    let player_fp = player_ref.map(|p| p.footprint);
+    let player_sneaking = player_ref.is_some_and(|p| p.stealth_active);
+    let player_in_shadow = player_ref
+        .is_some_and(|p| state.is_footprint_in_shadow(p.footprint));
+    let player_eff_stealth_lit = player_ref
         .map(|p| p.effective_stealth(false, reg))
         .unwrap_or(0);
-    let player_effective_stealth = state
-        .player()
-        .map(|p| {
-            let in_shadow = state.grid.is_shadow(p.footprint.x, p.footprint.y);
-            p.effective_stealth(in_shadow, reg)
-        })
+    let player_effective_stealth = player_ref
+        .map(|p| p.effective_stealth(player_in_shadow, reg))
         .unwrap_or(0);
     let any_alerted = state.actors.iter().any(|a| {
         !a.is_player
@@ -917,7 +917,11 @@ pub fn build_game_view(
             };
 
             let light_level = if a.is_player {
-                1.0
+                if state.zone_id == ZoneId::Dungeon && player_in_shadow {
+                    0.35
+                } else {
+                    1.0
+                }
             } else if let Some(pfp) = player_fp {
                 let d = pfp.edge_distance(a.footprint) as f32;
                 (1.0 - d * 0.045).clamp(0.45, 1.0)
@@ -1032,7 +1036,11 @@ pub fn build_game_view(
                     && a.is_alive()
                     && a.dialogue_id.is_some()
                     && a.disposition != Disposition::Pacified
-                    && (a.is_friendly_npc() || !state.world_flags.contains("bloodstained")),
+                    && (a.is_friendly_npc()
+                        || (a.alert_state != AlertState::Alerted
+                            && !state.world_flags.contains("bloodstained"))),
+                backstab_eligible: !a.is_player
+                    && player_ref.is_some_and(|p| can_backstab_target(p, a, reg)),
                 disposition: format!("{:?}", a.disposition),
                 alert_state: format!("{:?}", a.alert_state),
                 stealth_active: a.stealth_active,
@@ -1042,7 +1050,13 @@ pub fn build_game_view(
                     && a.disposition == Disposition::Hostile
                     && state.is_footprint_visible(a.footprint)
                 {
-                    compute_enemy_vision_cone(&state.grid, a, player_eff_stealth_lit, true)
+                    compute_enemy_vision_cone_with_props(
+                        &state.grid,
+                        &state.props,
+                        a,
+                        player_eff_stealth_lit,
+                        true,
+                    )
                 } else {
                     Vec::new()
                 },
@@ -1386,6 +1400,7 @@ pub fn build_game_view(
         explored: state.explored.clone(),
         shadow_tiles: state.grid.shadow_tiles.clone(),
         stealth_status,
+        player_in_shadow,
         player_effective_stealth,
         actors,
         ground_items,
@@ -1398,7 +1413,19 @@ pub fn build_game_view(
         region_name: state.region.region_name.clone(),
         can_rest: state.can_player_rest(),
         archetype_id: state.archetype_id.clone(),
-        doors: state.doors.values().cloned().collect(),
+        doors: state
+            .doors
+            .values()
+            .filter(|d| {
+                state.grid.door_tiles(d.door_id).into_iter().any(|(x, y)| {
+                    state
+                        .grid
+                        .idx(x, y)
+                        .is_some_and(|i| state.visible[i] || state.explored[i])
+                })
+            })
+            .cloned()
+            .collect(),
         world_flags: state.world_flags.iter().cloned().collect(),
         telemetry: state.telemetry.clone(),
         victory: state.victory.clone(),

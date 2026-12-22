@@ -1207,3 +1207,304 @@ fn test_hearing_range_matches_noise_and_perception() {
     assert_eq!(open_state.actors[si].facing, (-1, 0));
     assert!(move_noise_radius(brute.player().unwrap(), &reg) >= 4);
 }
+
+#[test]
+fn test_all_dungeon_double_doors_clear_and_pacified_captain_swaps() {
+    let reg = load_reg();
+    let mut state = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+
+    // Every linked door in Sunken Vault must have 2 contiguous tiles, and both become passable when opened.
+    let door_ids: Vec<u32> = state.doors.keys().copied().collect();
+    assert!(!door_ids.is_empty());
+    for id in door_ids {
+        let coords = state.grid.door_tiles(id);
+        assert_eq!(coords.len(), 2, "door #{id} must be a 2-tile double door");
+        let (x0, y0) = coords[0];
+        let (x1, y1) = coords[1];
+        assert_eq!(
+            (x0 - x1).abs() + (y0 - y1).abs(),
+            1,
+            "door #{id} tiles must be adjacent"
+        );
+        // Ensure zero living actors stand in the doorway for the toggle check
+        let open = state.grid.toggle_linked_door(id, &[]).expect("door must toggle open");
+        assert!(open, "door #{id} must open cleanly");
+        for &(tx, ty) in &coords {
+            let t = state.grid.get(tx, ty).unwrap();
+            assert!(
+                t.is_passable_for(2, 2),
+                "door #{id} tile ({tx},{ty}) must be passable when opened"
+            );
+        }
+        let fp = Footprint::new(x0.min(x1), y0.min(y1), if x0 == x1 { 1 } else { 2 }, if y0 == y1 { 1 } else { 2 });
+        if x0 != x1 {
+            assert!(state.grid.can_place_footprint(Footprint::new(x0.min(x1), y0, 2, 1)));
+        } else {
+            assert!(state.grid.can_place_footprint(Footprint::new(x0, y0.min(y1), 1, 2)));
+        }
+        let _ = fp;
+    }
+
+    // Pacified Ironcrown Captain pinned inside Iron Garrison Gate doorway swaps positions cleanly.
+    let mut s = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    let cap_idx = s.actors.iter().position(|a| a.role == "dungeon_captain").unwrap();
+    s.doors.get_mut(&5).unwrap().locked = false;
+    let _ = s.grid.toggle_linked_door(5, &[]);
+    s.actors[cap_idx].disposition = Disposition::Pacified;
+    s.actors[cap_idx].footprint = Footprint::new(28, 19, 2, 2);
+    // Block tiles behind Captain to force true direct position swap (cannot yield forward).
+    s.grid.set(28, 18, TileKind::Wall);
+    s.grid.set(29, 18, TileKind::Wall);
+    s.actors[0].footprint = Footprint::new(28, 21, 2, 2);
+
+    // First step moves player into (28, 20) and yields Captain behind them to (28, 22)
+    let evs = step_action(&mut s, &reg, PlayerAction::Move { dx: 0, dy: -1 });
+    assert!(
+        !evs.iter().any(|e| matches!(e, GameEvent::Info { message, .. } if message == "Path blocked.")),
+        "bumping pacified Captain must not fail with Path blocked"
+    );
+    assert_eq!(s.actors[0].footprint, Footprint::new(28, 20, 2, 2));
+    assert!(!s.actors[cap_idx].footprint.overlaps(s.actors[0].footprint));
+    assert_eq!(s.actors[cap_idx].disposition, Disposition::Pacified);
+
+    // Force direct position swap: 2-tile corridor walled at x=27, x=30, y=18, y=23
+    s.actors[cap_idx].footprint = Footprint::new(28, 19, 2, 2);
+    s.actors[0].footprint = Footprint::new(28, 21, 2, 2);
+    for wy in 18..=23 {
+        s.grid.set(27, wy, TileKind::Wall);
+        s.grid.set(30, wy, TileKind::Wall);
+    }
+    s.grid.set(28, 23, TileKind::Wall);
+    s.grid.set(29, 23, TileKind::Wall);
+    let evs_swap = step_action(&mut s, &reg, PlayerAction::Move { dx: 0, dy: -1 });
+    assert!(
+        !evs_swap.iter().any(|e| matches!(e, GameEvent::Info { message, .. } if message == "Path blocked.")),
+        "direct swap with pinned pacified Captain must succeed"
+    );
+    assert_eq!(s.actors[0].footprint, Footprint::new(28, 19, 2, 2));
+    assert_eq!(s.actors[cap_idx].footprint, Footprint::new(28, 21, 2, 2));
+    assert_eq!(s.actors[cap_idx].disposition, Disposition::Pacified);
+}
+
+#[test]
+fn test_canonical_backstab_eligible_matches_resolution() {
+    let reg = load_reg();
+    let mut s = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    s.grid = TileGrid::new(20, 20, TileKind::Floor);
+    let sentry_idx = s.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
+    let sentry_id = s.actors[sentry_idx].id;
+    s.actors[sentry_idx].footprint = Footprint::new(10, 10, 2, 2);
+    s.actors[sentry_idx].facing = (0, -1); // facing North
+    s.actors[sentry_idx].alert_state = AlertState::Unaware;
+    s.actors[0].stealth_active = true;
+
+    // Directly behind (South of sentry) -> eligible and lands backstab
+    s.actors[0].footprint = Footprint::new(10, 12, 2, 2);
+    assert!(rpg_core::can_backstab_target(&s.actors[0], &s.actors[sentry_idx], &reg));
+
+    // Side-rear diagonal flanking outside front arc (SE corner) -> must match actual resolution
+    s.actors[0].footprint = Footprint::new(12, 11, 2, 2);
+    let eligible_diag = rpg_core::can_backstab_target(&s.actors[0], &s.actors[sentry_idx], &reg);
+    let before = s.telemetry.backstabs_landed;
+    let _ = step_action(&mut s, &reg, PlayerAction::Attack { target_id: sentry_id });
+    let mut tries = 0;
+    while s.telemetry.backstabs_landed == before && tries < 6 && s.actors[0].pending_attack.is_some() {
+        let _ = step_action(&mut s, &reg, PlayerAction::Wait);
+        tries += 1;
+    }
+    let landed = s.telemetry.backstabs_landed > before;
+    assert_eq!(eligible_diag, landed, "can_backstab_target must match actual backstab resolution");
+
+    // In front of sentry -> never eligible
+    let mut s2 = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let si = s2.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
+    s2.actors[si].footprint = Footprint::new(10, 10, 2, 2);
+    s2.actors[si].facing = (0, -1);
+    s2.actors[si].alert_state = AlertState::Unaware;
+    s2.actors[0].stealth_active = true;
+    s2.actors[0].footprint = Footprint::new(10, 8, 2, 2);
+    assert!(!rpg_core::can_backstab_target(&s2.actors[0], &s2.actors[si], &reg));
+}
+
+#[test]
+fn test_player_ambient_light_decoupled_from_tile_shadow() {
+    let reg = load_reg();
+    let mut s = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+
+    // Safe Antechamber spawn [28, 50] is far from braziers [23, 46] and [34, 46] -> unlit shadow
+    assert!(
+        s.is_footprint_in_shadow(s.actors[0].footprint),
+        "Safe Antechamber spawn must evaluate as shadow"
+    );
+
+    // Equipping a light-radius accessory must NOT illuminate tiles for stealth purposes
+    let lid = s.next_item_id;
+    s.next_item_id += 1;
+    let lantern = reg.instantiate_by_id(lid, "brass_lantern_charm", None).unwrap();
+    s.actors[0]
+        .equipment
+        .accessories
+        .insert(rpg_core::AccessorySlot::Focus, lantern);
+    assert!(
+        s.is_footprint_in_shadow(s.actors[0].footprint),
+        "player ambient light charm must not count as environmental light"
+    );
+
+    // Crossroads Watchpost unlit floor must evaluate as shadow
+    assert!(s.is_footprint_in_shadow(Footprint::new(28, 39, 2, 2)));
+
+    // Tile right beside Safe Antechamber brazier [23, 46] IS environmentally lit
+    assert!(
+        !s.is_footprint_in_shadow(Footprint::new(24, 46, 2, 2)),
+        "standing beside a lit brazier must evaluate as lit"
+    );
+}
+
+#[test]
+fn test_repeated_nearby_stealth_steps_cross_noise_threshold() {
+    let reg = load_reg();
+    let mut s = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    s.grid = TileGrid::new(30, 30, TileKind::Floor);
+    let si = s.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
+    for (idx, a) in s.actors.iter_mut().enumerate() {
+        if idx != 0 && idx != si {
+            a.hp = 0;
+        }
+    }
+    s.actors[si].footprint = Footprint::new(16, 14, 2, 2);
+    s.actors[si].facing = (1, 0); // facing East, away from player to the West
+    s.actors[si].alert_state = AlertState::Unaware;
+    s.actors[si].perception_skill = 42; // turn threshold = 41
+    s.actors[si].noise_awareness = 0;
+    s.actors[0].stealth_active = true;
+    s.actors[0].footprint = Footprint::new(12, 14, 2, 2);
+
+    // Repeated stealth shuffling right behind the sentry accumulates awareness past 41 instead of decaying away
+    let mut turned = false;
+    let mut prev_aw = 0u32;
+    for i in 0..32 {
+        let dx = if i % 2 == 0 { 1 } else { -1 };
+        let _ = step_action(&mut s, &reg, PlayerAction::Move { dx, dy: 0 });
+        assert!(
+            s.actors[si].alert_state == AlertState::Suspicious || s.actors[si].noise_awareness >= prev_aw,
+            "continuous nearby noise must not decay away between consecutive steps"
+        );
+        prev_aw = s.actors[si].noise_awareness;
+        if s.actors[si].alert_state == AlertState::Suspicious {
+            turned = true;
+            break;
+        }
+    }
+    assert!(
+        turned,
+        "repeated nearby stealth steps must accumulate noise_awareness past threshold and turn guard (awareness={})",
+        s.actors[si].noise_awareness
+    );
+    assert_eq!(s.actors[si].facing.0, -1, "guard must turn toward sound source to the West");
+}
+
+#[test]
+fn test_smash_door_reach_parity_and_broken_state() {
+    let reg = load_reg();
+    let mut s = GameState::new_dungeon(42, Some("player_murder_hobo"), &reg).unwrap();
+    s.actors[0].footprint = Footprint::new(17, 38, 2, 2); // 1 tile gap (edge_distance == 2) from Cloister Lock Door (15, 38..=39)
+
+    // With default reach-1 weapon, smashing from dist 2 must reject cleanly with 0 damage
+    let w_reach = s.actors[0].weapon_reach(&reg);
+    let hp_before = s.doors.get(&2).unwrap().hp;
+    if w_reach <= 1 {
+        let evs_far = step_action(&mut s, &reg, PlayerAction::SmashDoor { door_id: Some(2) });
+        assert_eq!(s.doors.get(&2).unwrap().hp, hp_before, "out-of-reach smash must deal 0 dmg");
+        assert!(evs_far.iter().any(|e| matches!(e, GameEvent::Info { message, .. } if message.contains("out of reach"))));
+    }
+
+    // Equip a reach-2 weapon and verify smashing from edge_distance == 2 deals damage cleanly
+    let wid = s.next_item_id;
+    s.next_item_id += 1;
+    let reach2_id = reg
+        .weapons
+        .values()
+        .find(|w| !w.is_ranged && w.reach_tiles >= 2)
+        .map(|w| w.id.clone())
+        .expect("registry should have a reach >= 2 melee weapon");
+    let reach2_inst = reg.instantiate_by_id(wid, &reach2_id, None).unwrap();
+    s.actors[0].equipment.main_hand = Some(reach2_inst);
+    s.actors[0].equipment.off_hand = None;
+    let evs_r2 = step_action(&mut s, &reg, PlayerAction::SmashDoor { door_id: Some(2) });
+    assert!(
+        s.doors.get(&2).unwrap().hp < hp_before,
+        "reach-2 weapon must damage locked door from distance 2"
+    );
+    assert!(evs_r2.iter().any(|e| matches!(e, GameEvent::DoorDamaged { door_id: 2, .. })));
+
+    // Keep smashing until destroyed (0 HP): must mark broken, clear both doorway tiles, and NOT emit DoorToggled
+    let mut emitted_toggled = false;
+    let mut emitted_broken = false;
+    for _ in 0..10 {
+        if s.doors.get(&2).unwrap().broken {
+            break;
+        }
+        let evs = step_action(&mut s, &reg, PlayerAction::SmashDoor { door_id: Some(2) });
+        if evs.iter().any(|e| matches!(e, GameEvent::DoorToggled { door_id: 2, .. })) {
+            emitted_toggled = true;
+        }
+        if evs.iter().any(|e| matches!(e, GameEvent::DoorDamaged { door_id: 2, broken: true, .. })) {
+            emitted_broken = true;
+        }
+    }
+    assert!(s.doors.get(&2).unwrap().broken, "door must reach broken state");
+    assert_eq!(s.doors.get(&2).unwrap().hp, 0);
+    assert!(emitted_broken, "must emit DoorDamaged {{ broken: true }}");
+    assert!(!emitted_toggled, "smashing a door apart must not emit DoorToggled (DOOR OPENED)");
+    for &(tx, ty) in &s.grid.door_tiles(2) {
+        assert!(s.grid.get(tx, ty).unwrap().is_passable_for(2, 2));
+    }
+}
+
+#[test]
+fn test_captain_post_unbar_dialogue_and_pacified_skirmisher_talk() {
+    let reg = load_reg();
+    let mut s = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    s.world_flags.insert("learned_watchword".into());
+
+    let cap_id = s.actors.iter().find(|a| a.role == "dungeon_captain").unwrap().id;
+    let cap_fp = s.actors.iter().find(|a| a.id == cap_id).unwrap().footprint;
+    s.actors[0].footprint = Footprint::new(cap_fp.x, cap_fp.y + 3, 2, 2);
+
+    // First parley unbars Iron Garrison Gate and sets garrison_gate_unbarred flag
+    step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: cap_id });
+    step_action(
+        &mut s,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "cap_persuade_watchword".into(),
+        },
+    );
+    let dlg = reg.dialogues.get("vault_captain_parley").unwrap();
+    let pac_node = dlg.find_node("cap_pacified").unwrap();
+    assert!(!pac_node.text.contains("Gate #5"), "must not leak raw Gate #5 ID");
+    assert!(pac_node.text.contains("Iron Garrison Gate"));
+    assert!(s.world_flags.contains("garrison_gate_unbarred"));
+
+    // Speaking to Captain again delivers post-unbar line instead of repeating cap_parley
+    let _ = step_action(&mut s, &reg, PlayerAction::CloseDialogue);
+    let re_evs = step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: cap_id });
+    assert!(re_evs.iter().any(|e| matches!(
+        e,
+        GameEvent::DialogueStarted { node_id, .. } if node_id == "cap_post_unbar"
+    )));
+
+    // Talking to a pacified Bandit Skirmisher returns clean pacified message, not "No one to speak with."
+    let skirm_id = s.actors.iter().find(|a| a.role == "skirmisher").unwrap().id;
+    let skirm_fp = s.actors.iter().find(|a| a.id == skirm_id).unwrap().footprint;
+    s.actors[0].footprint = Footprint::new(skirm_fp.x, skirm_fp.y + 2, 2, 2);
+    let sk_evs = step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: skirm_id });
+    assert!(
+        !sk_evs.iter().any(|e| matches!(e, GameEvent::Info { message, .. } if message.contains("No one to speak with"))),
+        "pacified skirmisher talk must not say 'No one to speak with.'"
+    );
+    assert!(
+        sk_evs.iter().any(|e| matches!(e, GameEvent::Info { message, .. } if message.contains("stood down"))),
+        "expected pacified response for skirmisher, got {sk_evs:?}"
+    );
+}

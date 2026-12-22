@@ -929,7 +929,7 @@
           case "DoorLockPicked":
             return `PICKED LOCK ON DOOR #${ev.door_id}`;
           case "DoorDamaged":
-            return "";
+            return ev.broken ? "DOOR SMASHED APART" : (ev.damage > 0 ? `DOOR HIT (-${ev.damage})` : "");
           case "DungeonCompleted":
             return `VICTORY! CLAIMED ${ev.summary ? ev.summary.goal_item_name : "GOAL"}`;
           case "StealthToggled":
@@ -1044,6 +1044,27 @@
               });
             }
             continue;
+          }
+          if (ev && ev.type === "Info" && typeof ev.message === "string") {
+            const hailIdx = ev.message.indexOf(" hails you:");
+            if (hailIdx > 0 && state && Array.isArray(state.actors)) {
+              const hailName = ev.message.slice(0, hailIdx).trim();
+              const hailer = state.actors.find((a) => a.alive && a.name === hailName);
+              if (hailer) {
+                const sz = Math.max(hailer.w, hailer.h);
+                floatingPopups.push({
+                  wx: hailer.x + hailer.w * 0.5,
+                  wy: sz >= 3 ? 3.05 : 2.35,
+                  wz: hailer.y + hailer.h * 0.5,
+                  text: "HOLD! [T] PARLEY",
+                  color: "#ffd166",
+                  variant: "active",
+                  compact: false,
+                  startMs: nowMs,
+                  durationMs: 3200,
+                });
+              }
+            }
           }
           const msg = describeEvent(ev);
           if (msg) {
@@ -2261,6 +2282,7 @@
       }
 
       function isPlayerInShadow(p) {
+        if (state && typeof state.player_in_shadow === "boolean") return state.player_in_shadow;
         if (!p || !state || !Array.isArray(state.shadow_tiles) || state.shadow_tiles.length === 0) return false;
         const idx = p.y * state.width + p.x;
         return Boolean(state.shadow_tiles[idx]);
@@ -2578,7 +2600,7 @@
                 }
                 if (mouseIntent && mouseIntent.isBackstab && mouseIntent.target && mouseIntent.target.id === a.id) {
                   parts.push("BACKSTAB");
-                } else if (a.can_parley) {
+                } else if (a.can_parley && a.alert_state !== "Alerted") {
                   parts.push("[T] PARLEY");
                 }
                 line2 = parts.join(" \u00b7 ");
@@ -2590,7 +2612,9 @@
         // Persistent DC badges removed; door details render strictly on hover in a two-tier 9-slice tooltip.
         if (mouseIntent && (mouseIntent.kind === "door" || mouseIntent.kind === "pick" || (mouseIntent.kind === "attack" && mouseIntent.doorInfo)) && mouseIntent.doorInfo && !mouseIntent.doorInfo.broken && !state.active_dialogue) {
           const di = mouseIntent.doorInfo;
-          const pt = window.SceneRenderer.worldToVirtual(mouseIntent.tile.x + 0.5, 1.5, mouseIntent.tile.y + 0.5);
+          const dIdx = mouseIntent.tile.y * state.width + mouseIntent.tile.x;
+          const dSeen = Boolean((state.visible && state.visible[dIdx]) || (state.explored && state.explored[dIdx]));
+          const pt = dSeen ? window.SceneRenderer.worldToVirtual(mouseIntent.tile.x + 0.5, 1.5, mouseIntent.tile.y + 0.5) : null;
           if (pt) {
             const line1 = String(di.label || "DOOR");
             const line2 = di.locked
@@ -3696,7 +3720,7 @@
               ? "talk"
               : (isFriendlyLike ? "talk" : "attack");
           if (verb === "talk") {
-            const talkRange = targetActor.is_friendly_npc ? 2 : 6;
+            const talkRange = (targetActor.is_friendly_npc || targetActor.disposition === "Pacified") ? 2 : 6;
             if (eDist <= talkRange) {
               return {
                 kind: "talk",
@@ -3724,12 +3748,7 @@
             const oct = ((Math.round(Math.atan2(tcz - pz, tcx - px) / (Math.PI / 4)) % 8) + 8) % 8;
             const [dx, dy] = OCT_DIRS[oct];
             if (eDist <= p.weapon_reach) {
-              const ef = targetActor.facing || [0, 1];
-              const toPx = px - tcx, toPz = pz - tcz;
-              const dLen = Math.hypot(toPx, toPz) || 1;
-              const fLen = Math.hypot(ef[0], ef[1]) || 1;
-              const isBehind = ((toPx / dLen) * (ef[0] / fLen) + (toPz / dLen) * (ef[1] / fLen)) < -0.25;
-              const isBackstab = !p.weapon_is_ranged && p.stealth_active && targetActor.alert_state === "Unaware" && isBehind;
+              const isBackstab = Boolean(targetActor.backstab_eligible);
               return {
                 kind: "attack",
                 isRanged: Boolean(p.weapon_is_ranged),
@@ -3759,12 +3778,15 @@
           }
         }
 
-        // 2. LinkedDoor (floor tile OR 3D vertical door-leaf hit-test so hovering upper/mid door panels works!)
+        // 2. LinkedDoor (floor tile OR 3D vertical door-leaf hit-test, strictly gated to visible/explored tiles)
         let doorHitTx = -1;
         let doorHitTy = -1;
+        const vis = state.visible || [];
+        const exp = state.explored || [];
         if (tx >= 0 && ty >= 0 && tx < state.width && ty < state.height) {
-          const tile = state.tiles[ty * state.width + tx];
-          if (tile && typeof tile === "object" && tile.LinkedDoor) {
+          const dIdx = ty * state.width + tx;
+          const tile = state.tiles[dIdx];
+          if (tile && typeof tile === "object" && tile.LinkedDoor && (vis[dIdx] || exp[dIdx])) {
             doorHitTx = tx;
             doorHitTy = ty;
           }
@@ -3772,12 +3794,12 @@
         if (doorHitTx < 0 && window.SceneRenderer.worldToVirtual) {
           let bestDoorDist = Infinity;
           const sw = state.width;
-          const vis = state.visible || [];
           for (let dyScan = 0; dyScan < state.height; dyScan++) {
             for (let dxScan = 0; dxScan < sw; dxScan++) {
-              const tScan = state.tiles[dyScan * sw + dxScan];
+              const sIdx = dyScan * sw + dxScan;
+              const tScan = state.tiles[sIdx];
               if (!tScan || typeof tScan !== "object" || !tScan.LinkedDoor || tScan.LinkedDoor.open) continue;
-              if (!vis[dyScan * sw + dxScan]) continue;
+              if (!vis[sIdx] && !exp[sIdx]) continue;
               for (const hy of [0.45, 0.95, 1.45]) {
                 const pt = window.SceneRenderer.worldToVirtual(dxScan + 0.5, hy, dyScan + 0.5);
                 if (pt) {
@@ -3797,13 +3819,17 @@
           if (tile && typeof tile === "object" && tile.LinkedDoor) {
             const dxD = Math.max(0, doorHitTx - (p.x + p.w - 1), p.x - doorHitTx);
             const dyD = Math.max(0, doorHitTy - (p.y + p.h - 1), p.y - doorHitTy);
+            const dDist = Math.max(dxD, dyD);
             const dId = tile.LinkedDoor.door_id;
             const dInfo = (state.doors || []).find((d) => d.door_id === dId);
-            const isLocked = dInfo && dInfo.locked && !dInfo.broken;
-            const isAdj = Math.max(dxD, dyD) <= 1;
+            const isBroken = Boolean(dInfo && dInfo.broken);
+            const isLocked = Boolean(dInfo && dInfo.locked && !dInfo.broken);
+            const isAdj = dDist <= 1;
+            const canSmash = dDist <= Math.max(1, p.weapon_reach || 1);
             const screenDir = computeScreenDir(px, pz, doorHitTx + 0.5, doorHitTy + 0.5);
-            if (isLocked && !tile.LinkedDoor.open && (cursorActionMode === "attack" || cursorActionMode === "thievery")) {
-              if (!isAdj) {
+            if (!isBroken && isLocked && !tile.LinkedDoor.open && (cursorActionMode === "attack" || cursorActionMode === "thievery")) {
+              const inModeRange = cursorActionMode === "attack" ? canSmash : isAdj;
+              if (!inModeRange) {
                 const step = stepTowardActor(p, { x: doorHitTx, y: doorHitTy, w: 1, h: 1 });
                 return {
                   kind: cursorActionMode === "attack" ? "attack" : "pick",
@@ -3831,7 +3857,7 @@
                 label: cursorActionMode === "attack" ? `SMASH ${dInfo.hp}/${dInfo.max_hp}` : `PICK DC${dInfo.lock_dc}`,
               };
             }
-            if (isAdj || isLocked) {
+            if (!isBroken && (isAdj || isLocked)) {
               const step = !isAdj ? stepTowardActor(p, { x: doorHitTx, y: doorHitTy, w: 1, h: 1 }) : null;
               return {
                 kind: "door",
@@ -3923,8 +3949,9 @@
           for (let ox = 0; ox < dest.w; ox++) {
             const cx = dest.x + ox, cy = dest.y + oy;
             if (cx >= 0 && cy >= 0 && cx < state.width && cy < state.height) {
-              const ct = state.tiles[cy * state.width + cx];
-              if (ct && typeof ct === "object" && ct.LinkedDoor && !ct.LinkedDoor.open) {
+              const cIdx = cy * state.width + cx;
+              const ct = state.tiles[cIdx];
+              if (ct && typeof ct === "object" && ct.LinkedDoor && !ct.LinkedDoor.open && (vis[cIdx] || exp[cIdx])) {
                 const dId = ct.LinkedDoor.door_id;
                 const dInfo = (state.doors || []).find((d) => d.door_id === dId);
                 const isLocked = dInfo && dInfo.locked && !dInfo.broken;
@@ -4611,7 +4638,7 @@
             let bestD = 999;
             for (const a of (state.actors || [])) {
               if (!a.alive || a.is_player) continue;
-              const maxR = a.is_friendly_npc ? 2 : (a.can_parley ? 6 : 0);
+              const maxR = a.is_friendly_npc ? 2 : (a.can_parley && a.alert_state !== "Alerted" ? 6 : 0);
               if (maxR <= 0) continue;
               const ex = Math.max(0, a.x - (p.x + p.w - 1), p.x - (a.x + a.w - 1));
               const ey = Math.max(0, a.y - (p.y + p.h - 1), p.y - (a.y + a.h - 1));

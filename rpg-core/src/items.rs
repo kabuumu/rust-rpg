@@ -1124,6 +1124,8 @@ pub struct DungeonPropSpawnDef {
     pub yaw_deg: f32,
     #[serde(default)]
     pub solid: bool,
+    #[serde(default)]
+    pub light_radius: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

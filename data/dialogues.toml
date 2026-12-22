@@ -416,6 +416,15 @@ label = "Come on then!"
 effect = { kind = "ProvokeSpeakerFaction" }
 
 [[dialogues.nodes]]
+id = "cap_post_unbar"
+text = "The Iron Garrison Gate stands open, Envoy. Tread lightly before Warlord Varek."
+entry_condition = { kind = "FlagSet", flag = "garrison_gate_unbarred" }
+
+[[dialogues.nodes.choices]]
+id = "cap_post_unbar_bye"
+label = "I will. Stay at your post, Captain."
+
+[[dialogues.nodes]]
 id = "cap_parley"
 text = "The Iron Garrison Gate stays barred by Warlord's order. Speak fast."
 
@@ -424,7 +433,7 @@ id = "cap_persuade_watchword"
 label = "'Ashen Crown.' Stand your garrison down - I am an envoy seeking Warlord Varek."
 next_node = "cap_pacified"
 condition = { kind = "FlagSet", flag = "learned_watchword" }
-effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 5 }] }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 5 }, { kind = "SetFlag", flag = "garrison_gate_unbarred" }] }
 skill_check = { skill = "Persuasion", dc = 115, leverage_flag = "learned_watchword", leverage_reduction = 20, fail_node = "cap_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
 
 [[dialogues.nodes.choices]]
@@ -432,14 +441,14 @@ id = "cap_persuade_ledger"
 label = "Stand your garrison down - here is Quartermaster Hark's Tribute Ledger."
 next_node = "cap_pacified"
 condition = { kind = "FlagSet", flag = "tribute_ledger" }
-effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 5 }] }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 5 }, { kind = "SetFlag", flag = "garrison_gate_unbarred" }] }
 skill_check = { skill = "Persuasion", dc = 115, leverage_flag = "tribute_ledger", leverage_reduction = 25, fail_node = "cap_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
 
 [[dialogues.nodes.choices]]
 id = "cap_persuade"
 label = "Stand your garrison down - I am an envoy seeking Warlord Varek."
 next_node = "cap_pacified"
-effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 5 }] }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 5 }, { kind = "SetFlag", flag = "garrison_gate_unbarred" }] }
 skill_check = { skill = "Persuasion", dc = 115, fail_node = "cap_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
 
 [[dialogues.nodes.choices]]
@@ -448,7 +457,7 @@ label = "Step back."
 
 [[dialogues.nodes]]
 id = "cap_pacified"
-text = "The ledger checks out. Gate #5 is unbarred — walk carefully before the Warlord."
+text = "The ledger checks out. The Iron Garrison Gate is unbarred — walk carefully before the Warlord."
 
 [[dialogues.nodes.choices]]
 id = "cap_pacified_bye"

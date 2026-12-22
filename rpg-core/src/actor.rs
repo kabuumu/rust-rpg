@@ -140,6 +140,8 @@ pub struct Actor {
     #[serde(default)]
     pub noise_awareness: u32,
     #[serde(default)]
+    pub last_noise_heard_tick: u64,
+    #[serde(default)]
     pub stealth_active: bool,
     #[serde(default)]
     pub suspicious_target: Option<(i32, i32)>,
@@ -280,6 +282,7 @@ impl Actor {
             disposition,
             alert_state: AlertState::Alerted,
             noise_awareness: 0,
+            last_noise_heard_tick: 0,
             stealth_active: false,
             suspicious_target: None,
             patrol_waypoints: Vec::new(),

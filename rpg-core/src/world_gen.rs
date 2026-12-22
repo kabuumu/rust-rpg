@@ -38,6 +38,7 @@ fn make_prop(
         palette_overrides: BTreeMap::new(),
         building_id,
         cutaway_role: cutaway_role.map(str::to_string),
+        light_radius: 0.0,
     }
 }
 
