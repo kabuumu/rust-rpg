@@ -1,6 +1,7 @@
 target/
 node_modules/
 dist/
+web-dist/
 .playwright-mcp/
 .DS_Store
 assets/quaternius/

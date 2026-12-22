@@ -86,11 +86,11 @@ fn test_frontier_cottage_entry_and_npc_conversation() {
         Footprint::new(22, 50, 2, 2)
     );
 
-    // Bump north into Elder Aldric -> automatically opens conversation without attacking
-    step_action(&mut state, &reg, PlayerAction::Move { dx: 0, dy: -1 });
+    // Speak to Elder Aldric explicitly (bumping friendly NPCs now politely yields their tile)
+    step_action(&mut state, &reg, PlayerAction::TalkTo { target_id: elder_id });
     assert!(
         state.active_dialogue.is_some(),
-        "Bumping friendly NPC should open dialogue"
+        "Talking to friendly NPC should open dialogue"
     );
     let active = state.active_dialogue.clone().unwrap();
     assert_eq!(active.npc_id, elder_id);

@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 rpg-core = { path = "../rpg-core" }
+rpg-view = { path = "../rpg-view" }
 forge-schema = { path = "../asset-forge/crates/forge-schema" }
 forge-geom = { path = "../asset-forge/crates/forge-geom" }
 forge-anim = { path = "../asset-forge/crates/forge-anim" }

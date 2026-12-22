@@ -50,13 +50,16 @@
       outline: none;
     }
     .hit-btn:focus-visible {
-      outline: 1px solid rgba(242, 193, 78, 0.7);
+      outline: 1px solid rgba(217, 168, 78, 0.75);
     }
     .hit-backdrop {
       position: absolute;
       inset: 0;
       background: transparent;
       pointer-events: auto;
+    }
+    .retro-stage {
+      cursor: default;
     }
     .retro-stage.custom-cursor,
     .retro-stage.custom-cursor * {
@@ -112,6 +115,38 @@
         "%": [9,2,4,9,0,0], "'": [4,4,0,0,0,0], "&": [6,9,6,10,7,0],
         "*": [0,10,4,10,0,0], "_": [0,0,0,0,15,0], "<": [2,4,8,4,2,0],
         ">": [8,4,2,4,8,0], "=": [0,14,0,14,0,0], "#": [10,15,10,15,10,0],
+        "\u00b7": [0,0,4,0,0,0],
+      };
+
+      const UI_PAL = {
+        outline: "#07080c",
+        fill: "rgba(18, 20, 26, 0.94)",
+        fillSolid: "#12141a",
+        fillWell: "#0e1015",
+        fillActive: "rgba(38, 32, 22, 0.95)",
+        fillAlert: "rgba(40, 16, 16, 0.95)",
+        fillStealth: "rgba(17, 22, 38, 0.95)",
+        bevelHi: "#5c6170",
+        bevelMid: "#2c303a",
+        bevelLo: "#14161c",
+        rivetHi: "#7a8092",
+        rivetLo: "#14161b",
+        brassHi: "#c99f54",
+        brassMid: "#8c6d39",
+        brassLo: "#46351a",
+        alertHi: "#d46559",
+        alertMid: "#8c3730",
+        alertLo: "#421614",
+        stealthHi: "#7d9be0",
+        stealthMid: "#475c8f",
+        stealthLo: "#202b47",
+        bone: "#eae3d2",
+        muted: "#9a9387",
+        dim: "#6d685f",
+        amber: "#d9a84e",
+        crimson: "#cf4e42",
+        indigo: "#7d9be0",
+        sage: "#79c98f",
       };
 
       const ZONES = ["Head", "Torso", "Hands", "Legs", "Feet"];
@@ -146,8 +181,16 @@
       let displayTick = 0;
       let playbackTimeline = null;
       let floatingPopups = [];
+      let pendingAlertSignals = [];
+      let activeNoiseWaves = [];
       let liveDeathIds = new Set();
-      let modalMode = null; // null | "paperdoll" | "log" | "journal" | "map"
+      let modalMode = null; // null | "pause" | "paperdoll" | "log" | "journal" | "map" | "archetypes"
+      let cursorActionMode = "auto"; // "auto" | "attack" | "talk" | "thievery"
+      let shiftHeld = false;
+      let altHeld = false;
+      let lastBannerRegion = "";
+      let roomBannerStartMs = -1;
+      const ROOM_BANNER_DURATION_MS = 2650;
       let dollFacingIdx = 4; // front-facing default
       let invScroll = 0;
       let dragState = null; // { source, item, sourceSlot, originX, originY, startVx, startVy, active }
@@ -220,9 +263,32 @@
         }
       }
 
-      function drawText(text, x, y, color = "#e7edf7", shadow = "#080b11", align = "left") {
-        const str = String(text || "").toUpperCase();
-        const totalW = str.length * 5 - 1;
+      function isAnyModalOpen() {
+        return Boolean(modalMode || (state && (state.active_dialogue || state.victory || !state.player_alive)));
+      }
+
+      function syncCursorVisibility() {
+        if (!retroStage) return;
+        const shouldUseCustom = Boolean(mouseVirtual && !isAnyModalOpen() && !isOverAnyHudElement(mouseVirtual.vx, mouseVirtual.vy));
+        if (shouldUseCustom) {
+          retroStage.classList.add("custom-cursor");
+        } else {
+          retroStage.classList.remove("custom-cursor");
+        }
+      }
+
+      function measureText(text) {
+        const str = String(text || "");
+        return str.length > 0 ? str.length * 5 - 1 : 0;
+      }
+
+      function drawText(text, x, y, color = UI_PAL.bone, shadow = "#07080c", align = "left") {
+        const str = String(text || "")
+          .replace(/[\u2013\u2014]/g, "-")
+          .replace(/[\u2018\u2019]/g, "'")
+          .replace(/[\u201C\u201D"]/g, "'")
+          .toUpperCase();
+        const totalW = str.length > 0 ? str.length * 5 - 1 : 0;
         let sx = Math.round(x);
         if (align === "center") sx = Math.round(x - totalW * 0.5);
         else if (align === "right") sx = Math.round(x - totalW);
@@ -249,35 +315,209 @@
         drawPass(0, 0, color);
       }
 
-      function drawPanel(x, y, w, h, bg = "rgba(11, 15, 24, 0.90)", border = "#4e5c78", hi = "#7689ae") {
-        x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
-        hudCtx.fillStyle = bg;
-        hudCtx.fillRect(x, y, w, h);
-        hudCtx.fillStyle = "#080a10";
-        hudCtx.fillRect(x, y, w, 1);
-        hudCtx.fillRect(x, y + h - 1, w, 1);
-        hudCtx.fillRect(x, y, 1, h);
-        hudCtx.fillRect(x + w - 1, y, 1, h);
-        hudCtx.fillStyle = border;
-        hudCtx.fillRect(x + 1, y + 1, w - 2, 1);
-        hudCtx.fillRect(x + 1, y + h - 2, w - 2, 1);
-        hudCtx.fillRect(x + 1, y + 1, 1, h - 2);
-        hudCtx.fillRect(x + w - 2, y + 1, 1, h - 2);
-        if (hi) {
-          hudCtx.fillStyle = hi;
-          hudCtx.fillRect(x + 2, y + 2, w - 4, 1);
+      function inferFrameVariant(border, opts) {
+        if (opts && opts.variant) return opts.variant;
+        const b = String(border || "").toLowerCase();
+        if (b === "#b83b3b" || b === "#e85d4a" || b === "#8f3c38" || b === "#8c4a42") return "alert";
+        if (b === "#5499d4" || b === "#5486a8" || b === "#4a739c") return "stealth";
+        if (b === "#f2c14e" || b === "#c9a84c" || b === "#d9a94b" || b === "#ffe078") return "active";
+        return "iron";
+      }
+
+      // Reusable native-resolution 9-slice dark-iron / beveled-slate frame with rivets
+      function drawNineSliceFrame(vx, vy, vw, vh, opts = {}) {
+        const nx = Math.round(vx * HUD_SCALE);
+        const ny = Math.round(vy * HUD_SCALE);
+        const nw = Math.max(8, Math.round(vw * HUD_SCALE));
+        const nh = Math.max(8, Math.round(vh * HUD_SCALE));
+        const variant = opts.variant || "iron";
+        const rivets = opts.rivets !== false && nw >= 22 && nh >= 22;
+
+        let fill = opts.bg || UI_PAL.fill;
+        let rimHi = UI_PAL.bevelHi;
+        let rimMid = UI_PAL.bevelMid;
+        let rimLo = UI_PAL.bevelLo;
+        let rivHi = UI_PAL.rivetHi;
+        let rivLo = UI_PAL.rivetLo;
+
+        if (variant === "active") {
+          fill = opts.bg || UI_PAL.fillActive;
+          rimHi = UI_PAL.brassHi;
+          rimMid = UI_PAL.brassMid;
+          rimLo = UI_PAL.brassLo;
+          rivHi = "#e2bd70";
+          rivLo = "#3b2b14";
+        } else if (variant === "alert") {
+          fill = opts.bg || UI_PAL.fillAlert;
+          rimHi = UI_PAL.alertHi;
+          rimMid = UI_PAL.alertMid;
+          rimLo = UI_PAL.alertLo;
+          rivHi = "#e0877d";
+          rivLo = "#341110";
+        } else if (variant === "stealth") {
+          fill = opts.bg || UI_PAL.fillStealth;
+          rimHi = UI_PAL.stealthHi;
+          rimMid = UI_PAL.stealthMid;
+          rimLo = UI_PAL.stealthLo;
+          rivHi = "#9fb7eb";
+          rivLo = "#182138";
+        } else if (variant === "recessed") {
+          fill = opts.bg || UI_PAL.fillWell;
+          rimHi = "#0e1016";
+          rimMid = "#1d2028";
+          rimLo = "#3d4250";
         }
+
+        hudCtx.save();
+        hudCtx.setTransform(1, 0, 0, 1, 0, 0);
+        hudCtx.imageSmoothingEnabled = false;
+
+        // 1. Inner slate body fill
+        hudCtx.fillStyle = fill;
+        hudCtx.fillRect(nx + 1, ny + 1, nw - 2, nh - 2);
+
+        // 2. Subtle top inner shadow / ambient depth
+        if (variant !== "recessed" && nh > 10 && nw > 10) {
+          hudCtx.fillStyle = "rgba(0, 0, 0, 0.16)";
+          hudCtx.fillRect(nx + 4, ny + nh - 6, nw - 8, 2);
+        }
+
+        // 3. Outer 1px dark iron outline
+        hudCtx.fillStyle = UI_PAL.outline;
+        hudCtx.fillRect(nx, ny, nw, 1);
+        hudCtx.fillRect(nx, ny + nh - 1, nw, 1);
+        hudCtx.fillRect(nx, ny, 1, nh);
+        hudCtx.fillRect(nx + nw - 1, ny, 1, nh);
+
+        // 4. Mid iron band (2px beveled frame thickness on larger panels)
+        const thick = (nw >= 18 && nh >= 18 && !opts.thin) ? 2 : 1;
+        hudCtx.fillStyle = rimMid;
+        hudCtx.fillRect(nx + 1, ny + 1, nw - 2, thick);
+        hudCtx.fillRect(nx + 1, ny + nh - 1 - thick, nw - 2, thick);
+        hudCtx.fillRect(nx + 1, ny + 1, thick, nh - 2);
+        hudCtx.fillRect(nx + nw - 1 - thick, ny + 1, thick, nh - 2);
+
+        // 5. Crisp 1px top-left highlight bevel & bottom-right shadow bevel
+        hudCtx.fillStyle = rimHi;
+        hudCtx.fillRect(nx + 1, ny + 1, nw - 3, 1);
+        hudCtx.fillRect(nx + 1, ny + 1, 1, nh - 3);
+        hudCtx.fillStyle = rimLo;
+        hudCtx.fillRect(nx + 2, ny + nh - 2, nw - 3, 1);
+        hudCtx.fillRect(nx + nw - 2, ny + 2, 1, nh - 3);
+
+        // 6. Inner 1px dark recess seam
+        if (thick >= 2 && nw >= 12 && nh >= 12) {
+          hudCtx.fillStyle = "#0b0c10";
+          hudCtx.fillRect(nx + 3, ny + 3, nw - 6, 1);
+          hudCtx.fillRect(nx + 3, ny + nh - 4, nw - 6, 1);
+          hudCtx.fillRect(nx + 3, ny + 3, 1, nh - 6);
+          hudCtx.fillRect(nx + nw - 4, ny + 3, 1, nh - 6);
+        }
+
+        // 7. Small corner rivets matching the health orb hardware
+        if (rivets) {
+          const rPts = [
+            [nx + 3, ny + 3],
+            [nx + nw - 5, ny + 3],
+            [nx + 3, ny + nh - 5],
+            [nx + nw - 5, ny + nh - 5],
+          ];
+          for (const [rx, ry] of rPts) {
+            hudCtx.fillStyle = "#090a0e";
+            hudCtx.fillRect(rx - 1, ry - 1, 4, 4);
+            hudCtx.fillStyle = rimMid;
+            hudCtx.fillRect(rx, ry, 2, 2);
+            hudCtx.fillStyle = rivHi;
+            hudCtx.fillRect(rx, ry, 1, 1);
+            hudCtx.fillStyle = rivLo;
+            hudCtx.fillRect(rx + 1, ry + 1, 1, 1);
+          }
+        }
+
+        hudCtx.restore();
+      }
+
+      function drawPanel(x, y, w, h, bg = UI_PAL.fill, border = UI_PAL.bevelMid, _hi = null, opts = {}) {
+        const variant = inferFrameVariant(border, opts);
+        drawNineSliceFrame(x, y, w, h, {
+          variant,
+          bg: (bg && typeof bg === "string" && !bg.includes("rgba(10, 11, 16")) ? bg : undefined,
+          rivets: opts.rivets !== undefined ? opts.rivets : (w >= 28 && h >= 18),
+          thin: opts.thin || w < 22 || h < 14,
+        });
+      }
+
+      function drawDivider(x, y, w) {
+        const nx = Math.round(x * HUD_SCALE);
+        const ny = Math.round(y * HUD_SCALE);
+        const nw = Math.round(w * HUD_SCALE);
+        hudCtx.save();
+        hudCtx.setTransform(1, 0, 0, 1, 0, 0);
+        hudCtx.fillStyle = "#0b0c10";
+        hudCtx.fillRect(nx, ny, nw, 1);
+        hudCtx.fillStyle = "#393e4c";
+        hudCtx.fillRect(nx, ny + 1, nw, 1);
+        hudCtx.restore();
+      }
+
+      function drawModalVignette() {
+        hudCtx.save();
+        hudCtx.setTransform(1, 0, 0, 1, 0, 0);
+        const w = VIRTUAL_W * HUD_SCALE;
+        const h = VIRTUAL_H * HUD_SCALE;
+        hudCtx.fillStyle = "rgba(5, 6, 10, 0.68)";
+        hudCtx.fillRect(0, 0, w, h);
+        const grad = hudCtx.createRadialGradient(w * 0.5, h * 0.48, h * 0.18, w * 0.5, h * 0.5, w * 0.62);
+        grad.addColorStop(0, "rgba(0, 0, 0, 0)");
+        grad.addColorStop(1, "rgba(0, 0, 0, 0.62)");
+        hudCtx.fillStyle = grad;
+        hudCtx.fillRect(0, 0, w, h);
+        hudCtx.restore();
       }
 
       function drawButton(id, x, y, w, h, label, opts = {}) {
         const active = !!opts.active;
-        const bg = opts.bg || (active ? "#2d2514" : "#151c2b");
-        const border = opts.border || (active ? "#f2c14e" : "#4b5a78");
-        const hi = opts.hi || (active ? "#ffe08a" : "#6b7ea4");
-        const txtCol = opts.color || (active ? "#ffe08a" : "#dce4f2");
-        drawPanel(x, y, w, h, bg, border, hi);
-        drawText(label, x + Math.floor(w / 2), y + Math.floor((h - 5) / 2), txtCol, "#080b11", "center");
+        const isHov = Boolean(mouseVirtual && mouseVirtual.vx >= x && mouseVirtual.vx < x + w && mouseVirtual.vy >= y && mouseVirtual.vy < y + h);
+        const variant = opts.variant || (active ? "active" : (isHov ? "active" : "iron"));
+        const bg = opts.bg || (active ? "#2d2618" : (isHov ? "#222630" : "#181a22"));
+        const txtCol = opts.color || (active ? UI_PAL.bone : (isHov ? UI_PAL.amber : UI_PAL.bone));
+        drawNineSliceFrame(x, y, w, h, {
+          variant,
+          bg,
+          rivets: w >= 40 && h >= 14,
+          thin: h <= 12,
+        });
+        drawText(label, x + Math.floor(w / 2), y + Math.floor((h - 5) / 2), txtCol, "#07080c", "center");
         hitButtons.push({ id, x, y, w, h, onClick: opts.onClick });
+      }
+
+      function drawTwoTierTooltip(line1, line2, anchorVx, anchorVy, opts = {}) {
+        if (!line1) return;
+        const padX = 7;
+        const padY = 6;
+        const w1 = measureText(String(line1).toUpperCase());
+        const w2 = line2 ? measureText(String(line2).toUpperCase()) : 0;
+        const tw = Math.max(w1, w2) + padX * 2;
+        const th = line2 ? (padY * 2 + 13) : (padY * 2 + 6);
+        let tx;
+        if (opts.align === "right") {
+          tx = Math.round(anchorVx - tw);
+        } else if (opts.align === "left") {
+          tx = Math.round(anchorVx);
+        } else {
+          tx = Math.round(anchorVx - tw * 0.5);
+        }
+        tx = Math.max(6, Math.min(VIRTUAL_W - tw - 6, tx));
+        const ty = Math.max(6, Math.min(VIRTUAL_H - th - 6, Math.round(anchorVy - th)));
+        drawNineSliceFrame(tx, ty, tw, th, {
+          variant: opts.variant || "iron",
+          bg: "rgba(14, 16, 22, 0.96)",
+          rivets: true,
+        });
+        drawText(line1, tx + padX, ty + padY, opts.line1Color || UI_PAL.bone, "#07080c", "left");
+        if (line2) {
+          drawText(line2, tx + padX, ty + padY + 8, opts.line2Color || UI_PAL.muted, "#07080c", "left");
+        }
       }
 
       function drawBar(x, y, w, h, val, maxVal, fillCol, backCol = "#1a1f2b") {
@@ -549,6 +789,7 @@
             if (e.target === back) {
               if (dragState) return;
               modalMode = null;
+              syncCursorVisibility();
               renderHud();
             }
           });
@@ -683,17 +924,130 @@
             return "";
           case "QuestUpdated":
             return `QUEST ${String(ev.status || "").toUpperCase()}: ${ev.title || ""}`;
+          case "DoorLocked":
+            return `LOCKED (DC ${ev.lock_dc}, HP ${ev.hp}/${ev.max_hp})`;
+          case "DoorLockPicked":
+            return `PICKED LOCK ON DOOR #${ev.door_id}`;
+          case "DoorDamaged":
+            return "";
+          case "DungeonCompleted":
+            return `VICTORY! CLAIMED ${ev.summary ? ev.summary.goal_item_name : "GOAL"}`;
+          case "StealthToggled":
+            return ev.active ? "CROUCHED IN SHADOWS (STEALTH ON)" : "STOOD UP (STEALTH OFF)";
+          case "PlayerSpotted":
+            return "";
+          case "NoiseEmitted":
+            return "";
+          case "ActorPacified":
+            return `${ev.actor_name || "FOE"} STANDS DOWN PEACEFULLY.`;
+          case "SkillCheckResolved":
+            return `${String(ev.skill || "").toUpperCase()} ${ev.player_value}/${ev.dc} - ${ev.succeeded ? "PASS" : "FAIL"}`;
           default:
             return ev.type || "";
         }
       }
 
-      function ingestEvents(events) {
+      function ingestEvents(events, wasInStealth = false, preSnapshot = null) {
         if (!Array.isArray(events)) return;
+        const nowMs = performance.now();
+        const pNow = getPlayer();
+        const trackNoise = Boolean(wasInStealth || (pNow && pNow.stealth_active));
+        const delayedAlertIds = new Set();
         for (const ev of events) {
+          if (ev && ev.type === "Moved") continue;
+          if (ev && ev.type === "NoiseEmitted" && Array.isArray(ev.tiles) && ev.radius > 0) {
+            if (!trackNoise) continue;
+            const triggeredStealthBreak = Boolean(wasInStealth && !(pNow && pNow.stealth_active));
+            const tileSet = new Set();
+            for (const [tx, ty] of ev.tiles) tileSet.add(`${tx},${ty}`);
+            const durationMs = Math.max(420, Math.min(920, ev.radius * 95));
+            activeNoiseWaves.push({
+              originX: ev.origin_x,
+              originZ: ev.origin_y,
+              radius: ev.radius,
+              volume: typeof ev.volume === "number" ? ev.volume : 100,
+              tileSet,
+              startMs: nowMs,
+              durationMs,
+              triggeredStealthBreak,
+            });
+            if (activeNoiseWaves.length > 8) activeNoiseWaves.shift();
+            const reactions = Array.isArray(ev.reactions) && ev.reactions.length > 0
+              ? ev.reactions
+              : (Array.isArray(ev.heard_by) ? ev.heard_by.map((actor_id) => ({ actor_id, received_volume: 100, turned: true })) : []);
+            if (reactions.length > 0 && state && Array.isArray(state.actors)) {
+              for (const rx of reactions) {
+                const actorId = rx.actor_id;
+                const actor = state.actors.find((a) => a.id === actorId);
+                if (!actor || !actor.alive) continue;
+                const acx = actor.x + actor.w * 0.5;
+                const acz = actor.y + actor.h * 0.5;
+                // Compute collision timing where the expanding wave kisses the enemy's hearing circle
+                const centerDist = Math.hypot(acx - ev.origin_x, acz - ev.origin_y);
+                const approxSenseR = Math.max(actor.w, actor.h) * 0.5 + 1.5;
+                const hitDist = Math.max(0.4, Math.min(ev.radius + 0.5, centerDist - approxSenseR));
+                const progress = Math.max(0, Math.min(0.96, hitDist / (ev.radius + 0.6)));
+                const delayMs = (1 - Math.sqrt(1 - progress)) * durationMs;
+                if (rx.turned) {
+                  const isAlert = actor.alert_state === "Alerted";
+                  const pre = preSnapshot && preSnapshot[actorId] ? preSnapshot[actorId] : null;
+                  delayedAlertIds.add(actorId);
+                  pendingAlertSignals.push({
+                    actorId,
+                    wx: acx,
+                    wy: 2.35,
+                    wz: acz,
+                    text: isAlert ? "!" : "?",
+                    color: isAlert ? "#ff5c4e" : "#ffd166",
+                    variant: isAlert ? "alert" : "active",
+                    compact: true,
+                    triggerMs: nowMs + delayMs,
+                    durationMs: 1150,
+                    prevFacing: pre && Array.isArray(pre.facing) ? pre.facing : null,
+                    prevVisionCone: pre && Array.isArray(pre.visionCone) ? pre.visionCone : null,
+                    prevHearingRange: pre && Array.isArray(pre.hearingRange) ? pre.hearingRange : null,
+                  });
+                } else {
+                  // Faint rustle: does NOT turn the enemy; pops a subtle muted '?' pulse
+                  pendingAlertSignals.push({
+                    actorId: null,
+                    wx: acx,
+                    wy: 2.25,
+                    wz: acz,
+                    text: "?",
+                    color: "#9aa6b8",
+                    variant: "iron",
+                    compact: true,
+                    triggerMs: nowMs + delayMs,
+                    durationMs: 650,
+                  });
+                }
+              }
+            }
+            continue;
+          }
+          if (ev && ev.type === "PlayerSpotted" && ev.spotter_id != null && !delayedAlertIds.has(ev.spotter_id)) {
+            const spotter = state && Array.isArray(state.actors)
+              ? state.actors.find((a) => a.id === ev.spotter_id)
+              : null;
+            if (spotter && spotter.alive) {
+              floatingPopups.push({
+                wx: spotter.x + spotter.w * 0.5,
+                wy: 2.35,
+                wz: spotter.y + spotter.h * 0.5,
+                text: "!",
+                color: "#ff5c4e",
+                variant: "alert",
+                compact: true,
+                startMs: nowMs,
+                durationMs: 1150,
+              });
+            }
+            continue;
+          }
           const msg = describeEvent(ev);
           if (msg) {
-            eventLog.unshift(msg.slice(0, 62));
+            eventLog.unshift(msg.slice(0, 180));
             if (eventLog.length > 40) eventLog.length = 40;
           }
         }
@@ -732,41 +1086,33 @@
         if (modalMode === "paperdoll" && p) {
           drawPaperDollModal(p);
         } else {
-          // --- BARE-BONES NORMAL HUD: DIABLO HEALTH GLOBE ONLY ---
+          // --- BARE-BONES NORMAL HUD: HEALTH ORB + COMPACT IRON DOCKS ---
           const dispHp = hudHpPreview ? hudHpPreview.hp : hp;
           const dispMaxHp = hudHpPreview ? hudHpPreview.maxHp : maxHp;
           drawHealthGlobe(dispHp, dispMaxHp, performance.now());
 
-          if (!modalMode && p && p.bleed_turns > 0 && !state.active_dialogue) {
-            const bTxt = `BLEEDING (${p.bleed_turns}) [H] HEAL`;
-            const bW = bTxt.length * 5 + 10;
-            drawPanel(44, 218, bW, 12, "rgba(32, 8, 10, 0.92)", "#b83b3b", "#ff7066");
-            drawText(bTxt, 49, 221, "#ff998f", "#09080a");
+          if (!isAnyModalOpen() && p && p.bleed_turns > 0) {
+            const bTxt = `BLEEDING (${p.bleed_turns}) · [H] HEAL`;
+            const bW = measureText(bTxt) + 12;
+            drawNineSliceFrame(42, 195, bW, 13, { variant: "alert", bg: "rgba(38, 12, 12, 0.94)", rivets: false, thin: true });
+            drawText(bTxt, 48, 199, UI_PAL.bone, "#07080c");
           }
 
-          if (modalMode !== "paperdoll" && p && p.weapon_is_ranged && !state.active_dialogue) {
+          if (!isAnyModalOpen() && p && p.weapon_is_ranged) {
             const cnt = typeof p.ammo_count === "number" ? p.ammo_count : 0;
-            const aTxt = `ARROWS: ${cnt}`;
-            const aW = aTxt.length * 5 + 10;
-            const ay = p.bleed_turns > 0 ? 204 : 218;
-            drawPanel(44, ay, aW, 12, "rgba(18, 16, 12, 0.92)", cnt > 0 ? "#8a6d3b" : "#b83b3b", cnt > 0 ? "#f2c14e" : "#ff7066");
-            drawText(aTxt, 49, ay + 3, cnt > 0 ? "#f2c14e" : "#ff8075", "#09080a");
+            const aTxt = `ARROWS · ${cnt}`;
+            const aW = measureText(aTxt) + 12;
+            const ay = p.bleed_turns > 0 ? 180 : 195;
+            drawNineSliceFrame(42, ay, aW, 13, { variant: cnt > 0 ? "iron" : "alert", bg: "rgba(18, 20, 26, 0.94)", rivets: false, thin: true });
+            drawText(aTxt, 48, ay + 4, cnt > 0 ? UI_PAL.bone : "#f09080", "#07080c");
           }
 
-          if (!modalMode && mouseVirtual && isOverHealthGlobe(mouseVirtual.vx, mouseVirtual.vy)) {
-            const tipTxt = `HP ${dispHp}/${dispMaxHp}`;
-            const tipW = tipTxt.length * 5 + 10;
-            drawPanel(6, 189, tipW, 12, "rgba(10, 9, 14, 0.92)", "#7a613b", "#b89352");
-            drawText(tipTxt, 11, 192, "#f0d9b5", "#09080a");
+          if (!isAnyModalOpen() && mouseVirtual && isOverHealthGlobe(mouseVirtual.vx, mouseVirtual.vy)) {
+            drawTwoTierTooltip("VITALITY", `HP ${dispHp}/${dispMaxHp} · ST ${stm}/${maxStm}`, 6, 201, { align: "left" });
           }
 
-          if (modalMode === "log") {
-            drawLogModal();
-          } else if (modalMode === "journal") {
-            drawJournalModal();
-          } else if (modalMode === "map") {
-            drawWorldMapModal();
-          } else {
+          const hasOverlayModal = Boolean(modalMode || state.active_dialogue || state.victory || !state.player_alive);
+          if (!hasOverlayModal) {
             drawNpcMarkersAndNameplates();
             // Floating combat popups render above nameplates and GUARD badges, vertically stacked to avoid overlap
             if (floatingPopups.length > 0 && window.SceneRenderer && window.SceneRenderer.worldToVirtual) {
@@ -779,29 +1125,105 @@
                 if (pt) {
                   const tx = Math.round(pt.vx);
                   let ty = Math.round(pt.vy);
-                  const pw = Math.max(18, String(fp.text).length * 5 + 6);
+                  const pw = fp.compact ? Math.max(12, measureText(fp.text) + 8) : Math.max(20, measureText(fp.text) + 10);
                   for (const prev of placed) {
-                    if (Math.abs(tx - prev.tx) < (pw + prev.pw) * 0.5 + 2 && Math.abs(ty - prev.ty) < 11) {
-                      ty = prev.ty - 12;
+                    if (Math.abs(tx - prev.tx) < (pw + prev.pw) * 0.5 + 2 && Math.abs(ty - prev.ty) < 12) {
+                      ty = prev.ty - 13;
                     }
                   }
                   ty = Math.max(18, ty);
                   placed.push({ tx, ty, pw });
-                  drawPanel(Math.round(tx - pw * 0.5), ty - 2, pw, 10, "rgba(10, 14, 22, 0.92)", "#3a4763");
-                  drawText(fp.text, tx, ty, fp.color, "#06080e", "center");
+                  drawNineSliceFrame(Math.round(tx - pw * 0.5), ty - 3, pw, 11, {
+                    variant: fp.variant || "iron",
+                    bg: fp.variant === "alert" ? "rgba(44, 14, 14, 0.96)" : fp.variant === "active" ? "rgba(40, 28, 12, 0.96)" : "rgba(14, 16, 22, 0.92)",
+                    rivets: false,
+                    thin: true,
+                  });
+                  drawText(fp.text, tx, ty, fp.color, "#07080c", "center");
                 }
               }
             }
-            drawLocationAndQuestStrip();
-            if (state.active_dialogue) {
+            drawAutoFadingRoomBanner();
+            drawBottomLeftDock(p);
+            drawBottomRightDock();
+          } else {
+            drawModalVignette();
+            if (modalMode === "pause") {
+              drawPauseModal();
+            } else if (modalMode === "log") {
+              drawLogModal();
+            } else if (modalMode === "journal") {
+              drawJournalModal();
+            } else if (modalMode === "map") {
+              drawWorldMapModal();
+            } else if (modalMode === "archetypes") {
+              drawArchetypeModal();
+            } else if (state.active_dialogue) {
               drawDialogueBox(state.active_dialogue);
+            }
+          }
+
+          // --- VICTORY LEDGER MODAL ---
+          if (state.victory) {
+            const v = state.victory;
+            const t = v.telemetry || {};
+            const mx = 84, my = 26, mw = 260, mh = 186;
+            drawNineSliceFrame(mx, my, mw, mh, { variant: "active", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
+            drawText("VAULT CONQUERED", 214, my + 10, UI_PAL.bone, "#07080c", "center");
+            const sub = `${fitLabel(v.archetype_name || v.archetype_id || "", 18)} \u00b7 ${fitLabel(v.goal_item_name || "", 20)}`;
+            drawText(sub, 214, my + 20, UI_PAL.muted, "#07080c", "center");
+            drawDivider(mx + 14, my + 31, mw - 28);
+
+            const totalKills = (t.enemies_killed || 0) + (t.npcs_killed || 0);
+            const ledgerRows = [
+              ["KILLS", String(totalKills)],
+              ["DOORS SMASHED", String(t.doors_smashed || 0)],
+              ["LOCKS PICKED", String(t.locks_picked || 0)],
+              ["TIMES SPOTTED", String(t.times_spotted || 0)],
+              ["ATTACKS", String(t.attacks_made || 0)],
+              ["DAMAGE DEALT", String(t.damage_dealt || 0)],
+              ["PARLEYS", String(t.persuasions_succeeded || 0)],
+            ];
+            let ry = my + 37;
+            for (let i = 0; i < ledgerRows.length; i++) {
+              if (i % 2 === 0) {
+                hudCtx.fillStyle = "rgba(255, 255, 255, 0.03)";
+                hudCtx.fillRect(mx + 16, ry - 2, mw - 32, 10);
+              }
+              drawText(ledgerRows[i][0], mx + 22, ry, UI_PAL.muted, "#07080c", "left");
+              drawText(ledgerRows[i][1], mx + mw - 22, ry, UI_PAL.bone, "#07080c", "right");
+              ry += 11;
+            }
+
+            drawDivider(mx + 14, my + 117, mw - 28);
+            drawButton("victory-restart", 156, my + 124, 116, 17, "PLAY AGAIN", {
+              active: true,
+              variant: "active",
+              bg: "#2d2618",
+              color: UI_PAL.bone,
+              onClick: () => resetGame(state.seed, "dungeon", state.archetype_id || null),
+            });
+            drawText("TRY ANOTHER ARCHETYPE", 214, my + 148, UI_PAL.muted, "#07080c", "center");
+            const replayArchetypes = [
+              { id: "player_murder_hobo", altId: "archetype_murder_hobo", label: "MARAUDER", x: 96 },
+              { id: "player_sneak_thief", altId: "archetype_sneak_thief", label: "CUTTHROAT", x: 177 },
+              { id: "player_pacifist", altId: "archetype_persuasive_pacifist", label: "ENVOY", x: 258 },
+            ];
+            for (const ra of replayArchetypes) {
+              const isCur = state.archetype_id === ra.id || state.archetype_id === ra.altId;
+              drawButton(`victory-arch-${ra.id}`, ra.x, my + 158, 74, 16, ra.label, {
+                active: isCur,
+                variant: isCur ? "active" : "iron",
+                onClick: () => resetGame(state.seed, "dungeon", ra.id),
+              });
             }
           }
 
           // --- DEATH BANNER ---
           if (!state.player_alive) {
-            drawPanel(104, 84, 220, 68, "rgba(22, 8, 10, 0.95)", "#b83b3b", "#e36868");
-            drawText("YOU HAVE FALLEN", 214, 94, "#ff9185", "#080b11", "center");
+            const dx = 98, dy = 78, dw = 232, dh = 78;
+            drawNineSliceFrame(dx, dy, dw, dh, { variant: "alert", bg: "rgba(24, 12, 14, 0.97)", rivets: true });
+            drawText("YOU HAVE FALLEN", 214, dy + 12, UI_PAL.bone, "#07080c", "center");
             let cause = "DEFEATED IN THE FRONTIER";
             if (p && p.death_info) {
               const killer = (state.actors || []).find((a) => a.id === p.death_info.attacker_id);
@@ -811,9 +1233,13 @@
                 cause = `FELLED BY ${fitLabel(p.death_info.weapon_name, 24)}`;
               }
             }
-            drawText(cause, 214, 108, "#e6c7b8", "#080b11", "center");
-            drawButton("restart", 164, 124, 100, 18, "[R] RESTART", {
+            drawText(cause, 214, dy + 26, UI_PAL.muted, "#07080c", "center");
+            drawDivider(dx + 16, dy + 40, dw - 32);
+            drawButton("restart", 160, dy + 48, 108, 18, "RESTART", {
               active: true,
+              variant: "alert",
+              bg: "#381818",
+              color: UI_PAL.bone,
               onClick: () => resetGame(state.seed),
             });
           }
@@ -823,7 +1249,7 @@
         const dlgKey = state.active_dialogue
           ? `${state.active_dialogue.npc_id}:${state.active_dialogue.node_id}:${(state.active_dialogue.choices || []).length}`
           : "nodlg";
-        const key = `${modalMode || "none"}|${dlgKey}|${scaleMode}|${hitButtons.map((b) => `${b.id}@${b.x},${b.y},${b.w},${b.h}`).join("|")}`;
+        const key = `${modalMode || "none"}|${cursorActionMode}|${dlgKey}|${scaleMode}|${hitButtons.map((b) => `${b.id}@${b.x},${b.y},${b.w},${b.h}`).join("|")}`;
         syncHitLayer(key);
 
         const primaryQuest = Array.isArray(state.quests) && state.quests.length > 0 ? state.quests[0] : null;
@@ -861,7 +1287,8 @@
           draggingItemId: dragState ? dragState.item.instance_id : null,
         };
 
-        if (mouseVirtual) {
+        syncCursorVisibility();
+        if (mouseVirtual && !isAnyModalOpen()) {
           drawPixelCursor(mouseVirtual.vx, mouseVirtual.vy, mouseIntent);
         }
       }
@@ -1038,6 +1465,19 @@
         "..##.......",
         "...........",
       ];
+      const GLYPH_PICK = [
+        "....####...",
+        "...#BBBB#..",
+        "..#BB##BB#.",
+        "..#BB##BB#.",
+        "...#BBBB#..",
+        "....#WW#...",
+        "....#WW#...",
+        "....#WW##..",
+        "....#WWWW#.",
+        "....#WW##..",
+        "....####...",
+      ];
 
       const GLYPH_RETICLE = [
         ".....#.....",
@@ -1053,20 +1493,145 @@
         ".....#.....",
       ];
 
+      const GLYPH_EYE_HIDDEN = [
+        "...........",
+        "...#####...",
+        "..#IIIII#..",
+        ".#II###II#.",
+        "#II#####II#",
+        "#I#IIIII#I#",
+        ".##II#II##.",
+        "...##.##...",
+        "...........",
+        "...........",
+        "...........",
+      ];
+      const GLYPH_EYE_CAUTION = [
+        "...........",
+        "..#######..",
+        ".#AAAAAAA#.",
+        "#A##BBB##A#",
+        "#A#B###B#A#",
+        "#A##BBB##A#",
+        ".#AAAAAAA#.",
+        "..#######..",
+        "...........",
+        "...........",
+        "...........",
+      ];
+      const GLYPH_EYE_SPOTTED = [
+        "..#######..",
+        ".#RRRRRRR#.",
+        "#RRWWWWWRR#",
+        "#RW##R##WR#",
+        "#RW#RRR#WR#",
+        "#RW##R##WR#",
+        "#RRWWWWWRR#",
+        ".#RRRRRRR#.",
+        "..#######..",
+        "...........",
+        "...........",
+      ];
+      const GLYPH_EYE_OFF = [
+        "...........",
+        "...........",
+        "..#######..",
+        ".#DDDDDDD#.",
+        "#D#######D#",
+        ".#DDDDDDD#.",
+        "..#######..",
+        "...........",
+        "...........",
+        "...........",
+        "...........",
+      ];
+      const GLYPH_ICON_GEAR = [
+        "...#####...",
+        "..#B###B#..",
+        ".#BBBBBBB#.",
+        ".#B#DDD#B#.",
+        "#BB#####BB#",
+        "#BB#WWW#BB#",
+        "#BB#BBB#BB#",
+        "#BBBBBBBBB#",
+        "#B#BBBBB#B#",
+        ".#########.",
+        "...........",
+      ];
+      const GLYPH_ICON_QUEST = [
+        "..######...",
+        ".#WWWWWW#..",
+        ".#W####W##.",
+        ".#WWWWW#B#.",
+        ".#W###W#B#.",
+        ".#WWWWWW##.",
+        ".#W###W#...",
+        ".#WWWWW#...",
+        "##W###W##..",
+        "#BBBBBBB#..",
+        ".#######...",
+      ];
+      const GLYPH_ICON_MAP = [
+        "###.###.###",
+        "#WW#DDD#WW#",
+        "#WW#D#D#WW#",
+        "#W#G###R#W#",
+        "#W#GG#D#WW#",
+        "#WW#GD#WWW#",
+        "#WW#D#G#WW#",
+        "#WW#DDD#WW#",
+        "#WW#DDD#WW#",
+        "###.###.###",
+        "...........",
+      ];
+      const GLYPH_ICON_LOG = [
+        ".####.####.",
+        "#WWWW#WWWW#",
+        "#W##W#W##W#",
+        "#WWWW#WWWW#",
+        "#W##W#W##W#",
+        "#WWWW#WWWW#",
+        "#W##W#W##W#",
+        "#WWWW#WWWW#",
+        "#BBBB#BBBB#",
+        ".####.####.",
+        "...........",
+      ];
+
+      function getPlayerEffectiveStealth() {
+        if (state && typeof state.player_effective_stealth === "number") {
+          return state.player_effective_stealth;
+        }
+        if (state && Array.isArray(state.archetypes) && state.archetype_id) {
+          const arch = state.archetypes.find((a) => a.role === state.archetype_id || a.id === state.archetype_id);
+          if (arch && typeof arch.stealth_skill === "number") return arch.stealth_skill;
+        }
+        return 0;
+      }
+
+      function getLockpickOdds(doorInfo) {
+        const dc = doorInfo && typeof doorInfo.lock_dc === "number" ? doorInfo.lock_dc : 50;
+        const eff = getPlayerEffectiveStealth();
+        if (eff >= dc) return { tier: "reliable", main: "#79c98f", hi: "#d8f0df" };
+        if (eff + 10 >= dc) return { tier: "risky", main: "#e0a943", hi: "#f5dc9c" };
+        return { tier: "unlikely", main: "#cf4e42", hi: "#f2a298" };
+      }
+
       function drawPixelCursor(vx, vy, intent) {
+        if (isAnyModalOpen()) return;
         const cx = Math.max(0, Math.min(VIRTUAL_W - 1, Math.round(vx)));
         const cy = Math.max(0, Math.min(VIRTUAL_H - 1, Math.round(vy)));
         const kind = (intent && intent.kind) || "ui";
         const dir = (intent && intent.screenDir) || "E";
         const pal = {
-          "#": "#080b11",
-          "W": "#f4f7fc",
-          "G": "#7ef0b0",
-          "S": "#4da87a",
-          "R": "#e85d4a",
-          "B": "#f2c14e",
-          "P": "#c97b32",
-          "D": "#d9c89e",
+          "#": "#07080c",
+          "W": "#eae3d2",
+          "G": "#79c98f",
+          "S": "#489162",
+          "R": "#cf4e42",
+          "B": "#d9a84e",
+          "P": "#b37338",
+          "D": "#9a9387",
         };
         if (kind === "move") {
           const isDiag = dir.length === 2;
@@ -1074,18 +1639,20 @@
         } else if (kind === "attack") {
           if (intent && intent.isRanged) {
             drawGlyphPixels(cx, cy, GLYPH_RETICLE, pal, null);
-            const label = "SHOOT";
-            const lw = label.length * 5 + 6;
-            const lx = Math.max(2, Math.min(VIRTUAL_W - lw - 2, cx - Math.floor(lw * 0.5)));
-            const ly = Math.max(2, Math.min(VIRTUAL_H - 12, cy + 9));
-            drawPanel(lx, ly, lw, 10, "rgba(18, 10, 10, 0.92)", "#e85d4a", "#f2c14e");
-            drawText(label, lx + 3, ly + 2, "#f2c14e", "#080b11");
           } else {
             const isDiag = dir.length === 2;
             drawGlyphPixels(cx, cy, isDiag ? SWORD_DIAG_NE : SWORD_CARD_E, pal, dirTransform(dir));
           }
         } else if (kind === "talk") {
           drawGlyphPixels(cx, cy, GLYPH_TALK, pal, null);
+        } else if (kind === "pick") {
+          const odds = getLockpickOdds(intent && intent.doorInfo);
+          const pickPal = {
+            "#": "#07080c",
+            "B": odds.main,
+            "W": odds.hi,
+          };
+          drawGlyphPixels(cx, cy, GLYPH_PICK, pickPal, null);
         } else if (kind === "door") {
           drawGlyphPixels(cx, cy, GLYPH_DOOR, pal, null);
         } else if (kind === "pickup") {
@@ -1374,8 +1941,8 @@
         drawPanel(214, 15, 214, 225, "#0d121d", "#3c4b68", null);
 
         // Slim Top Header Strip (y = 0..14)
-        drawPanel(0, 0, VIRTUAL_W, 15, "#101624", "#465778", "#6f86b2");
-        drawText("EQUIPMENT & PACK", 5, 5, "#f2c14e");
+        drawNineSliceFrame(0, 0, VIRTUAL_W, 15, { variant: "iron", bg: "#14161e", rivets: false, thin: true });
+        drawText("EQUIPMENT & PACK", 7, 5, UI_PAL.bone);
 
         const eqObj = p.equipment || {};
         const rawEnc = (eqObj.encumbrance || "Light").toUpperCase();
@@ -1679,74 +2246,282 @@
         return lines;
       }
 
-      function drawLocationAndQuestStrip() {
-        const regName = fitLabel(state.region_name || "FRONTIER", 34);
-        const regW = Math.max(76, regName.length * 5 + 12);
-        drawPanel(6, 5, regW, 13, "rgba(10, 11, 16, 0.86)", "#6e5a38", "#b39052");
-        drawText(regName, 12, 9, "#f0d9a8", "#08090d");
+      const BL_DOCK_RECT = { x: 42, y: 211, w: 84, h: 22 };
+      const BR_DOCK_RECT = { x: 339, y: 211, w: 81, h: 22 };
 
-        if (state.world_map) {
-          const coordTxt = `(${state.world_map.current_x},${state.world_map.current_y}) S:${state.seed}`;
-          const cw = coordTxt.length * 5 + 10;
-          drawPanel(6 + regW + 3, 5, cw, 13, "rgba(10, 11, 16, 0.78)", "#4a4336", null);
-          drawText(coordTxt, 6 + regW + 8, 9, "#b8a882", "#08090d");
+      function isOverBottomDocks(vx, vy) {
+        if (!state || isAnyModalOpen()) return false;
+        return vxInRect(vx, vy, BL_DOCK_RECT) || vxInRect(vx, vy, BR_DOCK_RECT);
+      }
+
+      function isOverAnyHudElement(vx, vy) {
+        if (isOverHealthGlobe(vx, vy)) return true;
+        if (isOverBottomDocks(vx, vy)) return true;
+        return false;
+      }
+
+      function isPlayerInShadow(p) {
+        if (!p || !state || !Array.isArray(state.shadow_tiles) || state.shadow_tiles.length === 0) return false;
+        const idx = p.y * state.width + p.x;
+        return Boolean(state.shadow_tiles[idx]);
+      }
+
+      function drawAutoFadingRoomBanner() {
+        const regName = String(state && state.region_name ? state.region_name : "").trim();
+        if (!regName) return;
+        const nowMs = performance.now();
+        if (regName !== lastBannerRegion) {
+          lastBannerRegion = regName;
+          roomBannerStartMs = nowMs;
+        }
+        const elapsed = nowMs - roomBannerStartMs;
+        if (elapsed < 0 || elapsed >= ROOM_BANNER_DURATION_MS) return;
+
+        let alpha = 1;
+        if (elapsed < 350) {
+          alpha = elapsed / 350;
+        } else if (elapsed > 2150) {
+          alpha = Math.max(0, 1 - (elapsed - 2150) / 500);
+        }
+        if (alpha <= 0.01) return;
+
+        const label = fitLabel(regName, 40).toUpperCase();
+        const tw = measureText(label);
+        const bw = tw + 24;
+        const bx = Math.round(214 - bw * 0.5);
+        const by = 11;
+
+        hudCtx.save();
+        hudCtx.globalAlpha = alpha;
+        // Subtle dark atmospheric backing gradient — no heavy box border
+        const g = hudCtx.createLinearGradient(bx - 14, by, bx + bw + 14, by);
+        g.addColorStop(0, "rgba(7, 8, 12, 0)");
+        g.addColorStop(0.22, "rgba(7, 8, 12, 0.72)");
+        g.addColorStop(0.78, "rgba(7, 8, 12, 0.72)");
+        g.addColorStop(1, "rgba(7, 8, 12, 0)");
+        hudCtx.fillStyle = g;
+        hudCtx.fillRect(bx - 14, by - 2, bw + 28, 13);
+        hudCtx.fillStyle = "rgba(154, 147, 135, 0.45)";
+        hudCtx.fillRect(bx + 6, by + 10, bw - 12, 1);
+        drawText(label, 214, by + 2, UI_PAL.bone, "#07080c", "center");
+        hudCtx.restore();
+      }
+
+      function drawBottomLeftDock(p) {
+        const pal = {
+          "#": "#07080c",
+          "W": UI_PAL.bone,
+          "G": UI_PAL.sage,
+          "S": "#489162",
+          "R": UI_PAL.crimson,
+          "B": UI_PAL.amber,
+          "P": "#b37338",
+          "D": UI_PAL.muted,
+          "I": UI_PAL.indigo,
+          "A": "#e0a943",
+        };
+        drawNineSliceFrame(BL_DOCK_RECT.x, BL_DOCK_RECT.y, BL_DOCK_RECT.w, BL_DOCK_RECT.h, {
+          variant: "iron",
+          bg: "rgba(18, 20, 26, 0.94)",
+          rivets: true,
+        });
+
+        // 1. Stealth-Eye indicator (Tab) — 3 distinct active states + relaxed standing state
+        const rawStatus = state.stealth_status || "OFF";
+        const sneaking = Boolean(p && p.stealth_active);
+        const inShadow = isPlayerInShadow(p);
+        let eyeGlyph = GLYPH_EYE_OFF;
+        let eyeVariant = "recessed";
+        let eyeBg = "#12141b";
+        let eyeLabel = "STANDING";
+        let eyeColor = UI_PAL.muted;
+        if (rawStatus === "SPOTTED") {
+          eyeGlyph = GLYPH_EYE_SPOTTED;
+          eyeVariant = "alert";
+          eyeBg = "#341414";
+          eyeLabel = "SPOTTED";
+          eyeColor = UI_PAL.crimson;
+        } else if (sneaking) {
+          if (inShadow && rawStatus !== "CAUTION") {
+            eyeGlyph = GLYPH_EYE_HIDDEN;
+            eyeVariant = "stealth";
+            eyeBg = "#182038";
+            eyeLabel = "HIDDEN";
+            eyeColor = UI_PAL.indigo;
+          } else {
+            eyeGlyph = GLYPH_EYE_CAUTION;
+            eyeVariant = "active";
+            eyeBg = "#302412";
+            eyeLabel = "IN LIGHT";
+            eyeColor = UI_PAL.amber;
+          }
+        }
+        const ex = 46, ey = 214, ew = 16, eh = 16;
+        const eyeHov = Boolean(mouseVirtual && vxInRect(mouseVirtual.vx, mouseVirtual.vy, { x: ex, y: ey, w: ew, h: eh }));
+        drawNineSliceFrame(ex, ey, ew, eh, {
+          variant: eyeHov && eyeVariant === "recessed" ? "iron" : eyeVariant,
+          bg: eyeBg,
+          rivets: false,
+          thin: true,
+        });
+        drawGlyphPixels(ex + 8, ey + 8, eyeGlyph, pal, null);
+        hitButtons.push({
+          id: "toggle-stealth",
+          x: ex,
+          y: ey,
+          w: ew,
+          h: eh,
+          onClick: () => sendAction({ type: "ToggleStealth" }),
+        });
+        if (eyeHov) {
+          drawTwoTierTooltip("STEALTH", `[TAB] \u00b7 ${eyeLabel}`, ex, ey - 3, { align: "left", line1Color: eyeColor });
         }
 
+        // Subtle iron divider between Stealth Eye and Action Modes
+        hudCtx.fillStyle = "#0b0c10";
+        hudCtx.fillRect(65, 214, 1, 16);
+        hudCtx.fillStyle = "#3a3f4d";
+        hudCtx.fillRect(66, 214, 1, 16);
+
+        // 2. Action Modes: Attack, Talk, Lockpick
+        const modes = [
+          {
+            id: "mode-attack",
+            mode: "attack",
+            x: 68,
+            glyph: SWORD_DIAG_NE,
+            variant: "alert",
+            bg: "#341414",
+            title: "FORCE ATTACK",
+            meta: "STRIKE OR SMASH",
+          },
+          {
+            id: "mode-talk",
+            mode: "talk",
+            x: 87,
+            glyph: GLYPH_TALK,
+            variant: "active",
+            bg: "#162a1e",
+            title: "TALK",
+            meta: "SPEAK OR PARLEY",
+          },
+          {
+            id: "mode-thievery",
+            mode: "thievery",
+            x: 106,
+            glyph: GLYPH_PICK,
+            variant: "active",
+            bg: "#302412",
+            title: "LOCKPICK",
+            meta: "CLICK LOCKED DOOR",
+          },
+        ];
+        for (const m of modes) {
+          const isAct = cursorActionMode === m.mode;
+          const isHov = Boolean(mouseVirtual && vxInRect(mouseVirtual.vx, mouseVirtual.vy, { x: m.x, y: ey, w: 16, h: 16 }));
+          drawNineSliceFrame(m.x, ey, 16, 16, {
+            variant: isAct ? m.variant : (isHov ? "iron" : "recessed"),
+            bg: isAct ? m.bg : (isHov ? "#222630" : "#12141b"),
+            rivets: false,
+            thin: true,
+          });
+          drawGlyphPixels(m.x + 8, ey + 8, m.glyph, pal, null);
+          hitButtons.push({
+            id: m.id,
+            x: m.x,
+            y: ey,
+            w: 16,
+            h: 16,
+            onClick: () => {
+              cursorActionMode = cursorActionMode === m.mode ? "auto" : m.mode;
+              refreshMouseIntent(true);
+              renderHud();
+            },
+          });
+          if (isHov) {
+            drawTwoTierTooltip(m.title, isAct ? "ACTIVE \u00b7 CLICK TO CLEAR" : m.meta, m.x + 8, ey - 3, { align: "center" });
+          }
+        }
+      }
+
+      function drawBottomRightDock() {
+        const pal = {
+          "#": "#07080c",
+          "W": UI_PAL.bone,
+          "G": UI_PAL.sage,
+          "R": UI_PAL.crimson,
+          "B": UI_PAL.amber,
+          "D": UI_PAL.muted,
+        };
         const quests = Array.isArray(state.quests) ? state.quests : [];
-        const tracked = quests.find((q) => q.status === "Ready")
-          || quests.find((q) => q.status === "Active")
-          || quests.find((q) => q.status === "Completed");
-        if (tracked) {
-          let label = "";
-          let col = "#f2c14e";
-          let border = "#7c633b";
-          const qt = fitLabel(tracked.title || "QUEST", 32);
-          if (tracked.status === "Ready") {
-            label = `TURN IN: ${qt}`;
-            col = "#ffe28a";
-            border = "#d9a94b";
-          } else if (tracked.status === "Active") {
-            label = `QUEST: ${qt}`;
-            col = "#e8c47a";
-          } else if (tracked.status === "Completed") {
-            label = `DONE: ${qt}`;
-            col = "#7ef0b0";
-            border = "#4a8a64";
+        const hasReadyQuest = quests.some((q) => q.status === "Ready");
+        drawNineSliceFrame(BR_DOCK_RECT.x, BR_DOCK_RECT.y, BR_DOCK_RECT.w, BR_DOCK_RECT.h, {
+          variant: "iron",
+          bg: "rgba(18, 20, 26, 0.94)",
+          rivets: true,
+        });
+
+        const buttons = [
+          {
+            id: "open-gear",
+            x: 343,
+            glyph: GLYPH_ICON_GEAR,
+            title: "[I] GEAR",
+            meta: "EQUIPMENT & PACK",
+            active: modalMode === "paperdoll",
+            badge: false,
+            onClick: () => { dragState = null; modalMode = "paperdoll"; syncCursorVisibility(); renderHud(); },
+          },
+          {
+            id: "open-journal",
+            x: 362,
+            glyph: GLYPH_ICON_QUEST,
+            title: "[J] QUESTS",
+            meta: "JOURNAL & NOTES",
+            active: modalMode === "journal",
+            badge: hasReadyQuest,
+            onClick: () => { modalMode = "journal"; syncCursorVisibility(); renderHud(); },
+          },
+          {
+            id: "open-map",
+            x: 381,
+            glyph: GLYPH_ICON_MAP,
+            title: "[M] MAP",
+            meta: "WORLD & TRAVEL",
+            active: modalMode === "map",
+            badge: false,
+            onClick: () => { modalMode = "map"; syncCursorVisibility(); renderHud(); },
+          },
+          {
+            id: "open-log",
+            x: 400,
+            glyph: GLYPH_ICON_LOG,
+            title: "[L] LOG",
+            meta: "EVENT CHRONICLE",
+            active: modalMode === "log",
+            badge: false,
+            onClick: () => { modalMode = "log"; syncCursorVisibility(); renderHud(); },
+          },
+        ];
+        const by = 214;
+        for (const b of buttons) {
+          const isHov = Boolean(mouseVirtual && vxInRect(mouseVirtual.vx, mouseVirtual.vy, { x: b.x, y: by, w: 16, h: 16 }));
+          drawNineSliceFrame(b.x, by, 16, 16, {
+            variant: b.active || b.badge ? "active" : (isHov ? "iron" : "recessed"),
+            bg: b.active ? "#2d2618" : (isHov ? "#222630" : "#12141b"),
+            rivets: false,
+            thin: true,
+          });
+          drawGlyphPixels(b.x + 8, by + 8, b.glyph, pal, null);
+          if (b.badge) {
+            hudCtx.fillStyle = UI_PAL.amber;
+            hudCtx.fillRect(b.x + 12, by + 2, 2, 2);
           }
-          if (label) {
-            const qw = label.length * 5 + 12;
-            drawPanel(6, 20, qw, 12, "rgba(10, 11, 16, 0.84)", border, null);
-            drawText(label, 12, 23, col, "#08090d");
+          hitButtons.push({ id: b.id, x: b.x, y: by, w: 16, h: 16, onClick: b.onClick });
+          if (isHov) {
+            drawTwoTierTooltip(b.title, b.meta, BR_DOCK_RECT.x + BR_DOCK_RECT.w, by - 3, { align: "right" });
           }
         }
-
-        // Subtle top-right Diablo/Arcanum utility pills
-        drawButton("open-map", 260, 5, 38, 12, "[M]MAP", {
-          active: Boolean(state.world_map),
-          bg: "rgba(14, 15, 22, 0.86)",
-          border: "#5d503a",
-          hi: "#947d54",
-          onClick: () => { modalMode = "map"; renderHud(); },
-        });
-        drawButton("open-log", 301, 5, 38, 12, "[L]LOG", {
-          bg: "rgba(14, 15, 22, 0.86)",
-          border: "#5d503a",
-          hi: "#947d54",
-          onClick: () => { modalMode = "log"; renderHud(); },
-        });
-        drawButton("open-journal", 342, 5, 38, 12, "[J]QST", {
-          active: tracked && tracked.status === "Ready",
-          bg: "rgba(14, 15, 22, 0.86)",
-          border: "#5d503a",
-          hi: "#947d54",
-          onClick: () => { modalMode = "journal"; renderHud(); },
-        });
-        drawButton("open-gear", 383, 5, 39, 12, "[I]GEAR", {
-          bg: "rgba(14, 15, 22, 0.86)",
-          border: "#5d503a",
-          hi: "#947d54",
-          onClick: () => { dragState = null; modalMode = "paperdoll"; renderHud(); },
-        });
       }
 
       function drawNpcMarkersAndNameplates() {
@@ -1761,19 +2536,19 @@
             || vis[(a.y + a.h - 1) * w + (a.x + a.w - 1)];
           if (!isVis) continue;
           const isHovered = mouseIntent && mouseIntent.target && mouseIntent.target.id === a.id;
+          const actorSize = Math.max(a.w, a.h);
           if (!a.is_player && a.is_friendly_npc && a.quest_marker && !state.active_dialogue) {
             const pt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, 2.25, a.y + a.h * 0.5);
             if (pt) {
               const mx = Math.round(pt.vx);
               const my = Math.round(pt.vy);
               const sym = a.quest_marker === "available" ? "!" : "?";
-              const col = a.quest_marker === "active" ? "#b4c0d4" : "#ffe078";
-              const brd = a.quest_marker === "active" ? "#55647d" : "#c8993c";
-              drawPanel(mx - 6, my - 6, 12, 12, "rgba(12, 11, 16, 0.90)", brd, col);
-              drawText(sym, mx, my - 3, col, "#08090d", "center");
+              const col = a.quest_marker === "active" ? UI_PAL.muted : UI_PAL.amber;
+              const variant = a.quest_marker === "active" ? "iron" : "active";
+              drawNineSliceFrame(mx - 6, my - 6, 12, 12, { variant, bg: "rgba(18, 20, 26, 0.92)", rivets: false, thin: true });
+              drawText(sym, mx, my - 3, col, "#07080c", "center");
             }
           }
-          const actorSize = Math.max(a.w, a.h);
           if (a.guarding) {
             guardBadges.push({ a, actorSize });
           }
@@ -1781,15 +2556,52 @@
             const labelY = actorSize >= 3 ? 2.85 : 2.05;
             const pt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, labelY, a.y + a.h * 0.5);
             if (pt) {
-              const tag = a.is_friendly_npc
-                ? `${fitLabel(a.name, 22)} [TALK]`
-                : `${fitLabel(a.name, 22)} ${a.hp}/${a.max_hp}`;
-              const tw = tag.length * 5 + 10;
-              const tx = Math.max(4, Math.min(VIRTUAL_W - tw - 4, Math.round(pt.vx - tw * 0.5)));
-              const ty = Math.max(34, Math.round(pt.vy - 12));
-              drawPanel(tx, ty, tw, 11, "rgba(10, 11, 16, 0.92)", a.is_friendly_npc ? "#9c7c46" : "#8f3c38", null);
-              drawText(tag, tx + Math.floor(tw * 0.5), ty + 3, a.is_friendly_npc ? "#f6dfa8" : "#ff9b8f", "#08090d", "center");
+              let line1 = String(a.name || "ACTOR");
+              let line2 = `HP ${a.hp}/${a.max_hp}`;
+              let variant = "iron";
+              if (a.is_friendly_npc) {
+                line2 = `TALK \u00b7 HP ${a.hp}/${a.max_hp}`;
+                variant = "active";
+              } else if (a.disposition === "Pacified") {
+                line2 = `PACIFIED \u00b7 HP ${a.hp}/${a.max_hp}`;
+              } else {
+                const parts = [`HP ${a.hp}/${a.max_hp}`];
+                if (a.alert_state === "Unaware") {
+                  parts.push("UNAWARE");
+                  variant = "stealth";
+                } else if (a.alert_state === "Suspicious") {
+                  parts.push("SUSPICIOUS");
+                  variant = "active";
+                } else if (state.zone_id === "Dungeon") {
+                  parts.push("ALERT");
+                  variant = "alert";
+                }
+                if (mouseIntent && mouseIntent.isBackstab && mouseIntent.target && mouseIntent.target.id === a.id) {
+                  parts.push("BACKSTAB");
+                } else if (a.can_parley) {
+                  parts.push("[T] PARLEY");
+                }
+                line2 = parts.join(" \u00b7 ");
+              }
+              drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 4, { align: "center", variant });
             }
+          }
+        }
+        // Persistent DC badges removed; door details render strictly on hover in a two-tier 9-slice tooltip.
+        if (mouseIntent && (mouseIntent.kind === "door" || mouseIntent.kind === "pick" || (mouseIntent.kind === "attack" && mouseIntent.doorInfo)) && mouseIntent.doorInfo && !mouseIntent.doorInfo.broken && !state.active_dialogue) {
+          const di = mouseIntent.doorInfo;
+          const pt = window.SceneRenderer.worldToVirtual(mouseIntent.tile.x + 0.5, 1.5, mouseIntent.tile.y + 0.5);
+          if (pt) {
+            const line1 = String(di.label || "DOOR");
+            const line2 = di.locked
+              ? `LOCKED \u00b7 DC ${di.lock_dc} \u00b7 ${di.hp}/${di.max_hp} HP`
+              : (mouseIntent.open ? `OPEN \u00b7 ${di.hp}/${di.max_hp} HP` : `UNLOCKED \u00b7 ${di.hp}/${di.max_hp} HP`);
+            let variant = "iron";
+            if (di.locked && mouseIntent.kind === "pick") {
+              const odds = getLockpickOdds(di);
+              variant = odds.tier === "unlikely" ? "alert" : (odds.tier === "risky" ? "active" : "iron");
+            }
+            drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 4, { align: "center", variant });
           }
         }
         // Draw GUARD badges after enemy nameplates so active defense stays readable
@@ -1798,11 +2610,11 @@
           const pt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, guardY, a.y + a.h * 0.5);
           if (pt) {
             const label = "GUARD";
-            const tw = label.length * 5 + 8;
+            const tw = measureText(label) + 10;
             const tx = Math.max(4, Math.min(VIRTUAL_W - tw - 4, Math.round(pt.vx - tw * 0.5)));
-            const ty = Math.max(18, Math.round(pt.vy - 10));
-            drawPanel(tx, ty, tw, 10, "rgba(10, 14, 22, 0.94)", "#5486a8", "#86d9ff");
-            drawText(label, tx + Math.floor(tw * 0.5), ty + 2, "#a9e7ff", "#08090d", "center");
+            const ty = Math.max(18, Math.round(pt.vy - 11));
+            drawNineSliceFrame(tx, ty, tw, 11, { variant: "stealth", bg: "rgba(14, 18, 28, 0.94)", rivets: false, thin: true });
+            drawText(label, tx + Math.floor(tw * 0.5), ty + 3, "#a9d7ff", "#07080c", "center");
           }
         }
         // Draw compact signpost labels above visible road exit portals
@@ -1822,19 +2634,152 @@
         }
       }
 
+      function drawPauseModal() {
+        const mx = 82, my = 42, mw = 264, mh = 156;
+        drawNineSliceFrame(mx, my, mw, mh, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
+        drawText("PAUSED", 214, my + 11, UI_PAL.bone, "#07080c", "center");
+        drawText(fitLabel(state.region_name || "FRONTIER", 36), 214, my + 22, UI_PAL.muted, "#07080c", "center");
+        drawDivider(mx + 14, my + 33, mw - 28);
+
+        drawButton("pause-resume", mx + 52, my + 41, mw - 104, 17, "RESUME", {
+          active: true,
+          variant: "active",
+          bg: "#2d2618",
+          color: UI_PAL.bone,
+          onClick: () => { modalMode = null; syncCursorVisibility(); renderHud(); },
+        });
+        drawButton("pause-new-run", mx + 52, my + 63, mw - 104, 17, "NEW RUN", {
+          variant: "iron",
+          onClick: () => resetGame(state.seed, state.zone_id === "Dungeon" ? "dungeon" : null, state.archetype_id || null),
+        });
+
+        drawDivider(mx + 14, my + 87, mw - 28);
+        drawText("SWITCH ARCHETYPE", 214, my + 94, UI_PAL.muted, "#07080c", "center");
+
+        const list = Array.isArray(state.archetypes) && state.archetypes.length > 0
+          ? state.archetypes.slice(0, 3)
+          : [
+              { role: "player_murder_hobo", label: "MARAUDER" },
+              { role: "player_sneak_thief", label: "CUTTHROAT" },
+              { role: "player_pacifist", label: "ENVOY" },
+            ];
+        const bw = 74;
+        const gap = 7;
+        const totalW = list.length * bw + (list.length - 1) * gap;
+        const startX = Math.floor(214 - totalW * 0.5);
+        for (let i = 0; i < list.length; i++) {
+          const a = list[i];
+          const isCur = state.archetype_id === a.role || state.archetype_id === a.id;
+          const nameParts = String(a.name || a.label || a.role || "").trim().split(/\s+/);
+          const shortLbl = nameParts.length > 0 ? nameParts[nameParts.length - 1] : String(a.label || a.role);
+          drawButton(`pause-arch-${a.role}`, startX + i * (bw + gap), my + 106, bw, 17, fitLabel(shortLbl, 12), {
+            active: isCur,
+            variant: isCur ? "active" : "iron",
+            onClick: () => resetGame(state.seed, "dungeon", a.role),
+          });
+        }
+        drawText("ESC TO RESUME", 214, my + 134, UI_PAL.dim, "#07080c", "center");
+      }
+
+      function stepTowardActor(p, target) {
+        const px = p.x + p.w * 0.5;
+        const pz = p.y + p.h * 0.5;
+        const tcx = target.x + target.w * 0.5;
+        const tcz = target.y + target.h * 0.5;
+        const dx = Math.sign(tcx - px);
+        const dy = Math.sign(tcz - pz);
+        const candidates = [];
+        if (dx !== 0 || dy !== 0) candidates.push([dx, dy]);
+        if (dx !== 0 && dy !== 0) {
+          candidates.push([dx, 0], [0, dy]);
+        } else if (dx !== 0) {
+          candidates.push([dx, -1], [dx, 1], [0, -1], [0, 1]);
+        } else if (dy !== 0) {
+          candidates.push([-1, dy], [1, dy], [-1, 0], [1, 0]);
+        }
+        for (const [cx, cy] of candidates) {
+          const dest = { x: p.x + cx, y: p.y + cy, w: p.w, h: p.h };
+          if (canPlaceFootprint(dest)) return { dx: cx, dy: cy };
+        }
+        return null;
+      }
+
+      function drawArchetypeModal() {
+        const list = Array.isArray(state.archetypes) ? state.archetypes : [];
+        drawNineSliceFrame(28, 28, 372, 184, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
+        drawText("SUNKEN VAULT OF IRONCROWN - CHOOSE ARCHETYPE", 214, 38, UI_PAL.bone, "#07080c", "center");
+        drawButton("close-archetypes", 376, 34, 16, 12, "X", {
+          onClick: () => { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); },
+        });
+        drawDivider(40, 49, 348);
+        if (list.length === 0) {
+          drawText("NO ARCHETYPES LOADED", 214, 114, UI_PAL.muted, "#07080c", "center");
+          return;
+        }
+        const cw = 110;
+        const gap = 8;
+        const totalW = list.length * cw + (list.length - 1) * gap;
+        const startX = Math.floor((VIRTUAL_W - totalW) * 0.5);
+        for (let i = 0; i < Math.min(3, list.length); i++) {
+          const a = list[i];
+          const cx = startX + i * (cw + gap);
+          const cy = 56;
+          const ch = 136;
+          const isCurrent = state.zone_id === "Dungeon" && state.archetype_id === a.role;
+          drawNineSliceFrame(cx, cy, cw, ch, {
+            variant: isCurrent ? "active" : "iron",
+            bg: isCurrent ? "rgba(32, 28, 20, 0.95)" : "rgba(21, 23, 30, 0.95)",
+            rivets: true,
+          });
+          drawText(fitLabel(a.label || a.name, 18), cx + Math.floor(cw * 0.5), cy + 9, UI_PAL.bone, "#07080c", "center");
+          drawText(fitLabel(a.name, 18), cx + Math.floor(cw * 0.5), cy + 19, UI_PAL.amber, "#07080c", "center");
+          const sumLines = wrapText(a.summary || "", 19).slice(0, 4);
+          for (let j = 0; j < sumLines.length; j++) {
+            drawText(sumLines[j], cx + 8, cy + 32 + j * 8, UI_PAL.muted, "#07080c");
+          }
+          drawDivider(cx + 8, cy + 68, cw - 16);
+          drawText(`CMB ${a.combat_skill}`, cx + 10, cy + 75, UI_PAL.bone, "#07080c");
+          drawText(`MGT ${a.might_skill}`, cx + 60, cy + 75, UI_PAL.bone, "#07080c");
+          drawText(`STL ${a.stealth_skill}`, cx + 10, cy + 87, UI_PAL.indigo, "#07080c");
+          drawText(`PRS ${a.persuasion_skill}`, cx + 60, cy + 87, UI_PAL.sage, "#07080c");
+          drawButton(`launch-arch-${a.role}`, cx + 10, cy + 110, cw - 20, 17, isCurrent ? "RESTART" : "PLAY", {
+            active: isCurrent,
+            variant: isCurrent ? "active" : "iron",
+            onClick: () => resetGame(state.seed, "dungeon", a.role),
+          });
+        }
+        drawText("ESC TO CLOSE", 214, 198, UI_PAL.dim, "#07080c", "center");
+      }
+
       function drawDialogueBox(dlg) {
         const bx = 44;
-        const by = 122;
         const bw = 378;
-        const bh = 112;
-        drawPanel(bx, by, bw, bh, "rgba(12, 11, 16, 0.96)", "#8c6d3f", "#cfa65e");
+        const tx = bx + 68;
+        const tw = bw - 76;
+        const choices = (Array.isArray(dlg.choices) ? dlg.choices : []).slice(0, 4);
+        const proseLines = wrapText(dlg.text || "", 58).slice(0, 5);
+        const wrappedChoices = choices.map((ch, i) => {
+          const badge = ch.skill_check_label
+            ? `[${ch.skill_check_label}${ch.fail_consequence && !ch.will_succeed ? " -> " + ch.fail_consequence : ""}] `
+            : "";
+          const fullText = `[${i + 1}] ${badge}${ch.label}`;
+          const lines = wrapText(fullText, 59).slice(0, 2);
+          return { ch, lines, height: Math.max(10, lines.length * 8 + 3) };
+        });
+        const totalChoicesH = wrappedChoices.reduce((sum, item) => sum + item.height + 2, 0);
+        const proseBottom = 18 + proseLines.length * 8 + 3;
+        const minDivY = Math.max(46, proseBottom);
+        const neededBh = Math.max(112, minDivY + 4 + totalChoicesH + 6);
+        const by = Math.max(24, VIRTUAL_H - 6 - neededBh);
+        const bh = VIRTUAL_H - 6 - by;
+        drawNineSliceFrame(bx, by, bw, bh, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
 
         // Portrait alcove (left — tight Diablo/Arcanum head-and-shoulders framing)
         const px = bx + 7;
         const py = by + 8;
         const pw = 54;
         const ph = 64;
-        drawPanel(px, py, pw, ph, "#14131c", "#634e2e", "#9c7c48");
+        drawNineSliceFrame(px, py, pw, ph, { variant: "recessed", bg: "#101218", rivets: false });
         const npc = (state.actors || []).find((a) => a.id === dlg.npc_id);
         if (npc && window.SpriteBaker) {
           try {
@@ -1849,108 +2794,173 @@
             }
           } catch (_) {}
         }
-        const shortName = String(dlg.speaker_name || "NPC").split(/\s+/)[0];
-        drawText(fitLabel(shortName, 10), px + Math.floor(pw * 0.5), py + ph + 4, "#cfa65e", "#08090d", "center");
+        const nameParts = String(dlg.speaker_name || "NPC").trim().split(/\s+/);
+        const shortName = nameParts.length > 1 ? nameParts[nameParts.length - 1] : nameParts[0];
+        drawText(fitLabel(shortName, 11), px + Math.floor(pw * 0.5), py + ph + 4, "#cfa65e", "#08090d", "center");
 
         // Header & close button
-        const tx = bx + 68;
-        const tw = bw - 76;
         drawText(fitLabel(dlg.speaker_title || dlg.speaker_name || "", 52), tx, by + 7, "#f2c14e", "#08090d");
-        drawButton("close-dlg", bx + bw - 22, by + 5, 16, 11, "X", {
-          bg: "#1c1814",
-          border: "#7c633b",
-          hi: "#b59258",
+        drawButton("close-dlg", bx + bw - 23, by + 6, 16, 12, "X", {
           onClick: () => sendAction({ type: "CloseDialogue" }),
         });
 
         // NPC dialogue prose (word wrapped)
-        const lines = wrapText(dlg.text || "", 58).slice(0, 5);
-        for (let i = 0; i < lines.length; i++) {
-          drawText(lines[i], tx, by + 18 + i * 8, "#ece3cf", "#08090d");
+        for (let i = 0; i < proseLines.length; i++) {
+          drawText(proseLines[i], tx, by + 18 + i * 8, UI_PAL.bone, "#07080c");
         }
 
-        // Brass divider rule
-        const divY = by + 61;
-        hudCtx.fillStyle = "#5a4629";
-        hudCtx.fillRect(tx, divY, tw, 1);
+        // Subtle iron divider rule
+        const divY = by + minDivY;
+        drawDivider(tx, divY, tw);
 
-        // Numbered Arcanum/Diablo dialogue choices
-        const choices = Array.isArray(dlg.choices) ? dlg.choices : [];
-        for (let i = 0; i < Math.min(4, choices.length); i++) {
-          const ch = choices[i];
-          const cy = divY + 4 + i * 11;
-          const label = fitLabel(`[${i + 1}] ${ch.label}`, 59);
-          const isHov = mouseVirtual && mouseVirtual.vx >= tx && mouseVirtual.vx < tx + tw && mouseVirtual.vy >= cy && mouseVirtual.vy < cy + 10;
+        // Numbered Arcanum/Diablo dialogue choices (wrapped up to 2 lines, informed skill badges)
+        let cy = divY + 4;
+        for (let i = 0; i < wrappedChoices.length; i++) {
+          const { ch, lines, height } = wrappedChoices[i];
+          const isHov = mouseVirtual && mouseVirtual.vx >= tx && mouseVirtual.vx < tx + tw && mouseVirtual.vy >= cy && mouseVirtual.vy < cy + height;
+          const accentCol = ch.skill_check_label
+            ? (ch.will_succeed ? "#5fe39a" : "#ff6b5e")
+            : (isHov ? "#d9b061" : "#4a3b25");
+          const txtCol = ch.skill_check_label
+            ? (ch.will_succeed ? (isHov ? "#c9ffe0" : "#8df0b8") : (isHov ? "#ffd1cc" : "#ff9b91"))
+            : (isHov ? "#fff0bf" : "#d8c49a");
           hudCtx.fillStyle = isHov ? "rgba(92, 70, 34, 0.55)" : "rgba(24, 21, 20, 0.72)";
-          hudCtx.fillRect(tx, cy, tw, 10);
-          hudCtx.fillStyle = isHov ? "#d9b061" : "#4a3b25";
-          hudCtx.fillRect(tx, cy, 2, 10);
-          drawText(label, tx + 5, cy + 2, isHov ? "#fff0bf" : "#d8c49a", "#08090d");
+          hudCtx.fillRect(tx, cy, tw, height);
+          hudCtx.fillStyle = accentCol;
+          hudCtx.fillRect(tx, cy, 2, height);
+          for (let li = 0; li < lines.length; li++) {
+            drawText(lines[li], tx + 5, cy + 2 + li * 8, txtCol, "#08090d");
+          }
           hitButtons.push({
             id: `dlg-choice-${ch.id}`,
             x: tx,
             y: cy,
             w: tw,
-            h: 10,
+            h: height,
             onClick: () => sendAction({ type: "DialogueReply", choice_id: ch.id }),
           });
+          cy += height + 2;
         }
       }
 
       function drawJournalModal() {
-        drawPanel(46, 30, 336, 174, "rgba(12, 11, 16, 0.96)", "#8c6d3f", "#cfa65e");
-        drawText("FRONTIER QUEST JOURNAL", 56, 37, "#f2c14e");
-        drawButton("close-journal", 360, 34, 16, 11, "X", {
-          bg: "#1c1814",
-          border: "#7c633b",
-          onClick: () => { modalMode = null; renderHud(); },
+        drawNineSliceFrame(46, 28, 336, 180, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
+        drawText(state.zone_id === "Dungeon" ? "VAULT JOURNAL & NOTES" : "FRONTIER QUEST JOURNAL", 56, 37, UI_PAL.bone);
+        drawButton("close-journal", 358, 33, 16, 12, "X", {
+          onClick: () => { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); },
         });
-        hudCtx.fillStyle = "#5a4629";
-        hudCtx.fillRect(54, 49, 320, 1);
+        drawDivider(54, 49, 320);
 
-        const quests = Array.isArray(state.quests) ? state.quests : [];
         let y = 56;
-        if (quests.length === 0) {
-          drawText("NO QUESTS RECORDED.", 58, y, "#9aa3b2");
-        } else {
-          for (const q of quests) {
-            const stCol = q.status === "Completed"
-              ? "#7ef0b0"
-              : q.status === "Ready"
-                ? "#ffe28a"
-                : q.status === "Active"
-                  ? "#f2c14e"
-                  : "#9ca6b8";
-            const stTxt = q.status === "NotStarted"
-              ? "AVAILABLE"
-              : q.status === "Ready"
-                ? "READY TO TURN IN"
-                : q.status.toUpperCase();
-            drawText(fitLabel(q.title, 36), 56, y, "#f5e6c4");
-            drawText(stTxt, 372, y, stCol, "#08090d", "right");
-            y += 9;
-            const lines = wrapText(q.summary || "", 60).slice(0, 2);
-            for (const ln of lines) {
-              drawText(ln, 60, y, "#cfd6e0");
-              y += 7;
+        if (state.zone_id === "Dungeon") {
+          const objDone = Boolean(state.victory);
+          drawText("CLAIM THE IRONCROWN SEAL", 56, y, "#f5e6c4");
+          drawText(objDone ? "COMPLETED" : "ACTIVE", 372, y, objDone ? "#7ef0b0" : "#f2c14e", "#08090d", "right");
+          y += 9;
+          drawText("Reach the Sovereign Vault beyond Warlord Varek's throne room.", 60, y, "#cfd6e0");
+          y += 12;
+          hudCtx.fillStyle = "#4a3b25";
+          hudCtx.fillRect(54, y, 320, 1);
+          y += 7;
+          drawText("RECORDED NOTES & LEVERAGE", 56, y, "#cfa65e");
+          y += 11;
+          const flags = Array.isArray(state.world_flags) ? state.world_flags : [];
+          const noteDefs = [
+            {
+              flag: "learned_watchword",
+              title: "WATCHWORD: 'ASHEN CROWN'",
+              detail: "Auto-offered to Ironcrown Sentry & Quartermaster Hark (-15 DC).",
+              color: "#7ef0b0",
+            },
+            {
+              flag: "learned_boss_secret",
+              title: "WARLORD VAREK'S IRON OATH",
+              detail: "Auto-offered to Varek: sworn never to bar a peaceful envoy (-20 DC).",
+              color: "#7ef0b0",
+            },
+            {
+              flag: "tribute_ledger",
+              title: "HARK'S TRIBUTE LEDGER",
+              detail: "Auto-offered to Ironcrown Captain (-15 DC) & Warlord Varek (-20 DC).",
+              color: "#ffe28a",
+            },
+            {
+              flag: "boss_persuaded",
+              title: "VAREK STANDS DOWN",
+              detail: "The Sovereign Vault gate stands unbarred.",
+              color: "#9bd6ff",
+            },
+            {
+              flag: "bloodstained",
+              title: "BLOODSTAINED",
+              detail: "You spilled blood in the vault; guards will refuse parley.",
+              color: "#ff9185",
+            },
+          ];
+          const recorded = noteDefs.filter((n) => flags.includes(n.flag));
+          if (recorded.length === 0) {
+            drawText("No notes recorded yet. Speak with Brother Corvus in the Antechamber.", 58, y, "#9aa3b2");
+          } else {
+            for (const note of recorded) {
+              drawText(note.title, 58, y, note.color);
+              y += 8;
+              const lines = wrapText(note.detail, 60).slice(0, 2);
+              for (const ln of lines) {
+                drawText(ln, 62, y, "#cfd6e0");
+                y += 7;
+              }
+              y += 5;
+              if (y > 180) break;
             }
-            y += 6;
-            if (y > 180) break;
+          }
+        } else {
+          const quests = Array.isArray(state.quests) ? state.quests : [];
+          if (quests.length === 0) {
+            drawText("NO QUESTS RECORDED.", 58, y, "#9aa3b2");
+          } else {
+            for (const q of quests) {
+              const stCol = q.status === "Completed"
+                ? "#7ef0b0"
+                : q.status === "Ready"
+                  ? "#ffe28a"
+                  : q.status === "Active"
+                    ? "#f2c14e"
+                    : "#9ca6b8";
+              const stTxt = q.status === "NotStarted"
+                ? "AVAILABLE"
+                : q.status === "Ready"
+                  ? "READY TO TURN IN"
+                  : q.status.toUpperCase();
+              drawText(fitLabel(q.title, 36), 56, y, "#f5e6c4");
+              drawText(stTxt, 372, y, stCol, "#08090d", "right");
+              y += 9;
+              const lines = wrapText(q.summary || "", 60).slice(0, 2);
+              for (const ln of lines) {
+                drawText(ln, 60, y, "#cfd6e0");
+                y += 7;
+              }
+              y += 6;
+              if (y > 180) break;
+            }
           }
         }
-        drawText("WASD MOVE  [M] MAP  [SPACE] WAIT  [H] HEAL  [I] GEAR  [L] LOG", 50, 192, "#9a8a6c");
+        drawText(
+          state.zone_id === "Dungeon"
+            ? "WASD MOVE  [TAB] SNEAK  [P] PICK  [B] SMASH  [T] PARLEY  [K] HIT"
+            : "WASD MOVE  [M] MAP  [SPACE] WAIT  [H] HEAL  [I] GEAR  [L] LOG",
+          50,
+          192,
+          "#9a8a6c"
+        );
       }
 
       function drawWorldMapModal() {
-        drawPanel(18, 16, 392, 206, "rgba(10, 12, 18, 0.96)", "#8c6d3f", "#cfa65e");
-        drawText(`FRONTIER WORLD MAP  (SEED ${state.seed})`, 26, 22, "#f2c14e");
-        drawButton("close-map", 388, 19, 16, 11, "X", {
-          bg: "#1c1814",
-          border: "#7c633b",
-          onClick: () => { modalMode = null; renderHud(); },
+        drawNineSliceFrame(18, 16, 392, 206, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
+        drawText(`FRONTIER WORLD MAP  (SEED ${state.seed})`, 28, 23, UI_PAL.bone);
+        drawButton("close-map", 386, 20, 16, 12, "X", {
+          onClick: () => { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); },
         });
-        hudCtx.fillStyle = "#5a4629";
-        hudCtx.fillRect(24, 34, 380, 1);
+        drawDivider(26, 35, 376);
 
         const wm = state.world_map;
         if (!wm) {
@@ -2032,6 +3042,7 @@
                   lastIntentKey = "";
                   sendAction({ type: "TravelToMacroCell", x: gx, y: gy });
                   modalMode = null;
+          cursorActionMode = "auto";
                   renderHud();
                 },
               });
@@ -2072,6 +3083,7 @@
                 sendAction({ type: "TravelToMacroCell", x: site.x, y: site.y });
               }
               modalMode = null;
+          cursorActionMode = "auto";
               renderHud();
             },
           });
@@ -2094,14 +3106,21 @@
       }
 
       function drawLogModal() {
-        drawPanel(36, 26, 356, 186, "rgba(10, 14, 22, 0.95)", "#5a6b8c", "#8ca2cc");
-        drawText("COMBAT & EXPLORATION CHRONICLE", 44, 32, "#f2c14e");
-        drawButton("close-log", 368, 29, 16, 12, "X", {
-          onClick: () => { modalMode = null; renderHud(); },
+        drawNineSliceFrame(36, 24, 356, 190, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
+        drawText("COMBAT & EXPLORATION CHRONICLE", 46, 32, UI_PAL.bone);
+        drawButton("close-log", 368, 28, 16, 12, "X", {
+          onClick: () => { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); },
         });
-        const maxRows = 18;
-        for (let i = 0; i < Math.min(maxRows, eventLog.length); i++) {
-          drawText(`> ${eventLog[i].slice(0, 64)}`, 44, 46 + i * 9, i === 0 ? "#ffe08a" : "#cfd9ea");
+        drawDivider(44, 44, 340);
+        let rowY = 50;
+        const maxY = 200;
+        for (let i = 0; i < eventLog.length && rowY <= maxY; i++) {
+          const wrapped = wrapText(eventLog[i], 64);
+          for (let j = 0; j < wrapped.length && rowY <= maxY; j++) {
+            const prefix = j === 0 ? "> " : "  ";
+            drawText(`${prefix}${wrapped[j]}`, 46, rowY, i === 0 ? UI_PAL.amber : UI_PAL.muted);
+            rowY += 9;
+          }
         }
       }
 
@@ -2388,6 +3407,19 @@
         };
       }
 
+      function applyPendingFacingHolds(overrides) {
+        if (pendingAlertSignals.length === 0) return overrides;
+        for (const sig of pendingAlertSignals) {
+          if (sig.actorId != null && Array.isArray(sig.prevFacing)) {
+            overrides[sig.actorId] = {
+              ...(overrides[sig.actorId] || {}),
+              facing: sig.prevFacing,
+            };
+          }
+        }
+        return overrides;
+      }
+
       function buildAnimOverrides() {
         const overrides = {};
         if (!state) return overrides;
@@ -2399,7 +3431,7 @@
               };
             }
           }
-          return overrides;
+          return applyPendingFacingHolds(overrides);
         }
         const actors = getDisplayActors();
         const sampledPositions = new Map();
@@ -2473,7 +3505,7 @@
           }
           overrides[imp.defenderId] = cur;
         }
-        return overrides;
+        return applyPendingFacingHolds(overrides);
       }
 
       function updateAnimStatus() {
@@ -2529,7 +3561,7 @@
       function renderScene() {
         if (!state || !window.SceneRenderer) return;
         const holdPreImpact = playbackTimeline && playbackTimeline.pendingImpacts.some((imp) => !imp.triggered);
-        const renderState = holdPreImpact
+        let renderState = holdPreImpact
           ? {
               ...state,
               actors: getDisplayActors(),
@@ -2537,16 +3569,40 @@
               ground_items: playbackTimeline.preGroundItems,
             }
           : state;
+        if (pendingAlertSignals.length > 0 && Array.isArray(renderState.actors)) {
+          const holds = new Map();
+          for (const sig of pendingAlertSignals) {
+            if (sig.actorId != null) holds.set(sig.actorId, sig);
+          }
+          if (holds.size > 0) {
+            renderState = {
+              ...renderState,
+              actors: renderState.actors.map((a) => {
+                const sig = holds.get(a.id);
+                if (!sig) return a;
+                return {
+                  ...a,
+                  facing: Array.isArray(sig.prevFacing) ? sig.prevFacing : a.facing,
+                  vision_cone_tiles: Array.isArray(sig.prevVisionCone) ? sig.prevVisionCone : a.vision_cone_tiles,
+                  hearing_range_tiles: Array.isArray(sig.prevHearingRange) ? sig.prevHearingRange : a.hearing_range_tiles,
+                };
+              }),
+            };
+          }
+        }
         window.SceneRenderer.render(gameCanvas, renderState, {
           camX,
           camZ,
           zoomPreset,
           pixelScale,
-          hoverTile,
+          hoverTile: isAnyModalOpen() ? null : hoverTile,
           displayTick,
           animOverrides: buildAnimOverrides(),
-          mouseIntent,
+          mouseIntent: isAnyModalOpen() ? null : mouseIntent,
           liveDeathIds,
+          showVisionCones: shiftHeld || altHeld,
+          activeNoiseWaves,
+          nowMs: performance.now(),
         });
         updateAnimStatus();
       }
@@ -2584,10 +3640,7 @@
       }
 
       function resolveMouseIntent(vx, vy) {
-        if (!state || !window.SceneRenderer || modalMode || state.active_dialogue || isOverHealthGlobe(vx, vy) || !state.player_alive) {
-          return { kind: "ui", dx: 0, dy: 0, screenDir: "", action: null, label: "" };
-        }
-        if (vy <= 19 && vx >= 338) {
+        if (!state || !window.SceneRenderer || isAnyModalOpen() || isOverAnyHudElement(vx, vy)) {
           return { kind: "ui", dx: 0, dy: 0, screenDir: "", action: null, label: "" };
         }
         const w = window.SceneRenderer.pickWorldVirtual ? window.SceneRenderer.pickWorldVirtual(vx, vy) : null;
@@ -2599,54 +3652,16 @@
         const px = p.x + p.w * 0.5;
         const pz = p.y + p.h * 0.5;
 
-        // 0. Friendly NPC check (footprint OR 3D torso hit-test)
-        let npc = (state.actors || []).find(
-          (a) => !a.is_player && a.alive && a.is_friendly_npc && tx >= a.x && tx < a.x + a.w && ty >= a.y && ty < a.y + a.h
+        // 0. Unified actor check (friendly NPCs & enemies: footprint OR 3D torso hit-test)
+        let targetActor = (state.actors || []).find(
+          (a) => !a.is_player && a.alive && tx >= a.x && tx < a.x + a.w && ty >= a.y && ty < a.y + a.h
         );
-        if (!npc && window.SceneRenderer.worldToVirtual) {
-          let bestDist = 15;
-          for (const a of (state.actors || [])) {
-            if (a.is_player || !a.alive || !a.is_friendly_npc) continue;
-            if (!state.visible || !state.visible[a.y * state.width + a.x]) continue;
-            const pt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, 0.85, a.y + a.h * 0.5);
-            if (pt) {
-              const d = Math.hypot(pt.vx - vx, pt.vy - vy);
-              if (d < bestDist) {
-                bestDist = d;
-                npc = a;
-              }
-            }
-          }
-        }
-        if (npc) {
-          const ex = Math.max(0, npc.x - (p.x + p.w - 1), p.x - (npc.x + npc.w - 1));
-          const ey = Math.max(0, npc.y - (p.y + p.h - 1), p.y - (npc.y + npc.h - 1));
-          const ncx = npc.x + npc.w * 0.5;
-          const ncz = npc.y + npc.h * 0.5;
-          if (Math.max(ex, ey) <= 2) {
-            return {
-              kind: "talk",
-              target: npc,
-              tile: { x: npc.x, y: npc.y },
-              dx: Math.sign(ncx - px),
-              dy: Math.sign(ncz - pz),
-              screenDir: computeScreenDir(px, pz, ncx, ncz),
-              action: { type: "TalkTo", target_id: npc.id },
-              label: "TALK",
-            };
-          }
-        }
-
-        // 1. Enemy target check (footprint OR 3D torso screen hit-test)
-        let enemy = (state.actors || []).find(
-          (a) => !a.is_player && !a.is_friendly_npc && a.alive && tx >= a.x && tx < a.x + a.w && ty >= a.y && ty < a.y + a.h
-        );
-        if (!enemy && window.SceneRenderer.worldToVirtual) {
+        if (!targetActor && window.SceneRenderer.worldToVirtual) {
           let bestDist = Infinity;
           const sw = state.width;
           const vis = state.visible || [];
           for (const a of (state.actors || [])) {
-            if (a.is_player || a.is_friendly_npc || !a.alive) continue;
+            if (a.is_player || !a.alive) continue;
             const isVis = vis[a.y * sw + a.x]
               || vis[(a.y + a.h - 1) * sw + (a.x + a.w - 1)]
               || vis[a.y * sw + (a.x + a.w - 1)]
@@ -2661,50 +3676,173 @@
                 const d = Math.hypot(pt.vx - vx, pt.vy - vy);
                 if (d < hitRadius && d < bestDist) {
                   bestDist = d;
-                  enemy = a;
+                  targetActor = a;
                 }
               }
             }
           }
         }
-        if (enemy) {
-          const ex = Math.max(0, enemy.x - (p.x + p.w - 1), p.x - (enemy.x + enemy.w - 1));
-          const ey = Math.max(0, enemy.y - (p.y + p.h - 1), p.y - (enemy.y + enemy.h - 1));
-          if (Math.max(ex, ey) <= p.weapon_reach) {
-            const ecx = enemy.x + enemy.w * 0.5;
-            const ecz = enemy.y + enemy.h * 0.5;
-            const oct = ((Math.round(Math.atan2(ecz - pz, ecx - px) / (Math.PI / 4)) % 8) + 8) % 8;
+        if (targetActor) {
+          const ex = Math.max(0, targetActor.x - (p.x + p.w - 1), p.x - (targetActor.x + targetActor.w - 1));
+          const ey = Math.max(0, targetActor.y - (p.y + p.h - 1), p.y - (targetActor.y + targetActor.h - 1));
+          const eDist = Math.max(ex, ey);
+          const tcx = targetActor.x + targetActor.w * 0.5;
+          const tcz = targetActor.y + targetActor.h * 0.5;
+          const screenDir = computeScreenDir(px, pz, tcx, tcz);
+          const isFriendlyLike = Boolean(targetActor.is_friendly_npc || targetActor.disposition === "Pacified");
+          const verb = cursorActionMode === "attack"
+            ? "attack"
+            : cursorActionMode === "talk"
+              ? "talk"
+              : (isFriendlyLike ? "talk" : "attack");
+          if (verb === "talk") {
+            const talkRange = targetActor.is_friendly_npc ? 2 : 6;
+            if (eDist <= talkRange) {
+              return {
+                kind: "talk",
+                target: targetActor,
+                tile: { x: targetActor.x, y: targetActor.y },
+                dx: Math.sign(tcx - px),
+                dy: Math.sign(tcz - pz),
+                screenDir,
+                action: { type: "TalkTo", target_id: targetActor.id },
+                label: "TALK",
+              };
+            }
+            const step = stepTowardActor(p, targetActor);
+            return {
+              kind: "talk",
+              target: targetActor,
+              tile: { x: targetActor.x, y: targetActor.y },
+              dx: step ? step.dx : Math.sign(tcx - px),
+              dy: step ? step.dy : Math.sign(tcz - pz),
+              screenDir,
+              action: step ? { type: "Move", dx: step.dx, dy: step.dy } : null,
+              label: "TALK",
+            };
+          } else {
+            const oct = ((Math.round(Math.atan2(tcz - pz, tcx - px) / (Math.PI / 4)) % 8) + 8) % 8;
             const [dx, dy] = OCT_DIRS[oct];
+            if (eDist <= p.weapon_reach) {
+              const ef = targetActor.facing || [0, 1];
+              const toPx = px - tcx, toPz = pz - tcz;
+              const dLen = Math.hypot(toPx, toPz) || 1;
+              const fLen = Math.hypot(ef[0], ef[1]) || 1;
+              const isBehind = ((toPx / dLen) * (ef[0] / fLen) + (toPz / dLen) * (ef[1] / fLen)) < -0.25;
+              const isBackstab = !p.weapon_is_ranged && p.stealth_active && targetActor.alert_state === "Unaware" && isBehind;
+              return {
+                kind: "attack",
+                isRanged: Boolean(p.weapon_is_ranged),
+                isBackstab,
+                target: targetActor,
+                tile: { x: targetActor.x, y: targetActor.y },
+                dx,
+                dy,
+                screenDir,
+                action: { type: "Attack", target_id: targetActor.id },
+                label: isBackstab ? "BACKSTAB" : (p.weapon_is_ranged ? "SHOOT" : "ATTACK"),
+              };
+            }
+            const step = stepTowardActor(p, targetActor);
             return {
               kind: "attack",
               isRanged: Boolean(p.weapon_is_ranged),
-              target: enemy,
-              tile: { x: enemy.x, y: enemy.y },
-              dx,
-              dy,
-              screenDir: computeScreenDir(px, pz, ecx, ecz),
-              action: { type: "Attack", target_id: enemy.id },
-              label: p.weapon_is_ranged ? "SHOOT" : "ATTACK",
+              isBackstab: false,
+              target: targetActor,
+              tile: { x: targetActor.x, y: targetActor.y },
+              dx: step ? step.dx : dx,
+              dy: step ? step.dy : dy,
+              screenDir,
+              action: step ? { type: "Move", dx: step.dx, dy: step.dy } : null,
+              label: "ATTACK",
             };
           }
         }
 
-        // 2. Adjacent LinkedDoor
+        // 2. LinkedDoor (floor tile OR 3D vertical door-leaf hit-test so hovering upper/mid door panels works!)
+        let doorHitTx = -1;
+        let doorHitTy = -1;
         if (tx >= 0 && ty >= 0 && tx < state.width && ty < state.height) {
           const tile = state.tiles[ty * state.width + tx];
           if (tile && typeof tile === "object" && tile.LinkedDoor) {
-            const dxD = Math.max(0, tx - (p.x + p.w - 1), p.x - tx);
-            const dyD = Math.max(0, ty - (p.y + p.h - 1), p.y - ty);
-            if (Math.max(dxD, dyD) <= 1) {
+            doorHitTx = tx;
+            doorHitTy = ty;
+          }
+        }
+        if (doorHitTx < 0 && window.SceneRenderer.worldToVirtual) {
+          let bestDoorDist = Infinity;
+          const sw = state.width;
+          const vis = state.visible || [];
+          for (let dyScan = 0; dyScan < state.height; dyScan++) {
+            for (let dxScan = 0; dxScan < sw; dxScan++) {
+              const tScan = state.tiles[dyScan * sw + dxScan];
+              if (!tScan || typeof tScan !== "object" || !tScan.LinkedDoor || tScan.LinkedDoor.open) continue;
+              if (!vis[dyScan * sw + dxScan]) continue;
+              for (const hy of [0.45, 0.95, 1.45]) {
+                const pt = window.SceneRenderer.worldToVirtual(dxScan + 0.5, hy, dyScan + 0.5);
+                if (pt) {
+                  const d = Math.hypot(pt.vx - vx, pt.vy - vy);
+                  if (d < 13 && d < bestDoorDist) {
+                    bestDoorDist = d;
+                    doorHitTx = dxScan;
+                    doorHitTy = dyScan;
+                  }
+                }
+              }
+            }
+          }
+        }
+        if (doorHitTx >= 0 && doorHitTy >= 0) {
+          const tile = state.tiles[doorHitTy * state.width + doorHitTx];
+          if (tile && typeof tile === "object" && tile.LinkedDoor) {
+            const dxD = Math.max(0, doorHitTx - (p.x + p.w - 1), p.x - doorHitTx);
+            const dyD = Math.max(0, doorHitTy - (p.y + p.h - 1), p.y - doorHitTy);
+            const dId = tile.LinkedDoor.door_id;
+            const dInfo = (state.doors || []).find((d) => d.door_id === dId);
+            const isLocked = dInfo && dInfo.locked && !dInfo.broken;
+            const isAdj = Math.max(dxD, dyD) <= 1;
+            const screenDir = computeScreenDir(px, pz, doorHitTx + 0.5, doorHitTy + 0.5);
+            if (isLocked && !tile.LinkedDoor.open && (cursorActionMode === "attack" || cursorActionMode === "thievery")) {
+              if (!isAdj) {
+                const step = stepTowardActor(p, { x: doorHitTx, y: doorHitTy, w: 1, h: 1 });
+                return {
+                  kind: cursorActionMode === "attack" ? "attack" : "pick",
+                  tile: { x: doorHitTx, y: doorHitTy },
+                  open: false,
+                  doorInfo: dInfo || null,
+                  dx: step ? step.dx : Math.sign(doorHitTx + 0.5 - px),
+                  dy: step ? step.dy : Math.sign(doorHitTy + 0.5 - pz),
+                  screenDir,
+                  action: step ? { type: "Move", dx: step.dx, dy: step.dy } : null,
+                  label: cursorActionMode === "attack" ? `SMASH ${dInfo.hp}/${dInfo.max_hp}` : `PICK DC${dInfo.lock_dc}`,
+                };
+              }
+              return {
+                kind: cursorActionMode === "attack" ? "attack" : "pick",
+                tile: { x: doorHitTx, y: doorHitTy },
+                open: false,
+                doorInfo: dInfo || null,
+                dx: Math.sign(doorHitTx + 0.5 - px),
+                dy: Math.sign(doorHitTy + 0.5 - pz),
+                screenDir,
+                action: cursorActionMode === "attack"
+                  ? { type: "SmashDoor", door_id: dId }
+                  : { type: "PickLock", door_id: dId },
+                label: cursorActionMode === "attack" ? `SMASH ${dInfo.hp}/${dInfo.max_hp}` : `PICK DC${dInfo.lock_dc}`,
+              };
+            }
+            if (isAdj || isLocked) {
+              const step = !isAdj ? stepTowardActor(p, { x: doorHitTx, y: doorHitTy, w: 1, h: 1 }) : null;
               return {
                 kind: "door",
-                tile: { x: tx, y: ty },
+                tile: { x: doorHitTx, y: doorHitTy },
                 open: tile.LinkedDoor.open,
-                dx: Math.sign(tx + 0.5 - px),
-                dy: Math.sign(ty + 0.5 - pz),
-                screenDir: computeScreenDir(px, pz, tx + 0.5, ty + 0.5),
-                action: { type: "ToggleDoor", door_id: tile.LinkedDoor.door_id },
-                label: tile.LinkedDoor.open ? "CLOSE" : "OPEN",
+                doorInfo: dInfo || null,
+                dx: step ? step.dx : Math.sign(doorHitTx + 0.5 - px),
+                dy: step ? step.dy : Math.sign(doorHitTy + 0.5 - pz),
+                screenDir,
+                action: isAdj ? { type: "ToggleDoor", door_id: dId } : (step ? { type: "Move", dx: step.dx, dy: step.dy } : null),
+                label: tile.LinkedDoor.open ? "CLOSE" : (isLocked ? "LOCKED" : "OPEN"),
               };
             }
           }
@@ -2753,16 +3891,20 @@
           (a) => !a.is_player && a.alive && dest.x < a.x + a.w && dest.x + dest.w > a.x && dest.y < a.y + a.h && dest.y + dest.h > a.y
         );
         if (bumpActor) {
-          if (bumpActor.is_friendly_npc) {
+          if (
+            bumpActor.is_friendly_npc
+            || bumpActor.disposition === "Pacified"
+            || bumpActor.disposition === "Neutral"
+          ) {
             return {
-              kind: "talk",
-              target: bumpActor,
+              kind: "move",
               tile: { x: tx, y: ty },
               dx,
               dy,
+              dest,
               screenDir,
-              action: { type: "TalkTo", target_id: bumpActor.id },
-              label: "TALK",
+              action: { type: "Move", dx, dy },
+              label: "MOVE",
             };
           }
           return {
@@ -2783,15 +3925,45 @@
             if (cx >= 0 && cy >= 0 && cx < state.width && cy < state.height) {
               const ct = state.tiles[cy * state.width + cx];
               if (ct && typeof ct === "object" && ct.LinkedDoor && !ct.LinkedDoor.open) {
+                const dId = ct.LinkedDoor.door_id;
+                const dInfo = (state.doors || []).find((d) => d.door_id === dId);
+                const isLocked = dInfo && dInfo.locked && !dInfo.broken;
+                if (isLocked && cursorActionMode === "thievery") {
+                  return {
+                    kind: "pick",
+                    tile: { x: cx, y: cy },
+                    open: false,
+                    doorInfo: dInfo || null,
+                    dx,
+                    dy,
+                    screenDir,
+                    action: { type: "PickLock", door_id: dId },
+                    label: `PICK DC${dInfo.lock_dc}`,
+                  };
+                }
+                if (isLocked && cursorActionMode === "attack") {
+                  return {
+                    kind: "attack",
+                    tile: { x: cx, y: cy },
+                    open: false,
+                    doorInfo: dInfo || null,
+                    dx,
+                    dy,
+                    screenDir,
+                    action: { type: "SmashDoor", door_id: dId },
+                    label: `SMASH ${dInfo.hp}/${dInfo.max_hp}`,
+                  };
+                }
                 return {
                   kind: "door",
                   tile: { x: cx, y: cy },
                   open: false,
+                  doorInfo: dInfo || null,
                   dx,
                   dy,
                   screenDir,
                   action: { type: "Move", dx, dy },
-                  label: "OPEN",
+                  label: isLocked ? "LOCKED" : "OPEN",
                 };
               }
             }
@@ -2921,6 +4093,8 @@
         displayTick = state.world_tick || 0;
         playbackTimeline = null;
         floatingPopups = [];
+        pendingAlertSignals = [];
+        activeNoiseWaves.length = 0;
         liveDeathIds.clear();
         if (window.RagdollPhysics) window.RagdollPhysics.clear();
         const p = getPlayer();
@@ -2928,6 +4102,9 @@
           camX = p.x + p.w * 0.5;
           camZ = p.y + p.h * 0.5;
           camInit = true;
+        }
+        if (state && state.needs_character_select && Array.isArray(state.archetypes) && state.archetypes.length > 0) {
+          modalMode = "archetypes";
         }
         renderScene();
         refreshMouseIntent(true);
@@ -2942,6 +4119,7 @@
         const preDecals = state ? (state.decals || []) : [];
         const preGroundItems = state ? (state.ground_items || []) : [];
         const prePlayer = getPlayer();
+        const wasInStealth = Boolean(prePlayer && prePlayer.stealth_active);
         const preInvIds = new Set(
           prePlayer && Array.isArray(prePlayer.inventory)
             ? prePlayer.inventory.map((it) => it.instance_id)
@@ -2949,7 +4127,17 @@
         );
         if (state && Array.isArray(state.actors)) {
           for (const a of state.actors) {
-            preSnapshot[a.id] = { hp: a.hp, alive: a.alive, x: a.x, y: a.y, w: a.w, h: a.h };
+            preSnapshot[a.id] = {
+              hp: a.hp,
+              alive: a.alive,
+              x: a.x,
+              y: a.y,
+              w: a.w,
+              h: a.h,
+              facing: Array.isArray(a.facing) ? [...a.facing] : null,
+              visionCone: Array.isArray(a.vision_cone_tiles) ? a.vision_cone_tiles : null,
+              hearingRange: Array.isArray(a.hearing_range_tiles) ? a.hearing_range_tiles : null,
+            };
           }
         }
         try {
@@ -2965,7 +4153,24 @@
           const prevZone = state ? state.zone_id : null;
           const prevMacro = state && state.world_map ? `${state.world_map.current_x},${state.world_map.current_y}` : null;
           if (data.state) state = data.state;
-          if (data.events) ingestEvents(data.events);
+          if (data.events) ingestEvents(data.events, wasInStealth, preSnapshot);
+          if (action && action.type === "ToggleStealth") {
+            const postP = getPlayer();
+            if (!postP || !postP.stealth_active) {
+              activeNoiseWaves.length = 0;
+              pendingAlertSignals = [];
+            }
+          }
+          // Auto-clear lockpick mode once the targeted door is unlocked
+          if (cursorActionMode === "thievery" && Array.isArray(data.events)) {
+            const pickedEv = data.events.some((ev) => ev && ev.type === "DoorLockPicked");
+            const targetUnlocked = action && action.type === "PickLock" && action.door_id !== null && action.door_id !== undefined
+              && Array.isArray(state && state.doors)
+              && state.doors.some((d) => d.door_id === action.door_id && (!d.locked || d.broken));
+            if (pickedEv || targetUnlocked) {
+              cursorActionMode = "auto";
+            }
+          }
           const nextMacro = state && state.world_map ? `${state.world_map.current_x},${state.world_map.current_y}` : null;
           const changedMap = Boolean(state && ((prevZone && state.zone_id !== prevZone) || (prevMacro && nextMacro && prevMacro !== nextMacro)));
           if (changedMap) {
@@ -2973,6 +4178,8 @@
             mouseIntent = null;
             lastIntentKey = "";
             liveDeathIds.clear();
+            pendingAlertSignals = [];
+            activeNoiseWaves.length = 0;
             attackZoneByKey.clear();
             lastStrikeZones.length = 0;
             if (window.RagdollPhysics) window.RagdollPhysics.clear();
@@ -3105,14 +4312,17 @@
         }
       }
 
-      async function resetGame(seed) {
+      async function resetGame(seed, zone = null, archetype = null) {
         if (busy) return;
         busy = true;
         try {
+          const payload = { seed };
+          if (zone) payload.zone = zone;
+          if (archetype) payload.archetype = archetype;
           const res = await fetch("/api/reset", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ seed }),
+            body: JSON.stringify(payload),
           });
           const data = await res.json();
           state = data.state || data;
@@ -3128,8 +4338,12 @@
               : `ARRIVED IN ${(state && state.region_name ? state.region_name : "THE FRONTIER").toUpperCase()}.`,
           ];
           modalMode = null;
+          cursorActionMode = "auto";
+          lastBannerRegion = "";
           camInit = false;
           liveDeathIds.clear();
+          pendingAlertSignals = [];
+          activeNoiseWaves.length = 0;
           attackZoneByKey.clear();
           lastStrikeZones.length = 0;
           if (window.RagdollPhysics) window.RagdollPhysics.clear();
@@ -3160,7 +4374,7 @@
         if (dragState && Math.hypot(mouseVirtual.vx - dragState.startVx, mouseVirtual.vy - dragState.startVy) > 2.5) {
           dragState.moved = true;
         }
-        retroStage.classList.add("custom-cursor");
+        syncCursorVisibility();
         refreshMouseIntent(false);
         renderHud();
       });
@@ -3192,7 +4406,15 @@
       });
 
       retroStage.addEventListener("contextmenu", (e) => {
-        if (modalMode !== "paperdoll" || !state) return;
+        if (modalMode !== "paperdoll" || !state) {
+          if (!modalMode && cursorActionMode !== "auto") {
+            e.preventDefault();
+            cursorActionMode = "auto";
+            refreshMouseIntent(true);
+            renderHud();
+          }
+          return;
+        }
         e.preventDefault();
         const p = getPlayer();
         if (!p) return;
@@ -3237,18 +4459,38 @@
       });
 
       retroStage.addEventListener("click", (e) => {
-        if (!state || !window.SceneRenderer || modalMode || state.active_dialogue || !state.player_alive) return;
+        if (!state || !window.SceneRenderer || isAnyModalOpen()) return;
         const { vx, vy } = clientToVirtual(e.clientX, e.clientY);
-        if (isOverHealthGlobe(vx, vy)) return;
-        if (vy <= 19 && vx >= 256) return;
+        if (isOverAnyHudElement(vx, vy)) return;
         const intent = resolveMouseIntent(vx, vy);
+        if (e.shiftKey && intent && intent.target && intent.target.attackable_by_player) {
+          sendAction({ type: "Attack", target_id: intent.target.id });
+          return;
+        }
         if (intent && intent.action) {
           sendAction(intent.action);
         }
       });
 
+      window.addEventListener("keyup", (e) => {
+        let changed = false;
+        if (e.key === "Shift" && shiftHeld) { shiftHeld = false; changed = true; }
+        if (e.key === "Alt" && altHeld) { altHeld = false; changed = true; }
+        if (changed) renderScene();
+      });
+
+      window.addEventListener("blur", () => {
+        if (shiftHeld || altHeld) {
+          shiftHeld = false;
+          altHeld = false;
+          renderScene();
+        }
+      });
+
       window.addEventListener("keydown", (e) => {
         const k = e.key;
+        if (k === "Shift" && !shiftHeld) { shiftHeld = true; renderScene(); }
+        if (k === "Alt" && !altHeld) { altHeld = true; renderScene(); }
         if (state && state.active_dialogue) {
           if (k === "Escape") {
             e.preventDefault();
@@ -3271,8 +4513,15 @@
           return;
         }
         if (k === "Escape") {
+          e.preventDefault();
           if (dragState) { dragState = null; renderHud(); return; }
-          if (modalMode) { modalMode = null; renderHud(); }
+          if (modalMode) { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); return; }
+          if (state && state.player_alive && !state.victory) {
+            modalMode = "pause";
+            syncCursorVisibility();
+            renderScene();
+            renderHud();
+          }
           return;
         }
         if (k === "f" || k === "F") {
@@ -3286,21 +4535,29 @@
         if (k === "i" || k === "I") {
           dragState = null;
           modalMode = modalMode === "paperdoll" ? null : "paperdoll";
+          syncCursorVisibility();
+          renderScene();
           renderHud();
           return;
         }
         if (k === "j" || k === "J") {
           modalMode = modalMode === "journal" ? null : "journal";
+          syncCursorVisibility();
+          renderScene();
           renderHud();
           return;
         }
         if (k === "m" || k === "M") {
           modalMode = modalMode === "map" ? null : "map";
+          syncCursorVisibility();
+          renderScene();
           renderHud();
           return;
         }
         if (k === "l" || k === "L") {
           modalMode = modalMode === "log" ? null : "log";
+          syncCursorVisibility();
+          renderScene();
           renderHud();
           return;
         }
@@ -3351,19 +4608,56 @@
           const p = getPlayer();
           if (p) {
             let bestNpc = null;
-            let bestD = 3;
+            let bestD = 999;
             for (const a of (state.actors || [])) {
-              if (!a.alive || !a.is_friendly_npc) continue;
+              if (!a.alive || a.is_player) continue;
+              const maxR = a.is_friendly_npc ? 2 : (a.can_parley ? 6 : 0);
+              if (maxR <= 0) continue;
               const ex = Math.max(0, a.x - (p.x + p.w - 1), p.x - (a.x + a.w - 1));
               const ey = Math.max(0, a.y - (p.y + p.h - 1), p.y - (a.y + a.h - 1));
               const d = Math.max(ex, ey);
-              if (d <= 2 && d < bestD) {
+              if (d <= maxR && d < bestD) {
                 bestD = d;
                 bestNpc = a;
               }
             }
             if (bestNpc) {
               sendAction({ type: "TalkTo", target_id: bestNpc.id });
+            }
+          }
+          return;
+        }
+        if (k === "Tab" || k === "n" || k === "N") {
+          e.preventDefault();
+          sendAction({ type: "ToggleStealth" });
+          return;
+        }
+        if (k === "p" || k === "P") {
+          sendAction({ type: "PickLock", door_id: null });
+          return;
+        }
+        if (k === "b" || k === "B") {
+          sendAction({ type: "SmashDoor", door_id: null });
+          return;
+        }
+        if (k === "k" || k === "K") {
+          const p = getPlayer();
+          if (p) {
+            const reach = Math.max(1, p.weapon_reach || 1);
+            let bestTarget = null;
+            let bestD = 999;
+            for (const a of (state.actors || [])) {
+              if (a.is_player || !a.alive || !a.attackable_by_player) continue;
+              const ex = Math.max(0, a.x - (p.x + p.w - 1), p.x - (a.x + a.w - 1));
+              const ey = Math.max(0, a.y - (p.y + p.h - 1), p.y - (a.y + a.h - 1));
+              const d = Math.max(ex, ey);
+              if (d <= reach && d < bestD) {
+                bestD = d;
+                bestTarget = a;
+              }
+            }
+            if (bestTarget) {
+              sendAction({ type: "Attack", target_id: bestTarget.id });
             }
           }
           return;
@@ -3463,6 +4757,37 @@
           needsRender = true;
         }
 
+        if (pendingAlertSignals.length > 0) {
+          const remaining = [];
+          for (const sig of pendingAlertSignals) {
+            if (nowMs >= sig.triggerMs) {
+              floatingPopups.push({
+                wx: sig.wx,
+                wy: sig.wy,
+                wz: sig.wz,
+                text: sig.text,
+                color: sig.color,
+                variant: sig.variant,
+                compact: sig.compact,
+                startMs: nowMs,
+                durationMs: sig.durationMs,
+              });
+              // Snap enemy facing and vision cone on the exact frame the ripple hits
+              needsRender = true;
+              needsHud = true;
+            } else {
+              remaining.push(sig);
+            }
+          }
+          pendingAlertSignals = remaining;
+        }
+        if (activeNoiseWaves.length > 0) {
+          const stealthOn = Boolean(p && p.stealth_active);
+          activeNoiseWaves = activeNoiseWaves.filter(
+            (w) => (nowMs - w.startMs) < w.durationMs && (stealthOn || w.triggeredStealthBreak)
+          );
+          if (activeNoiseWaves.length > 0) needsRender = true;
+        }
         if (window.SceneRenderer && window.SceneRenderer.isAnimating && window.SceneRenderer.isAnimating()) {
           needsRender = true;
         }
@@ -3475,6 +4800,9 @@
             lastLowHpPulsePhase = phase;
             needsHud = true;
           }
+        }
+        if (roomBannerStartMs >= 0 && (nowMs - roomBannerStartMs) <= ROOM_BANNER_DURATION_MS + 60) {
+          needsHud = true;
         }
 
         if (needsRender) {

@@ -1,3 +1,4 @@
+mod export_web;
 mod forge_bridge;
 mod models;
 mod server;
@@ -27,6 +28,8 @@ fn main() {
     let mut port: u16 = 8765;
     let mut data_arg: Option<String> = None;
     let mut zone_arg: String = "world".to_string();
+    let mut archetype_arg: Option<String> = None;
+    let mut export_web_dir: Option<PathBuf> = None;
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -62,9 +65,21 @@ fn main() {
                     i += 1;
                 }
             }
+            "--archetype" => {
+                if let Some(val) = args.get(i + 1) {
+                    archetype_arg = Some(val.clone());
+                    i += 1;
+                }
+            }
+            "--export-web" => {
+                if let Some(val) = args.get(i + 1) {
+                    export_web_dir = Some(PathBuf::from(val));
+                    i += 1;
+                }
+            }
             other => {
                 eprintln!("Unknown argument: {other}");
-                eprintln!("Usage: rpg-server [--seed <u64>] [--port <u16>] [--data-dir <path>] [--zone <world|frontier|village|keep>]");
+                eprintln!("Usage: rpg-server [--seed <u64>] [--port <u16>] [--data-dir <path>] [--zone <world|frontier|village|keep|dungeon>] [--archetype <id>] [--export-web <dir>]");
                 process::exit(1);
             }
         }
@@ -127,10 +142,19 @@ fn main() {
         process::exit(1);
     }
 
+    if let Some(out_dir) = export_web_dir {
+        if let Err(err) = export_web::export_static_web_data(&data_dir, &registry, &out_dir) {
+            eprintln!("Failed to export static web bundle: {err}");
+            process::exit(1);
+        }
+        return;
+    }
+
     let state = match zone_arg.as_str() {
         "keep" => GameState::new_watchtower(seed, &registry),
         "village" => GameState::new_village(seed, &registry),
         "frontier" => GameState::new_frontier(seed, &registry),
+        "dungeon" => GameState::new_dungeon(seed, archetype_arg.as_deref(), &registry),
         _ => GameState::new_world(seed, &registry),
     }
     .unwrap_or_else(|err| {
@@ -138,7 +162,7 @@ fn main() {
         process::exit(1);
     });
 
-    if let Err(err) = server::serve(port, data_dir, registry, state) {
+    if let Err(err) = server::serve(port, data_dir, registry, state, archetype_arg) {
         eprintln!("Server error: {err}");
         process::exit(1);
     }

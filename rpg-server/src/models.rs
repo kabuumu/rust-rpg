@@ -10,7 +10,7 @@ use rpg_core::model_schema::{
 use rpg_core::{AccessoryKind, ContentRegistry};
 use serde::{Deserialize, Serialize};
 
-use crate::server::{
+use rpg_view::{
     armour_visual_from_inst, cloak_visual_from_inst, weapon_visual_from_inst, EquippedVisualPiece,
     WeaponVisual,
 };

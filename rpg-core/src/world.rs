@@ -1037,6 +1037,7 @@ pub fn generate_world_quests_and_dialogues(
                                 effect: Some(DialogueEffect::CompleteQuest {
                                     quest_id: dqid.clone(),
                                 }),
+                                skill_check: None,
                             },
                             DialogueChoiceDef {
                                 id: "bye_dispatch".to_string(),
@@ -1044,6 +1045,7 @@ pub fn generate_world_quests_and_dialogues(
                                 next_node: None,
                                 condition: None,
                                 effect: None,
+                                skill_check: None,
                             },
                         ],
                     });
@@ -1086,6 +1088,7 @@ pub fn generate_world_quests_and_dialogues(
                         effect: Some(DialogueEffect::CompleteQuest {
                             quest_id: qid.clone(),
                         }),
+                        skill_check: None,
                     }],
                 });
             } else {
@@ -1108,6 +1111,7 @@ pub fn generate_world_quests_and_dialogues(
                         effect: Some(DialogueEffect::CompleteQuest {
                             quest_id: qid.clone(),
                         }),
+                        skill_check: None,
                     }],
                 });
             }
@@ -1125,6 +1129,7 @@ pub fn generate_world_quests_and_dialogues(
                         next_node: Some("healed_note".to_string()),
                         condition: None,
                         effect: Some(DialogueEffect::HealPlayer),
+                        skill_check: None,
                     },
                     DialogueChoiceDef {
                         id: "bye_post".to_string(),
@@ -1132,6 +1137,7 @@ pub fn generate_world_quests_and_dialogues(
                         next_node: None,
                         condition: None,
                         effect: None,
+                        skill_check: None,
                     },
                 ],
             });
@@ -1156,6 +1162,7 @@ pub fn generate_world_quests_and_dialogues(
                         next_node: Some("healed_note".to_string()),
                         condition: None,
                         effect: Some(DialogueEffect::HealPlayer),
+                        skill_check: None,
                     },
                     DialogueChoiceDef {
                         id: "bye_active".to_string(),
@@ -1163,6 +1170,7 @@ pub fn generate_world_quests_and_dialogues(
                         next_node: None,
                         condition: None,
                         effect: None,
+                        skill_check: None,
                     },
                 ],
             });
@@ -1190,6 +1198,7 @@ pub fn generate_world_quests_and_dialogues(
                         effect: Some(DialogueEffect::AcceptQuest {
                             quest_id: qid.clone(),
                         }),
+                        skill_check: None,
                     },
                     DialogueChoiceDef {
                         id: "decline".to_string(),
@@ -1197,6 +1206,7 @@ pub fn generate_world_quests_and_dialogues(
                         next_node: None,
                         condition: None,
                         effect: None,
+                        skill_check: None,
                     },
                 ],
             });
@@ -1213,6 +1223,7 @@ pub fn generate_world_quests_and_dialogues(
                     next_node: None,
                     condition: None,
                     effect: None,
+                    skill_check: None,
                 }],
             });
         } else {
@@ -1230,6 +1241,7 @@ pub fn generate_world_quests_and_dialogues(
                         next_node: Some("healed_note".to_string()),
                         condition: None,
                         effect: Some(DialogueEffect::HealPlayer),
+                        skill_check: None,
                     },
                     DialogueChoiceDef {
                         id: "bye_free".to_string(),
@@ -1237,6 +1249,7 @@ pub fn generate_world_quests_and_dialogues(
                         next_node: None,
                         condition: None,
                         effect: None,
+                        skill_check: None,
                     },
                 ],
             });
@@ -1251,6 +1264,7 @@ pub fn generate_world_quests_and_dialogues(
                 next_node: None,
                 condition: None,
                 effect: None,
+                skill_check: None,
             }],
         });
 
@@ -1287,6 +1301,7 @@ pub fn generate_world_quests_and_dialogues(
                                 next_node: Some("smith_tips".to_string()),
                                 condition: None,
                                 effect: None,
+                                skill_check: None,
                             },
                             DialogueChoiceDef {
                                 id: "ask_roads".to_string(),
@@ -1294,6 +1309,7 @@ pub fn generate_world_quests_and_dialogues(
                                 next_node: Some("smith_roads".to_string()),
                                 condition: None,
                                 effect: None,
+                                skill_check: None,
                             },
                             DialogueChoiceDef {
                                 id: "smith_bye".to_string(),
@@ -1301,6 +1317,7 @@ pub fn generate_world_quests_and_dialogues(
                                 next_node: None,
                                 condition: None,
                                 effect: None,
+                                skill_check: None,
                             },
                         ],
                     },
@@ -1314,6 +1331,7 @@ pub fn generate_world_quests_and_dialogues(
                             next_node: None,
                             condition: None,
                             effect: None,
+                            skill_check: None,
                         }],
                     },
                     DialogueNodeDef {
@@ -1326,6 +1344,7 @@ pub fn generate_world_quests_and_dialogues(
                             next_node: None,
                             condition: None,
                             effect: None,
+                            skill_check: None,
                         }],
                     },
                 ],
@@ -1360,6 +1379,7 @@ pub fn generate_world_quests_and_dialogues(
                     next_node: None,
                     condition: None,
                     effect: None,
+                    skill_check: None,
                 }],
             });
             warden_nodes.push(DialogueNodeDef {
@@ -1375,6 +1395,7 @@ pub fn generate_world_quests_and_dialogues(
                     next_node: None,
                     condition: None,
                     effect: None,
+                    skill_check: None,
                 }],
             });
             warden_nodes.push(DialogueNodeDef {
@@ -1390,6 +1411,7 @@ pub fn generate_world_quests_and_dialogues(
                         effect: Some(DialogueEffect::AcceptQuest {
                             quest_id: wqid.clone(),
                         }),
+                        skill_check: None,
                     },
                     DialogueChoiceDef {
                         id: "w_bye".to_string(),
@@ -1397,6 +1419,7 @@ pub fn generate_world_quests_and_dialogues(
                         next_node: None,
                         condition: None,
                         effect: None,
+                        skill_check: None,
                     },
                 ],
             });
@@ -1415,6 +1438,7 @@ pub fn generate_world_quests_and_dialogues(
                     next_node: None,
                     condition: None,
                     effect: None,
+                    skill_check: None,
                 }],
             });
         }

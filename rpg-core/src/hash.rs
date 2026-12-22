@@ -1,3 +1,4 @@
+use crate::actor::{AlertState, Disposition};
 use crate::dialogue::QuestStatus;
 use crate::game::GameState;
 use crate::grid::{TileKind, ZoneId};
@@ -54,8 +55,10 @@ pub fn state_hash(state: &GameState) -> u64 {
             ZoneId::Village => 1,
             ZoneId::Frontier => 2,
             ZoneId::World => 3,
+            ZoneId::Dungeon => 4,
         }],
     );
+    mix_str(&mut h, &state.archetype_id);
 
     mix_u64(&mut h, state.grid.width as u64);
     mix_u64(&mut h, state.grid.height as u64);
@@ -72,6 +75,50 @@ pub fn state_hash(state: &GameState) -> u64 {
             }
             TileKind::PropSolid => mix_bytes(&mut h, &[6]),
         }
+    }
+
+    for &s in &state.grid.shadow_tiles {
+        mix_bytes(&mut h, &[u8::from(s)]);
+    }
+
+    mix_u64(&mut h, state.doors.len() as u64);
+    for (did, ds) in &state.doors {
+        mix_u64(&mut h, *did as u64);
+        mix_bytes(&mut h, &[u8::from(ds.locked), u8::from(ds.broken)]);
+        mix_u64(&mut h, ds.lock_dc as u64);
+        mix_i32(&mut h, ds.hp);
+        mix_i32(&mut h, ds.max_hp);
+        if let Some(ref kt) = ds.key_tag {
+            mix_str(&mut h, kt);
+        }
+    }
+
+    mix_u64(&mut h, state.world_flags.len() as u64);
+    for fl in &state.world_flags {
+        mix_str(&mut h, fl);
+    }
+
+    mix_u64(&mut h, state.telemetry.enemies_killed as u64);
+    mix_u64(&mut h, state.telemetry.npcs_killed as u64);
+    mix_u64(&mut h, state.telemetry.doors_smashed as u64);
+    mix_u64(&mut h, state.telemetry.locks_picked as u64);
+    mix_u64(&mut h, state.telemetry.times_spotted as u64);
+    mix_u64(&mut h, state.telemetry.attacks_made as u64);
+    mix_i32(&mut h, state.telemetry.damage_dealt);
+    mix_u64(&mut h, state.telemetry.persuasions_succeeded as u64);
+    mix_u64(&mut h, state.telemetry.backstabs_landed as u64);
+    mix_u64(&mut h, state.telemetry.rooms_visited.len() as u64);
+    for r in &state.telemetry.rooms_visited {
+        mix_str(&mut h, r);
+    }
+
+    if let Some(ref v) = state.victory {
+        mix_bytes(&mut h, &[1]);
+        mix_str(&mut h, &v.archetype_id);
+        mix_str(&mut h, &v.goal_item_name);
+        mix_u64(&mut h, v.world_tick);
+    } else {
+        mix_bytes(&mut h, &[0]);
     }
 
     let mut actor_indices: Vec<usize> = (0..state.actors.len()).collect();
@@ -93,6 +140,38 @@ pub fn state_hash(state: &GameState) -> u64 {
         mix_str(&mut h, &a.stance_id);
         mix_u64(&mut h, a.bleed_turns as u64);
         mix_u64(&mut h, a.stagger_until_tick);
+        mix_u64(&mut h, a.might_skill as u64);
+        mix_u64(&mut h, a.stealth_skill as u64);
+        mix_u64(&mut h, a.persuasion_skill as u64);
+        mix_u64(&mut h, a.perception_skill as u64);
+        mix_bytes(
+            &mut h,
+            &[
+                u8::from(a.attackable_by_player),
+                match a.disposition {
+                    Disposition::Friendly => 0,
+                    Disposition::Neutral => 1,
+                    Disposition::Hostile => 2,
+                    Disposition::Pacified => 3,
+                },
+                match a.alert_state {
+                    AlertState::Unaware => 0,
+                    AlertState::Suspicious => 1,
+                    AlertState::Alerted => 2,
+                },
+                u8::from(a.stealth_active),
+                u8::from(a.challenged_player),
+            ],
+        );
+        if let Some((sx, sy)) = a.suspicious_target {
+            mix_bytes(&mut h, &[1]);
+            mix_i32(&mut h, sx);
+            mix_i32(&mut h, sy);
+        } else {
+            mix_bytes(&mut h, &[0]);
+        }
+        mix_u64(&mut h, a.noise_awareness as u64);
+        mix_u64(&mut h, a.patrol_index as u64);
         if let Some(pa) = &a.pending_attack {
             mix_bytes(&mut h, &[1, u8::from(pa.resolved)]);
             mix_u64(&mut h, pa.attack_id);

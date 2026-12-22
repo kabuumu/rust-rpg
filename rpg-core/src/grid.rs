@@ -6,6 +6,21 @@ pub enum ZoneId {
     Keep,
     Frontier,
     World,
+    Dungeon,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoorState {
+    pub door_id: u32,
+    pub locked: bool,
+    pub lock_dc: u32,
+    #[serde(default)]
+    pub key_tag: Option<String>,
+    pub hp: i32,
+    pub max_hp: i32,
+    #[serde(default)]
+    pub broken: bool,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -150,6 +165,36 @@ impl Footprint {
         };
         dx.max(dy) as u32
     }
+
+    /// Exact integer squared Euclidean edge-to-edge distance between two multi-tile footprints.
+    /// Avoids floating-point drift for circular noise/hearing checks.
+    pub fn edge_distance_sq(self, other: Footprint) -> u32 {
+        let ax1 = self.x;
+        let ay1 = self.y;
+        let ax2 = self.x + self.w as i32 - 1;
+        let ay2 = self.y + self.h as i32 - 1;
+
+        let bx1 = other.x;
+        let by1 = other.y;
+        let bx2 = other.x + other.w as i32 - 1;
+        let by2 = other.y + other.h as i32 - 1;
+
+        let dx = if ax2 < bx1 {
+            bx1 - ax2
+        } else if bx2 < ax1 {
+            ax1 - bx2
+        } else {
+            0
+        };
+        let dy = if ay2 < by1 {
+            by1 - ay2
+        } else if by2 < ay1 {
+            ay1 - by2
+        } else {
+            0
+        };
+        (dx * dx + dy * dy) as u32
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,6 +204,8 @@ pub struct TileGrid {
     pub tiles: Vec<TileKind>,
     pub building_ids: Vec<Option<u16>>,
     pub surfaces: Vec<u8>,
+    #[serde(default)]
+    pub shadow_tiles: Vec<bool>,
 }
 
 impl TileGrid {
@@ -170,6 +217,7 @@ impl TileGrid {
             tiles: vec![fill; count],
             building_ids: vec![None; count],
             surfaces: vec![TileSurface::Default as u8; count],
+            shadow_tiles: vec![false; count],
         }
     }
 
@@ -212,6 +260,22 @@ impl TileGrid {
     pub fn set_surface(&mut self, x: i32, y: i32, surface: TileSurface) {
         if let Some(i) = self.idx(x, y) {
             self.surfaces[i] = surface as u8;
+        }
+    }
+
+    pub fn is_shadow(&self, x: i32, y: i32) -> bool {
+        self.idx(x, y)
+            .and_then(|i| self.shadow_tiles.get(i).copied())
+            .unwrap_or(false)
+    }
+
+    pub fn set_shadow(&mut self, x: i32, y: i32, shadow: bool) {
+        if let Some(i) = self.idx(x, y) {
+            let need = (self.width * self.height) as usize;
+            if self.shadow_tiles.len() < need {
+                self.shadow_tiles.resize(need, false);
+            }
+            self.shadow_tiles[i] = shadow;
         }
     }
 

@@ -7,7 +7,7 @@ use crate::equipment::{Equipment, InventoryGrid};
 use crate::grid::Footprint;
 use crate::items::{
     ActorMagicState, AiArchetype, ContentRegistry, CreatureDef, EquipSocket, HandSlot, HitZone,
-    StanceDef,
+    SkillKind, StanceDef,
 };
 
 pub const BASE_WAIT_TICKS: u32 = 50;
@@ -20,6 +20,23 @@ pub const BASE_IDLE_TICKS: u32 = 50;
 pub const BASE_REST_TICKS: u64 = 400;
 /// Baseline radius of the player's torchlight pool (tiles); accessories add `light_radius_bonus`.
 pub const BASE_LIGHT_RADIUS: f32 = 7.2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+pub enum Disposition {
+    Friendly,
+    Neutral,
+    #[default]
+    Hostile,
+    Pacified,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+pub enum AlertState {
+    #[default]
+    Unaware,
+    Suspicious,
+    Alerted,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ActorActionKind {
@@ -49,6 +66,10 @@ pub struct PendingAttack {
     pub outcome_tag: Option<String>,
     #[serde(default)]
     pub ammo_def_id: Option<String>,
+    #[serde(default)]
+    pub is_backstab: bool,
+    #[serde(default)]
+    pub backstab_mult: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,6 +123,32 @@ pub struct Actor {
     pub vision_radius: u32,
     pub stance_id: String,
     pub combat_skill: u32,
+    #[serde(default)]
+    pub might_skill: u32,
+    #[serde(default)]
+    pub stealth_skill: u32,
+    #[serde(default)]
+    pub persuasion_skill: u32,
+    #[serde(default)]
+    pub perception_skill: u32,
+    #[serde(default)]
+    pub attackable_by_player: bool,
+    #[serde(default)]
+    pub disposition: Disposition,
+    #[serde(default)]
+    pub alert_state: AlertState,
+    #[serde(default)]
+    pub noise_awareness: u32,
+    #[serde(default)]
+    pub stealth_active: bool,
+    #[serde(default)]
+    pub suspicious_target: Option<(i32, i32)>,
+    #[serde(default)]
+    pub patrol_waypoints: Vec<(i32, i32)>,
+    #[serde(default)]
+    pub patrol_index: usize,
+    #[serde(default)]
+    pub challenged_player: bool,
     pub aggression: f32,
     pub bleed_turns: u32,
     pub ai_archetype: AiArchetype,
@@ -187,6 +234,14 @@ impl Actor {
         }
 
         let is_player = def.ai_archetype == AiArchetype::PlayerControlled;
+        let disposition = if is_player || def.ai_archetype == AiArchetype::FriendlyNpc {
+            Disposition::Friendly
+        } else {
+            Disposition::Hostile
+        };
+        let attackable_by_player = def
+            .attackable_by_player
+            .unwrap_or(def.ai_archetype != AiArchetype::FriendlyNpc);
         let mut actor = Self {
             id,
             def_id: def.id.clone(),
@@ -217,6 +272,19 @@ impl Actor {
             vision_radius: def.vision_radius,
             stance_id: def.default_stance.clone(),
             combat_skill: def.combat_skill.clamp(1, 100),
+            might_skill: def.might_skill.clamp(1, 100),
+            stealth_skill: def.stealth_skill.clamp(1, 100),
+            persuasion_skill: def.persuasion_skill.clamp(1, 100),
+            perception_skill: def.perception_skill.clamp(1, 100),
+            attackable_by_player,
+            disposition,
+            alert_state: AlertState::Alerted,
+            noise_awareness: 0,
+            stealth_active: false,
+            suspicious_target: None,
+            patrol_waypoints: Vec::new(),
+            patrol_index: 0,
+            challenged_player: false,
             aggression: def.aggression.clamp(0.0, 1.0),
             bleed_turns: 0,
             ai_archetype: def.ai_archetype,
@@ -319,6 +387,30 @@ impl Actor {
     /// Data-driven martial skill loaded from `data/creatures.toml`.
     pub fn combat_skill(&self) -> u32 {
         self.combat_skill.clamp(1, 100)
+    }
+
+    pub fn skill_value(&self, skill: SkillKind, reg: &ContentRegistry) -> u32 {
+        let acc = self.equipment.accessory_totals(reg);
+        let raw = match skill {
+            SkillKind::Combat => self.combat_skill as i32,
+            SkillKind::Might => self.might_skill as i32,
+            SkillKind::Stealth => self.stealth_skill as i32 + acc.stealth_bonus,
+            SkillKind::Persuasion => self.persuasion_skill as i32 + acc.persuasion_bonus,
+        };
+        raw.max(0) as u32
+    }
+
+    pub fn effective_stealth(&self, in_shadow: bool, reg: &ContentRegistry) -> i32 {
+        let acc = self.equipment.accessory_totals(reg);
+        (self.stealth_skill as i32 + acc.stealth_bonus - self.equipment.noise_rating(reg) * 2
+            + if in_shadow { 20 } else { 0 })
+        .max(0)
+    }
+
+    pub fn can_be_attacked_by_player(&self) -> bool {
+        !self.is_player
+            && self.is_alive()
+            && (self.disposition == Disposition::Hostile || self.attackable_by_player)
     }
 
     pub fn has_shield(&self, reg: &ContentRegistry) -> bool {
@@ -432,9 +524,15 @@ impl Actor {
         if self.faction == other.faction {
             return false;
         }
-        if (self.is_player && other.is_friendly_npc())
-            || (other.is_player && self.is_friendly_npc())
-            || (self.is_friendly_npc() && other.is_friendly_npc())
+        if matches!(self.disposition, Disposition::Pacified | Disposition::Neutral)
+            || matches!(other.disposition, Disposition::Pacified | Disposition::Neutral)
+        {
+            return false;
+        }
+        if (self.is_player && other.disposition == Disposition::Friendly)
+            || (other.is_player && self.disposition == Disposition::Friendly)
+            || (self.disposition == Disposition::Friendly
+                && other.disposition == Disposition::Friendly)
         {
             return false;
         }

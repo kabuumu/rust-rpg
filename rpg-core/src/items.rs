@@ -4,8 +4,17 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::actor::Disposition;
 use crate::dialogue::{DialogueCondition, DialogueDef, DialogueEffect, QuestDef};
 use crate::model_schema::{from_json_str, validate_blueprint, ModelBlueprint, TileThemeDef};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum SkillKind {
+    Combat,
+    Might,
+    Stealth,
+    Persuasion,
+}
 
 /// Phase 2 typed power-source hook for procedural magic contracts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -346,6 +355,10 @@ pub struct AccessoryDef {
     #[serde(default)]
     pub noise_delta: i32,
     #[serde(default)]
+    pub stealth_bonus: i32,
+    #[serde(default)]
+    pub persuasion_bonus: i32,
+    #[serde(default)]
     pub magic_hook: Option<ItemMagicHook>,
 }
 
@@ -364,6 +377,8 @@ pub struct AccessoryTotals {
     pub arcane_interference: i32,
     pub light_radius_bonus: f32,
     pub noise_delta: i32,
+    pub stealth_bonus: i32,
+    pub persuasion_bonus: i32,
 }
 
 impl AccessoryTotals {
@@ -380,6 +395,8 @@ impl AccessoryTotals {
         self.arcane_interference += d.arcane_interference;
         self.light_radius_bonus += d.light_radius_bonus;
         self.noise_delta += d.noise_delta;
+        self.stealth_bonus += d.stealth_bonus;
+        self.persuasion_bonus += d.persuasion_bonus;
     }
 }
 
@@ -555,6 +572,22 @@ fn default_combat_skill() -> u32 {
     40
 }
 
+fn default_might_skill() -> u32 {
+    40
+}
+
+fn default_stealth_skill() -> u32 {
+    30
+}
+
+fn default_persuasion_skill() -> u32 {
+    30
+}
+
+fn default_perception_skill() -> u32 {
+    40
+}
+
 fn default_aggression() -> f32 {
     0.75
 }
@@ -599,6 +632,20 @@ pub struct CreatureDef {
     pub ai_archetype: AiArchetype,
     #[serde(default = "default_combat_skill")]
     pub combat_skill: u32,
+    #[serde(default = "default_might_skill")]
+    pub might_skill: u32,
+    #[serde(default = "default_stealth_skill")]
+    pub stealth_skill: u32,
+    #[serde(default = "default_persuasion_skill")]
+    pub persuasion_skill: u32,
+    #[serde(default = "default_perception_skill")]
+    pub perception_skill: u32,
+    #[serde(default)]
+    pub attackable_by_player: Option<bool>,
+    #[serde(default)]
+    pub archetype_label: Option<String>,
+    #[serde(default)]
+    pub archetype_summary: Option<String>,
     #[serde(default = "default_aggression")]
     pub aggression: f32,
     pub default_stance: String,
@@ -1003,6 +1050,117 @@ pub struct WorldgenConfig {
     pub dialogue_templates: DialogueTemplatesDef,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DungeonRoomDef {
+    pub id: String,
+    pub name: String,
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    #[serde(default)]
+    pub is_safe_room: bool,
+}
+
+impl DungeonRoomDef {
+    pub fn contains(&self, tx: i32, ty: i32) -> bool {
+        tx >= self.x
+            && tx < self.x + self.w as i32
+            && ty >= self.y
+            && ty < self.y + self.h as i32
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DungeonDoorDef {
+    pub door_id: u32,
+    pub tiles: Vec<[i32; 2]>,
+    #[serde(default)]
+    pub open: bool,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub lock_dc: u32,
+    #[serde(default)]
+    pub key_tag: Option<String>,
+    pub hp: i32,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DungeonActorSpawnDef {
+    pub role: String,
+    pub pos: [i32; 2],
+    pub facing: [i32; 2],
+    #[serde(default)]
+    pub faction: Option<String>,
+    #[serde(default)]
+    pub disposition: Option<Disposition>,
+    #[serde(default)]
+    pub patrol_waypoints: Vec<[i32; 2]>,
+    #[serde(default)]
+    pub key_drop_item_id: Option<String>,
+    #[serde(default)]
+    pub key_drop_name: Option<String>,
+    #[serde(default)]
+    pub key_drop_tag: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DungeonLootSpawnDef {
+    pub pos: [i32; 2],
+    pub item_id: String,
+    #[serde(default)]
+    pub custom_name: Option<String>,
+    #[serde(default)]
+    pub quest_tag: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DungeonPropSpawnDef {
+    pub pos: [i32; 2],
+    pub tile_model_id: String,
+    #[serde(default)]
+    pub yaw_deg: f32,
+    #[serde(default)]
+    pub solid: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DungeonConfig {
+    pub id: String,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub player_spawn: [i32; 2],
+    pub player_facing: [i32; 2],
+    pub goal_tag: String,
+    pub goal_item_id: String,
+    pub goal_pos: [i32; 2],
+    pub goal_pedestal_pos: [i32; 2],
+    pub rooms: Vec<DungeonRoomDef>,
+    #[serde(default)]
+    pub carved_rects: Vec<[i32; 4]>,
+    #[serde(default)]
+    pub wall_tiles: Vec<[i32; 2]>,
+    #[serde(default)]
+    pub pillar_tiles: Vec<[i32; 2]>,
+    #[serde(default)]
+    pub grate_tiles: Vec<[i32; 2]>,
+    #[serde(default)]
+    pub rubble_tiles: Vec<[i32; 2]>,
+    #[serde(default)]
+    pub shadow_rects: Vec<[i32; 4]>,
+    #[serde(default)]
+    pub doors: Vec<DungeonDoorDef>,
+    #[serde(default)]
+    pub actor_spawns: Vec<DungeonActorSpawnDef>,
+    #[serde(default)]
+    pub loot_spawns: Vec<DungeonLootSpawnDef>,
+    #[serde(default)]
+    pub prop_spawns: Vec<DungeonPropSpawnDef>,
+}
+
 /// Central immutable data registry loaded exclusively from `data/*.toml` and `data/models/*.json`.
 #[derive(Debug, Clone)]
 pub struct ContentRegistry {
@@ -1020,6 +1178,25 @@ pub struct ContentRegistry {
     pub tile_theme: TileThemeDef,
     pub combat: CombatRules,
     pub worldgen: WorldgenConfig,
+    pub dungeon: DungeonConfig,
+}
+
+pub struct ContentSources<'a> {
+    pub materials: &'a str,
+    pub armour: &'a str,
+    pub accessories: &'a str,
+    pub weapons: &'a str,
+    pub consumables: &'a str,
+    pub ammo: &'a str,
+    pub stances: &'a str,
+    pub creatures: &'a str,
+    pub tiles: &'a str,
+    pub quests: &'a str,
+    pub dialogues: &'a str,
+    pub combat: &'a str,
+    pub worldgen: &'a str,
+    pub dungeon: &'a str,
+    pub models: &'a [(&'a str, &'a str)],
 }
 
 impl ContentRegistry {
@@ -1050,35 +1227,9 @@ impl ContentRegistry {
             .map_err(|e| format!("Failed reading combat.toml: {e}"))?;
         let worldgen_txt = fs::read_to_string(dir.join("worldgen.toml"))
             .map_err(|e| format!("Failed reading worldgen.toml: {e}"))?;
+        let dungeon_txt = fs::read_to_string(dir.join("dungeon.toml"))
+            .map_err(|e| format!("Failed reading dungeon.toml: {e}"))?;
 
-        let mat_file: MaterialsFile =
-            toml::from_str(&mat_txt).map_err(|e| format!("Invalid materials.toml: {e}"))?;
-        let arm_file: ArmourFile =
-            toml::from_str(&arm_txt).map_err(|e| format!("Invalid armour.toml: {e}"))?;
-        let acc_file: AccessoriesFile =
-            toml::from_str(&acc_txt).map_err(|e| format!("Invalid accessories.toml: {e}"))?;
-        let wep_file: WeaponsFile =
-            toml::from_str(&wep_txt).map_err(|e| format!("Invalid weapons.toml: {e}"))?;
-        let con_file: ConsumablesFile =
-            toml::from_str(&con_txt).map_err(|e| format!("Invalid consumables.toml: {e}"))?;
-        let ammo_file: AmmoFile =
-            toml::from_str(&ammo_txt).map_err(|e| format!("Invalid ammo.toml: {e}"))?;
-        let stn_file: StancesFile =
-            toml::from_str(&stn_txt).map_err(|e| format!("Invalid stances.toml: {e}"))?;
-        let cre_file: CreaturesFile =
-            toml::from_str(&cre_txt).map_err(|e| format!("Invalid creatures.toml: {e}"))?;
-        let tile_theme: TileThemeDef =
-            toml::from_str(&tiles_txt).map_err(|e| format!("Invalid tiles.toml: {e}"))?;
-        let quests_file: QuestsFile =
-            toml::from_str(&quests_txt).map_err(|e| format!("Invalid quests.toml: {e}"))?;
-        let dialogues_file: DialoguesFile =
-            toml::from_str(&dialogues_txt).map_err(|e| format!("Invalid dialogues.toml: {e}"))?;
-        let combat: CombatRules =
-            toml::from_str(&combat_txt).map_err(|e| format!("Invalid combat.toml: {e}"))?;
-        let worldgen: WorldgenConfig =
-            toml::from_str(&worldgen_txt).map_err(|e| format!("Invalid worldgen.toml: {e}"))?;
-
-        let mut model_anatomies = BTreeMap::new();
         let models_dir = dir.join("models");
         let entries = fs::read_dir(&models_dir)
             .map_err(|e| format!("Failed reading models dir {}: {e}", models_dir.display()))?;
@@ -1091,11 +1242,71 @@ impl ContentRegistry {
             }
         }
         model_paths.sort();
+        let mut model_files = Vec::with_capacity(model_paths.len());
         for path in model_paths {
             let text = fs::read_to_string(&path)
                 .map_err(|e| format!("Failed reading {}: {e}", path.display()))?;
-            let bp: ModelBlueprint = from_json_str(&text)
-                .map_err(|e| format!("Invalid JSON in {}: {e}", path.display()))?;
+            let label = path.display().to_string();
+            model_files.push((label, text));
+        }
+        let model_refs: Vec<(&str, &str)> = model_files
+            .iter()
+            .map(|(l, t)| (l.as_str(), t.as_str()))
+            .collect();
+
+        Self::load_from_sources(&ContentSources {
+            materials: &mat_txt,
+            armour: &arm_txt,
+            accessories: &acc_txt,
+            weapons: &wep_txt,
+            consumables: &con_txt,
+            ammo: &ammo_txt,
+            stances: &stn_txt,
+            creatures: &cre_txt,
+            tiles: &tiles_txt,
+            quests: &quests_txt,
+            dialogues: &dialogues_txt,
+            combat: &combat_txt,
+            worldgen: &worldgen_txt,
+            dungeon: &dungeon_txt,
+            models: &model_refs,
+        })
+    }
+
+    pub fn load_from_sources(src: &ContentSources<'_>) -> Result<Self, String> {
+        let mat_file: MaterialsFile =
+            toml::from_str(src.materials).map_err(|e| format!("Invalid materials.toml: {e}"))?;
+        let arm_file: ArmourFile =
+            toml::from_str(src.armour).map_err(|e| format!("Invalid armour.toml: {e}"))?;
+        let acc_file: AccessoriesFile =
+            toml::from_str(src.accessories).map_err(|e| format!("Invalid accessories.toml: {e}"))?;
+        let wep_file: WeaponsFile =
+            toml::from_str(src.weapons).map_err(|e| format!("Invalid weapons.toml: {e}"))?;
+        let con_file: ConsumablesFile =
+            toml::from_str(src.consumables).map_err(|e| format!("Invalid consumables.toml: {e}"))?;
+        let ammo_file: AmmoFile =
+            toml::from_str(src.ammo).map_err(|e| format!("Invalid ammo.toml: {e}"))?;
+        let stn_file: StancesFile =
+            toml::from_str(src.stances).map_err(|e| format!("Invalid stances.toml: {e}"))?;
+        let cre_file: CreaturesFile =
+            toml::from_str(src.creatures).map_err(|e| format!("Invalid creatures.toml: {e}"))?;
+        let tile_theme: TileThemeDef =
+            toml::from_str(src.tiles).map_err(|e| format!("Invalid tiles.toml: {e}"))?;
+        let quests_file: QuestsFile =
+            toml::from_str(src.quests).map_err(|e| format!("Invalid quests.toml: {e}"))?;
+        let dialogues_file: DialoguesFile =
+            toml::from_str(src.dialogues).map_err(|e| format!("Invalid dialogues.toml: {e}"))?;
+        let combat: CombatRules =
+            toml::from_str(src.combat).map_err(|e| format!("Invalid combat.toml: {e}"))?;
+        let worldgen: WorldgenConfig =
+            toml::from_str(src.worldgen).map_err(|e| format!("Invalid worldgen.toml: {e}"))?;
+        let dungeon: DungeonConfig =
+            toml::from_str(src.dungeon).map_err(|e| format!("Invalid dungeon.toml: {e}"))?;
+
+        let mut model_anatomies = BTreeMap::new();
+        for &(label, text) in src.models {
+            let bp: ModelBlueprint = from_json_str(text)
+                .map_err(|e| format!("Invalid JSON in {label}: {e}"))?;
             validate_blueprint(&bp)?;
             let anatomy = bp.derive_anatomy()?;
             model_anatomies.insert(bp.id, anatomy);
@@ -1157,6 +1368,7 @@ impl ContentRegistry {
             tile_theme,
             combat,
             worldgen,
+            dungeon,
         };
         reg.validate()?;
         Ok(reg)
@@ -1308,6 +1520,19 @@ impl ContentRegistry {
                     c.id
                 ));
             }
+            for (skill_name, val) in [
+                ("might_skill", c.might_skill),
+                ("stealth_skill", c.stealth_skill),
+                ("persuasion_skill", c.persuasion_skill),
+                ("perception_skill", c.perception_skill),
+            ] {
+                if !(1..=100).contains(&val) {
+                    return Err(format!(
+                        "Creature '{}' {skill_name} must be within 1..=100",
+                        c.id
+                    ));
+                }
+            }
             if !(0.0..=1.0).contains(&c.aggression) {
                 return Err(format!(
                     "Creature '{}' aggression must be within 0..=1",
@@ -1418,17 +1643,17 @@ impl ContentRegistry {
                         self.validate_dialogue_condition(&d.id, cond)?;
                     }
                     if let Some(eff) = &ch.effect {
-                        match eff {
-                            DialogueEffect::AcceptQuest { quest_id }
-                            | DialogueEffect::CompleteQuest { quest_id } => {
-                                if !self.quests.contains_key(quest_id) {
-                                    return Err(format!(
-                                        "Dialogue '{}' choice '{}' references unknown quest '{}'",
-                                        d.id, ch.id, quest_id
-                                    ));
-                                }
-                            }
-                            DialogueEffect::HealPlayer => {}
+                        self.validate_dialogue_effect(&d.id, &ch.id, eff)?;
+                    }
+                    if let Some(check) = &ch.skill_check {
+                        if d.find_node(&check.fail_node).is_none() {
+                            return Err(format!(
+                                "Dialogue '{}' choice '{}' skill_check references unknown fail_node '{}'",
+                                d.id, ch.id, check.fail_node
+                            ));
+                        }
+                        if let Some(fe) = &check.fail_effect {
+                            self.validate_dialogue_effect(&d.id, &ch.id, fe)?;
                         }
                     }
                 }
@@ -1502,6 +1727,143 @@ impl ContentRegistry {
                 }
             }
         }
+        self.validate_dungeon()?;
+        Ok(())
+    }
+
+    fn validate_dungeon(&self) -> Result<(), String> {
+        let d = &self.dungeon;
+        if d.width < 20 || d.height < 20 {
+            return Err("dungeon.toml: dimensions must be at least 20x20".into());
+        }
+        if d.rooms.len() < 5 {
+            return Err(format!(
+                "dungeon.toml: must define at least 5 rooms (found {})",
+                d.rooms.len()
+            ));
+        }
+        if !d.rooms.iter().any(|r| r.is_safe_room) {
+            return Err("dungeon.toml: must define at least one safe room".into());
+        }
+        if !self.has_item_def(&d.goal_item_id) {
+            return Err(format!(
+                "dungeon.toml: unknown goal_item_id '{}'",
+                d.goal_item_id
+            ));
+        }
+
+        let in_bounds = |x: i32, y: i32| -> bool {
+            x >= 0 && y >= 0 && (x as u32) < d.width && (y as u32) < d.height
+        };
+        if !in_bounds(d.player_spawn[0], d.player_spawn[1]) {
+            return Err("dungeon.toml: player_spawn out of bounds".into());
+        }
+        if !in_bounds(d.goal_pos[0], d.goal_pos[1])
+            || !in_bounds(d.goal_pedestal_pos[0], d.goal_pedestal_pos[1])
+        {
+            return Err("dungeon.toml: goal_pos or goal_pedestal_pos out of bounds".into());
+        }
+
+        let mut door_ids = std::collections::BTreeSet::new();
+        for door in &d.doors {
+            if !door_ids.insert(door.door_id) {
+                return Err(format!("dungeon.toml: duplicate door_id {}", door.door_id));
+            }
+            if door.tiles.is_empty() {
+                return Err(format!(
+                    "dungeon.toml: door {} has no tiles",
+                    door.door_id
+                ));
+            }
+            if door.hp <= 0 {
+                return Err(format!(
+                    "dungeon.toml: door {} hp must be > 0",
+                    door.door_id
+                ));
+            }
+            for t in &door.tiles {
+                if !in_bounds(t[0], t[1]) {
+                    return Err(format!(
+                        "dungeon.toml: door {} tile ({}, {}) out of bounds",
+                        door.door_id, t[0], t[1]
+                    ));
+                }
+            }
+        }
+
+        let mut available_key_tags = std::collections::BTreeSet::new();
+        for sp in &d.actor_spawns {
+            let Some(cdef) = self.first_creature_by_role(&sp.role) else {
+                return Err(format!(
+                    "dungeon.toml: unknown actor spawn role '{}'",
+                    sp.role
+                ));
+            };
+            if !in_bounds(sp.pos[0], sp.pos[1]) {
+                return Err(format!(
+                    "dungeon.toml: actor spawn '{}' at ({}, {}) out of bounds",
+                    sp.role, sp.pos[0], sp.pos[1]
+                ));
+            }
+            if let Some(ref kid) = sp.key_drop_item_id {
+                if !self.has_item_def(kid) {
+                    return Err(format!(
+                        "dungeon.toml: actor spawn '{}' references unknown key_drop_item_id '{kid}'",
+                        sp.role
+                    ));
+                }
+            }
+            if let Some(ref tag) = sp.key_drop_tag {
+                available_key_tags.insert(tag.clone());
+            }
+            let disp = sp.disposition.unwrap_or(if cdef.ai_archetype == AiArchetype::FriendlyNpc {
+                Disposition::Friendly
+            } else {
+                Disposition::Hostile
+            });
+            if disp == Disposition::Hostile {
+                for r in d.rooms.iter().filter(|r| r.is_safe_room) {
+                    if r.contains(sp.pos[0], sp.pos[1]) {
+                        return Err(format!(
+                            "dungeon.toml: hostile spawn '{}' placed inside safe room '{}'",
+                            sp.role, r.id
+                        ));
+                    }
+                }
+            }
+        }
+
+        for loot in &d.loot_spawns {
+            if !self.has_item_def(&loot.item_id) {
+                return Err(format!(
+                    "dungeon.toml: loot spawn references unknown item_id '{}'",
+                    loot.item_id
+                ));
+            }
+            if !in_bounds(loot.pos[0], loot.pos[1]) {
+                return Err(format!(
+                    "dungeon.toml: loot spawn '{}' at ({}, {}) out of bounds",
+                    loot.item_id, loot.pos[0], loot.pos[1]
+                ));
+            }
+            if let Some(ref tag) = loot.quest_tag {
+                available_key_tags.insert(tag.clone());
+            }
+        }
+
+        for door in &d.doors {
+            if door.locked {
+                if let Some(ref ktag) = door.key_tag {
+                    if !available_key_tags.contains(ktag) {
+                        return Err(format!(
+                            "dungeon.toml: locked door {} requires key_tag '{ktag}' which is not dropped or placed anywhere",
+                            door.door_id
+                        ));
+                    }
+                }
+            }
+        }
+
         Ok(())
     }
 
@@ -1550,6 +1912,56 @@ impl ContentRegistry {
                     ));
                 }
             }
+            DialogueCondition::FlagSet { .. }
+            | DialogueCondition::FlagNotSet { .. }
+            | DialogueCondition::SkillAtLeast { .. } => {}
+        }
+        Ok(())
+    }
+
+    fn validate_dialogue_effect(
+        &self,
+        dialogue_id: &str,
+        choice_id: &str,
+        eff: &DialogueEffect,
+    ) -> Result<(), String> {
+        match eff {
+            DialogueEffect::AcceptQuest { quest_id }
+            | DialogueEffect::CompleteQuest { quest_id } => {
+                if !self.quests.contains_key(quest_id) {
+                    return Err(format!(
+                        "Dialogue '{}' choice '{}' references unknown quest '{}'",
+                        dialogue_id, choice_id, quest_id
+                    ));
+                }
+            }
+            DialogueEffect::UnlockDoor { door_id } => {
+                if !self.dungeon.doors.iter().any(|d| d.door_id == *door_id) {
+                    return Err(format!(
+                        "Dialogue '{}' choice '{}' references unknown dungeon door '{}'",
+                        dialogue_id, choice_id, door_id
+                    ));
+                }
+            }
+            DialogueEffect::GiveItem { item_id } => {
+                if !self.has_item_def(item_id) {
+                    return Err(format!(
+                        "Dialogue '{}' choice '{}' references unknown item '{}'",
+                        dialogue_id, choice_id, item_id
+                    ));
+                }
+            }
+            DialogueEffect::Multiple { effects } => {
+                for sub in effects {
+                    self.validate_dialogue_effect(dialogue_id, choice_id, sub)?;
+                }
+            }
+            DialogueEffect::HealPlayer
+            | DialogueEffect::PacifySpeaker
+            | DialogueEffect::ProvokeSpeaker
+            | DialogueEffect::PacifySpeakerFaction
+            | DialogueEffect::ProvokeSpeakerFaction
+            | DialogueEffect::SetFlag { .. } => {}
         }
         Ok(())
     }
@@ -1723,6 +2135,14 @@ impl ContentRegistry {
     /// Lookup first creature matching a structural role (e.g. "player", "vermin", "guard", "boss").
     pub fn first_creature_by_role(&self, role: &str) -> Option<&CreatureDef> {
         self.creatures.values().find(|c| c.role == role)
+    }
+
+    /// Playable dungeon archetypes sorted by id (`ai_archetype == PlayerControlled && role.starts_with("player_")`).
+    pub fn playable_archetypes(&self) -> Vec<&CreatureDef> {
+        self.creatures
+            .values()
+            .filter(|c| c.ai_archetype == AiArchetype::PlayerControlled && c.role.starts_with("player_"))
+            .collect()
     }
 
     /// Ordered stances sorted by hotkey for deterministic UI and hotkey dispatch.

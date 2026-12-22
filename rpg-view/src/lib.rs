@@ -1,0 +1,1425 @@
+use std::collections::BTreeMap;
+
+use rpg_core::actor::ActorActionKind;
+use rpg_core::equipment::{AccessorySlot, Equipment};
+use rpg_core::items::{
+    AccessoryTotals, ArmourClass, EquipSocket, HitZone, ItemInstance, ItemKind, StanceDef,
+};
+use rpg_core::model_schema::DungeonPropPlacement;
+use rpg_core::{
+    compute_enemy_hearing_range, compute_enemy_vision_cone, state_hash, AccessoryKind, AlertState,
+    ContentRegistry, DeathInfo, Disposition, DoorState, GameEvent, GameState, InitiativeEntry,
+    PaperdollSlot, PlaythroughTelemetry, QuestObjective, QuestStatus, SiteKind, VictorySummary,
+    ZoneId, ZonePortal,
+};
+use serde::Serialize;
+
+#[derive(Serialize)]
+pub struct ActionResponse {
+    pub prev_world_tick: u64,
+    pub state: GameView,
+    pub events: Vec<GameEvent>,
+}
+
+#[derive(Serialize)]
+pub struct ItemView {
+    pub instance_id: u64,
+    pub def_id: String,
+    pub name: String,
+    pub description: String,
+    pub kind: String,
+    pub material_id: String,
+    pub material_name: String,
+    pub color_hex: String,
+    pub color_rgb: [u8; 3],
+    pub trim_rgb: [u8; 3],
+    pub metalness: f32,
+    pub roughness: f32,
+    pub silhouette: String,
+    pub icon_model_id: String,
+    pub grid_w: u8,
+    pub grid_h: u8,
+    pub allowed_slots: Vec<PaperdollSlot>,
+    pub durability: i32,
+    pub max_durability: i32,
+    pub quantity: u32,
+    pub ammo_type: Option<String>,
+    pub weight_g: u32,
+    pub equip_ticks: u32,
+    pub zone: Option<HitZone>,
+    pub armour_class: Option<ArmourClass>,
+    pub blunt_transmission: Option<f32>,
+    pub slot_kind: Option<String>,
+    pub mods: Option<AccessoryTotals>,
+    pub hand_slot: Option<String>,
+    pub reach_tiles: Option<u32>,
+    pub slash_dmg: Option<i32>,
+    pub pierce_dmg: Option<i32>,
+    pub blunt_dmg: Option<i32>,
+    pub is_ranged: Option<bool>,
+    pub heal_hp: Option<i32>,
+    pub restore_stamina: Option<i32>,
+    pub stops_bleeding: Option<bool>,
+    pub use_ticks: Option<u32>,
+    pub slash_res: Option<f32>,
+    pub pierce_res: Option<f32>,
+    pub blunt_res: Option<f32>,
+    pub coverage: Option<u32>,
+}
+
+#[derive(Serialize)]
+pub struct ZoneView {
+    pub zone: HitZone,
+    pub item_name: Option<String>,
+    pub armour_class: Option<ArmourClass>,
+    pub slash_res: f32,
+    pub pierce_res: f32,
+    pub blunt_res: f32,
+    pub coverage: f32,
+    pub blunt_transmission: f32,
+}
+
+#[derive(Serialize)]
+pub struct EquipmentView {
+    pub main_hand: Option<ItemView>,
+    pub off_hand: Option<ItemView>,
+    pub armour_pieces: Vec<ItemView>,
+    pub cloak: Option<ItemView>,
+    pub neck: Option<ItemView>,
+    pub belt: Option<ItemView>,
+    pub ring_left: Option<ItemView>,
+    pub ring_right: Option<ItemView>,
+    pub focus: Option<ItemView>,
+    pub zone_summaries: Vec<ZoneView>,
+    pub accessory_totals: AccessoryTotals,
+    pub speed_penalty: i32,
+    pub total_weight_g: u32,
+    pub encumbrance: String,
+    pub noise: i32,
+    pub arcane_interference: f32,
+}
+
+#[derive(Serialize)]
+pub struct EquippedVisualPiece {
+    pub zone: Option<HitZone>,
+    pub armour_class: ArmourClass,
+    pub silhouette: String,
+    pub color_rgb: [u8; 3],
+    pub trim_rgb: [u8; 3],
+    pub metalness: f32,
+    pub roughness: f32,
+}
+
+#[derive(Serialize)]
+pub struct WeaponVisual {
+    pub hand_slot: String,
+    pub attack_style: String,
+    pub silhouette: String,
+    pub icon_model_id: String,
+    pub color_rgb: [u8; 3],
+    pub trim_rgb: [u8; 3],
+    pub metalness: f32,
+    pub roughness: f32,
+    pub visual_length: f32,
+}
+
+#[derive(Serialize)]
+pub struct ActorView {
+    pub id: u64,
+    pub name: String,
+    pub role: String,
+    pub faction: String,
+    pub color_hex: String,
+    pub is_player: bool,
+    pub is_friendly_npc: bool,
+    pub attackable_by_player: bool,
+    pub can_parley: bool,
+    pub disposition: String,
+    pub alert_state: String,
+    pub stealth_active: bool,
+    pub vision_cone_tiles: Vec<(i32, i32)>,
+    pub hearing_range_tiles: Vec<(i32, i32)>,
+    pub dialogue_id: Option<String>,
+    pub quest_marker: Option<String>,
+    pub alive: bool,
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub facing: (i32, i32),
+    pub hp: i32,
+    pub max_hp: i32,
+    pub stamina: i32,
+    pub max_stamina: i32,
+    pub stance_id: String,
+    pub stance_name: String,
+    pub stance_pose: String,
+    pub anim_state: String,
+    pub guarding: bool,
+    pub light_level: f32,
+    pub light_radius: f32,
+    pub model_id: String,
+    pub model_scale: f32,
+    pub mass_kg: f32,
+    pub death_info: Option<DeathInfo>,
+    pub palette_overrides: BTreeMap<String, [u8; 3]>,
+    pub visual_armour: Vec<EquippedVisualPiece>,
+    pub visual_cloak: Option<EquippedVisualPiece>,
+    pub visual_main_hand: Option<WeaponVisual>,
+    pub visual_off_hand: Option<WeaponVisual>,
+    pub staggered: bool,
+    pub bleed_turns: u32,
+    pub weapon_reach: u32,
+    pub weapon_is_ranged: bool,
+    pub ammo_count: Option<u32>,
+    pub weapon_silhouette: Option<String>,
+    pub attack_style: Option<String>,
+    pub action_start_tick: u64,
+    pub action_end_tick: u64,
+    pub action_kind: ActorActionKind,
+    pub action_from: Option<(i32, i32)>,
+    pub action_target: Option<(f32, f32)>,
+    pub base_speed: u32,
+    pub effective_speed: u32,
+    pub armour_speed_penalty: i32,
+    pub move_cost_ticks: u64,
+    pub attack_cost_ticks: u64,
+    pub wait_cost_ticks: u64,
+    pub next_act_tick: u64,
+    pub ticks_until_act: u64,
+    pub telegraph_tiles: Vec<(i32, i32)>,
+    pub telegraph_name: Option<String>,
+    pub telegraph_ticks_until: Option<u64>,
+    pub equipment: EquipmentView,
+    pub inventory: Vec<ItemView>,
+    pub inventory_grid: InventoryGridView,
+    pub paperdoll_profile: PaperdollProfileView,
+}
+
+#[derive(Serialize)]
+pub struct GridPlacementView {
+    pub x: u8,
+    pub y: u8,
+    pub w: u8,
+    pub h: u8,
+    pub item: ItemView,
+}
+
+#[derive(Serialize)]
+pub struct InventoryGridView {
+    pub width: u8,
+    pub height: u8,
+    pub placements: Vec<GridPlacementView>,
+}
+
+#[derive(Serialize)]
+pub struct PaperdollProfileView {
+    pub model_id: String,
+    pub available_zones: Vec<HitZone>,
+    pub available_sockets: Vec<EquipSocket>,
+}
+
+#[derive(Serialize)]
+pub struct GroundItemView {
+    pub x: i32,
+    pub y: i32,
+    pub item: ItemView,
+}
+
+#[derive(Serialize)]
+pub struct DecalView {
+    pub x: i32,
+    pub y: i32,
+    pub kind: String,
+}
+
+#[derive(Serialize)]
+pub struct StaticMeshPlacement {
+    pub url: String,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub rot_y_deg: f32,
+    pub scale: [f32; 3],
+    pub ground_to_y: Option<f32>,
+    pub building_id: Option<u16>,
+    pub cutaway_role: String,
+    pub door_id: Option<u32>,
+    pub hinge_swing_deg: f32,
+    pub surf_class: f32,
+    pub light_rgb: Option<[u8; 3]>,
+    pub light_radius: Option<f32>,
+    pub light_offset: Option<[f32; 3]>,
+}
+
+#[derive(Serialize)]
+pub struct DialogueChoiceView {
+    pub id: String,
+    pub label: String,
+    pub skill_check_label: Option<String>,
+    pub will_succeed: Option<bool>,
+    pub fail_consequence: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct ActiveDialogueView {
+    pub npc_id: u64,
+    pub speaker_name: String,
+    pub speaker_title: String,
+    pub node_id: String,
+    pub text: String,
+    pub choices: Vec<DialogueChoiceView>,
+}
+
+#[derive(Serialize)]
+pub struct QuestView {
+    pub id: String,
+    pub title: String,
+    pub status: String,
+    pub ready_to_turn_in: bool,
+    pub summary: String,
+    pub target_item_id: String,
+    pub source_site_id: Option<u32>,
+    pub target_site_id: Option<u32>,
+}
+
+#[derive(Serialize)]
+pub struct MacroCellView {
+    pub x: i32,
+    pub y: i32,
+    pub terrain: String,
+    pub road_mask: u8,
+    pub site_id: Option<u32>,
+    pub site_kind: Option<String>,
+    pub site_name: Option<String>,
+    pub danger_band: u8,
+    pub discovered: bool,
+    pub visited: bool,
+    pub quest_marker: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct WorldSiteSummary {
+    pub id: u32,
+    pub kind: String,
+    pub name: String,
+    pub x: i32,
+    pub y: i32,
+    pub danger_band: u8,
+    pub visited: bool,
+    pub quest_marker: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct WorldMapView {
+    pub width: i32,
+    pub height: i32,
+    pub chunk_size: u32,
+    pub current_x: i32,
+    pub current_y: i32,
+    pub global_x: i64,
+    pub global_y: i64,
+    pub cells: Vec<MacroCellView>,
+    pub sites: Vec<WorldSiteSummary>,
+}
+
+#[derive(Serialize)]
+pub struct ArchetypeView {
+    pub id: String,
+    pub role: String,
+    pub name: String,
+    pub label: String,
+    pub summary: String,
+    pub combat_skill: u32,
+    pub might_skill: u32,
+    pub stealth_skill: u32,
+    pub persuasion_skill: u32,
+}
+
+#[derive(Serialize)]
+pub struct GameView {
+    pub seed: u64,
+    pub turn: u64,
+    pub world_tick: u64,
+    pub world_time_secs: String,
+    pub last_action_ticks: u64,
+    pub state_hash: String,
+    pub player_alive: bool,
+    pub zone_id: String,
+    pub is_outdoor: bool,
+    pub width: u32,
+    pub height: u32,
+    pub tiles: Vec<serde_json::Value>,
+    pub building_ids: Vec<Option<u16>>,
+    pub surface_tags: Vec<u8>,
+    pub portals: Vec<ZonePortal>,
+    pub static_meshes: Vec<StaticMeshPlacement>,
+    pub visible: Vec<bool>,
+    pub explored: Vec<bool>,
+    pub shadow_tiles: Vec<bool>,
+    pub stealth_status: String,
+    pub player_effective_stealth: i32,
+    pub actors: Vec<ActorView>,
+    pub ground_items: Vec<GroundItemView>,
+    pub decals: Vec<DecalView>,
+    pub props: Vec<DungeonPropPlacement>,
+    pub initiative_queue: Vec<InitiativeEntry>,
+    pub active_dialogue: Option<ActiveDialogueView>,
+    pub quests: Vec<QuestView>,
+    pub world_map: Option<WorldMapView>,
+    pub region_name: String,
+    pub can_rest: bool,
+    pub archetype_id: String,
+    pub doors: Vec<DoorState>,
+    pub world_flags: Vec<String>,
+    pub telemetry: PlaythroughTelemetry,
+    pub victory: Option<VictorySummary>,
+    pub archetypes: Vec<ArchetypeView>,
+    pub needs_character_select: bool,
+}
+
+fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry) -> ItemView {
+    let mat = reg.materials.get(&inst.material_id);
+    let mat_name = mat
+        .map(|m| m.name.clone())
+        .unwrap_or_else(|| inst.material_id.clone());
+    let color_hex = mat
+        .map(|m| m.color_hex.clone())
+        .unwrap_or_else(|| "#9aa3b2".to_string());
+    let color_rgb = mat.map(|m| m.color_rgb).unwrap_or([160, 165, 175]);
+    let trim_rgb = mat.map(|m| m.trim_rgb).unwrap_or([110, 95, 78]);
+    let metalness = mat.map(|m| m.metalness).unwrap_or(0.0);
+    let roughness = mat.map(|m| m.roughness).unwrap_or(0.65);
+    let (grid_w, grid_h) = inst.grid_size(reg);
+    let icon_model_id = inst.icon_model_id(reg);
+    let allowed_slots =
+        Equipment::allowed_slots_for_item(inst, &HitZone::ALL, &EquipSocket::ALL, reg);
+
+    match &inst.kind {
+        ItemKind::Weapon(id) => {
+            let def = reg.weapons.get(id);
+            ItemView {
+                instance_id: inst.instance_id,
+                def_id: id.clone(),
+                name: inst.display_name(reg),
+                description: def.map(|d| d.description.clone()).unwrap_or_default(),
+                kind: "Weapon".to_string(),
+                material_id: inst.material_id.clone(),
+                material_name: mat_name,
+                color_hex,
+                color_rgb,
+                trim_rgb,
+                metalness,
+                roughness,
+                silhouette: def
+                    .map(|d| d.silhouette.clone())
+                    .unwrap_or_else(|| "sword".to_string()),
+                icon_model_id,
+                grid_w,
+                grid_h,
+                allowed_slots,
+                durability: inst.durability,
+                max_durability: inst.max_durability,
+                quantity: inst.quantity,
+                ammo_type: def.and_then(|d| d.ammo_type.clone()),
+                weight_g: inst.weight_g(reg),
+                equip_ticks: inst.equip_ticks(reg),
+                zone: None,
+                armour_class: None,
+                blunt_transmission: None,
+                slot_kind: None,
+                mods: None,
+                hand_slot: def.map(|d| format!("{:?}", d.hand_slot)),
+                reach_tiles: def.map(|d| d.reach_tiles),
+                slash_dmg: def.map(|d| d.slash_dmg),
+                pierce_dmg: def.map(|d| d.pierce_dmg),
+                blunt_dmg: def.map(|d| d.blunt_dmg),
+                is_ranged: def.map(|d| d.is_ranged),
+                heal_hp: None,
+                restore_stamina: None,
+                stops_bleeding: None,
+                use_ticks: None,
+                slash_res: None,
+                pierce_res: None,
+                blunt_res: None,
+                coverage: None,
+            }
+        }
+        ItemKind::Armour(id) => {
+            let def = reg.armour.get(id);
+            let df = inst.durability_factor();
+            let slash_mult = mat.map(|m| m.slash_mult).unwrap_or(1.0);
+            let pierce_mult = mat.map(|m| m.pierce_mult).unwrap_or(1.0);
+            let blunt_mult = mat.map(|m| m.blunt_mult).unwrap_or(1.0);
+            ItemView {
+                instance_id: inst.instance_id,
+                def_id: id.clone(),
+                name: inst.display_name(reg),
+                description: def.map(|d| d.description.clone()).unwrap_or_default(),
+                kind: "Armour".to_string(),
+                material_id: inst.material_id.clone(),
+                material_name: mat_name,
+                color_hex,
+                color_rgb,
+                trim_rgb,
+                metalness,
+                roughness,
+                silhouette: def
+                    .map(|d| d.silhouette.clone())
+                    .unwrap_or_else(|| "quilted".to_string()),
+                icon_model_id,
+                grid_w,
+                grid_h,
+                allowed_slots,
+                durability: inst.durability,
+                max_durability: inst.max_durability,
+                quantity: inst.quantity,
+                ammo_type: None,
+                weight_g: inst.weight_g(reg),
+                equip_ticks: inst.equip_ticks(reg),
+                zone: def.map(|d| d.zone),
+                armour_class: def.map(|d| d.armour_class),
+                blunt_transmission: def.map(|d| d.blunt_transmission),
+                slot_kind: None,
+                mods: None,
+                hand_slot: None,
+                reach_tiles: None,
+                slash_dmg: None,
+                pierce_dmg: None,
+                blunt_dmg: None,
+                is_ranged: None,
+                heal_hp: None,
+                restore_stamina: None,
+                stops_bleeding: None,
+                use_ticks: None,
+                slash_res: def
+                    .map(|d| ((d.base_slash_res * slash_mult * df) * 10.0).round() / 10.0),
+                pierce_res: def
+                    .map(|d| ((d.base_pierce_res * pierce_mult * df) * 10.0).round() / 10.0),
+                blunt_res: def
+                    .map(|d| ((d.base_blunt_res * blunt_mult * df) * 10.0).round() / 10.0),
+                coverage: def.map(|d| (d.coverage * 100.0).round() as u32),
+            }
+        }
+        ItemKind::Accessory(id) => {
+            let def = reg.accessories.get(id);
+            ItemView {
+                instance_id: inst.instance_id,
+                def_id: id.clone(),
+                name: inst.display_name(reg),
+                description: def.map(|d| d.description.clone()).unwrap_or_default(),
+                kind: "Accessory".to_string(),
+                material_id: inst.material_id.clone(),
+                material_name: mat_name,
+                color_hex,
+                color_rgb,
+                trim_rgb,
+                metalness,
+                roughness,
+                silhouette: def
+                    .map(|d| d.silhouette.clone())
+                    .unwrap_or_else(|| "ring".to_string()),
+                icon_model_id,
+                grid_w,
+                grid_h,
+                allowed_slots,
+                durability: inst.durability,
+                max_durability: inst.max_durability,
+                quantity: inst.quantity,
+                ammo_type: None,
+                weight_g: inst.weight_g(reg),
+                equip_ticks: inst.equip_ticks(reg),
+                zone: None,
+                armour_class: None,
+                blunt_transmission: None,
+                slot_kind: def.map(|d| format!("{:?}", d.slot_kind)),
+                mods: def.map(|d| d.modifiers()),
+                hand_slot: None,
+                reach_tiles: None,
+                slash_dmg: None,
+                pierce_dmg: None,
+                blunt_dmg: None,
+                is_ranged: None,
+                heal_hp: None,
+                restore_stamina: None,
+                stops_bleeding: None,
+                use_ticks: None,
+                slash_res: None,
+                pierce_res: None,
+                blunt_res: None,
+                coverage: None,
+            }
+        }
+        ItemKind::Consumable(id) => {
+            let def = reg.consumables.get(id);
+            ItemView {
+                instance_id: inst.instance_id,
+                def_id: id.clone(),
+                name: inst.display_name(reg),
+                description: def.map(|d| d.description.clone()).unwrap_or_default(),
+                kind: "Consumable".to_string(),
+                material_id: inst.material_id.clone(),
+                material_name: mat_name,
+                color_hex,
+                color_rgb,
+                trim_rgb,
+                metalness,
+                roughness,
+                silhouette: def
+                    .map(|d| d.silhouette.clone())
+                    .unwrap_or_else(|| "tonic".to_string()),
+                icon_model_id,
+                grid_w,
+                grid_h,
+                allowed_slots,
+                durability: inst.durability,
+                max_durability: inst.max_durability,
+                quantity: inst.quantity,
+                ammo_type: None,
+                weight_g: inst.weight_g(reg),
+                equip_ticks: inst.equip_ticks(reg),
+                zone: None,
+                armour_class: None,
+                blunt_transmission: None,
+                slot_kind: None,
+                mods: None,
+                hand_slot: None,
+                reach_tiles: None,
+                slash_dmg: None,
+                pierce_dmg: None,
+                blunt_dmg: None,
+                is_ranged: None,
+                heal_hp: def.map(|d| d.heal_hp),
+                restore_stamina: def.map(|d| d.restore_stamina),
+                stops_bleeding: def.map(|d| d.stops_bleeding),
+                use_ticks: def.map(|d| d.use_ticks),
+                slash_res: None,
+                pierce_res: None,
+                blunt_res: None,
+                coverage: None,
+            }
+        }
+        ItemKind::Ammo(id) => {
+            let def = reg.ammo.get(id);
+            ItemView {
+                instance_id: inst.instance_id,
+                def_id: id.clone(),
+                name: inst.display_name(reg),
+                description: def.map(|d| d.description.clone()).unwrap_or_default(),
+                kind: "Ammo".to_string(),
+                material_id: inst.material_id.clone(),
+                material_name: mat_name,
+                color_hex,
+                color_rgb,
+                trim_rgb,
+                metalness,
+                roughness,
+                silhouette: def
+                    .map(|d| d.silhouette.clone())
+                    .unwrap_or_else(|| "arrows".to_string()),
+                icon_model_id,
+                grid_w,
+                grid_h,
+                allowed_slots,
+                durability: inst.durability,
+                max_durability: inst.max_durability,
+                quantity: inst.quantity,
+                ammo_type: def.map(|d| d.ammo_type.clone()),
+                weight_g: inst.weight_g(reg),
+                equip_ticks: inst.equip_ticks(reg),
+                zone: None,
+                armour_class: None,
+                blunt_transmission: None,
+                slot_kind: None,
+                mods: None,
+                hand_slot: None,
+                reach_tiles: None,
+                slash_dmg: None,
+                pierce_dmg: def.map(|d| d.pierce_bonus),
+                blunt_dmg: None,
+                is_ranged: None,
+                heal_hp: None,
+                restore_stamina: None,
+                stops_bleeding: None,
+                use_ticks: None,
+                slash_res: None,
+                pierce_res: None,
+                blunt_res: None,
+                coverage: None,
+            }
+        }
+    }
+}
+
+fn derive_stance_pose(st: Option<&StanceDef>) -> String {
+    let Some(s) = st else {
+        return "balanced".to_string();
+    };
+    if s.sweep_arc {
+        "sweep".to_string()
+    } else if s.block_bonus > 0.15 {
+        "brace_guard".to_string()
+    } else if s.target_weakest_zone {
+        "thrust".to_string()
+    } else if s.preferred_zones.contains(&HitZone::Head) {
+        "overhead".to_string()
+    } else {
+        "balanced".to_string()
+    }
+}
+
+pub fn weapon_visual_from_inst(
+    inst: &ItemInstance,
+    reg: &ContentRegistry,
+    off_hand_occupied: bool,
+) -> Option<WeaponVisual> {
+    let ItemKind::Weapon(id) = &inst.kind else {
+        return None;
+    };
+    let def = reg.weapons.get(id)?;
+    let mat = reg.materials.get(&inst.material_id);
+    Some(WeaponVisual {
+        hand_slot: format!("{:?}", def.hand_slot),
+        attack_style: def
+            .attack_style
+            .resolved(off_hand_occupied)
+            .as_str()
+            .to_string(),
+        silhouette: def.silhouette.clone(),
+        icon_model_id: inst.icon_model_id(reg),
+        color_rgb: mat.map(|m| m.color_rgb).unwrap_or([160, 165, 175]),
+        trim_rgb: mat.map(|m| m.trim_rgb).unwrap_or([110, 95, 78]),
+        metalness: mat.map(|m| m.metalness).unwrap_or(0.5),
+        roughness: mat.map(|m| m.roughness).unwrap_or(0.5),
+        visual_length: def.visual_length,
+    })
+}
+
+pub fn armour_visual_from_inst(
+    inst: &ItemInstance,
+    reg: &ContentRegistry,
+) -> Option<EquippedVisualPiece> {
+    let def = reg.armour.get(inst.def_id())?;
+    let mat = reg.materials.get(&inst.material_id);
+    Some(EquippedVisualPiece {
+        zone: Some(def.zone),
+        armour_class: def.armour_class,
+        silhouette: def.silhouette.clone(),
+        color_rgb: mat.map(|m| m.color_rgb).unwrap_or([160, 165, 175]),
+        trim_rgb: mat.map(|m| m.trim_rgb).unwrap_or([110, 95, 78]),
+        metalness: mat.map(|m| m.metalness).unwrap_or(0.0),
+        roughness: mat.map(|m| m.roughness).unwrap_or(0.7),
+    })
+}
+
+pub fn cloak_visual_from_inst(
+    inst: &ItemInstance,
+    reg: &ContentRegistry,
+) -> Option<EquippedVisualPiece> {
+    let def = reg.accessories.get(inst.def_id())?;
+    if def.slot_kind != AccessoryKind::Cloak {
+        return None;
+    }
+    let mat = reg.materials.get(&inst.material_id);
+    Some(EquippedVisualPiece {
+        zone: None,
+        armour_class: ArmourClass::Padded,
+        silhouette: def.silhouette.clone(),
+        color_rgb: mat.map(|m| m.color_rgb).unwrap_or([122, 94, 72]),
+        trim_rgb: mat.map(|m| m.trim_rgb).unwrap_or([205, 168, 92]),
+        metalness: mat.map(|m| m.metalness).unwrap_or(0.0),
+        roughness: mat.map(|m| m.roughness).unwrap_or(0.9),
+    })
+}
+
+impl WeaponVisual {
+    pub fn attack_style(&self) -> &str {
+        &self.attack_style
+    }
+}
+
+pub fn build_game_view(
+    state: &GameState,
+    reg: &ContentRegistry,
+    static_meshes: Vec<StaticMeshPlacement>,
+) -> GameView {
+    let tiles = state
+        .grid
+        .tiles
+        .iter()
+        .map(|t| serde_json::to_value(t).unwrap_or(serde_json::Value::Null))
+        .collect();
+
+    let player_fp = state.player().map(|p| p.footprint);
+    let player_sneaking = state.player().is_some_and(|p| p.stealth_active);
+    let player_eff_stealth_lit = state
+        .player()
+        .map(|p| p.effective_stealth(false, reg))
+        .unwrap_or(0);
+    let player_effective_stealth = state
+        .player()
+        .map(|p| {
+            let in_shadow = state.grid.is_shadow(p.footprint.x, p.footprint.y);
+            p.effective_stealth(in_shadow, reg)
+        })
+        .unwrap_or(0);
+    let any_alerted = state.actors.iter().any(|a| {
+        !a.is_player
+            && a.is_alive()
+            && a.disposition == Disposition::Hostile
+            && a.alert_state == AlertState::Alerted
+            && player_fp.is_some_and(|pfp| state.is_footprint_visible(a.footprint) && a.footprint.edge_distance(pfp) <= a.vision_radius)
+    });
+    let any_suspicious = state.actors.iter().any(|a| {
+        !a.is_player
+            && a.is_alive()
+            && a.disposition == Disposition::Hostile
+            && a.alert_state == AlertState::Suspicious
+    });
+    let stealth_status = if state.zone_id != ZoneId::Dungeon {
+        "OFF".to_string()
+    } else if any_alerted {
+        "SPOTTED".to_string()
+    } else if player_sneaking {
+        if any_suspicious {
+            "CAUTION".to_string()
+        } else {
+            "HIDDEN".to_string()
+        }
+    } else {
+        "OFF".to_string()
+    };
+    let actors = state
+        .actors
+        .iter()
+        .map(|a| {
+            let zone_summaries = HitZone::ALL
+                .iter()
+                .map(|&z| {
+                    let s = a.equipment.zone_summary(z, reg);
+                    ZoneView {
+                        zone: s.zone,
+                        item_name: s.item_name,
+                        armour_class: s.armour_class,
+                        slash_res: (s.slash_res * 10.0).round() / 10.0,
+                        pierce_res: (s.pierce_res * 10.0).round() / 10.0,
+                        blunt_res: (s.blunt_res * 10.0).round() / 10.0,
+                        coverage: (s.coverage * 100.0).round(),
+                        blunt_transmission: (s.blunt_transmission * 100.0).round(),
+                    }
+                })
+                .collect();
+
+            let eq = EquipmentView {
+                main_hand: a.equipment.main_hand.as_ref().map(|i| item_to_view(i, reg)),
+                off_hand: a.equipment.off_hand.as_ref().map(|i| item_to_view(i, reg)),
+                armour_pieces: a
+                    .equipment
+                    .armour
+                    .values()
+                    .map(|i| item_to_view(i, reg))
+                    .collect(),
+                cloak: a
+                    .equipment
+                    .accessories
+                    .get(&AccessorySlot::Cloak)
+                    .map(|i| item_to_view(i, reg)),
+                neck: a
+                    .equipment
+                    .accessories
+                    .get(&AccessorySlot::Neck)
+                    .map(|i| item_to_view(i, reg)),
+                belt: a
+                    .equipment
+                    .accessories
+                    .get(&AccessorySlot::Belt)
+                    .map(|i| item_to_view(i, reg)),
+                ring_left: a
+                    .equipment
+                    .accessories
+                    .get(&AccessorySlot::RingLeft)
+                    .map(|i| item_to_view(i, reg)),
+                ring_right: a
+                    .equipment
+                    .accessories
+                    .get(&AccessorySlot::RingRight)
+                    .map(|i| item_to_view(i, reg)),
+                focus: a
+                    .equipment
+                    .accessories
+                    .get(&AccessorySlot::Focus)
+                    .map(|i| item_to_view(i, reg)),
+                zone_summaries,
+                accessory_totals: a.equipment.accessory_totals(reg),
+                speed_penalty: a.equipment.speed_penalty(reg),
+                total_weight_g: a.equipment.total_weight_g(reg),
+                encumbrance: a.equipment.encumbrance_tier(reg).to_string(),
+                noise: a.equipment.noise_rating(reg),
+                arcane_interference: (a.equipment.arcane_interference(reg) * 100.0).round(),
+            };
+
+            let stance_def = reg.stances.get(&a.stance_id);
+            let stance_name = stance_def
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| a.stance_id.clone());
+            let stance_pose = derive_stance_pose(stance_def);
+
+            let incoming_attack = if a.is_alive() && a.can_active_guard(reg) {
+                state
+                    .actors
+                    .iter()
+                    .filter(|attacker| attacker.is_alive() && attacker.is_hostile_to(a))
+                    .filter_map(|attacker| {
+                        let pending = attacker.pending_attack.as_ref()?;
+                        (!pending.resolved
+                            && pending.impact_tick > state.world_tick
+                            && pending.target_ids.contains(&a.id))
+                        .then(|| (pending.impact_tick, attacker.footprint.center_f32()))
+                    })
+                    .min_by_key(|(impact_tick, _)| *impact_tick)
+            } else {
+                None
+            };
+            let auto_guarding = incoming_attack.is_some() && a.is_idle_at(state.world_tick);
+            let guarding = auto_guarding;
+            let (action_kind, action_start_tick, action_end_tick, action_target) = if auto_guarding
+            {
+                let (impact_tick, target) = incoming_attack.expect("incoming attack exists");
+                (
+                    ActorActionKind::Guard,
+                    state.world_tick,
+                    impact_tick.saturating_add(1),
+                    Some(target),
+                )
+            } else {
+                (
+                    a.action_kind,
+                    a.action_start_tick,
+                    a.action_end_tick,
+                    a.action_target,
+                )
+            };
+            let anim_state = if !a.is_alive() {
+                "dead".to_string()
+            } else if a.telegraph.is_some() {
+                "windup".to_string()
+            } else if a.is_staggered_at(state.world_tick) {
+                "staggered".to_string()
+            } else if auto_guarding {
+                "guard".to_string()
+            } else if a
+                .last_attack_tick
+                .is_some_and(|t| state.world_tick.saturating_sub(t) <= 135)
+            {
+                "attack".to_string()
+            } else {
+                "idle".to_string()
+            };
+
+            let light_level = if a.is_player {
+                1.0
+            } else if let Some(pfp) = player_fp {
+                let d = pfp.edge_distance(a.footprint) as f32;
+                (1.0 - d * 0.045).clamp(0.45, 1.0)
+            } else {
+                0.75
+            };
+
+            let mut visual_armour: Vec<EquippedVisualPiece> = a
+                .equipment
+                .armour
+                .values()
+                .filter_map(|inst| armour_visual_from_inst(inst, reg))
+                .collect();
+
+            let mut visual_cloak = a
+                .equipment
+                .accessories
+                .get(&AccessorySlot::Cloak)
+                .and_then(|inst| cloak_visual_from_inst(inst, reg));
+
+            // Preserve corpse visual armour/cloak after equipment has been dropped as loot
+            if !a.is_alive() && visual_armour.is_empty() && !a.corpse_armour_visuals.is_empty() {
+                for (zone_opt, def_id, mat_id) in &a.corpse_armour_visuals {
+                    let mat = reg.materials.get(mat_id);
+                    if let Some(_z) = zone_opt {
+                        if let Some(def) = reg.armour.get(def_id) {
+                            visual_armour.push(EquippedVisualPiece {
+                                zone: Some(def.zone),
+                                armour_class: def.armour_class,
+                                silhouette: def.silhouette.clone(),
+                                color_rgb: mat.map(|m| m.color_rgb).unwrap_or([160, 165, 175]),
+                                trim_rgb: mat.map(|m| m.trim_rgb).unwrap_or([110, 95, 78]),
+                                metalness: mat.map(|m| m.metalness).unwrap_or(0.0),
+                                roughness: mat.map(|m| m.roughness).unwrap_or(0.7),
+                            });
+                        }
+                    } else if visual_cloak.is_none() {
+                        if let Some(def) = reg.accessories.get(def_id) {
+                            if def.slot_kind == AccessoryKind::Cloak {
+                                visual_cloak = Some(EquippedVisualPiece {
+                                    zone: None,
+                                    armour_class: ArmourClass::Padded,
+                                    silhouette: def.silhouette.clone(),
+                                    color_rgb: mat.map(|m| m.color_rgb).unwrap_or([122, 94, 72]),
+                                    trim_rgb: mat.map(|m| m.trim_rgb).unwrap_or([205, 168, 92]),
+                                    metalness: mat.map(|m| m.metalness).unwrap_or(0.0),
+                                    roughness: mat.map(|m| m.roughness).unwrap_or(0.9),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            let visual_main_hand = a
+                .equipment
+                .main_hand
+                .as_ref()
+                .and_then(|i| weapon_visual_from_inst(i, reg, a.equipment.off_hand.is_some()));
+            let visual_off_hand = a
+                .equipment
+                .off_hand
+                .as_ref()
+                .and_then(|i| weapon_visual_from_inst(i, reg, true));
+
+            let quest_marker = if a.is_friendly_npc() {
+                let cur_site_id = state
+                    .world
+                    .as_ref()
+                    .and_then(|w| w.site_at(w.current_cell))
+                    .map(|s| s.id);
+                let mut marker: Option<String> = None;
+                for q in state.all_quest_defs(reg) {
+                    let st = state.quest_status(&q.id);
+                    let ready = state.is_quest_ready_to_turn_in(&q.id, reg);
+                    if let Some(QuestObjective::TalkToSiteNpc { site_id, npc_role }) = &q.objective {
+                        if st == QuestStatus::Active
+                            && Some(*site_id) == cur_site_id
+                            && npc_role == &a.role
+                        {
+                            marker = Some("ready".to_string());
+                            break;
+                        }
+                    }
+                    let giver_here = q.source_site_id.is_none() || q.source_site_id == cur_site_id;
+                    if giver_here && q.giver_role == a.role {
+                        if st != QuestStatus::Completed && ready {
+                            marker = Some("ready".to_string());
+                            break;
+                        } else if st == QuestStatus::NotStarted {
+                            marker = Some("available".to_string());
+                        } else if st == QuestStatus::Active && marker.is_none() {
+                            marker = Some("active".to_string());
+                        }
+                    }
+                }
+                marker
+            } else {
+                None
+            };
+
+            ActorView {
+                id: a.id,
+                name: a.name.clone(),
+                role: a.role.clone(),
+                faction: a.faction.clone(),
+                color_hex: a.color_hex.clone(),
+                is_player: a.is_player,
+                is_friendly_npc: a.is_friendly_npc(),
+                attackable_by_player: a.can_be_attacked_by_player(),
+                can_parley: !a.is_player
+                    && a.is_alive()
+                    && a.dialogue_id.is_some()
+                    && a.disposition != Disposition::Pacified
+                    && (a.is_friendly_npc() || !state.world_flags.contains("bloodstained")),
+                disposition: format!("{:?}", a.disposition),
+                alert_state: format!("{:?}", a.alert_state),
+                stealth_active: a.stealth_active,
+                vision_cone_tiles: if state.zone_id == ZoneId::Dungeon
+                    && !a.is_player
+                    && a.is_alive()
+                    && a.disposition == Disposition::Hostile
+                    && state.is_footprint_visible(a.footprint)
+                {
+                    compute_enemy_vision_cone(&state.grid, a, player_eff_stealth_lit, true)
+                } else {
+                    Vec::new()
+                },
+                hearing_range_tiles: if state.zone_id == ZoneId::Dungeon
+                    && !a.is_player
+                    && a.is_alive()
+                    && a.disposition == Disposition::Hostile
+                    && a.alert_state == AlertState::Unaware
+                    && state.is_footprint_visible(a.footprint)
+                {
+                    compute_enemy_hearing_range(&state.grid, a)
+                } else {
+                    Vec::new()
+                },
+                dialogue_id: a.dialogue_id.clone(),
+                quest_marker,
+                alive: a.is_alive(),
+                x: a.footprint.x,
+                y: a.footprint.y,
+                w: a.footprint.w,
+                h: a.footprint.h,
+                facing: a.facing,
+                hp: a.hp,
+                max_hp: a.max_hp,
+                stamina: a.stamina,
+                max_stamina: a.max_stamina,
+                stance_id: a.stance_id.clone(),
+                stance_name,
+                stance_pose,
+                anim_state,
+                guarding,
+                light_level,
+                light_radius: a.light_radius(reg),
+                model_id: a.model_id.clone(),
+                model_scale: a.model_scale,
+                mass_kg: a.mass_kg,
+                death_info: a.death_info.clone(),
+                palette_overrides: a.palette_overrides.clone(),
+                visual_armour,
+                visual_cloak,
+                visual_main_hand,
+                visual_off_hand,
+                staggered: a.is_staggered_at(state.world_tick),
+                bleed_turns: a.bleed_turns,
+                weapon_reach: a.weapon_reach(reg),
+                weapon_is_ranged: a
+                    .equipment
+                    .main_weapon_def(reg)
+                    .is_some_and(|w| w.is_ranged),
+                ammo_count: a
+                    .equipment
+                    .main_weapon_def(reg)
+                    .and_then(|w| w.ammo_type.as_deref())
+                    .map(|at| a.ammo_count_for_type(at, reg)),
+                weapon_silhouette: a
+                    .equipment
+                    .main_weapon_def(reg)
+                    .map(|w| w.silhouette.clone()),
+                attack_style: a.equipment.main_weapon_def(reg).map(|w| {
+                    w.attack_style
+                        .resolved(a.equipment.off_hand.is_some())
+                        .as_str()
+                        .to_string()
+                }),
+                action_start_tick,
+                action_end_tick,
+                action_kind,
+                action_from: a.action_from,
+                action_target,
+                base_speed: a.base_speed,
+                effective_speed: a.effective_speed(reg),
+                armour_speed_penalty: a.equipment.speed_penalty(reg),
+                move_cost_ticks: a.move_ticks(1, 0, false, reg),
+                attack_cost_ticks: a.attack_ticks(reg),
+                wait_cost_ticks: a.wait_ticks(),
+                next_act_tick: a.next_act_tick,
+                ticks_until_act: a.next_act_tick.saturating_sub(state.world_tick),
+                telegraph_tiles: a
+                    .telegraph
+                    .as_ref()
+                    .map(|t| t.target_tiles.clone())
+                    .unwrap_or_default(),
+                telegraph_name: a.telegraph.as_ref().map(|t| t.attack_name.clone()),
+                telegraph_ticks_until: a
+                    .telegraph
+                    .as_ref()
+                    .map(|t| t.executes_at_tick.saturating_sub(state.world_tick)),
+                equipment: eq,
+                inventory: a
+                    .inventory
+                    .iter_items()
+                    .map(|i| item_to_view(i, reg))
+                    .collect(),
+                inventory_grid: InventoryGridView {
+                    width: a.inventory.width,
+                    height: a.inventory.height,
+                    placements: a
+                        .inventory
+                        .placements
+                        .iter()
+                        .map(|p| GridPlacementView {
+                            x: p.x,
+                            y: p.y,
+                            w: p.w,
+                            h: p.h,
+                            item: item_to_view(&p.item, reg),
+                        })
+                        .collect(),
+                },
+                paperdoll_profile: PaperdollProfileView {
+                    model_id: a.model_id.clone(),
+                    available_zones: a.available_zones.clone(),
+                    available_sockets: a.available_sockets.clone(),
+                },
+            }
+        })
+        .collect();
+
+    let ground_items = state
+        .ground_items
+        .iter()
+        .map(|g| GroundItemView {
+            x: g.x,
+            y: g.y,
+            item: item_to_view(&g.item, reg),
+        })
+        .collect();
+
+    let decals = state
+        .decals
+        .iter()
+        .map(|(&(x, y), &kind)| DecalView {
+            x,
+            y,
+            kind: format!("{kind:?}"),
+        })
+        .collect();
+
+    let initiative_queue = state.initiative_queue(reg, 10);
+
+    let zone_id = match state.zone_id {
+        ZoneId::Village => "Village".to_string(),
+        ZoneId::Keep => "Keep".to_string(),
+        ZoneId::Frontier => "Frontier".to_string(),
+        ZoneId::World => "World".to_string(),
+        ZoneId::Dungeon => "Dungeon".to_string(),
+    };
+
+    let active_dialogue = state.active_dialogue.as_ref().and_then(|active| {
+        let dlg = state.get_dialogue_def(&active.dialogue_id, reg)?;
+        let node = dlg.find_node(&active.node_id)?;
+        let speaker_name = state
+            .actors
+            .iter()
+            .find(|a| a.id == active.npc_id)
+            .map(|a| a.name.clone())
+            .unwrap_or_else(|| dlg.speaker_title.clone());
+        let choices = state
+            .visible_choices_for_active_dialogue(reg)
+            .into_iter()
+            .map(|ch| {
+                let (skill_check_label, will_succeed, fail_consequence) =
+                    if let Some(ref sc) = ch.skill_check {
+                        let p_val = state
+                            .player()
+                            .map(|p| p.skill_value(sc.skill, reg))
+                            .unwrap_or(0);
+                        let red = sc
+                            .leverage_flag
+                            .as_deref()
+                            .filter(|fl| state.world_flags.contains(*fl))
+                            .map(|_| sc.leverage_reduction)
+                            .unwrap_or(0);
+                        let eff_dc = sc.dc.saturating_sub(red);
+                        let ok = p_val >= eff_dc;
+                        let sk_name = format!("{:?}", sc.skill).to_ascii_uppercase();
+                        let status = if ok { "PASS" } else { "FAIL" };
+                        let lbl = format!("{sk_name} {p_val}/{eff_dc} {status}");
+                        let fail_c = if sc.fail_effect.is_some() {
+                            Some("HOSTILE".to_string())
+                        } else {
+                            None
+                        };
+                        (Some(lbl), Some(ok), fail_c)
+                    } else {
+                        (None, None, None)
+                    };
+                DialogueChoiceView {
+                    id: ch.id.clone(),
+                    label: ch.label.clone(),
+                    skill_check_label,
+                    will_succeed,
+                    fail_consequence,
+                }
+            })
+            .collect();
+        Some(ActiveDialogueView {
+            npc_id: active.npc_id,
+            speaker_name,
+            speaker_title: dlg.speaker_title.clone(),
+            node_id: node.id.clone(),
+            text: node.text.clone(),
+            choices,
+        })
+    });
+
+    let all_quests = state.all_quest_defs(reg);
+    let quests: Vec<QuestView> = all_quests
+        .iter()
+        .map(|q| {
+            let st = state.quest_status(&q.id);
+            let ready = state.is_quest_ready_to_turn_in(&q.id, reg);
+            let status_str = match st {
+                QuestStatus::NotStarted => "NotStarted",
+                QuestStatus::Active => {
+                    if ready {
+                        "Ready"
+                    } else {
+                        "Active"
+                    }
+                }
+                QuestStatus::Completed => "Completed",
+            };
+            let summary = match st {
+                QuestStatus::NotStarted => q.summary_active.clone(),
+                QuestStatus::Active => {
+                    if ready {
+                        q.summary_ready.clone()
+                    } else {
+                        q.summary_active.clone()
+                    }
+                }
+                QuestStatus::Completed => q.summary_completed.clone(),
+            };
+            QuestView {
+                id: q.id.clone(),
+                title: q.title.clone(),
+                status: status_str.to_string(),
+                ready_to_turn_in: ready,
+                summary,
+                target_item_id: q.target_item_id.clone(),
+                source_site_id: q.source_site_id,
+                target_site_id: q.target_site_id,
+            }
+        })
+        .collect();
+
+    let world_map = state.world.as_ref().map(|world| {
+        let p_fp = state.player().map(|p| (p.footprint.x, p.footprint.y)).unwrap_or((0, 0));
+        let global = world.current_cell.to_global(p_fp.0, p_fp.1, world.chunk_size);
+        let site_marker = |sid: u32| -> Option<String> {
+            let mut m: Option<String> = None;
+            for q in &all_quests {
+                let st = state.quest_status(&q.id);
+                let ready = state.is_quest_ready_to_turn_in(&q.id, reg);
+                if st != QuestStatus::Completed && ready && q.source_site_id == Some(sid) {
+                    return Some("ready".to_string());
+                }
+                if st == QuestStatus::Active && q.target_site_id == Some(sid) {
+                    m = Some("active".to_string());
+                } else if st == QuestStatus::NotStarted
+                    && q.source_site_id == Some(sid)
+                    && m.is_none()
+                {
+                    m = Some("available".to_string());
+                }
+            }
+            m
+        };
+        let cells = world
+            .cells
+            .iter()
+            .map(|c| {
+                let site = c.site_id.and_then(|sid| world.site(sid));
+                MacroCellView {
+                    x: c.coord.x,
+                    y: c.coord.y,
+                    terrain: c.terrain.label().to_string(),
+                    road_mask: c.road_mask,
+                    site_id: c.site_id,
+                    site_kind: site.map(|s| match s.kind {
+                        SiteKind::Village => "Village".to_string(),
+                        SiteKind::Dungeon => "Dungeon".to_string(),
+                    }),
+                    site_name: site.map(|s| s.name.clone()),
+                    danger_band: c.danger_band,
+                    discovered: c.discovered,
+                    visited: c.visited,
+                    quest_marker: c.site_id.and_then(site_marker),
+                }
+            })
+            .collect();
+        let sites = world
+            .sites
+            .iter()
+            .map(|s| WorldSiteSummary {
+                id: s.id,
+                kind: match s.kind {
+                    SiteKind::Village => "Village".to_string(),
+                    SiteKind::Dungeon => "Dungeon".to_string(),
+                },
+                name: s.name.clone(),
+                x: s.coord.x,
+                y: s.coord.y,
+                danger_band: s.danger_band,
+                visited: world.cell(s.coord).is_some_and(|c| c.visited),
+                quest_marker: site_marker(s.id),
+            })
+            .collect();
+        WorldMapView {
+            width: world.width,
+            height: world.height,
+            chunk_size: world.chunk_size,
+            current_x: world.current_cell.x,
+            current_y: world.current_cell.y,
+            global_x: global.x,
+            global_y: global.y,
+            cells,
+            sites,
+        }
+    });
+
+    GameView {
+        seed: state.seed,
+        turn: state.turn,
+        world_tick: state.world_tick,
+        world_time_secs: format!("{:.2}s", state.world_tick as f64 / 100.0),
+        last_action_ticks: state.last_action_ticks,
+        state_hash: format!("{:016x}", state_hash(state)),
+        player_alive: state.player().is_some_and(|p| p.is_alive()),
+        zone_id,
+        is_outdoor: state.is_outdoor,
+        width: state.grid.width,
+        height: state.grid.height,
+        tiles,
+        building_ids: state.grid.building_ids.clone(),
+        surface_tags: state.grid.surfaces.clone(),
+        portals: state.portals.clone(),
+        static_meshes,
+        visible: state.visible.clone(),
+        explored: state.explored.clone(),
+        shadow_tiles: state.grid.shadow_tiles.clone(),
+        stealth_status,
+        player_effective_stealth,
+        actors,
+        ground_items,
+        decals,
+        props: state.props.clone(),
+        initiative_queue,
+        active_dialogue,
+        quests,
+        world_map,
+        region_name: state.region.region_name.clone(),
+        can_rest: state.can_player_rest(),
+        archetype_id: state.archetype_id.clone(),
+        doors: state.doors.values().cloned().collect(),
+        world_flags: state.world_flags.iter().cloned().collect(),
+        telemetry: state.telemetry.clone(),
+        victory: state.victory.clone(),
+        archetypes: reg
+            .playable_archetypes()
+            .into_iter()
+            .map(|c| ArchetypeView {
+                id: c.id.clone(),
+                role: c.role.clone(),
+                name: c.name.clone(),
+                label: c
+                    .archetype_label
+                    .clone()
+                    .unwrap_or_else(|| c.name.clone()),
+                summary: c.archetype_summary.clone().unwrap_or_default(),
+                combat_skill: c.combat_skill,
+                might_skill: c.might_skill,
+                stealth_skill: c.stealth_skill,
+                persuasion_skill: c.persuasion_skill,
+            })
+            .collect(),
+        needs_character_select: false,
+    }
+}

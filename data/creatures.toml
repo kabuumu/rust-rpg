@@ -421,3 +421,337 @@ mass_kg = 84.0
 tunic = [58, 108, 128]
 skin = [198, 156, 126]
 eye = [232, 224, 188]
+
+# =============================================================================
+# Dungeon Archetypes (Sunken Vault of Ironcrown)
+# =============================================================================
+
+[[creatures]]
+id = "archetype_murder_hobo"
+name = "Ironclad Marauder"
+role = "player_murder_hobo"
+faction = "player"
+archetype_label = "Murder-Hobo"
+archetype_summary = "Kills on sight and smashes locked doors. Cannot sneak or persuade."
+footprint_w = 2
+footprint_h = 2
+max_hp = 140
+max_stamina = 90
+base_speed = 98
+base_move_ticks = 55
+base_attack_ticks = 92
+vision_radius = 16
+ai_archetype = "PlayerControlled"
+combat_skill = 80
+might_skill = 90
+stealth_skill = 5
+persuasion_skill = 5
+perception_skill = 45
+aggression = 1.0
+default_stance = "balanced"
+main_hand = "battle_axe"
+off_hand = "heater_shield"
+equipped_armour = ["kettle_helm", "steel_cuirass", "plate_gauntlets", "mail_chausses", "sabatons"]
+equipped_accessories = ["iron_girdle"]
+inventory_items = ["raven_warhammer", "apothecary_tonic", "apothecary_tonic", "apothecary_tonic", "linen_bandage", "linen_bandage", "linen_bandage"]
+color_hex = "#d14b3f"
+model_id = "human"
+model_scale = 1.05
+mass_kg = 94.0
+
+[creatures.palette_overrides]
+tunic = [148, 38, 32]
+skin = [198, 150, 118]
+eye = [242, 212, 165]
+
+[[creatures]]
+id = "archetype_sneak_thief"
+name = "Shadow Cutthroat"
+role = "player_sneak_thief"
+faction = "player"
+archetype_label = "Sneak Thief"
+archetype_summary = "Slips past unseen, picks locks, and backstabs unaware foes."
+footprint_w = 2
+footprint_h = 2
+max_hp = 78
+max_stamina = 90
+base_speed = 116
+base_move_ticks = 48
+base_attack_ticks = 72
+vision_radius = 16
+ai_archetype = "PlayerControlled"
+combat_skill = 50
+might_skill = 25
+stealth_skill = 92
+persuasion_skill = 20
+perception_skill = 60
+aggression = 0.8
+default_stance = "gap_seeker"
+main_hand = "rondel_dagger"
+equipped_armour = ["hooded_mantle", "linen_gambeson", "padded_gloves", "padded_chausses", "leather_boots"]
+equipped_accessories = ["shadow_cloak"]
+inventory_items = ["hunting_bow", "iron_arrows", "linen_bandage", "linen_bandage", "apothecary_tonic"]
+color_hex = "#4f6d8f"
+model_id = "human"
+model_scale = 0.96
+mass_kg = 68.0
+
+[creatures.palette_overrides]
+tunic = [42, 54, 72]
+skin = [196, 158, 132]
+eye = [180, 228, 240]
+
+[[creatures]]
+id = "archetype_persuasive_pacifist"
+name = "Silver-Tongued Envoy"
+role = "player_pacifist"
+faction = "player"
+archetype_label = "Persuasive Pacifist"
+archetype_summary = "Completes the vault through parley and leverage without fighting."
+footprint_w = 2
+footprint_h = 2
+max_hp = 90
+max_stamina = 80
+base_speed = 104
+base_move_ticks = 52
+base_attack_ticks = 95
+vision_radius = 16
+ai_archetype = "PlayerControlled"
+combat_skill = 15
+might_skill = 15
+stealth_skill = 25
+persuasion_skill = 92
+perception_skill = 58
+aggression = 0.0
+default_stance = "balanced"
+equipped_armour = ["padded_coif", "linen_gambeson", "padded_chausses", "leather_boots"]
+equipped_accessories = ["heraldic_mantle", "envoy_signet", "oath_reliquary"]
+inventory_items = ["apothecary_tonic", "linen_bandage", "linen_bandage"]
+color_hex = "#d9b85f"
+model_id = "human"
+model_scale = 1.0
+mass_kg = 72.0
+
+[creatures.palette_overrides]
+tunic = [164, 132, 68]
+skin = [212, 174, 144]
+eye = [235, 226, 192]
+
+# =============================================================================
+# Sunken Vault of Ironcrown Cast (distinct dungeon_* roles)
+# =============================================================================
+
+[[creatures]]
+id = "dungeon_hermit"
+name = "Brother Corvus"
+role = "dungeon_hermit"
+faction = "neutral"
+dialogue_id = "dungeon_hermit"
+footprint_w = 2
+footprint_h = 2
+max_hp = 45
+max_stamina = 50
+base_speed = 88
+base_move_ticks = 60
+base_attack_ticks = 100
+vision_radius = 12
+ai_archetype = "FriendlyNpc"
+attackable_by_player = true
+combat_skill = 20
+might_skill = 25
+stealth_skill = 20
+persuasion_skill = 50
+perception_skill = 40
+aggression = 0.0
+default_stance = "balanced"
+equipped_armour = ["hooded_mantle", "linen_gambeson", "padded_chausses", "leather_boots"]
+inventory_items = ["linen_bandage"]
+color_hex = "#c9b37e"
+model_id = "human"
+model_scale = 0.98
+mass_kg = 68.0
+
+[creatures.palette_overrides]
+tunic = [110, 96, 68]
+skin = [208, 172, 146]
+eye = [225, 218, 190]
+
+[[creatures]]
+id = "dungeon_sentry"
+name = "Ironcrown Sentry"
+role = "dungeon_sentry"
+faction = "ironcrown_guard"
+dialogue_id = "vault_sentry_parley"
+footprint_w = 2
+footprint_h = 2
+max_hp = 34
+max_stamina = 55
+base_speed = 96
+base_move_ticks = 56
+base_attack_ticks = 92
+vision_radius = 11
+ai_archetype = "TacticalSoldier"
+combat_skill = 45
+might_skill = 50
+stealth_skill = 20
+persuasion_skill = 25
+perception_skill = 42
+aggression = 0.72
+default_stance = "balanced"
+main_hand = "bandit_shortsword"
+off_hand = "heater_shield"
+equipped_armour = ["linen_gambeson", "padded_coif", "padded_chausses", "leather_boots"]
+inventory_items = ["linen_bandage"]
+color_hex = "#b85c4a"
+model_id = "human"
+model_scale = 0.98
+mass_kg = 74.0
+
+[creatures.palette_overrides]
+tunic = [128, 52, 46]
+skin = [190, 146, 118]
+eye = [228, 214, 172]
+
+[[creatures]]
+id = "dungeon_patrol"
+name = "Cloister Stalker"
+role = "dungeon_patrol"
+faction = "ironcrown_guard"
+dialogue_id = "vault_sentry_parley"
+footprint_w = 2
+footprint_h = 2
+max_hp = 38
+max_stamina = 60
+base_speed = 98
+base_move_ticks = 58
+base_attack_ticks = 90
+vision_radius = 10
+ai_archetype = "TacticalSoldier"
+combat_skill = 48
+might_skill = 45
+stealth_skill = 40
+persuasion_skill = 25
+perception_skill = 45
+aggression = 0.75
+default_stance = "balanced"
+main_hand = "bandit_shortsword"
+off_hand = "heater_shield"
+equipped_armour = ["linen_gambeson", "padded_coif", "padded_chausses", "leather_boots"]
+inventory_items = ["iron_signet_ring"]
+color_hex = "#9a525e"
+model_id = "human"
+model_scale = 0.99
+mass_kg = 75.0
+
+[creatures.palette_overrides]
+tunic = [98, 46, 58]
+skin = [184, 142, 116]
+eye = [224, 206, 170]
+
+[[creatures]]
+id = "dungeon_captain"
+name = "Ironcrown Captain"
+role = "dungeon_captain"
+faction = "ironcrown_guard"
+dialogue_id = "vault_captain_parley"
+footprint_w = 2
+footprint_h = 2
+max_hp = 56
+max_stamina = 65
+base_speed = 88
+base_move_ticks = 58
+base_attack_ticks = 95
+vision_radius = 12
+ai_archetype = "TacticalSoldier"
+combat_skill = 52
+might_skill = 68
+stealth_skill = 15
+persuasion_skill = 35
+perception_skill = 50
+aggression = 0.72
+default_stance = "balanced"
+main_hand = "battle_axe"
+off_hand = "heater_shield"
+equipped_armour = ["kettle_helm", "steel_cuirass", "padded_gloves", "mail_chausses", "leather_boots"]
+equipped_accessories = ["heraldic_mantle"]
+inventory_items = ["apothecary_tonic"]
+color_hex = "#c94a38"
+model_id = "human"
+model_scale = 1.07
+mass_kg = 92.0
+
+[creatures.palette_overrides]
+tunic = [142, 34, 34]
+skin = [180, 134, 104]
+eye = [238, 198, 142]
+
+[[creatures]]
+id = "dungeon_quartermaster"
+name = "Quartermaster Hark"
+role = "dungeon_quartermaster"
+faction = "ironcrown_guard"
+dialogue_id = "vault_quartermaster_parley"
+footprint_w = 2
+footprint_h = 2
+max_hp = 42
+max_stamina = 58
+base_speed = 92
+base_move_ticks = 58
+base_attack_ticks = 94
+vision_radius = 11
+ai_archetype = "TacticalSoldier"
+combat_skill = 42
+might_skill = 45
+stealth_skill = 25
+persuasion_skill = 55
+perception_skill = 45
+aggression = 0.65
+default_stance = "balanced"
+main_hand = "bandit_shortsword"
+equipped_armour = ["linen_gambeson", "padded_chausses", "leather_boots"]
+equipped_accessories = ["apothecary_belt"]
+inventory_items = ["apothecary_tonic"]
+color_hex = "#b8904a"
+model_id = "human"
+model_scale = 1.0
+mass_kg = 78.0
+
+[creatures.palette_overrides]
+tunic = [126, 94, 46]
+skin = [196, 152, 120]
+eye = [232, 220, 182]
+
+[[creatures]]
+id = "dungeon_warlord"
+name = "Warlord Varek"
+role = "dungeon_warlord"
+faction = "ironcrown"
+dialogue_id = "boss_varek_parley"
+footprint_w = 4
+footprint_h = 4
+max_hp = 140
+max_stamina = 95
+base_speed = 68
+base_move_ticks = 75
+base_attack_ticks = 145
+vision_radius = 13
+ai_archetype = "TelegraphedBrute"
+combat_skill = 35
+might_skill = 95
+stealth_skill = 5
+persuasion_skill = 40
+perception_skill = 48
+aggression = 0.95
+default_stance = "overhead_heavy"
+main_hand = "ogre_greatclub"
+equipped_armour = ["padded_chausses", "steel_cuirass"]
+inventory_items = ["steel_greaves", "oath_reliquary"]
+color_hex = "#69a653"
+model_id = "ogre"
+model_scale = 1.0
+mass_kg = 340.0
+
+[creatures.palette_overrides]
+skin = [104, 126, 88]
+loincloth = [78, 42, 38]
+eye = [245, 178, 56]

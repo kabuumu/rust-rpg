@@ -42,6 +42,7 @@
   const TEX_BARK = 9;
   const TEX_FOLIAGE = 10;
   const TEX_METAL = 11;
+  const TEX_DITHER_OVERLAY = 12;
 
   const TEX_NAME_TO_ID = {
     brick: TEX_BRICK,
@@ -1991,6 +1992,13 @@
       if (res.surfClass !== SURF_EMISSIVE && bp.shade_variation) {
         res.rgb = applyShadeVariation(res.rgb, bp.shade_variation, opts.tileHashVal || 0, opts.wallNeighbors || 0);
       }
+      if (opts.shadowTile && res.surfClass !== SURF_EMISSIVE) {
+        res.rgb = [
+          Math.max(14, Math.round(res.rgb[0] * 0.50)),
+          Math.max(18, Math.round(res.rgb[1] * 0.56)),
+          Math.max(30, Math.round(res.rgb[2] * 0.78)),
+        ];
+      }
       return res;
     };
 
@@ -2234,10 +2242,16 @@
           mb.addFlatRect(x, 0.0, y, x + 1, y + 1, baseCol);
           mb.texId = TEX_NONE;
         } else if (floorBp) {
+          const isShadowFloor = Boolean(
+            Array.isArray(state.shadow_tiles)
+            && state.shadow_tiles.length > idx
+            && state.shadow_tiles[idx]
+          );
           appendTileBlueprintMesh(mb, floorBp, mat4Translate(mat4Identity(), cx, 0, cz), visVal, {
             tileHashVal: th,
             wallNeighbors,
             paletteOverrides: floorMap.palette_overrides,
+            shadowTile: isShadowFloor,
           });
         }
 
@@ -2305,12 +2319,17 @@
               if (sameS) {
                 dMat = mat4RotateY(dMat, Math.PI * 0.5);
               }
+              const dInfo = Array.isArray(state.doors)
+                ? state.doors.find((d) => d.door_id === did)
+                : null;
+              const isLocked = Boolean(dInfo && dInfo.locked && !dInfo.broken && !open);
               hingedDoors.push({
                 doorId: did,
                 tileModelId: dMap.tile_model_id,
                 mat: dMat,
                 vis: visVal,
                 open,
+                locked: isLocked,
                 paletteOverrides: dMap.palette_overrides,
               });
             }
@@ -2695,7 +2714,7 @@
     }
   }
 
-  function buildDynamicScene(state, envData, hoverTile, displayTick, animOverrides, mouseIntent, liveDeathIds) {
+  function buildDynamicScene(state, envData, hoverTile, displayTick, animOverrides, mouseIntent, liveDeathIds, showVisionCones, activeNoiseWaves, waveNowMs) {
     const mb = new MeshBuilder();
     const w = state.width;
     const h = state.height;
@@ -2785,6 +2804,17 @@
         stateBlend: { from: "closed", to: "open", t },
         paletteOverrides: door.paletteOverrides,
       });
+      if (door.locked && !door.open && door.vis >= 0.7) {
+        const pulse = 0.75 + 0.25 * Math.sin(nowMs * 0.005 + door.doorId);
+        collectedLights.push({
+          x: door.mat[12],
+          y: 0.92,
+          z: door.mat[14],
+          color: [0.95 * pulse, 0.72 * pulse, 0.25 * pulse],
+          radius: 1.35,
+          flicker: 0.0,
+        });
+      }
     }
 
     // 1c. Static Quaternius .gltf Architecture, Props & Nature (with indoor Dual Cutaway)
@@ -2848,18 +2878,8 @@
       }
     }
 
-    // 2. Telegraph Danger Zones
-    mb.visState = 1.0;
-    mb.surfaceClass = SURF_EMISSIVE;
-    const pulseCol = (Math.floor(curTick / 16) % 2 === 0) ? [235, 76, 44] : [255, 152, 48];
-    for (const a of state.actors) {
-      if (!a.alive || !a.telegraph_tiles || a.telegraph_tiles.length === 0) continue;
-      for (const [tx, ty] of a.telegraph_tiles) {
-        mb.addFlatRect(tx + 0.08, 0.025, ty + 0.08, tx + 0.92, ty + 0.92, pulseCol);
-      }
-    }
-
-    // 3. Context-Aware 3D Floor Preview (Move footprint + arrow, Attack reticle + strike chevron, Door/Pickup/Blocked)
+    // 2. Soft Guard Vision Cones (gated by Sneak or Shift/Alt) & Telegraph Danger Zones
+    // Natural shadow tiles are rendered directly as cool, darkened flagstones in buildStaticEnvironment.
     const addFloorBrackets = (fx, fz, fw, fh, col, b = 0.06, leg = 0.28, yOff = 0.03) => {
       const x0 = fx + 0.05, x1 = fx + fw - 0.05;
       const z0 = fz + 0.05, z1 = fz + fh - 0.05;
@@ -2873,6 +2893,141 @@
       mb.addFlatRect(x1 - t, yOff, z1 - b, x1, z1, col);
       mb.addFlatRect(x1 - b, yOff, z1 - t, x1, z1, col);
     };
+
+    mb.visState = 1.0;
+    mb.surfaceClass = SURF_EMISSIVE;
+    if (
+      hoverTile
+      && Array.isArray(state.shadow_tiles)
+      && state.visible
+      && hoverTile.x >= 0 && hoverTile.y >= 0
+      && hoverTile.x < w && hoverTile.y < h
+    ) {
+      const hIdx = hoverTile.y * w + hoverTile.x;
+      if (state.shadow_tiles[hIdx] && state.visible[hIdx]) {
+        addFloorBrackets(hoverTile.x, hoverTile.y, 1, 1, [118, 138, 214], 0.055, 0.28, 0.026);
+      }
+    }
+
+    const pForCones = state.actors.find((a) => a.is_player);
+    const isStealth = Boolean(pForCones && pForCones.stealth_active);
+    const waves = Array.isArray(activeNoiseWaves) ? activeNoiseWaves : [];
+    const curNowMs = (waveNowMs !== undefined && waveNowMs !== null) ? waveNowMs : nowMs;
+    const hasActiveWaves = waves.length > 0;
+    const showNoise = Boolean(isStealth || waves.some((wv) => wv.triggeredStealthBreak));
+    const shouldShowCones = Boolean(showVisionCones || showNoise);
+    if (shouldShowCones) {
+      const edgeW = 0.05;
+      const coneFillCol = [212, 162, 66];
+      const coneEdgeCol = [232, 182, 82];
+      const tileSet = new Set();
+      const tiles = [];
+      for (const a of state.actors) {
+        if (!a.alive) continue;
+        const lists = showNoise
+          ? [a.vision_cone_tiles, a.hearing_range_tiles]
+          : [a.vision_cone_tiles];
+        for (const list of lists) {
+          if (!Array.isArray(list)) continue;
+          for (const [tx, ty] of list) {
+            if (state.visible && !state.visible[ty * w + tx]) continue;
+            const key = `${tx},${ty}`;
+            if (!tileSet.has(key)) {
+              tileSet.add(key);
+              tiles.push([tx, ty]);
+            }
+          }
+        }
+      }
+      if (tiles.length > 0) {
+        // Soft Bayer-dithered amber interior fill so flagstones remain clearly visible underneath
+        mb.texId = TEX_DITHER_OVERLAY;
+        for (const [tx, ty] of tiles) {
+          mb.addFlatRect(tx + 0.02, 0.016, ty + 0.02, tx + 0.98, ty + 0.98, coneFillCol);
+        }
+        mb.texId = TEX_NONE;
+        // Crisp thin outer perimeter outline only along exposed edges of the combined danger zone
+        for (const [tx, ty] of tiles) {
+          if (!tileSet.has(`${tx},${ty - 1}`)) {
+            mb.addFlatRect(tx + 0.02, 0.020, ty + 0.02, tx + 0.98, ty + 0.02 + edgeW, coneEdgeCol);
+          }
+          if (!tileSet.has(`${tx},${ty + 1}`)) {
+            mb.addFlatRect(tx + 0.02, 0.020, ty + 0.98 - edgeW, tx + 0.98, ty + 0.98, coneEdgeCol);
+          }
+          if (!tileSet.has(`${tx - 1},${ty}`)) {
+            mb.addFlatRect(tx + 0.02, 0.020, ty + 0.02, tx + 0.02 + edgeW, ty + 0.98, coneEdgeCol);
+          }
+          if (!tileSet.has(`${tx + 1},${ty}`)) {
+            mb.addFlatRect(tx + 0.98 - edgeW, 0.020, ty + 0.02, tx + 0.98, ty + 0.98, coneEdgeCol);
+          }
+        }
+      }
+    }
+    if (showNoise && hasActiveWaves) {
+      const pxSize = 0.20;
+      const halfBand = pxSize * 0.62;
+      for (const wave of waves) {
+        const t = Math.max(0, Math.min(1, (curNowMs - wave.startMs) / Math.max(1, wave.durationMs)));
+        if (t >= 1) continue;
+        const progress = 1 - (1 - t) * (1 - t);
+        const r = Math.max(0.35, progress * (wave.radius + 0.6));
+        const rOuter = r + halfBand;
+        const rInner = Math.max(0, r - halfBand);
+        const rOuterSq = rOuter * rOuter;
+        const rInnerSq = rInner * rInner;
+        const ox = wave.originX;
+        const oz = wave.originZ;
+        const sy0 = Math.floor((oz - rOuter) / pxSize);
+        const sy1 = Math.ceil((oz + rOuter) / pxSize);
+        const sx0 = Math.floor((ox - rOuter) / pxSize);
+        const sx1 = Math.ceil((ox + rOuter) / pxSize);
+        const vol = typeof wave.volume === "number" ? wave.volume : 100;
+        const isWhisper = vol <= 12;
+        const isSoft = vol <= 35;
+        const useDither = isWhisper || isSoft || t > 0.55;
+        mb.texId = useDither ? TEX_DITHER_OVERLAY : TEX_NONE;
+        const ringCol = isWhisper
+          ? [168, 178, 198]
+          : isSoft
+            ? [214, 206, 168]
+            : (t > 0.55 ? [228, 206, 140] : [248, 236, 186]);
+        for (let sy = sy0; sy <= sy1; sy++) {
+          const cz = sy * pxSize + pxSize * 0.5;
+          const dz = cz - oz;
+          const dzSq = dz * dz;
+          if (dzSq > rOuterSq) continue;
+          for (let sx = sx0; sx <= sx1; sx++) {
+            const cx = sx * pxSize + pxSize * 0.5;
+            const dx = cx - ox;
+            const dSq = dx * dx + dzSq;
+            if (dSq > rOuterSq || dSq < rInnerSq) continue;
+            const tx = Math.floor(cx);
+            const ty = Math.floor(cz);
+            if (tx < 0 || ty < 0 || tx >= w || ty >= h) continue;
+            if (wave.tileSet && !wave.tileSet.has(`${tx},${ty}`)) continue;
+            if (visible && !visible[ty * w + tx]) continue;
+            mb.addFlatRect(
+              sx * pxSize,
+              0.028,
+              sy * pxSize,
+              (sx + 1) * pxSize,
+              (sy + 1) * pxSize,
+              ringCol
+            );
+          }
+        }
+        mb.texId = TEX_NONE;
+      }
+    }
+    const pulseCol = (Math.floor(curTick / 16) % 2 === 0) ? [235, 76, 44] : [255, 152, 48];
+    for (const a of state.actors) {
+      if (!a.alive || !a.telegraph_tiles || a.telegraph_tiles.length === 0) continue;
+      for (const [tx, ty] of a.telegraph_tiles) {
+        mb.addFlatRect(tx + 0.08, 0.025, ty + 0.08, tx + 0.92, ty + 0.92, pulseCol);
+      }
+    }
+
+    // 3. Context-Aware 3D Floor Preview (Move footprint + arrow, Attack reticle + strike chevron, Door/Pickup/Blocked)
 
     const addFloorArrow = (ax, az, dx, dy, col, tipCol) => {
       if (dx === 0 && dy === 0) return;
@@ -3567,6 +3722,29 @@
     int texId = int(floor(vMatProps.w + 0.5));
 
     if (surfClass > 2.5) {
+      if (texId == 12) {
+        int bx = int(mod(floor(gl_FragCoord.x), 4.0));
+        int by = int(mod(floor(gl_FragCoord.y), 4.0));
+        int bidx = bx + by * 4;
+        float bval = 0.0;
+        if (bidx == 0) bval = 0.0;
+        else if (bidx == 1) bval = 8.0;
+        else if (bidx == 2) bval = 2.0;
+        else if (bidx == 3) bval = 10.0;
+        else if (bidx == 4) bval = 12.0;
+        else if (bidx == 5) bval = 4.0;
+        else if (bidx == 6) bval = 14.0;
+        else if (bidx == 7) bval = 6.0;
+        else if (bidx == 8) bval = 3.0;
+        else if (bidx == 9) bval = 11.0;
+        else if (bidx == 10) bval = 1.0;
+        else if (bidx == 11) bval = 9.0;
+        else if (bidx == 12) bval = 15.0;
+        else if (bidx == 13) bval = 7.0;
+        else if (bidx == 14) bval = 13.0;
+        else bval = 5.0;
+        if ((bval + 0.5) / 16.0 > 0.26) discard;
+      }
       outAlbedoMetal = vec4(vColor, 1.0);
       outNormDepth = vec4(n * 0.5 + 0.5, vLinearDepth);
       return;
@@ -4549,7 +4727,10 @@
         opts.displayTick !== undefined ? opts.displayTick : state.world_tick,
         opts.animOverrides,
         opts.mouseIntent,
-        opts.liveDeathIds
+        opts.liveDeathIds,
+        opts.showVisionCones,
+        opts.activeNoiseWaves,
+        opts.nowMs
       );
 
       const p = state.actors.find((a) => a.is_player);

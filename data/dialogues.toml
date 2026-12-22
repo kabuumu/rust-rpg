@@ -198,3 +198,327 @@ text = "Straight north through the Guardroom, then through the Barracks to the n
 [[dialogues.nodes.choices]]
 id = "warden_path_bye"
 label = "Got it. Heading in."
+
+# =============================================================================
+# Sunken Vault of Ironcrown — Reactive Archetype & Parley Dialogues
+# =============================================================================
+
+[[dialogues]]
+id = "dungeon_hermit"
+speaker_title = "Brother Corvus - Keeper of the Antechamber"
+
+[[dialogues.nodes]]
+id = "hermit_intro_learned"
+text = "You already carry Warlord Varek's Iron Oath in your journal. Keep your hands clean, envoy, and use what you have learned."
+entry_condition = { kind = "FlagSet", flag = "learned_boss_secret" }
+
+[[dialogues.nodes.choices]]
+id = "ask_watchword_again"
+label = "Share the watchword for the Ironcrown sentries."
+next_node = "hermit_watchword"
+condition = { kind = "FlagNotSet", flag = "learned_watchword" }
+effect = { kind = "SetFlag", flag = "learned_watchword" }
+
+[[dialogues.nodes.choices]]
+id = "hermit_heal_learned"
+label = "Tend my wounds before I go on."
+next_node = "hermit_healed"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "hermit_bye_learned"
+label = "Thank you, Brother."
+
+[[dialogues.nodes]]
+id = "hermit_intro"
+text = "Peace, traveler. Beyond this oak door waits the Sunken Vault. If you seek the Ironcrown Seal without spilling blood, take these truths with you."
+
+[[dialogues.nodes.choices]]
+id = "ask_watchword"
+label = "Share the watchword for the Ironcrown sentries."
+next_node = "hermit_watchword"
+condition = { kind = "FlagNotSet", flag = "learned_watchword" }
+effect = { kind = "SetFlag", flag = "learned_watchword" }
+
+[[dialogues.nodes.choices]]
+id = "ask_boss_secret"
+label = "Tell me about Warlord Varek's oath."
+next_node = "hermit_secret"
+condition = { kind = "FlagNotSet", flag = "learned_boss_secret" }
+effect = { kind = "SetFlag", flag = "learned_boss_secret" }
+
+[[dialogues.nodes.choices]]
+id = "hermit_heal"
+label = "Tend my wounds before I go on."
+next_node = "hermit_healed"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "hermit_bye"
+label = "Thank you, Brother."
+
+[[dialogues.nodes]]
+id = "hermit_watchword"
+text = "Say 'Ashen Crown' to the Watchpost Sentry and Quartermaster Hark in the east wing. It lowers their guard."
+
+[[dialogues.nodes.choices]]
+id = "watchword_ask_secret"
+label = "And Warlord Varek's oath?"
+next_node = "hermit_secret"
+condition = { kind = "FlagNotSet", flag = "learned_boss_secret" }
+effect = { kind = "SetFlag", flag = "learned_boss_secret" }
+
+[[dialogues.nodes.choices]]
+id = "watchword_bye"
+label = "I will remember it."
+
+[[dialogues.nodes]]
+id = "hermit_secret"
+text = "Varek swore never to lock the Seal against a sworn envoy who bears peace. Remind him of the Iron Oath and his axe will fall."
+
+[[dialogues.nodes.choices]]
+id = "secret_ask_watchword"
+label = "Also give me the sentry watchword."
+next_node = "hermit_watchword"
+condition = { kind = "FlagNotSet", flag = "learned_watchword" }
+effect = { kind = "SetFlag", flag = "learned_watchword" }
+
+[[dialogues.nodes.choices]]
+id = "secret_bye"
+label = "Wise counsel. Farewell."
+
+[[dialogues.nodes]]
+id = "hermit_healed"
+text = "Warm tea and clean linen. Walk softly under the vault stones."
+
+[[dialogues.nodes.choices]]
+id = "hermit_healed_bye"
+label = "Grateful, Brother."
+
+[[dialogues]]
+id = "vault_sentry_parley"
+speaker_title = "Ironcrown Sentry"
+
+[[dialogues.nodes]]
+id = "sentry_bloodstained"
+text = "Blood on your cloak! You butchered someone in the dark. No more talk — draw steel!"
+entry_condition = { kind = "FlagSet", flag = "bloodstained" }
+
+[[dialogues.nodes.choices]]
+id = "sentry_blood_fight"
+label = "So be it."
+effect = { kind = "ProvokeSpeakerFaction" }
+
+[[dialogues.nodes]]
+id = "sentry_parley"
+text = "Halt! Name your business in the Watchpost before I sound the iron horn."
+
+[[dialogues.nodes.choices]]
+id = "sentry_persuade_watchword"
+label = "'Ashen Crown.' Lower your blade - I am an envoy seeking quiet passage."
+next_node = "sentry_pacified"
+condition = { kind = "FlagSet", flag = "learned_watchword" }
+effect = { kind = "PacifySpeakerFaction" }
+skill_check = { skill = "Persuasion", dc = 105, leverage_flag = "learned_watchword", leverage_reduction = 20, fail_node = "sentry_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
+id = "sentry_persuade"
+label = "Lower your blade. I am an envoy seeking quiet passage."
+next_node = "sentry_pacified"
+effect = { kind = "PacifySpeakerFaction" }
+skill_check = { skill = "Persuasion", dc = 105, fail_node = "sentry_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
+id = "sentry_step_back"
+label = "Step back slowly."
+
+[[dialogues.nodes]]
+id = "sentry_pacified"
+text = "Easy now... you know the signs. Pass cleanly, envoy. I saw nothing."
+
+[[dialogues.nodes.choices]]
+id = "sentry_pacified_bye"
+label = "Safe watch, friend."
+
+[[dialogues.nodes]]
+id = "sentry_failed"
+text = "Smooth words won't fool me! Guards, intruder!"
+
+[[dialogues.nodes.choices]]
+id = "sentry_failed_bye"
+label = "Stand clear!"
+
+[[dialogues]]
+id = "vault_quartermaster_parley"
+speaker_title = "Quartermaster Hark - Tribute Keeper"
+
+[[dialogues.nodes]]
+id = "hark_bloodstained"
+text = "I smell fresh blood on you! The Gallery Gate stays sealed — bleed for it!"
+entry_condition = { kind = "FlagSet", flag = "bloodstained" }
+
+[[dialogues.nodes.choices]]
+id = "hark_blood_fight"
+label = "Open the gate or fall."
+effect = { kind = "ProvokeSpeakerFaction" }
+
+[[dialogues.nodes]]
+id = "hark_parley"
+text = "Only tribute or a royal writ opens the Gallery Gate to Varek's throne room. What do you bring?"
+
+[[dialogues.nodes.choices]]
+id = "hark_persuade_watchword"
+label = "'Ashen Crown.' Grant safe passage and the Tribute Ledger - Varek expects an envoy."
+next_node = "hark_pacified"
+condition = { kind = "FlagSet", flag = "learned_watchword" }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 8 }, { kind = "SetFlag", flag = "tribute_ledger" }] }
+skill_check = { skill = "Persuasion", dc = 110, leverage_flag = "learned_watchword", leverage_reduction = 20, fail_node = "hark_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
+id = "hark_persuade"
+label = "Grant safe passage and the Tribute Ledger - Varek expects an envoy."
+next_node = "hark_pacified"
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 8 }, { kind = "SetFlag", flag = "tribute_ledger" }] }
+skill_check = { skill = "Persuasion", dc = 110, fail_node = "hark_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
+id = "hark_step_back"
+label = "Step back."
+
+[[dialogues.nodes]]
+id = "hark_pacified"
+text = "Take the ledger copy and step through. I've drawn the bolt on the Tribute Gallery Gate."
+
+[[dialogues.nodes.choices]]
+id = "hark_pacified_bye"
+label = "Much obliged, Quartermaster."
+
+[[dialogues.nodes]]
+id = "hark_failed"
+text = "No writ, no passage! Keep your silver tongue out of my vault!"
+
+[[dialogues.nodes.choices]]
+id = "hark_failed_bye"
+label = "Then we are done talking."
+
+[[dialogues]]
+id = "vault_captain_parley"
+speaker_title = "Ironcrown Captain"
+
+[[dialogues.nodes]]
+id = "cap_bloodstained"
+text = "You spilled blood in my halls! Face my axe!"
+entry_condition = { kind = "FlagSet", flag = "bloodstained" }
+
+[[dialogues.nodes.choices]]
+id = "cap_blood_fight"
+label = "Come on then!"
+effect = { kind = "ProvokeSpeakerFaction" }
+
+[[dialogues.nodes]]
+id = "cap_parley"
+text = "The Iron Garrison Gate stays barred by Warlord's order. Speak fast."
+
+[[dialogues.nodes.choices]]
+id = "cap_persuade_watchword"
+label = "'Ashen Crown.' Stand your garrison down - I am an envoy seeking Warlord Varek."
+next_node = "cap_pacified"
+condition = { kind = "FlagSet", flag = "learned_watchword" }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 5 }] }
+skill_check = { skill = "Persuasion", dc = 115, leverage_flag = "learned_watchword", leverage_reduction = 20, fail_node = "cap_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
+id = "cap_persuade_ledger"
+label = "Stand your garrison down - here is Quartermaster Hark's Tribute Ledger."
+next_node = "cap_pacified"
+condition = { kind = "FlagSet", flag = "tribute_ledger" }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 5 }] }
+skill_check = { skill = "Persuasion", dc = 115, leverage_flag = "tribute_ledger", leverage_reduction = 25, fail_node = "cap_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
+id = "cap_persuade"
+label = "Stand your garrison down - I am an envoy seeking Warlord Varek."
+next_node = "cap_pacified"
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 5 }] }
+skill_check = { skill = "Persuasion", dc = 115, fail_node = "cap_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
+id = "cap_step_back"
+label = "Step back."
+
+[[dialogues.nodes]]
+id = "cap_pacified"
+text = "The ledger checks out. Gate #5 is unbarred — walk carefully before the Warlord."
+
+[[dialogues.nodes.choices]]
+id = "cap_pacified_bye"
+label = "Well met, Captain."
+
+[[dialogues.nodes]]
+id = "cap_failed"
+text = "Enough talk! Hold the gate!"
+
+[[dialogues.nodes.choices]]
+id = "cap_failed_bye"
+label = "Very well."
+
+[[dialogues]]
+id = "boss_varek_parley"
+speaker_title = "Warlord Varek - Keeper of the Seal"
+
+[[dialogues.nodes]]
+id = "varek_bloodstained"
+text = "You reek of my dead guards and the hermit's blood! No oath binds me to a butcher!"
+entry_condition = { kind = "FlagSet", flag = "bloodstained" }
+
+[[dialogues.nodes.choices]]
+id = "varek_blood_fight"
+label = "Enough talk — die!"
+effect = { kind = "ProvokeSpeaker" }
+
+[[dialogues.nodes]]
+id = "varek_parley"
+text = "Hold, small one! You enter Ironcrown Throne uninvited. One breath to say why my greatclub should not flatten you."
+
+[[dialogues.nodes.choices]]
+id = "varek_invoke_oath"
+label = "Honor the Iron Oath: you swore never to bar a peaceful envoy."
+next_node = "varek_pacified"
+condition = { kind = "FlagSet", flag = "learned_boss_secret" }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeaker" }, { kind = "UnlockDoor", door_id = 9 }, { kind = "SetFlag", flag = "boss_persuaded" }] }
+skill_check = { skill = "Persuasion", dc = 115, leverage_flag = "learned_boss_secret", leverage_reduction = 25, fail_node = "varek_failed", fail_effect = { kind = "ProvokeSpeaker" } }
+
+[[dialogues.nodes.choices]]
+id = "varek_present_ledger"
+label = "Present Quartermaster Hark's Tribute Ledger and claim the Seal peacefully."
+next_node = "varek_pacified"
+condition = { kind = "FlagSet", flag = "tribute_ledger" }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeaker" }, { kind = "UnlockDoor", door_id = 9 }, { kind = "SetFlag", flag = "boss_persuaded" }] }
+skill_check = { skill = "Persuasion", dc = 115, leverage_flag = "tribute_ledger", leverage_reduction = 25, fail_node = "varek_failed", fail_effect = { kind = "ProvokeSpeaker" } }
+
+[[dialogues.nodes.choices]]
+id = "varek_bluff"
+label = "Appeal to reason without oath or writ - let me claim the Seal."
+next_node = "varek_pacified"
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeaker" }, { kind = "UnlockDoor", door_id = 9 }, { kind = "SetFlag", flag = "boss_persuaded" }] }
+skill_check = { skill = "Persuasion", dc = 120, fail_node = "varek_failed", fail_effect = { kind = "ProvokeSpeaker" } }
+
+[[dialogues.nodes.choices]]
+id = "varek_step_back"
+label = "Step back."
+
+[[dialogues.nodes]]
+id = "varek_pacified"
+text = "You speak the old Iron Oath with clean hands... Rare. I yield the Vault Gate. Take the Ironcrown Seal in peace."
+
+[[dialogues.nodes.choices]]
+id = "varek_pacified_bye"
+label = "Honor to you, Warlord Varek."
+
+[[dialogues.nodes]]
+id = "varek_failed"
+text = "Lies and weak chatter! Ironcrown answers only to steel!"
+
+[[dialogues.nodes.choices]]
+id = "varek_failed_bye"
+label = "Stand ready!"

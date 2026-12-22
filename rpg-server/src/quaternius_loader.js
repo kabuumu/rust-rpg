@@ -776,7 +776,10 @@
       if (this.loadingPromise) return this.loadingPromise;
       this.loadingPromise = (async () => {
         try {
-          const mRes = await fetch("/assets/quaternius/quaternius_manifest.json");
+          const manifestUrl = (typeof window !== "undefined" && window.ASSET_MANIFEST_URL)
+            ? window.ASSET_MANIFEST_URL
+            : "/assets/quaternius/quaternius_manifest.json";
+          const mRes = await fetch(manifestUrl);
           if (!mRes.ok) throw new Error(`Manifest fetch failed: ${mRes.status}`);
           this.manifest = await mRes.json();
 
@@ -800,7 +803,7 @@
           }
 
           const [animBank, ...loaded] = await Promise.all([
-            loadAnimations(this.manifest.animations),
+            this.manifest.animations ? loadAnimations(this.manifest.animations) : Promise.resolve(null),
             ...[...modelUrls].map((u) => loadModel(gl, u).then((m) => [u, m])),
           ]);
           this.animBank = animBank;

@@ -1,3 +1,3 @@
 [workspace]
 resolver = "2"
-members = ["rpg-core", "rpg-server", "creature-studio"]
+members = ["rpg-core", "rpg-view", "rpg-wasm", "rpg-server", "creature-studio"]

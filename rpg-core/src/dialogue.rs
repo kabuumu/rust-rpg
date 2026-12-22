@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::items::SkillKind;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum QuestStatus {
     NotStarted,
@@ -53,6 +55,16 @@ pub enum DialogueCondition {
         quest_id: String,
         target_site_id: u32,
     },
+    FlagSet {
+        flag: String,
+    },
+    FlagNotSet {
+        flag: String,
+    },
+    SkillAtLeast {
+        skill: SkillKind,
+        min: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +73,27 @@ pub enum DialogueEffect {
     AcceptQuest { quest_id: String },
     CompleteQuest { quest_id: String },
     HealPlayer,
+    PacifySpeaker,
+    ProvokeSpeaker,
+    PacifySpeakerFaction,
+    ProvokeSpeakerFaction,
+    UnlockDoor { door_id: u32 },
+    SetFlag { flag: String },
+    GiveItem { item_id: String },
+    Multiple { effects: Vec<DialogueEffect> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialogueSkillCheck {
+    pub skill: SkillKind,
+    pub dc: u32,
+    pub fail_node: String,
+    #[serde(default)]
+    pub fail_effect: Option<Box<DialogueEffect>>,
+    #[serde(default)]
+    pub leverage_flag: Option<String>,
+    #[serde(default)]
+    pub leverage_reduction: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +106,8 @@ pub struct DialogueChoiceDef {
     pub condition: Option<DialogueCondition>,
     #[serde(default)]
     pub effect: Option<DialogueEffect>,
+    #[serde(default)]
+    pub skill_check: Option<DialogueSkillCheck>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

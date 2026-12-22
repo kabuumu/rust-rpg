@@ -4,10 +4,11 @@ use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
 
-use crate::actor::Actor;
-use crate::grid::{TileGrid, TileKind, TileSurface, ZoneId, ZonePortal};
-use crate::items::{AccessoryKind, ContentRegistry, HandSlot, ItemInstance};
+use crate::actor::{Actor, AlertState, Disposition};
+use crate::grid::{DoorState, TileGrid, TileKind, TileSurface, ZoneId, ZonePortal};
+use crate::items::{AccessoryKind, AiArchetype, ContentRegistry, HandSlot, ItemInstance};
 use crate::model_schema::DungeonPropPlacement;
+use crate::world::SubRegionBox;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GroundItem {
@@ -21,6 +22,219 @@ pub struct GeneratedSlice {
     pub actors: Vec<Actor>,
     pub ground_items: Vec<GroundItem>,
     pub props: Vec<DungeonPropPlacement>,
+}
+
+pub struct GeneratedDungeon {
+    pub slice: GeneratedSlice,
+    pub doors: BTreeMap<u32, DoorState>,
+    pub sub_regions: Vec<SubRegionBox>,
+    pub archetype_id: String,
+}
+
+/// Deterministically builds the data-driven Sunken Vault dungeon from `data/dungeon.toml`.
+/// Zero room coordinates, door IDs, lock DCs, or creature IDs are hardcoded in Rust.
+pub fn generate_dungeon_from_config(
+    reg: &ContentRegistry,
+    archetype_role_or_id: Option<&str>,
+    next_actor_id: &mut u64,
+    next_item_id: &mut u64,
+) -> Result<GeneratedDungeon, String> {
+    let cfg = &reg.dungeon;
+    let mut grid = TileGrid::new(cfg.width, cfg.height, TileKind::Wall);
+    for y in 0..(cfg.height as i32) {
+        for x in 0..(cfg.width as i32) {
+            grid.set_surface(x, y, TileSurface::KeepStone);
+        }
+    }
+
+    let mut sub_regions = Vec::with_capacity(cfg.rooms.len());
+    for room in &cfg.rooms {
+        for dy in 0..(room.h as i32) {
+            for dx in 0..(room.w as i32) {
+                grid.set(room.x + dx, room.y + dy, TileKind::Floor);
+            }
+        }
+        sub_regions.push(SubRegionBox {
+            x: room.x,
+            y: room.y,
+            w: room.w,
+            h: room.h,
+            name: room.name.clone(),
+            building_id: None,
+        });
+    }
+
+    for r in &cfg.carved_rects {
+        for dy in 0..r[3] {
+            for dx in 0..r[2] {
+                grid.set(r[0] + dx, r[1] + dy, TileKind::Floor);
+            }
+        }
+    }
+
+    for t in &cfg.wall_tiles {
+        grid.set(t[0], t[1], TileKind::Wall);
+    }
+    for t in &cfg.pillar_tiles {
+        grid.set(t[0], t[1], TileKind::Pillar);
+    }
+    for t in &cfg.grate_tiles {
+        grid.set(t[0], t[1], TileKind::Grate1x1);
+    }
+    for t in &cfg.rubble_tiles {
+        grid.set(t[0], t[1], TileKind::Rubble);
+    }
+    for sr in &cfg.shadow_rects {
+        for dy in 0..sr[3] {
+            for dx in 0..sr[2] {
+                grid.set_shadow(sr[0] + dx, sr[1] + dy, true);
+            }
+        }
+    }
+
+    let mut doors = BTreeMap::new();
+    for ddef in &cfg.doors {
+        for t in &ddef.tiles {
+            grid.set(
+                t[0],
+                t[1],
+                TileKind::LinkedDoor {
+                    door_id: ddef.door_id,
+                    open: ddef.open,
+                },
+            );
+        }
+        doors.insert(
+            ddef.door_id,
+            DoorState {
+                door_id: ddef.door_id,
+                locked: ddef.locked,
+                lock_dc: ddef.lock_dc,
+                key_tag: ddef.key_tag.clone(),
+                hp: ddef.hp,
+                max_hp: ddef.hp,
+                broken: false,
+                label: ddef.label.clone(),
+            },
+        );
+    }
+
+    let mut props = Vec::new();
+    for pdef in &cfg.prop_spawns {
+        if pdef.solid {
+            grid.set(pdef.pos[0], pdef.pos[1], TileKind::PropSolid);
+        }
+        props.push(DungeonPropPlacement {
+            x: pdef.pos[0],
+            y: pdef.pos[1],
+            tile_model_id: pdef.tile_model_id.clone(),
+            yaw_deg: pdef.yaw_deg,
+            palette_overrides: BTreeMap::new(),
+            building_id: None,
+            cutaway_role: None,
+        });
+    }
+
+    let archetypes = reg.playable_archetypes();
+    let player_def = if let Some(req) = archetype_role_or_id {
+        archetypes
+            .iter()
+            .copied()
+            .find(|c| c.id == req || c.role == req)
+            .or_else(|| reg.creatures.get(req))
+            .or_else(|| reg.first_creature_by_role(req))
+            .ok_or_else(|| format!("Unknown player archetype '{req}'"))?
+    } else if let Some(first) = archetypes.first().copied() {
+        first
+    } else {
+        reg.first_creature_by_role("player")
+            .ok_or_else(|| "No playable archetype or 'player' creature in creatures.toml".to_string())?
+    };
+
+    let mut actors = Vec::new();
+    let pid = *next_actor_id;
+    *next_actor_id += 1;
+    let mut player = Actor::from_creature_def(
+        pid,
+        player_def,
+        cfg.player_spawn[0],
+        cfg.player_spawn[1],
+        next_item_id,
+        reg,
+    )?;
+    player.facing = (cfg.player_facing[0], cfg.player_facing[1]);
+    player.alert_state = AlertState::Unaware;
+    let archetype_id = player_def.id.clone();
+    actors.push(player);
+
+    for sp in &cfg.actor_spawns {
+        let cdef = reg
+            .first_creature_by_role(&sp.role)
+            .ok_or_else(|| format!("Unknown role '{}' in dungeon.toml", sp.role))?;
+        let aid = *next_actor_id;
+        *next_actor_id += 1;
+        let mut actor = Actor::from_creature_def(aid, cdef, sp.pos[0], sp.pos[1], next_item_id, reg)?;
+        actor.facing = (sp.facing[0], sp.facing[1]);
+        if let Some(ref f) = sp.faction {
+            actor.faction = f.clone();
+        }
+        actor.alert_state = AlertState::Unaware;
+        actor.disposition = sp.disposition.unwrap_or(if cdef.ai_archetype == AiArchetype::FriendlyNpc {
+            Disposition::Friendly
+        } else {
+            Disposition::Hostile
+        });
+        actor.patrol_waypoints = sp.patrol_waypoints.iter().map(|p| (p[0], p[1])).collect();
+        actor.patrol_index = 0;
+
+        if let Some(ref key_item_id) = sp.key_drop_item_id {
+            let iid = *next_item_id;
+            *next_item_id += 1;
+            let mut key_inst = reg.instantiate_by_id(iid, key_item_id, None)?;
+            key_inst.custom_name = sp.key_drop_name.clone();
+            key_inst.quest_tag = sp.key_drop_tag.clone();
+            let _ = actor.inventory.auto_place_item(key_inst, reg);
+        }
+
+        actors.push(actor);
+    }
+
+    let mut ground_items = Vec::new();
+    for loot in &cfg.loot_spawns {
+        let iid = *next_item_id;
+        *next_item_id += 1;
+        let mut item = reg.instantiate_by_id(iid, &loot.item_id, None)?;
+        item.custom_name = loot.custom_name.clone();
+        item.quest_tag = loot.quest_tag.clone();
+        ground_items.push(GroundItem {
+            x: loot.pos[0],
+            y: loot.pos[1],
+            item,
+        });
+    }
+
+    // Place the dungeon goal item on/before the goal pedestal
+    let gid = *next_item_id;
+    *next_item_id += 1;
+    let mut goal_item = reg.instantiate_by_id(gid, &cfg.goal_item_id, None)?;
+    goal_item.quest_tag = Some(cfg.goal_tag.clone());
+    ground_items.push(GroundItem {
+        x: cfg.goal_pos[0],
+        y: cfg.goal_pos[1],
+        item: goal_item,
+    });
+
+    Ok(GeneratedDungeon {
+        slice: GeneratedSlice {
+            grid,
+            actors,
+            ground_items,
+            props,
+        },
+        doors,
+        sub_regions,
+        archetype_id,
+    })
 }
 
 /// Deterministically builds the Phase 1 Ruined Frontier Watchtower, Courtyard & Undercroft Breach (56×62).

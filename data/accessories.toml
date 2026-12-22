@@ -194,3 +194,51 @@ loot_tier = 4
 stagger_resist_pct = 20
 light_radius_bonus = 2.2
 magic_hook = { power_source = "Divine", contract_tag = "oakhaven_sun", resonance_power = 2 }
+
+[[accessories]]
+id = "ironcrown_seal"
+name = "Ironcrown Seal"
+description = "Ancient sovereign sigil locked within the deepest vault of Ironcrown."
+slot_kind = "Focus"
+material_id = "silver"
+silhouette = "sun_relic"
+icon_model_id = "sun_relic"
+grid_w = 1
+grid_h = 1
+weight_kg = 0.35
+equip_ticks = 60
+loot_tier = 0
+stagger_resist_pct = 20
+light_radius_bonus = 2.5
+
+[[accessories]]
+id = "shadow_cloak"
+name = "Shadowweave Cloak"
+description = "Soot-dyed woollen cloak lined with felt to hush footsteps and melt into darkness."
+slot_kind = "Cloak"
+material_id = "wool"
+silhouette = "cloak"
+icon_model_id = "cloak"
+grid_w = 2
+grid_h = 2
+weight_kg = 0.9
+equip_ticks = 70
+loot_tier = 0
+noise_delta = -4
+stealth_bonus = 12
+
+[[accessories]]
+id = "envoy_signet"
+name = "Envoy's Signet"
+description = "Stamped silver seal of safe passage that lends weight to calm parley."
+slot_kind = "Ring"
+material_id = "silver"
+silhouette = "ring"
+icon_model_id = "ring"
+grid_w = 1
+grid_h = 1
+weight_kg = 0.03
+equip_ticks = 50
+loot_tier = 0
+persuasion_bonus = 10
+max_stamina_bonus = 5

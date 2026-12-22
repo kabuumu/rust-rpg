@@ -27,6 +27,8 @@ pub struct AttackOutcome {
     pub parried: bool,
     #[serde(default)]
     pub interrupted: bool,
+    #[serde(default)]
+    pub backstab: bool,
     pub block_mitigated: i32,
     pub total_damage: i32,
     pub shock_damage: i32,
@@ -271,9 +273,37 @@ pub fn resolve_attack_with_defense(
     defender: &mut Actor,
     weapon: &WeaponDef,
     attacker_stance: Option<&StanceDef>,
+    defender_stance: Option<&StanceDef>,
+    flanking_bonus: bool,
+    defense: DefenseResult,
+    reg: &ContentRegistry,
+    rng: &mut ChaCha8Rng,
+) -> AttackOutcome {
+    resolve_attack_full(
+        attacker,
+        defender,
+        weapon,
+        attacker_stance,
+        defender_stance,
+        flanking_bonus,
+        defense,
+        None,
+        reg,
+        rng,
+    )
+}
+
+/// Resolves an attack with optional deterministic stealth backstab multiplier.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_attack_full(
+    attacker: &Actor,
+    defender: &mut Actor,
+    weapon: &WeaponDef,
+    attacker_stance: Option<&StanceDef>,
     _defender_stance: Option<&StanceDef>,
     flanking_bonus: bool,
     defense: DefenseResult,
+    backstab_mult: Option<f32>,
     reg: &ContentRegistry,
     rng: &mut ChaCha8Rng,
 ) -> AttackOutcome {
@@ -296,6 +326,14 @@ pub fn resolve_attack_with_defense(
     let mut rem_pierce = weapon.pierce_dmg as f32 * pierce_mult * weapon_df;
     let mut rem_blunt = weapon.blunt_dmg as f32 * blunt_mult * weapon_df;
 
+    let is_backstab = backstab_mult.is_some();
+    if let Some(mult) = backstab_mult {
+        rem_slash *= mult;
+        rem_pierce *= mult;
+        rem_blunt *= mult;
+        notes.push("Backstab!".to_string());
+    }
+
     if flanking_bonus {
         rem_slash *= 1.15;
         rem_pierce *= 1.15;
@@ -311,6 +349,7 @@ pub fn resolve_attack_with_defense(
             blocked: true,
             parried: true,
             interrupted: false,
+            backstab: false,
             block_mitigated: raw_mit.max(0),
             total_damage: 0,
             shock_damage: 0,
@@ -370,8 +409,9 @@ pub fn resolve_attack_with_defense(
             let r_blunt = def.base_blunt_res * mat.blunt_mult * df;
 
             // Pierce gap-finding check: can slip past high-tier but imperfect coverage
+            // Backstab deterministically bypasses armour seams
             let effective_cov = (def.coverage - total_gap_find).clamp(0.10, 1.0);
-            let gap_bypassed = rem_pierce > 0.5 && rng.gen::<f32>() >= effective_cov;
+            let gap_bypassed = is_backstab || (rem_pierce > 0.5 && rng.gen::<f32>() >= effective_cov);
 
             let mut abs_slash = 0.0f32;
             let mut abs_pierce = 0.0f32;
@@ -478,6 +518,7 @@ pub fn resolve_attack_with_defense(
         blocked,
         parried: false,
         interrupted: false,
+        backstab: is_backstab,
         block_mitigated,
         total_damage,
         shock_damage,

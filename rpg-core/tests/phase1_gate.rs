@@ -2022,6 +2022,8 @@ fn test_idle_player_auto_blocks_and_moving_leaves_open() {
                 flanking: false,
                 outcome_tag: None,
                 ammo_def_id: None,
+                is_backstab: false,
+                backstab_mult: 0.0,
             });
             b.next_act_tick = 60;
         }
@@ -2187,6 +2189,8 @@ fn test_simplified_combat_block_parry_interrupt_and_counter() {
                 flanking: false,
                 outcome_tag: None,
                 ammo_def_id: None,
+                is_backstab: false,
+                backstab_mult: 0.0,
             });
             b.next_act_tick = 110;
         }
