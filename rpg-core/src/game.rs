@@ -349,8 +349,10 @@ pub struct ZoneSnapshot {
     pub ground_items: Vec<GroundItem>,
     pub props: Vec<DungeonPropPlacement>,
     pub decals: BTreeMap<(i32, i32), DecalKind>,
+    pub doors: BTreeMap<u32, DoorState>,
     pub portals: Vec<ZonePortal>,
     pub sub_regions: Vec<SubRegionBox>,
+    pub default_spawn: (i32, i32),
     pub is_outdoor: bool,
 }
 
@@ -404,6 +406,7 @@ pub struct GameState {
     pub victory: Option<VictorySummary>,
     pub portals: Vec<ZonePortal>,
     pub sub_regions: Vec<SubRegionBox>,
+    pub default_spawn: (i32, i32),
     pub is_outdoor: bool,
     pub cached_zones: BTreeMap<ZoneId, ZoneSnapshot>,
     pub cached_chunks: BTreeMap<MacroCoord, ZoneSnapshot>,
@@ -462,6 +465,7 @@ impl GameState {
             victory: None,
             portals: Self::keep_return_portals(),
             sub_regions: Vec::new(),
+            default_spawn: (0, 0),
             is_outdoor: false,
             cached_zones: BTreeMap::new(),
             cached_chunks: BTreeMap::new(),
@@ -512,6 +516,7 @@ impl GameState {
             victory: None,
             portals,
             sub_regions: Vec::new(),
+            default_spawn: (0, 0),
             is_outdoor: true,
             cached_zones: BTreeMap::new(),
             cached_chunks: BTreeMap::new(),
@@ -562,6 +567,7 @@ impl GameState {
             victory: None,
             portals: Vec::new(),
             sub_regions: Vec::new(),
+            default_spawn: (0, 0),
             is_outdoor: true,
             cached_zones: BTreeMap::new(),
             cached_chunks: BTreeMap::new(),
@@ -653,6 +659,7 @@ impl GameState {
             victory: None,
             portals: chunk.portals,
             sub_regions: chunk.sub_regions,
+            default_spawn: chunk.default_spawn,
             is_outdoor: chunk.is_outdoor,
             cached_zones: BTreeMap::new(),
             cached_chunks: BTreeMap::new(),
@@ -711,6 +718,7 @@ impl GameState {
             victory: None,
             portals: Vec::new(),
             sub_regions: dungeon.sub_regions,
+            default_spawn: (0, 0),
             is_outdoor: false,
             cached_zones: BTreeMap::new(),
             cached_chunks: BTreeMap::new(),
@@ -1026,8 +1034,10 @@ impl GameState {
             ground_items: std::mem::take(&mut self.ground_items),
             props: std::mem::take(&mut self.props),
             decals: std::mem::take(&mut self.decals),
+            doors: std::mem::take(&mut self.doors),
             portals: std::mem::take(&mut self.portals),
             sub_regions: std::mem::take(&mut self.sub_regions),
+            default_spawn: self.default_spawn,
             is_outdoor: self.is_outdoor,
         };
         self.cached_zones.insert(self.zone_id, departing);
@@ -1042,10 +1052,14 @@ impl GameState {
             self.ground_items = snap.ground_items;
             self.props = snap.props;
             self.decals = snap.decals;
+            self.doors = snap.doors;
             self.portals = snap.portals;
             self.sub_regions = snap.sub_regions;
+            self.default_spawn = snap.default_spawn;
             self.is_outdoor = snap.is_outdoor;
         } else {
+            self.doors = BTreeMap::new();
+            self.default_spawn = spawn;
             match target {
                 ZoneId::Keep => {
                     let slice = generate_watchtower_slice(
@@ -1165,8 +1179,10 @@ impl GameState {
             ground_items: std::mem::take(&mut self.ground_items),
             props: std::mem::take(&mut self.props),
             decals: std::mem::take(&mut self.decals),
+            doors: std::mem::take(&mut self.doors),
             portals: std::mem::take(&mut self.portals),
             sub_regions: std::mem::take(&mut self.sub_regions),
+            default_spawn: self.default_spawn,
             is_outdoor: self.is_outdoor,
         };
         self.cached_chunks.insert(current_cell, departing);
@@ -1180,10 +1196,12 @@ impl GameState {
             self.ground_items = snap.ground_items;
             self.props = snap.props;
             self.decals = snap.decals;
+            self.doors = snap.doors;
             self.portals = snap.portals;
             self.sub_regions = snap.sub_regions;
+            self.default_spawn = snap.default_spawn;
             self.is_outdoor = snap.is_outdoor;
-            spawn_override.unwrap_or((23, 25))
+            spawn_override.unwrap_or(snap.default_spawn)
         } else {
             let chunk = generate_macro_chunk(
                 self.world.as_ref().unwrap(),
@@ -1219,8 +1237,10 @@ impl GameState {
             self.ground_items = chunk.slice.ground_items;
             self.props = chunk.slice.props;
             self.decals = BTreeMap::new();
+            self.doors = BTreeMap::new();
             self.portals = chunk.portals;
             self.sub_regions = chunk.sub_regions;
+            self.default_spawn = chunk.default_spawn;
             self.is_outdoor = chunk.is_outdoor;
             spawn_override.unwrap_or(chunk.default_spawn)
         };
@@ -1472,6 +1492,7 @@ pub fn step_action(
     }
     let mut delta_t: u64 = 0;
     let mut is_resting = false;
+    let mut rest_interrupted = false;
 
     match action {
         PlayerAction::Move { dx, dy } => {
@@ -1742,7 +1763,17 @@ pub fn step_action(
             let resolved_id = door_id.or_else(|| state.grid.adjacent_door_id(p_fp));
             match resolved_id {
                 Some(id) => {
-                    if state.doors.get(&id).is_some_and(|d| d.broken) {
+                    let is_adjacent = state
+                        .grid
+                        .door_tiles(id)
+                        .into_iter()
+                        .any(|(tx, ty)| p_fp.edge_distance(Footprint::new(tx, ty, 1, 1)) <= 1);
+                    if !is_adjacent {
+                        events.push(GameEvent::Info {
+                            tick: now,
+                            message: "Move closer to the door.".into(),
+                        });
+                    } else if state.doors.get(&id).is_some_and(|d| d.broken) {
                         events.push(GameEvent::Info {
                             tick: now,
                             message: "Door is smashed beyond repair.".into(),
@@ -2472,27 +2503,9 @@ pub fn step_action(
                 });
             } else {
                 let p = &mut state.actors[p_idx];
-                let prev_hp = p.hp;
-                let prev_stm = p.stamina;
-                let bleed_cured = p.bleed_turns > 0;
-                p.bleed_turns = 0;
-                let rest_cap = (p.max_hp * 3) / 4;
-                if p.hp < rest_cap {
-                    p.hp = rest_cap;
-                }
-                p.stamina = p.max_stamina;
-                let hp_restored = (p.hp - prev_hp).max(0);
-                let stamina_restored = (p.stamina - prev_stm).max(0);
                 delta_t = BASE_REST_TICKS;
                 is_resting = true;
                 record_actor_action(p, ActorActionKind::Wait, now, delta_t, None, None);
-                events.push(GameEvent::Rested {
-                    tick: now,
-                    hp_restored,
-                    stamina_restored,
-                    bleed_cured,
-                    duration_ticks: delta_t,
-                });
             }
         }
         PlayerAction::Wait => delta_t = execute_player_wait(state, p_idx, &mut events),
@@ -2590,6 +2603,7 @@ pub fn step_action(
                         {
                             player_next = state.world_tick;
                             state.actors[cur_p_idx].next_act_tick = player_next;
+                            rest_interrupted = true;
                             events.push(GameEvent::Info {
                                 tick: state.world_tick,
                                 message: "Your rest is interrupted by a nearby hostile!".into(),
@@ -2605,6 +2619,41 @@ pub fn step_action(
         if state.player().is_some_and(|p| p.is_alive()) {
             state.world_tick = state.world_tick.max(player_next);
             state.last_action_ticks = state.world_tick.saturating_sub(now);
+            if is_resting {
+                if let Some(cur_p_idx) = state.player_idx() {
+                    let elapsed = state.last_action_ticks;
+                    let p = &mut state.actors[cur_p_idx];
+                    let prev_hp = p.hp;
+                    let prev_stm = p.stamina;
+                    let rest_cap = (p.max_hp * 3) / 4;
+                    let hp_target = if p.hp < rest_cap { rest_cap } else { p.hp };
+                    let bleed_cured = if !rest_interrupted {
+                        let had = p.bleed_turns > 0;
+                        p.bleed_turns = 0;
+                        p.hp = hp_target;
+                        p.stamina = p.max_stamina;
+                        had
+                    } else {
+                        let frac_hp =
+                            (((hp_target - p.hp) as u64) * elapsed) / BASE_REST_TICKS.max(1);
+                        let frac_stm =
+                            (((p.max_stamina - p.stamina).max(0) as u64) * elapsed)
+                                / BASE_REST_TICKS.max(1);
+                        p.hp = (p.hp + frac_hp as i32).min(hp_target);
+                        p.stamina = (p.stamina + frac_stm as i32).min(p.max_stamina);
+                        false
+                    };
+                    let hp_restored = (p.hp - prev_hp).max(0);
+                    let stamina_restored = (p.stamina - prev_stm).max(0);
+                    events.push(GameEvent::Rested {
+                        tick: state.world_tick,
+                        hp_restored,
+                        stamina_restored,
+                        bleed_cured,
+                        duration_ticks: elapsed,
+                    });
+                }
+            }
             let mut ids: Vec<u64> = state
                 .actors
                 .iter()
@@ -3501,8 +3550,15 @@ fn execute_player_attack(
     state.actors[p_idx].stamina -= stam_cost;
     state.telemetry.attacks_made += 1;
 
-    // Attacking immediately breaks any active challenge grace window
+    // Attacking immediately breaks any active challenge grace window and closes dialogue with target
     state.actors[t_idx].challenge_until_tick = 0;
+    if state
+        .active_dialogue
+        .as_ref()
+        .is_some_and(|d| d.npc_id == state.actors[t_idx].id)
+    {
+        state.active_dialogue = None;
+    }
 
     // Provoking a non-hostile killable NPC flips them hostile, sets bloodstained, and alerts nearby ears
     if state.actors[t_idx].disposition != Disposition::Hostile {
@@ -4149,6 +4205,13 @@ fn handle_actor_death(
     let drop_x = actor.footprint.x;
     let drop_y = actor.footprint.y;
     let boss_site_id = actor.quest_boss_site_id;
+    if state
+        .active_dialogue
+        .as_ref()
+        .is_some_and(|d| d.npc_id == actor_id)
+    {
+        state.active_dialogue = None;
+    }
 
     let mut drops = Vec::new();
     for item in actor.equipment.take_all_items() {
@@ -4381,6 +4444,7 @@ fn run_single_ai_step(
     if state.zone_id == ZoneId::Dungeon
         && state.actors[a_idx].dialogue_id.is_some()
         && state.actors[a_idx].disposition == Disposition::Hostile
+        && state.actors[a_idx].alert_state != AlertState::Alerted
         && !state.actors[a_idx].challenged_player
         && !state.world_flags.contains("bloodstained")
         && dist <= 7
@@ -4403,7 +4467,7 @@ fn run_single_ai_step(
         state.actors[a_idx].challenged_player = true;
         state.actors[a_idx].challenge_until_tick = now + CHALLENGE_GRACE_TICKS;
         state.actors[a_idx].alert_state = AlertState::Suspicious;
-        state.actors[a_idx].suspicious_target = None;
+        state.actors[a_idx].suspicious_target = Some((p_fp.x, p_fp.y));
         state.actors[a_idx].suspicious_wait_until_tick = 0;
         state.actors[a_idx].patrol_wait_until_tick = 0;
         state.actors[a_idx].patrol_scan_step = 0;
@@ -4515,6 +4579,7 @@ fn run_single_ai_step(
                         !c.is_alive()
                             && c.death_info.is_some()
                             && c.faction == my_faction
+                            && !state.actors[a_idx].investigated_corpse_ids.contains(&c.id)
                             && is_in_vision_cone(
                                 &state.grid,
                                 &state.actors[a_idx],
@@ -4522,9 +4587,10 @@ fn run_single_ai_step(
                                 state.actors[a_idx].vision_radius,
                             )
                     })
-                    .map(|c| (c.footprint.x, c.footprint.y, c.name.clone()));
-                if let Some((cx, cy, cname)) = found_corpse {
+                    .map(|c| (c.id, c.footprint.x, c.footprint.y, c.name.clone()));
+                if let Some((cid, cx, cy, cname)) = found_corpse {
                     let aname = state.actors[a_idx].name.clone();
+                    state.actors[a_idx].investigated_corpse_ids.insert(cid);
                     state.actors[a_idx].alert_state = AlertState::Suspicious;
                     state.actors[a_idx].suspicious_target = Some((cx, cy));
                     state.actors[a_idx].suspicious_wait_until_tick = 0;
@@ -4613,6 +4679,9 @@ fn run_single_ai_step(
                             reset_actor_to_patrol(&mut state.actors[a_idx]);
                         }
                     }
+                } else {
+                    // Suspicious with no investigation target (e.g. post-hail dead end): return to patrol
+                    reset_actor_to_patrol(&mut state.actors[a_idx]);
                 }
             }
 
@@ -5524,6 +5593,7 @@ fn apply_dialogue_effect(
                 tick: now,
                 message: format!("{label} has been unlocked."),
             });
+            state.recompute_fov();
         }
         DialogueEffect::SetFlag { flag } => {
             state.world_flags.insert(flag);
@@ -5574,6 +5644,34 @@ fn handle_dialogue_reply(
         });
         return;
     };
+    let p_fp = state.actors[p_idx].footprint;
+    let speaker_valid = state.actors.iter().find(|a| a.id == active.npc_id).is_some_and(|s| {
+        if !s.is_alive() {
+            return false;
+        }
+        let is_friendly_or_neutral = matches!(
+            s.disposition,
+            Disposition::Friendly | Disposition::Neutral
+        );
+        let max_range = if is_friendly_or_neutral { 2 } else { 6 };
+        if p_fp.edge_distance(s.footprint) > max_range {
+            return false;
+        }
+        if s.disposition == Disposition::Hostile
+            && !has_line_of_sight(&state.grid, p_fp, s.footprint)
+        {
+            return false;
+        }
+        true
+    });
+    if !speaker_valid {
+        state.active_dialogue = None;
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "The conversation has ended.".into(),
+        });
+        return;
+    }
     let Some(dlg) = state.get_dialogue_def(&active.dialogue_id, reg) else {
         state.active_dialogue = None;
         return;

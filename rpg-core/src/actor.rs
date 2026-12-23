@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -168,6 +168,8 @@ pub struct Actor {
     pub challenged_player: bool,
     #[serde(default)]
     pub challenge_until_tick: u64,
+    #[serde(default)]
+    pub investigated_corpse_ids: BTreeSet<u64>,
     pub aggression: f32,
     pub bleed_turns: u32,
     pub ai_archetype: AiArchetype,
@@ -310,6 +312,7 @@ impl Actor {
             patrol_scan_step: 0,
             challenged_player: false,
             challenge_until_tick: 0,
+            investigated_corpse_ids: BTreeSet::new(),
             aggression: def.aggression.clamp(0.0, 1.0),
             bleed_turns: 0,
             ai_archetype: def.ai_archetype,

@@ -3,6 +3,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use rpg_core::{step_action, ContentRegistry, GameEvent, GameState, PlayerAction, ZoneId};
 use serde::Deserialize;
@@ -381,11 +382,15 @@ pub fn serve(
     Ok(())
 }
 
+const MAX_REQUEST_BODY_BYTES: usize = 1024 * 1024;
+const SOCKET_READ_TIMEOUT: Duration = Duration::from_secs(5);
+
 fn handle_client(
     mut stream: TcpStream,
     shared: Arc<Mutex<ServerState>>,
     forge: Arc<Mutex<ForgeRuntime>>,
 ) -> io::Result<()> {
+    let _ = stream.set_read_timeout(Some(SOCKET_READ_TIMEOUT));
     let cloned = stream.try_clone()?;
     let mut reader = BufReader::new(cloned);
 
@@ -412,7 +417,20 @@ fn handle_client(
         }
         if let Some((k, v)) = trimmed.split_once(':') {
             if k.eq_ignore_ascii_case("content-length") {
-                content_length = v.trim().parse().unwrap_or(0);
+                match v.trim().parse::<usize>() {
+                    Ok(n) if n <= MAX_REQUEST_BODY_BYTES => content_length = n,
+                    Ok(_) => {
+                        let msg = serde_json::json!({ "error": "Request body exceeds 1 MB limit" })
+                            .to_string();
+                        return write_response(&mut stream, 413, "application/json", msg.as_bytes());
+                    }
+                    Err(_) => {
+                        let msg =
+                            serde_json::json!({ "error": "Invalid Content-Length header" })
+                                .to_string();
+                        return write_response(&mut stream, 400, "application/json", msg.as_bytes());
+                    }
+                }
             }
         }
     }
@@ -663,7 +681,9 @@ fn handle_client(
             let action: PlayerAction = match serde_json::from_slice(&body) {
                 Ok(a) => a,
                 Err(e) => {
-                    let msg = format!("{{\"error\":\"Invalid action JSON: {e}\"}}");
+                    let msg =
+                        serde_json::json!({ "error": format!("Invalid action JSON: {e}") })
+                            .to_string();
                     return write_response(&mut stream, 400, "application/json", msg.as_bytes());
                 }
             };
@@ -681,11 +701,29 @@ fn handle_client(
             write_response(&mut stream, 200, "application/json", &json)
         }
         ("POST", "/api/reset") => {
-            let req: ResetRequest = serde_json::from_slice(&body).unwrap_or(ResetRequest {
-                seed: None,
-                archetype: None,
-                zone: None,
-            });
+            let req: ResetRequest = if body.iter().all(|b| b.is_ascii_whitespace()) {
+                ResetRequest {
+                    seed: None,
+                    archetype: None,
+                    zone: None,
+                }
+            } else {
+                match serde_json::from_slice(&body) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        let msg = serde_json::json!({
+                            "error": format!("Invalid reset JSON: {e}")
+                        })
+                        .to_string();
+                        return write_response(
+                            &mut stream,
+                            400,
+                            "application/json",
+                            msg.as_bytes(),
+                        );
+                    }
+                }
+            };
             let mut guard = shared.lock().unwrap();
             let new_seed = req.seed.unwrap_or(guard.game.seed);
             let target_zone = match req.zone.as_deref().map(|s| s.to_ascii_lowercase()).as_deref() {
@@ -727,7 +765,7 @@ fn handle_client(
                     write_response(&mut stream, 200, "application/json", &json)
                 }
                 Err(e) => {
-                    let msg = format!("{{\"error\":\"{e}\"}}");
+                    let msg = serde_json::json!({ "error": e.to_string() }).to_string();
                     write_response(&mut stream, 500, "application/json", msg.as_bytes())
                 }
             }
@@ -747,6 +785,7 @@ fn write_response(
         204 => "No Content",
         400 => "Bad Request",
         404 => "Not Found",
+        413 => "Payload Too Large",
         _ => "Internal Server Error",
     };
     let header = format!(

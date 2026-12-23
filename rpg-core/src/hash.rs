@@ -171,6 +171,10 @@ pub fn state_hash(state: &GameState) -> u64 {
             mix_bytes(&mut h, &[0]);
         }
         mix_u64(&mut h, a.suspicious_wait_until_tick);
+        mix_u64(&mut h, a.investigated_corpse_ids.len() as u64);
+        for &cid in &a.investigated_corpse_ids {
+            mix_u64(&mut h, cid);
+        }
         mix_u64(&mut h, a.noise_awareness as u64);
         mix_u64(&mut h, a.last_noise_heard_tick);
         mix_u64(&mut h, a.patrol_index as u64);

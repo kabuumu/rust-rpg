@@ -142,11 +142,18 @@ pub unsafe extern "C" fn wasm_reset(ptr: *const u8, len: usize) -> u64 {
         slice::from_raw_parts(ptr, len)
     };
     ensure_app(|app| {
-        let req: ResetRequest = serde_json::from_slice(input).unwrap_or(ResetRequest {
-            seed: None,
-            archetype: None,
-            zone: None,
-        });
+        let req: ResetRequest = if input.iter().all(|b| b.is_ascii_whitespace()) {
+            ResetRequest {
+                seed: None,
+                archetype: None,
+                zone: None,
+            }
+        } else {
+            match serde_json::from_slice(input) {
+                Ok(r) => r,
+                Err(e) => return app.set_error(format!("Invalid reset JSON: {e}")),
+            }
+        };
         let new_seed = req.seed.unwrap_or(app.game.seed);
         let target_zone = match req.zone.as_deref().map(|s| s.to_ascii_lowercase()).as_deref() {
             Some("keep") => ZoneId::Keep,

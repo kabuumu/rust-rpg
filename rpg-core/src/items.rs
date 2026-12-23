@@ -1331,45 +1331,57 @@ impl ContentRegistry {
             model_anatomies.insert(bp.id, anatomy);
         }
 
+        fn insert_unique<V>(
+            map: &mut BTreeMap<String, V>,
+            key: String,
+            val: V,
+            kind: &str,
+        ) -> Result<(), String> {
+            if map.insert(key.clone(), val).is_some() {
+                return Err(format!("Duplicate {kind} id '{key}'"));
+            }
+            Ok(())
+        }
+
         let mut materials = BTreeMap::new();
         for m in mat_file.materials {
-            materials.insert(m.id.clone(), m);
+            insert_unique(&mut materials, m.id.clone(), m, "material")?;
         }
         let mut armour = BTreeMap::new();
         for a in arm_file.armour {
-            armour.insert(a.id.clone(), a);
+            insert_unique(&mut armour, a.id.clone(), a, "armour")?;
         }
         let mut accessories = BTreeMap::new();
         for a in acc_file.accessories {
-            accessories.insert(a.id.clone(), a);
+            insert_unique(&mut accessories, a.id.clone(), a, "accessory")?;
         }
         let mut weapons = BTreeMap::new();
         for w in wep_file.weapons {
-            weapons.insert(w.id.clone(), w);
+            insert_unique(&mut weapons, w.id.clone(), w, "weapon")?;
         }
         let mut consumables = BTreeMap::new();
         for c in con_file.consumables {
-            consumables.insert(c.id.clone(), c);
+            insert_unique(&mut consumables, c.id.clone(), c, "consumable")?;
         }
         let mut ammo = BTreeMap::new();
         for a in ammo_file.ammo {
-            ammo.insert(a.id.clone(), a);
+            insert_unique(&mut ammo, a.id.clone(), a, "ammo")?;
         }
         let mut stances = BTreeMap::new();
         for s in stn_file.stances {
-            stances.insert(s.id.clone(), s);
+            insert_unique(&mut stances, s.id.clone(), s, "stance")?;
         }
         let mut creatures = BTreeMap::new();
         for c in cre_file.creatures {
-            creatures.insert(c.id.clone(), c);
+            insert_unique(&mut creatures, c.id.clone(), c, "creature")?;
         }
         let mut quests = BTreeMap::new();
         for q in quests_file.quests {
-            quests.insert(q.id.clone(), q);
+            insert_unique(&mut quests, q.id.clone(), q, "quest")?;
         }
         let mut dialogues = BTreeMap::new();
         for d in dialogues_file.dialogues {
-            dialogues.insert(d.id.clone(), d);
+            insert_unique(&mut dialogues, d.id.clone(), d, "dialogue")?;
         }
 
         let reg = Self {
