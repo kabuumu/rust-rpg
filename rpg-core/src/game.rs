@@ -5,8 +5,8 @@ use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::actor::{
-    Actor, ActorActionKind, AlertState, DeathInfo, Disposition, PendingAttack, TelegraphedAttack,
-    BASE_DOOR_TICKS, BASE_DROP_TICKS, BASE_IDLE_TICKS, BASE_OGRE_RECOVERY_TICKS,
+    AbilityAllocation, Actor, ActorActionKind, AlertState, DeathInfo, Disposition, PendingAttack,
+    TelegraphedAttack, BASE_DOOR_TICKS, BASE_DROP_TICKS, BASE_IDLE_TICKS, BASE_OGRE_RECOVERY_TICKS,
     BASE_OGRE_WINDUP_TICKS, BASE_PICKUP_TICKS, BASE_REST_TICKS, CHALLENGE_GRACE_TICKS,
     PATROL_DWELL_STEPS, PATROL_DWELL_STEP_TICKS,
 };
@@ -312,6 +312,45 @@ pub enum GameEvent {
         title: String,
         status: QuestStatus,
     },
+    EnemyPerceptionEvaluated {
+        tick: u64,
+        actor_id: u64,
+        actor_name: String,
+        role: String,
+        pos: (i32, i32),
+        facing: (i32, i32),
+        alert_before: AlertState,
+        alert_after: AlertState,
+        player_pos: (i32, i32),
+        dist_to_player: i32,
+        player_in_shadow: bool,
+        player_stealth_active: bool,
+        player_eff_stealth: i32,
+        enemy_perception_skill: u32,
+        vision_range: i32,
+        sees_player: bool,
+        corpse_spotted_id: Option<u64>,
+        heard_noise: bool,
+        noise_awareness: u32,
+        reason: String,
+    },
+    EnemyDecisionMade {
+        tick: u64,
+        actor_id: u64,
+        actor_name: String,
+        role: String,
+        pos: (i32, i32),
+        hp: i32,
+        max_hp: i32,
+        alert_state: AlertState,
+        disposition: Disposition,
+        ai_archetype: AiArchetype,
+        decision: String,
+        target_pos: Option<(i32, i32)>,
+        target_actor_id: Option<u64>,
+        dist_to_target: Option<i32>,
+        reason: String,
+    },
     Info {
         tick: u64,
         message: String,
@@ -392,6 +431,7 @@ pub struct GameState {
     pub rng: ChaCha8Rng,
     pub zone_id: ZoneId,
     pub archetype_id: String,
+    pub ability_allocation: Option<AbilityAllocation>,
     pub region: RegionMeta,
     pub grid: TileGrid,
     pub visible: Vec<bool>,
@@ -451,6 +491,7 @@ impl GameState {
             rng,
             zone_id: ZoneId::Keep,
             archetype_id: String::new(),
+            ability_allocation: None,
             region: RegionMeta::default(),
             grid: slice.grid,
             visible: vec![false; total],
@@ -499,6 +540,7 @@ impl GameState {
             rng,
             zone_id: ZoneId::Village,
             archetype_id: String::new(),
+            ability_allocation: None,
             region: RegionMeta {
                 region_name: "Oakhaven Village Square".to_string(),
                 ..RegionMeta::default()
@@ -549,6 +591,7 @@ impl GameState {
             rng,
             zone_id: ZoneId::Frontier,
             archetype_id: String::new(),
+            ability_allocation: None,
             region: RegionMeta {
                 region_id: "oakhaven_frontier".to_string(),
                 region_name: "Oakhaven Village Square".to_string(),
@@ -639,6 +682,7 @@ impl GameState {
             rng,
             zone_id: ZoneId::World,
             archetype_id: String::new(),
+            ability_allocation: None,
             region: RegionMeta {
                 region_id,
                 region_name,
@@ -675,16 +719,16 @@ impl GameState {
         Ok(state)
     }
 
-    pub fn new_dungeon(
+    pub fn new_dungeon_with_allocation(
         seed: u64,
-        archetype: Option<&str>,
+        alloc: AbilityAllocation,
         reg: &ContentRegistry,
     ) -> Result<Self, String> {
         let rng = ChaCha8Rng::seed_from_u64(seed);
         let mut next_actor_id = 1u64;
         let mut next_item_id = 1u64;
         let dungeon =
-            generate_dungeon_from_config(reg, archetype, &mut next_actor_id, &mut next_item_id)?;
+            generate_dungeon_from_config(reg, alloc, &mut next_actor_id, &mut next_item_id)?;
         let total = (dungeon.slice.grid.width * dungeon.slice.grid.height) as usize;
 
         let mut state = Self {
@@ -698,6 +742,7 @@ impl GameState {
             rng,
             zone_id: ZoneId::Dungeon,
             archetype_id: dungeon.archetype_id,
+            ability_allocation: Some(dungeon.ability_allocation),
             region: RegionMeta {
                 region_id: reg.dungeon.id.clone(),
                 region_name: reg.dungeon.name.clone(),
@@ -732,6 +777,34 @@ impl GameState {
         state.recompute_fov();
         state.update_frontier_region_name();
         Ok(state)
+    }
+
+    /// Creates a dungeon state using the configured default ability allocation (or parses `"alloc_S_C_T"`).
+    pub fn new_dungeon(
+        seed: u64,
+        archetype: Option<&str>,
+        reg: &ContentRegistry,
+    ) -> Result<Self, String> {
+        let cfg = &reg.dungeon.ability_allocation;
+        let alloc = match archetype.and_then(|s| s.strip_prefix("alloc_")) {
+            Some(rest) => {
+                let parts: Vec<u32> = rest
+                    .split('_')
+                    .filter_map(|p| p.parse::<u32>().ok())
+                    .collect();
+                if parts.len() == 3 {
+                    AbilityAllocation::new(parts[0], parts[1], parts[2])
+                } else {
+                    return Err(format!("Invalid allocation key 'alloc_{rest}'"));
+                }
+            }
+            None => AbilityAllocation::new(
+                cfg.default_strength,
+                cfg.default_charisma,
+                cfg.default_stealth,
+            ),
+        };
+        Self::new_dungeon_with_allocation(seed, alloc, reg)
     }
 
     pub fn get_quest_def<'a>(&'a self, quest_id: &str, reg: &'a ContentRegistry) -> Option<&'a QuestDef> {
@@ -4330,6 +4403,104 @@ fn reset_actor_to_patrol(actor: &mut Actor) {
     }
 }
 
+fn push_enemy_perception(
+    events: &mut Vec<GameEvent>,
+    state: &GameState,
+    reg: &ContentRegistry,
+    a_idx: usize,
+    p_idx: usize,
+    alert_before: AlertState,
+    sees_player: bool,
+    corpse_spotted_id: Option<u64>,
+    reason: &str,
+) {
+    let a = &state.actors[a_idx];
+    let p = &state.actors[p_idx];
+    let in_shadow = is_footprint_in_shadow_with_props(&state.grid, &state.props, p.footprint);
+    let eff_stealth = p.effective_stealth(in_shadow, reg);
+    let dist = a.footprint.edge_distance(p.footprint) as i32;
+    let heard_noise = a.noise_awareness > 0
+        && state.world_tick.saturating_sub(a.last_noise_heard_tick) < 150;
+    events.push(GameEvent::EnemyPerceptionEvaluated {
+        tick: state.world_tick,
+        actor_id: a.id,
+        actor_name: a.name.clone(),
+        role: a.role.clone(),
+        pos: (a.footprint.x, a.footprint.y),
+        facing: a.facing,
+        alert_before,
+        alert_after: a.alert_state,
+        player_pos: (p.footprint.x, p.footprint.y),
+        dist_to_player: dist,
+        player_in_shadow: in_shadow,
+        player_stealth_active: p.stealth_active,
+        player_eff_stealth: eff_stealth,
+        enemy_perception_skill: a.perception_skill,
+        vision_range: a.vision_radius as i32,
+        sees_player,
+        corpse_spotted_id,
+        heard_noise,
+        noise_awareness: a.noise_awareness,
+        reason: reason.to_string(),
+    });
+}
+
+fn classify_no_see_reason(
+    state: &GameState,
+    reg: &ContentRegistry,
+    a_idx: usize,
+    p_idx: usize,
+) -> &'static str {
+    let a = &state.actors[a_idx];
+    let p = &state.actors[p_idx];
+    let dist = a.footprint.edge_distance(p.footprint);
+    if dist > a.vision_radius {
+        return "outside_range";
+    }
+    if !has_line_of_sight(&state.grid, a.footprint, p.footprint) {
+        return "no_los";
+    }
+    if p.stealth_active {
+        let in_shadow = is_footprint_in_shadow_with_props(&state.grid, &state.props, p.footprint);
+        let eff_stealth = p.effective_stealth(in_shadow, reg);
+        if eff_stealth >= a.perception_skill as i32 {
+            return "stealth_hidden";
+        }
+    }
+    "outside_cone"
+}
+
+fn push_enemy_decision(
+    events: &mut Vec<GameEvent>,
+    state: &GameState,
+    a_idx: usize,
+    decision: &str,
+    target_pos: Option<(i32, i32)>,
+    target_actor_id: Option<u64>,
+    reason: &str,
+) {
+    let a = &state.actors[a_idx];
+    let dist_to_target = target_pos
+        .map(|(tx, ty)| a.footprint.edge_distance(Footprint::new(tx, ty, 1, 1)) as i32);
+    events.push(GameEvent::EnemyDecisionMade {
+        tick: state.world_tick,
+        actor_id: a.id,
+        actor_name: a.name.clone(),
+        role: a.role.clone(),
+        pos: (a.footprint.x, a.footprint.y),
+        hp: a.hp,
+        max_hp: a.max_hp,
+        alert_state: a.alert_state,
+        disposition: a.disposition,
+        ai_archetype: a.ai_archetype,
+        decision: decision.to_string(),
+        target_pos,
+        target_actor_id,
+        dist_to_target,
+        reason: reason.to_string(),
+    });
+}
+
 fn run_single_ai_step(
     state: &mut GameState,
     reg: &ContentRegistry,
@@ -4351,6 +4522,12 @@ fn run_single_ai_step(
             None,
             None,
         );
+        let reason = if state.actors[a_idx].disposition == Disposition::Pacified {
+            "pacified"
+        } else {
+            "friendly_npc"
+        };
+        push_enemy_decision(events, state, a_idx, "pacified_idle", None, None, reason);
         return idle_ticks;
     }
     let a_fp = state.actors[a_idx].footprint;
@@ -4484,6 +4661,26 @@ fn run_single_ai_step(
             None,
             None,
         );
+        push_enemy_perception(
+            events,
+            state,
+            reg,
+            a_idx,
+            p_idx,
+            AlertState::Unaware,
+            true,
+            None,
+            "challenge_grace",
+        );
+        push_enemy_decision(
+            events,
+            state,
+            a_idx,
+            "challenge_wait",
+            Some((p_fp.x, p_fp.y)),
+            Some(state.actors[p_idx].id),
+            "first_sight_challenge",
+        );
         return hold_ticks;
     }
 
@@ -4518,6 +4715,26 @@ fn run_single_ai_step(
                     None,
                     None,
                 );
+                push_enemy_perception(
+                    events,
+                    state,
+                    reg,
+                    a_idx,
+                    p_idx,
+                    AlertState::Suspicious,
+                    true,
+                    None,
+                    "challenge_grace",
+                );
+                push_enemy_decision(
+                    events,
+                    state,
+                    a_idx,
+                    "challenge_wait",
+                    Some((p_fp.x, p_fp.y)),
+                    Some(state.actors[p_idx].id),
+                    "active_challenge_grace",
+                );
                 return hold_ticks;
             }
         } else {
@@ -4529,6 +4746,7 @@ fn run_single_ai_step(
     if state.zone_id == ZoneId::Dungeon
         || state.actors[a_idx].alert_state != AlertState::Alerted
     {
+        let alert_before = state.actors[a_idx].alert_state;
         let sees_player = if state.zone_id == ZoneId::Dungeon {
             can_enemy_see_player_with_props(
                 &state.grid,
@@ -4539,6 +4757,11 @@ fn run_single_ai_step(
             )
         } else {
             can_enemy_see_player(&state.grid, &state.actors[a_idx], &state.actors[p_idx], reg)
+        };
+        let mut perc_reason = if sees_player {
+            "in_vision_cone"
+        } else {
+            classify_no_see_reason(state, reg, a_idx, p_idx)
         };
         if sees_player {
             if state.actors[a_idx].alert_state != AlertState::Alerted {
@@ -4559,6 +4782,7 @@ fn run_single_ai_step(
                     message: format!("{aname} spotted you!"),
                 });
             }
+            push_enemy_perception(events, state, reg, a_idx, p_idx, alert_before, true, None, perc_reason);
         } else if state.actors[a_idx].alert_state == AlertState::Alerted
             && !has_line_of_sight(&state.grid, a_fp, p_fp)
         {
@@ -4567,9 +4791,11 @@ fn run_single_ai_step(
             state.actors[a_idx].suspicious_target = Some((p_fp.x, p_fp.y));
             state.actors[a_idx].suspicious_wait_until_tick = 0;
             state.actors[a_idx].noise_awareness = 0;
+            perc_reason = "lost_los_cooling";
         }
         if !sees_player && state.actors[a_idx].alert_state != AlertState::Alerted {
             // Corpse discovery check for unaware actors
+            let mut corpse_spotted_id = None;
             if state.actors[a_idx].alert_state == AlertState::Unaware {
                 let my_faction = state.actors[a_idx].faction.clone();
                 let found_corpse = state
@@ -4594,12 +4820,25 @@ fn run_single_ai_step(
                     state.actors[a_idx].alert_state = AlertState::Suspicious;
                     state.actors[a_idx].suspicious_target = Some((cx, cy));
                     state.actors[a_idx].suspicious_wait_until_tick = 0;
+                    corpse_spotted_id = Some(cid);
+                    perc_reason = "spotted_corpse";
                     events.push(GameEvent::Info {
                         tick: now,
                         message: format!("{aname} discovers {cname}'s body and investigates!"),
                     });
                 }
             }
+            push_enemy_perception(
+                events,
+                state,
+                reg,
+                a_idx,
+                p_idx,
+                alert_before,
+                false,
+                corpse_spotted_id,
+                perc_reason,
+            );
 
             // Suspicious investigation movement
             if state.actors[a_idx].alert_state == AlertState::Suspicious {
@@ -4672,6 +4911,25 @@ fn run_single_ai_step(
                                     duration_ticks: mv_ticks,
                                     nudged: false,
                                 });
+                                let reason = if state.actors[a_idx].noise_awareness > 0 {
+                                    "moving_to_noise"
+                                } else {
+                                    "moving_to_last_seen"
+                                };
+                                let dec = if state.actors[a_idx].noise_awareness > 0 {
+                                    "investigate_noise"
+                                } else {
+                                    "investigate_corpse"
+                                };
+                                push_enemy_decision(
+                                    events,
+                                    state,
+                                    a_idx,
+                                    dec,
+                                    Some((tx, ty)),
+                                    None,
+                                    reason,
+                                );
                                 return mv_ticks;
                             }
                         } else {
@@ -4725,6 +4983,15 @@ fn run_single_ai_step(
                             None,
                             None,
                         );
+                        push_enemy_decision(
+                            events,
+                            state,
+                            a_idx,
+                            "patrol_dwell_scan",
+                            Some((wx, wy)),
+                            None,
+                            "scanning_at_waypoint",
+                        );
                         return hold_ticks;
                     }
                     let scan_step = state.actors[a_idx].patrol_scan_step;
@@ -4743,6 +5010,15 @@ fn run_single_ai_step(
                             hold_ticks,
                             None,
                             None,
+                        );
+                        push_enemy_decision(
+                            events,
+                            state,
+                            a_idx,
+                            "patrol_dwell_scan",
+                            Some((wx, wy)),
+                            None,
+                            "scanning_at_waypoint",
                         );
                         return hold_ticks;
                     } else if now < wait_until {
@@ -4773,6 +5049,15 @@ fn run_single_ai_step(
                             hold_ticks,
                             None,
                             None,
+                        );
+                        push_enemy_decision(
+                            events,
+                            state,
+                            a_idx,
+                            "patrol_dwell_scan",
+                            Some((wx, wy)),
+                            None,
+                            "scanning_at_waypoint",
                         );
                         return hold_ticks;
                     } else {
@@ -4825,6 +5110,15 @@ fn run_single_ai_step(
                                 duration_ticks: mv_ticks,
                                 nudged: false,
                             });
+                            push_enemy_decision(
+                                events,
+                                state,
+                                a_idx,
+                                "patrol_step",
+                                Some((wx, wy)),
+                                None,
+                                "waypoint_patrol",
+                            );
                             return mv_ticks;
                         }
                         let hold_ticks = PATROL_DWELL_STEP_TICKS;
@@ -4835,6 +5129,15 @@ fn run_single_ai_step(
                             hold_ticks,
                             None,
                             None,
+                        );
+                        push_enemy_decision(
+                            events,
+                            state,
+                            a_idx,
+                            "patrol_dwell_scan",
+                            Some((wx, wy)),
+                            None,
+                            "scanning_at_waypoint",
                         );
                         return hold_ticks;
                     }
@@ -4941,6 +5244,15 @@ fn run_single_ai_step(
                 None,
                 Some(p_center),
             );
+            push_enemy_decision(
+                events,
+                state,
+                a_idx,
+                "windup_sweep",
+                Some((p_fp.x, p_fp.y)),
+                Some(state.actors[p_idx].id),
+                "telegraphed_brute_in_range",
+            );
             return BASE_OGRE_WINDUP_TICKS;
         }
     }
@@ -4985,6 +5297,21 @@ fn run_single_ai_step(
                     .count()
                     >= 2;
             let p_id = state.actors[p_idx].id;
+            push_enemy_decision(
+                events,
+                state,
+                a_idx,
+                "attack",
+                Some((p_fp.x, p_fp.y)),
+                Some(p_id),
+                if player_staggered {
+                    "counter_staggered_player"
+                } else if flanking {
+                    "flanking_attack"
+                } else {
+                    "in_weapon_reach"
+                },
+            );
             return start_actor_attack(state, reg, a_idx, vec![p_id], &weapon, flanking, None, false, 1.0, events);
         }
     }
@@ -5015,6 +5342,15 @@ fn run_single_ai_step(
                 duration_ticks: mv_ticks,
                 nudged: false,
             });
+            push_enemy_decision(
+                events,
+                state,
+                a_idx,
+                "move_to_player",
+                Some((p_fp.x, p_fp.y)),
+                Some(state.actors[p_idx].id),
+                "closing_distance",
+            );
             return mv_ticks;
         }
     }
@@ -5758,8 +6094,9 @@ fn notify_if_quest_item_acquired(
         && state.player_has_quest_tag(&reg.dungeon.goal_tag)
     {
         let archetype_name = state
-            .player()
-            .map(|p| p.name.clone())
+            .ability_allocation
+            .map(|a| a.display_label())
+            .or_else(|| state.player().map(|p| p.name.clone()))
             .unwrap_or_else(|| state.archetype_id.clone());
         let goal_item_name = reg
             .accessories

@@ -70,41 +70,51 @@ fn test_dungeon_toml_loads_and_archetypes_distinct() {
     assert!(reg.dungeon.rooms.len() >= 5);
     assert!(reg.dungeon.rooms.iter().any(|r| r.is_safe_room));
 
-    let archetypes = reg.playable_archetypes();
-    assert_eq!(archetypes.len(), 3, "expected 3 playable archetypes");
+    let cfg = &reg.dungeon.ability_allocation;
+    assert_eq!(cfg.budget, 10);
+    assert_eq!(cfg.min_per_ability, 0);
+    assert_eq!(cfg.max_per_ability, 10);
 
-    let mh = archetypes
-        .iter()
-        .find(|a| a.role == "player_murder_hobo")
-        .expect("murder-hobo archetype");
+    // Validation: exact budget, min/max bounds
+    let brawler = rpg_core::AbilityAllocation::new(10, 0, 0);
+    let thief = rpg_core::AbilityAllocation::new(0, 0, 10);
+    let envoy = rpg_core::AbilityAllocation::new(0, 10, 0);
+    let balanced = rpg_core::AbilityAllocation::new(4, 3, 3);
+    assert!(brawler.validate(cfg).is_ok());
+    assert!(thief.validate(cfg).is_ok());
+    assert!(envoy.validate(cfg).is_ok());
+    assert!(balanced.validate(cfg).is_ok());
+    assert!(rpg_core::AbilityAllocation::new(5, 5, 5).validate(cfg).is_err());
+    assert!(rpg_core::AbilityAllocation::new(3, 3, 3).validate(cfg).is_err());
+    assert!(rpg_core::AbilityAllocation::new(11, 0, 0).validate(cfg).is_err());
+
+    let mh_state = GameState::new_dungeon_with_allocation(42, brawler, &reg).unwrap();
+    let mh = mh_state.player().unwrap();
     assert!(mh.stealth_skill <= 10);
     assert!(mh.persuasion_skill <= 10);
     assert!(mh.might_skill >= 80);
     assert!(mh.combat_skill >= 75);
 
-    let th = archetypes
-        .iter()
-        .find(|a| a.role == "player_sneak_thief")
-        .expect("sneak-thief archetype");
-    assert!(th.stealth_skill >= 85);
-    assert!(th.persuasion_skill <= 30);
-
-    let pa = archetypes
-        .iter()
-        .find(|a| a.role == "player_pacifist")
-        .expect("pacifist archetype");
-    assert!(pa.persuasion_skill >= 85);
-    assert!(pa.combat_skill <= 25);
-    assert!(pa.main_hand.is_none(), "pacifist should start unarmed");
-
-    // Verify accessory bonuses apply via Actor::skill_value
-    let th_state = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let th_state = GameState::new_dungeon_with_allocation(42, thief, &reg).unwrap();
     let th_p = th_state.player().unwrap();
+    assert!(th_p.stealth_skill >= 85);
+    assert!(th_p.persuasion_skill <= 30);
     assert!(th_p.skill_value(SkillKind::Stealth, &reg) >= 100);
 
-    let pa_state = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    let pa_state = GameState::new_dungeon_with_allocation(42, envoy, &reg).unwrap();
     let pa_p = pa_state.player().unwrap();
+    assert!(pa_p.persuasion_skill >= 85);
+    assert!(pa_p.combat_skill <= 25);
+    assert!(pa_p.equipment.main_hand.is_none(), "pacifist should start unarmed");
     assert!(pa_p.skill_value(SkillKind::Persuasion, &reg) >= 100);
+
+    // Ensure state_hash distinguishes different allocations deterministically
+    assert_ne!(state_hash(&mh_state), state_hash(&th_state));
+    assert_ne!(state_hash(&th_state), state_hash(&pa_state));
+    assert_eq!(
+        state_hash(&mh_state),
+        state_hash(&GameState::new_dungeon(42, Some("alloc_10_0_0"), &reg).unwrap())
+    );
 
     // Ensure legacy lookup roles remain untouched
     assert_eq!(reg.first_creature_by_role("boss").unwrap().id, "hill_ogre");
@@ -117,20 +127,19 @@ fn test_dungeon_toml_loads_and_archetypes_distinct() {
 #[test]
 fn test_dungeon_spatial_safe_room_and_multi_path_invariants() {
     let reg = load_reg();
-    let state = GameState::new_dungeon(42, Some("player_murder_hobo"), &reg).unwrap();
+    let state = GameState::new_dungeon(42, Some("alloc_10_0_0"), &reg).unwrap();
     assert_eq!(state.zone_id, ZoneId::Dungeon);
-    assert_eq!(state.sub_regions.len(), 8);
-    assert_eq!(state.region.region_name, "Safe Antechamber");
+    assert_eq!(state.sub_regions.len(), 11);
+    assert_eq!(state.region.region_name, "Approach Camp");
     assert!(!state.doors.is_empty());
 
+    let player = state.player().unwrap();
     let safe_room = reg
         .dungeon
         .rooms
         .iter()
-        .find(|r| r.is_safe_room)
-        .expect("safe room");
-    let player = state.player().unwrap();
-    assert!(safe_room.contains(player.footprint.x, player.footprint.y));
+        .find(|r| r.is_safe_room && r.contains(player.footprint.x, player.footprint.y))
+        .expect("player should spawn inside a safe room");
 
     // Zero hostile actors inside the safe room, and zero enemy LOS at spawn
     for a in &state.actors {
@@ -233,9 +242,10 @@ fn test_dungeon_spatial_safe_room_and_multi_path_invariants() {
     // Verify all 3 branching paths are 2x2 connected from player spawn to Sovereign's Vault goal
     let goal_fp = Footprint::new(reg.dungeon.goal_pos[0], reg.dungeon.goal_pos[1], 1, 1);
     for (label, door_ids) in [
-        ("West Stealth Path", &[1, 2, 6, 12][..]),
-        ("Center Martial Path", &[1, 3, 5, 9][..]),
-        ("East Diplomacy Path", &[1, 4, 8, 9][..]),
+        ("West Garden Stealth Path", &[15, 6, 12][..]),
+        ("West Cloister Stealth Path", &[14, 1, 2, 6, 12][..]),
+        ("Center Martial Path", &[14, 1, 3, 5, 9][..]),
+        ("East Diplomacy Path", &[14, 1, 4, 8, 9][..]),
     ] {
         let g = open_doors_grid(&state.grid, Some(door_ids));
         assert!(
@@ -268,8 +278,8 @@ fn test_dungeon_spatial_safe_room_and_multi_path_invariants() {
 #[test]
 fn test_state_hash_sensitive_to_all_new_dungeon_fields() {
     let reg = load_reg();
-    let s1 = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
-    let s2 = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let s1 = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
+    let s2 = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
     let base = state_hash(&s1);
     assert_eq!(base, state_hash(&s2));
 
@@ -303,7 +313,7 @@ fn test_state_hash_sensitive_to_all_new_dungeon_fields() {
 
     let mut m = s1.clone();
     m.victory = Some(VictorySummary {
-        archetype_id: "player_sneak_thief".into(),
+        archetype_id: "alloc_0_0_10".into(),
         archetype_name: "Shadow Cutthroat".into(),
         goal_item_name: "Ironcrown Seal".into(),
         world_tick: 123,
@@ -367,7 +377,7 @@ fn test_state_hash_sensitive_to_all_new_dungeon_fields() {
 #[test]
 fn test_murder_hobo_full_playthrough() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon(42, Some("player_murder_hobo"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("alloc_10_0_0"), &reg).unwrap();
 
     // Helper: navigate via footprint A* (treating closed doors as passable for high-level steering),
     // opening/smashing doors, fighting adjacent foes, and healing/resting when low.
@@ -509,6 +519,8 @@ fn test_murder_hobo_full_playthrough() {
     };
 
     // 1. Kill Brother Corvus in Safe Antechamber -> sets bloodstained & npcs_killed == 1
+    // (position inside inner vestibule since default spawn is now outdoor Approach Camp)
+    state.actors[0].footprint = Footprint::new(28, 50, 2, 2);
     let hermit_id = state
         .actors
         .iter()
@@ -592,7 +604,7 @@ fn test_murder_hobo_full_playthrough() {
     step_action(&mut state, &reg, PlayerAction::PickupNearby);
 
     let v = state.victory.expect("Murder-Hobo must trigger VictorySummary");
-    assert_eq!(v.archetype_id, "archetype_murder_hobo");
+    assert_eq!(v.archetype_id, "alloc_10_0_0");
     assert_eq!(v.telemetry.npcs_killed, 1);
     assert!(v.telemetry.enemies_killed >= 3);
     assert!(v.telemetry.doors_smashed >= 1);
@@ -603,7 +615,7 @@ fn test_murder_hobo_full_playthrough() {
 #[test]
 fn test_sneak_thief_ghost_playthrough_zero_detection() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
 
     // 1. Toggle stealth ON inside Safe Antechamber
     step_action(&mut state, &reg, PlayerAction::ToggleStealth);
@@ -661,6 +673,7 @@ fn test_sneak_thief_ghost_playthrough_zero_detection() {
     };
 
     // Route: Safe Antechamber -> open Door #1 -> Watchpost west shadow lane -> pick Door #2
+    state.actors[0].footprint = Footprint::new(28, 50, 2, 2);
     sneak_to(&mut state, (28, 45), 20);
     step_action(&mut state, &reg, PlayerAction::ToggleDoor { door_id: Some(1) });
     sneak_to(&mut state, (28, 41), 15);
@@ -744,7 +757,7 @@ fn test_sneak_thief_ghost_playthrough_zero_detection() {
     step_action(&mut state, &reg, PlayerAction::PickupNearby);
 
     let v = state.victory.expect("Sneak Thief ghost run must trigger victory");
-    assert_eq!(v.archetype_id, "archetype_sneak_thief");
+    assert_eq!(v.archetype_id, "alloc_0_0_10");
     assert_eq!(v.telemetry.times_spotted, 0, "must complete unseen");
     assert!(v.telemetry.locks_picked >= 3, "must silently pick all 3 locks");
     assert_eq!(v.telemetry.doors_smashed, 0);
@@ -755,7 +768,7 @@ fn test_sneak_thief_unwitnessed_backstab_and_corpse_discovery_and_rule_4_11() {
     let reg = load_reg();
 
     // 1. Unwitnessed lethal melee Backstab one-shots sentry and keeps stealth ON
-    let mut s = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
     let sentry_id = s
         .actors
         .iter()
@@ -787,7 +800,7 @@ fn test_sneak_thief_unwitnessed_backstab_and_corpse_discovery_and_rule_4_11() {
     assert!(s.player().unwrap().stealth_active, "should remain in stealth after unwitnessed kill");
 
     // 2. Corpse discovery flips nearby patrol to Suspicious without counting as spotted
-    let mut s2 = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let mut s2 = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
     let p_id = s2.player().unwrap().id;
     let patrol_id = s2
         .actors
@@ -817,13 +830,14 @@ fn test_sneak_thief_unwitnessed_backstab_and_corpse_discovery_and_rule_4_11() {
     s2.actors[pi].footprint = Footprint::new(11, 32, 2, 2);
     s2.actors[pi].facing = (0, -1); // looking North straight at the corpse
     s2.actors[pi].alert_state = AlertState::Unaware;
+    s2.actors[0].footprint = Footprint::new(28, 50, 2, 2);
     step_action(&mut s2, &reg, PlayerAction::Wait);
     let pat = s2.actors.iter().find(|a| a.id == patrol_id).unwrap();
     assert_eq!(pat.alert_state, AlertState::Suspicious);
     assert_eq!(s2.telemetry.times_spotted, 0);
 
     // 3. Rule 4.11: ToggleStealth rejected while Alerted enemy has LOS
-    let mut s3 = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let mut s3 = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
     let si3 = s3.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
     s3.actors[si3].footprint = Footprint::new(28, 48, 2, 2);
     s3.actors[si3].alert_state = AlertState::Alerted;
@@ -832,7 +846,7 @@ fn test_sneak_thief_unwitnessed_backstab_and_corpse_discovery_and_rule_4_11() {
     assert!(!s3.player().unwrap().stealth_active, "cannot hide while alerted foe has LOS");
 
     // 4. Ranged bow shot from stealth does NOT backstab and drops stealth
-    let mut s4 = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let mut s4 = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
     let bow_id = s4
         .player()
         .unwrap()
@@ -864,7 +878,7 @@ fn test_sneak_thief_unwitnessed_backstab_and_corpse_discovery_and_rule_4_11() {
 #[test]
 fn test_persuasive_pacifist_full_playthrough_zero_combat() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
 
     // 1. Talk to Brother Corvus in Safe Antechamber for watchword + boss secret leverage
     let hermit_id = state
@@ -907,6 +921,7 @@ fn test_persuasive_pacifist_full_playthrough_zero_combat() {
         }
     };
 
+    state.actors[0].footprint = Footprint::new(28, 50, 2, 2);
     walk_to(&mut state, (26, 48), &[], 15);
     step_action(&mut state, &reg, PlayerAction::TalkTo { target_id: hermit_id });
     step_action(&mut state, &reg, PlayerAction::DialogueReply { choice_id: "ask_watchword".into() });
@@ -980,7 +995,7 @@ fn test_persuasive_pacifist_full_playthrough_zero_combat() {
     step_action(&mut state, &reg, PlayerAction::PickupNearby);
 
     let v = state.victory.expect("Pacifist playthrough must trigger victory");
-    assert_eq!(v.archetype_id, "archetype_persuasive_pacifist");
+    assert_eq!(v.archetype_id, "alloc_0_10_0");
     assert_eq!(v.telemetry.attacks_made, 0);
     assert_eq!(v.telemetry.damage_dealt, 0);
     assert_eq!(v.telemetry.enemies_killed, 0);
@@ -994,7 +1009,7 @@ fn test_boss_parley_challenge_window_both_entrances_and_murder_hobo_fails_parley
 
     // 1. Pacifist entering Throne Room from East Door #8 lane (dist <= 7) AND Center Door #5 both trigger challenge window
     for entry_pos in [(37, 15), (28, 17)] {
-        let mut s = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+        let mut s = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
         s.actors[0].footprint = Footprint::new(entry_pos.0, entry_pos.1, 2, 2);
         let pre_hp = s.actors[0].hp;
         step_action(&mut s, &reg, PlayerAction::Wait);
@@ -1005,7 +1020,7 @@ fn test_boss_parley_challenge_window_both_entrances_and_murder_hobo_fails_parley
     }
 
     // 2. Murder-Hobo fails Sentry persuasion and provokes combat
-    let mut mh = GameState::new_dungeon(42, Some("player_murder_hobo"), &reg).unwrap();
+    let mut mh = GameState::new_dungeon(42, Some("alloc_10_0_0"), &reg).unwrap();
     let sentry_id = mh.actors.iter().find(|a| a.role == "dungeon_sentry").unwrap().id;
     mh.actors[0].footprint = Footprint::new(28, 41, 2, 2);
     step_action(&mut mh, &reg, PlayerAction::TalkTo { target_id: sentry_id });
@@ -1032,8 +1047,8 @@ fn test_boss_parley_challenge_window_both_entrances_and_murder_hobo_fails_parley
 fn test_hermit_dialogue_is_stateful_and_skipping_corvus_fails_parley() {
     let reg = load_reg();
 
-    // 1. Skipping Brother Corvus fails Sentry persuasion check (102/105 FAIL -> Hostile)
-    let mut skip = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    // 1. Smoothed Charisma DC: C=6 (66) skips Corvus -> fails Sentry unleveraged (75) -> Hostile
+    let mut skip = GameState::new_dungeon(42, Some("alloc_2_6_2"), &reg).unwrap();
     let sentry_id = skip.actors.iter().find(|a| a.role == "dungeon_sentry").unwrap().id;
     skip.actors[0].footprint = Footprint::new(28, 41, 2, 2);
     step_action(&mut skip, &reg, PlayerAction::TalkTo { target_id: sentry_id });
@@ -1052,8 +1067,17 @@ fn test_hermit_dialogue_is_stateful_and_skipping_corvus_fails_parley() {
         Disposition::Hostile
     );
 
+    // 1b. With watchword leverage, C=6 (66) passes Sentry (75 - 20 = 55)
+    let mut with_clue = GameState::new_dungeon(42, Some("alloc_2_6_2"), &reg).unwrap();
+    with_clue.world_flags.insert("learned_watchword".into());
+    let s_id2 = with_clue.actors.iter().find(|a| a.role == "dungeon_sentry").unwrap().id;
+    with_clue.actors[0].footprint = Footprint::new(28, 41, 2, 2);
+    step_action(&mut with_clue, &reg, PlayerAction::TalkTo { target_id: s_id2 });
+    step_action(&mut with_clue, &reg, PlayerAction::DialogueReply { choice_id: "sentry_persuade_watchword".into() });
+    assert_eq!(with_clue.active_dialogue.as_ref().unwrap().node_id, "sentry_pacified");
+
     // 2. Skipping Corvus & Hark hides leverage choices on Varek and bluff fails (102/120)
-    let mut varek_run = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    let mut varek_run = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
     let varek_id = varek_run.actors.iter().find(|a| a.role == "dungeon_warlord").unwrap().id;
     varek_run.actors[0].footprint = Footprint::new(28, 17, 2, 2);
     step_action(&mut varek_run, &reg, PlayerAction::TalkTo { target_id: varek_id });
@@ -1069,7 +1093,7 @@ fn test_hermit_dialogue_is_stateful_and_skipping_corvus_fails_parley() {
     assert_eq!(varek_run.active_dialogue.as_ref().unwrap().node_id, "varek_failed");
 
     // 3. Brother Corvus dialogue is stateful: once oath/watchword are learned they aren't offered again
-    let mut state = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
     let hermit_id = state.actors.iter().find(|a| a.role == "dungeon_hermit").unwrap().id;
     let hermit_fp = state.actors.iter().find(|a| a.id == hermit_id).unwrap().footprint;
     state.actors[0].footprint = Footprint::new(hermit_fp.x + 2, hermit_fp.y, 2, 2);
@@ -1134,7 +1158,7 @@ fn test_non_hostile_npc_yields_when_player_moves_through_doorway() {
     let reg = load_reg();
 
     // 1. Friendly NPC (Brother Corvus) blocking Antechamber oak door yields cleanly on Move
-    let mut s = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
     let hermit_idx = s.actors.iter().position(|a| a.role == "dungeon_hermit").unwrap();
     let hermit_id = s.actors[hermit_idx].id;
     s.actors[hermit_idx].footprint = Footprint::new(28, 45, 2, 2);
@@ -1152,7 +1176,7 @@ fn test_non_hostile_npc_yields_when_player_moves_through_doorway() {
     assert!(s.actors.iter().any(|a| a.id == hermit_id && a.is_alive()));
 
     // 2. Pacified enemy (Ironcrown Sentry) blocking open doorway also yields cleanly
-    let mut s2 = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    let mut s2 = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
     let fps = s2.living_footprints();
     let _ = s2.grid.toggle_linked_door(1, &fps);
     let sentry_idx = s2.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
@@ -1171,7 +1195,7 @@ fn test_non_hostile_npc_yields_when_player_moves_through_doorway() {
 #[test]
 fn test_pacifying_captain_pacifies_entire_guard_faction_not_boss() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
     state.world_flags.insert("learned_watchword".into());
 
     let cap_id = state.actors.iter().find(|a| a.role == "dungeon_captain").unwrap().id;
@@ -1229,9 +1253,9 @@ fn test_hearing_range_matches_noise_and_perception() {
     let reg = load_reg();
 
     // 1. All 3 archetypes have distinct sneaking noise profiles driven by stealth skill + armour noise
-    let mut thief = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
-    let mut envoy = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
-    let mut brute = GameState::new_dungeon(42, Some("player_murder_hobo"), &reg).unwrap();
+    let mut thief = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
+    let mut envoy = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+    let mut brute = GameState::new_dungeon(42, Some("alloc_10_0_0"), &reg).unwrap();
     thief.actors[0].stealth_active = true;
     envoy.actors[0].stealth_active = true;
     let brute_stand = move_noise_profile(brute.player().unwrap(), &reg);
@@ -1301,7 +1325,7 @@ fn test_hearing_range_matches_noise_and_perception() {
 
     // 4. Volume falloff & backstab: Thief approaching to dist=1 behind sentry causes faint
     //    rustle (stays Unaware -> backstab still works), while Envoy shuffling/loud plate turns them!
-    let mut open_state = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let mut open_state = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
     let si = open_state
         .actors
         .iter()
@@ -1381,7 +1405,7 @@ fn test_hearing_range_matches_noise_and_perception() {
 #[test]
 fn test_all_dungeon_double_doors_clear_and_pacified_captain_swaps() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
 
     // Every linked door in Sunken Vault must have 2 contiguous tiles, and both become passable when opened.
     let door_ids: Vec<u32> = state.doors.keys().copied().collect();
@@ -1416,7 +1440,7 @@ fn test_all_dungeon_double_doors_clear_and_pacified_captain_swaps() {
     }
 
     // Pacified Ironcrown Captain pinned inside Iron Garrison Gate doorway swaps positions cleanly.
-    let mut s = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
     let cap_idx = s.actors.iter().position(|a| a.role == "dungeon_captain").unwrap();
     s.doors.get_mut(&5).unwrap().locked = false;
     let _ = s.grid.toggle_linked_door(5, &[]);
@@ -1459,7 +1483,7 @@ fn test_all_dungeon_double_doors_clear_and_pacified_captain_swaps() {
 #[test]
 fn test_canonical_backstab_eligible_matches_resolution() {
     let reg = load_reg();
-    let mut s = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
     s.grid = TileGrid::new(20, 20, TileKind::Floor);
     let sentry_idx = s.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
     let sentry_id = s.actors[sentry_idx].id;
@@ -1486,7 +1510,7 @@ fn test_canonical_backstab_eligible_matches_resolution() {
     assert_eq!(eligible_diag, landed, "can_backstab_target must match actual backstab resolution");
 
     // In front of sentry -> never eligible
-    let mut s2 = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let mut s2 = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
     let si = s2.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
     s2.actors[si].footprint = Footprint::new(10, 10, 2, 2);
     s2.actors[si].facing = (0, -1);
@@ -1499,7 +1523,7 @@ fn test_canonical_backstab_eligible_matches_resolution() {
 #[test]
 fn test_player_ambient_light_decoupled_from_tile_shadow() {
     let reg = load_reg();
-    let mut s = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
 
     // Safe Antechamber spawn [28, 50] is far from braziers [23, 46] and [34, 46] -> unlit shadow
     assert!(
@@ -1533,7 +1557,7 @@ fn test_player_ambient_light_decoupled_from_tile_shadow() {
 #[test]
 fn test_repeated_nearby_stealth_steps_cross_noise_threshold() {
     let reg = load_reg();
-    let mut s = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
     s.grid = TileGrid::new(30, 30, TileKind::Floor);
     let si = s.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
     for (idx, a) in s.actors.iter_mut().enumerate() {
@@ -1576,7 +1600,7 @@ fn test_repeated_nearby_stealth_steps_cross_noise_threshold() {
 #[test]
 fn test_smash_door_reach_parity_and_broken_state() {
     let reg = load_reg();
-    let mut s = GameState::new_dungeon(42, Some("player_murder_hobo"), &reg).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("alloc_10_0_0"), &reg).unwrap();
     s.actors[0].footprint = Footprint::new(17, 38, 2, 2); // 1 tile gap (edge_distance == 2) from Cloister Lock Door (15, 38..=39)
 
     // With default reach-1 weapon, smashing from dist 2 must reject cleanly with 0 damage
@@ -1634,7 +1658,7 @@ fn test_smash_door_reach_parity_and_broken_state() {
 #[test]
 fn test_captain_post_unbar_dialogue_and_pacified_skirmisher_talk() {
     let reg = load_reg();
-    let mut s = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
     s.world_flags.insert("learned_watchword".into());
 
     let cap_id = s.actors.iter().find(|a| a.role == "dungeon_captain").unwrap().id;
@@ -1682,8 +1706,9 @@ fn test_captain_post_unbar_dialogue_and_pacified_skirmisher_talk() {
 #[test]
 fn test_patrol_mechanics_no_stall_dwell_scan_ping_pong_and_no_overlap() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
     // Keep player safely inside Safe Antechamber with Door #1 closed so all 5 guards patrol freely.
+    state.actors[0].footprint = Footprint::new(28, 50, 2, 2);
     let roles = [
         "dungeon_patrol",
         "dungeon_sentry",
@@ -1732,7 +1757,7 @@ fn test_patrol_mechanics_no_stall_dwell_scan_ping_pong_and_no_overlap() {
         })
         .collect();
 
-    for _ in 0..80 {
+    for _ in 0..160 {
         step_action(&mut state, &reg, PlayerAction::Wait);
 
         // No living actor overlaps blocked terrain or another living actor
@@ -1833,7 +1858,7 @@ fn test_patrol_mechanics_no_stall_dwell_scan_ping_pong_and_no_overlap() {
 fn test_post_investigation_return_to_nearest_waypoint_and_resume_patrol() {
     let reg = load_reg();
     // Case A: Noise-triggered Suspicious investigation returns to Unaware, resets dwell, snaps to nearest waypoint
-    let mut s = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
     let pat_idx = s.actors.iter().position(|a| a.role == "dungeon_patrol").unwrap();
     let pat_id = s.actors[pat_idx].id;
     // Place patrol near northern waypoint [11, 20] with stale patrol_index = 0 ([11, 32])
@@ -1876,7 +1901,7 @@ fn test_post_investigation_return_to_nearest_waypoint_and_resume_patrol() {
     assert!(moved_after_reset, "guard must resume patrolling after returning to Unaware");
 
     // Case B: Corpse-discovery Suspicious investigation resets to Unaware & nearest waypoint
-    let mut s2 = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let mut s2 = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
     let p_id = s2.player().unwrap().id;
     let pat_idx2 = s2.actors.iter().position(|a| a.role == "dungeon_patrol").unwrap();
     let pat_id2 = s2.actors[pat_idx2].id;
@@ -1922,7 +1947,7 @@ fn test_envoy_challenge_grace_window_linger_attack_and_quartermaster_los() {
         ("dungeon_sentry", (28, 43), Some((0, 1))),
         ("dungeon_warlord", (28, 17), Some((0, 1))),
     ] {
-        let mut s = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+        let mut s = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
         // Open Door #1 so Sentry has clean LOS from (28, 37) to (28, 43)
         let _ = s.grid.toggle_linked_door(1, &[]);
         let g_idx = s.actors.iter().position(|a| a.role == role).unwrap();
@@ -1961,7 +1986,7 @@ fn test_envoy_challenge_grace_window_linger_attack_and_quartermaster_los() {
     }
 
     // 2. Lingering past challenge_until_tick escalates to Alerted
-    let mut s_exp = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    let mut s_exp = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
     let _ = s_exp.grid.toggle_linked_door(1, &[]);
     let sen_idx = s_exp.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
     let sen_id = s_exp.actors[sen_idx].id;
@@ -1981,7 +2006,7 @@ fn test_envoy_challenge_grace_window_linger_attack_and_quartermaster_los() {
     assert!(s_exp.telemetry.times_spotted >= 1);
 
     // 3. Attacking a challenged guard immediately clears challenge_until_tick and flips to Alerted
-    let mut s_atk = GameState::new_dungeon(42, Some("player_murder_hobo"), &reg).unwrap();
+    let mut s_atk = GameState::new_dungeon(42, Some("alloc_10_0_0"), &reg).unwrap();
     s_atk.world_flags.remove("bloodstained");
     let _ = s_atk.grid.toggle_linked_door(1, &[]);
     let sen_idx_a = s_atk.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
@@ -1997,7 +2022,7 @@ fn test_envoy_challenge_grace_window_linger_attack_and_quartermaster_los() {
     assert_eq!(post.alert_state, AlertState::Alerted, "attacking challenged guard must flip to Alerted");
 
     // 4. Quartermaster LOS & TalkTo reach (<= 6) from Envoy (46, 33) at ALL 4 waypoints
-    let s_qm = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    let s_qm = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
     let envoy_fp = Footprint::new(46, 33, 2, 2);
     let qm = s_qm.actors.iter().find(|a| a.role == "dungeon_quartermaster").unwrap();
     assert_eq!(qm.patrol_waypoints.len(), 4);
@@ -2018,7 +2043,7 @@ fn test_envoy_challenge_grace_window_linger_attack_and_quartermaster_los() {
 #[test]
 fn test_envoy_full_playthrough_after_active_patrol_cycles() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon(42, Some("player_pacifist"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
     // Let guards patrol actively for 25 Wait turns before Envoy even starts moving
     for _ in 0..25 {
         step_action(&mut state, &reg, PlayerAction::Wait);
@@ -2058,6 +2083,7 @@ fn test_envoy_full_playthrough_after_active_patrol_cycles() {
         }
     };
 
+    state.actors[0].footprint = Footprint::new(28, 50, 2, 2);
     walk_to(&mut state, (26, 48), &[], 15);
     step_action(&mut state, &reg, PlayerAction::TalkTo { target_id: hermit_id });
     step_action(&mut state, &reg, PlayerAction::DialogueReply { choice_id: "ask_watchword".into() });
@@ -2117,7 +2143,7 @@ fn test_envoy_full_playthrough_after_active_patrol_cycles() {
 fn test_thief_ghost_run_after_active_patrol_cycles_and_backstab_patrolling_guard() {
     let reg = load_reg();
     // 1. Ghost run after letting guards actively patrol for 30 Wait turns
-    let mut state = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
     step_action(&mut state, &reg, PlayerAction::ToggleStealth);
     for _ in 0..30 {
         step_action(&mut state, &reg, PlayerAction::Wait);
@@ -2166,6 +2192,7 @@ fn test_thief_ghost_run_after_active_patrol_cycles_and_backstab_patrolling_guard
         assert_eq!((p.footprint.x, p.footprint.y), target);
     };
 
+    state.actors[0].footprint = Footprint::new(28, 50, 2, 2);
     sneak_to(&mut state, (28, 45), 20);
     step_action(&mut state, &reg, PlayerAction::ToggleDoor { door_id: Some(1) });
     sneak_to(&mut state, (28, 41), 15);
@@ -2234,7 +2261,7 @@ fn test_thief_ghost_run_after_active_patrol_cycles_and_backstab_patrolling_guard
     assert_eq!(v.telemetry.doors_smashed, 0);
 
     // 2. Backstabbing an actively patrolling guard mid-patrol from behind while Unaware keeps stealth ON
-    let mut bs = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+    let mut bs = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
     let pat_id = bs.actors.iter().find(|a| a.role == "dungeon_patrol").unwrap().id;
     for a in &mut bs.actors {
         if !a.is_player && a.id != pat_id {
@@ -2283,11 +2310,11 @@ fn test_thief_ghost_run_after_active_patrol_cycles_and_backstab_patrolling_guard
 #[test]
 fn test_murder_hobo_full_dungeon_clear_and_challenge_never_blocks_aggression() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon(42, Some("player_murder_hobo"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("alloc_10_0_0"), &reg).unwrap();
 
     // 1. Verify challenge_until_tick never blocks a bloodstained Murderhobo's aggression
     {
-        let mut agg = GameState::new_dungeon(42, Some("player_murder_hobo"), &reg).unwrap();
+        let mut agg = GameState::new_dungeon(42, Some("alloc_10_0_0"), &reg).unwrap();
         agg.world_flags.insert("bloodstained".into());
         let _ = agg.grid.toggle_linked_door(1, &[]);
         let si = agg.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
@@ -2522,7 +2549,7 @@ fn test_murder_hobo_full_dungeon_clear_and_challenge_never_blocks_aggression() {
     let p = state.player().unwrap();
     let v = state.victory.as_ref().expect("Murderhobo full-clear must trigger VictorySummary");
     assert_eq!(v.telemetry.npcs_killed, 1);
-    assert_eq!(v.telemetry.enemies_killed, 6, "all 6 hostile non-vermin dungeon foes should be dead");
+    assert_eq!(v.telemetry.enemies_killed, 7, "all 7 hostile non-vermin dungeon foes should be dead");
     assert!(v.telemetry.doors_smashed >= 3);
     assert!(v.world_flags.contains(&"bloodstained".to_string()));
     // Print stats cleanly with --nocapture if desired
@@ -2551,7 +2578,7 @@ fn test_stealth_guard_requires_distraction() {
 
     // Helper: set up a sneak thief crouched in the shadowed NW corner of Shadow Cloister
     let setup_cloister = || {
-        let mut s = GameState::new_dungeon(42, Some("player_sneak_thief"), &reg).unwrap();
+        let mut s = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
         s.actors[0].footprint = Footprint::new(3, 15, 2, 2);
         s.actors[0].stealth_active = true;
         s.recompute_fov();
@@ -2765,4 +2792,56 @@ fn test_stealth_guard_requires_distraction() {
         );
     }
     assert_eq!(s.player().unwrap().footprint, Footprint::new(13, 15, 2, 2));
+}
+
+#[test]
+fn test_outdoor_keep_three_entry_paths() {
+    let reg = load_reg();
+
+    // 1. Strength entry: smash Ironcrown Outer Gate (#14)
+    let mut brawler = GameState::new_dungeon(42, Some("alloc_10_0_0"), &reg).unwrap();
+    assert_eq!(brawler.region.region_name, "Approach Camp");
+    assert!(brawler.doors[&14].locked);
+    brawler.actors[0].footprint = Footprint::new(28, 56, 2, 2);
+    for _ in 0..8 {
+        if brawler.doors[&14].broken {
+            break;
+        }
+        step_action(&mut brawler, &reg, PlayerAction::SmashDoor { door_id: Some(14) });
+    }
+    assert!(brawler.doors[&14].broken, "brawler must be able to smash Outer Gate #14");
+    assert!(!brawler.doors[&14].locked);
+
+    // 2. Stealth entry: mid-Stealth (T=4, stealth=38) picks West Postern Gate (#15, DC=35)
+    let mut rogue = GameState::new_dungeon(42, Some("alloc_3_3_4"), &reg).unwrap();
+    assert!(rogue.doors[&15].locked);
+    assert!(
+        rogue.grid.can_place_footprint(Footprint::new(15, 59, 2, 2)),
+        "2x2 opening must connect Outer Bailey to Shadowed West Garden"
+    );
+    rogue.actors[0].footprint = Footprint::new(5, 44, 2, 2);
+    step_action(&mut rogue, &reg, PlayerAction::PickLock { door_id: Some(15) });
+    assert!(!rogue.doors[&15].locked, "T=4 must pick West Postern Gate #15 (DC 35)");
+
+    // 3. Charisma entry: mid-Charisma (C=5, persuasion=57) parleys Gatehouse Warden (DC 55) to unlock #14
+    let mut envoy = GameState::new_dungeon(42, Some("alloc_3_5_2"), &reg).unwrap();
+    let warden_id = envoy
+        .actors
+        .iter()
+        .find(|a| a.role == "dungeon_gatekeeper")
+        .expect("outdoor gatehouse warden")
+        .id;
+    envoy.actors[0].footprint = Footprint::new(32, 59, 2, 2);
+    step_action(&mut envoy, &reg, PlayerAction::TalkTo { target_id: warden_id });
+    assert!(envoy.active_dialogue.is_some());
+    step_action(
+        &mut envoy,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "gate_persuade".into(),
+        },
+    );
+    assert_eq!(envoy.active_dialogue.as_ref().unwrap().node_id, "gate_pacified");
+    assert!(!envoy.doors[&14].locked, "Gatehouse Warden parley must unlock Outer Gate #14");
+    assert!(envoy.world_flags.contains("outer_gate_unbarred"));
 }

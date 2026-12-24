@@ -5,11 +5,14 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use rpg_core::{step_action, ContentRegistry, GameEvent, GameState, PlayerAction, ZoneId};
+use rpg_core::{
+    step_action, AbilityAllocation, ContentRegistry, GameEvent, GameState, PlayerAction, ZoneId,
+};
 use serde::Deserialize;
 
 use crate::forge_bridge::ForgeRuntime;
 use crate::models;
+use crate::session_log::SessionLogger;
 
 const CLIENT_HTML: &str = include_str!("client.html");
 const MODEL_LAB_HTML: &str = include_str!("model_lab.html");
@@ -25,6 +28,7 @@ struct ServerState {
     game: GameState,
     initial_zone: ZoneId,
     current_archetype: Option<String>,
+    logger: SessionLogger,
 }
 
 #[derive(Deserialize)]
@@ -32,6 +36,8 @@ struct ResetRequest {
     seed: Option<u64>,
     #[serde(default)]
     archetype: Option<String>,
+    #[serde(default)]
+    ability_allocation: Option<AbilityAllocation>,
     #[serde(default)]
     zone: Option<String>,
 }
@@ -358,6 +364,8 @@ pub fn serve(
     let _ = io::stdout().flush();
 
     let initial_zone = initial_state.zone_id;
+    let log_dir = SessionLogger::resolve_log_dir(&data_dir);
+    let logger = SessionLogger::new(log_dir, &initial_state, &registry);
     let forge = Arc::new(Mutex::new(ForgeRuntime::from_data_dir(&data_dir)));
     let shared = Arc::new(Mutex::new(ServerState {
         data_dir,
@@ -365,6 +373,7 @@ pub fn serve(
         game: initial_state,
         initial_zone,
         current_archetype,
+        logger,
     }));
 
     for stream in listener.incoming() {
@@ -688,9 +697,15 @@ fn handle_client(
                 }
             };
             let mut guard = shared.lock().unwrap();
-            let ServerState { registry, game, .. } = &mut *guard;
+            let ServerState {
+                registry,
+                game,
+                logger,
+                ..
+            } = &mut *guard;
             let prev_world_tick = game.world_tick;
-            let events = step_action(game, registry, action);
+            let events = step_action(game, registry, action.clone());
+            logger.log_turn(prev_world_tick, &action, game, registry, &events);
             let view = build_game_view(game, registry);
             let resp = ActionResponse {
                 prev_world_tick,
@@ -705,6 +720,7 @@ fn handle_client(
                 ResetRequest {
                     seed: None,
                     archetype: None,
+                    ability_allocation: None,
                     zone: None,
                 }
             } else {
@@ -734,9 +750,19 @@ fn handle_client(
                 Some("dungeon") => ZoneId::Dungeon,
                 _ => guard.initial_zone,
             };
-            let next_archetype = req
-                .archetype
-                .clone()
+            let alloc_cfg = &guard.registry.dungeon.ability_allocation;
+            let next_alloc = if let Some(a) = req.ability_allocation {
+                if let Err(err) = a.validate(alloc_cfg) {
+                    let msg = serde_json::json!({ "error": err }).to_string();
+                    return write_response(&mut stream, 400, "application/json", msg.as_bytes());
+                }
+                Some(a)
+            } else {
+                None
+            };
+            let next_archetype = next_alloc
+                .map(|a| a.key())
+                .or_else(|| req.archetype.clone())
                 .or_else(|| guard.current_archetype.clone());
             let new_game_res = match target_zone {
                 ZoneId::Keep => GameState::new_watchtower(new_seed, &guard.registry),
@@ -744,15 +770,31 @@ fn handle_client(
                 ZoneId::Frontier => GameState::new_frontier(new_seed, &guard.registry),
                 ZoneId::World => GameState::new_world(new_seed, &guard.registry),
                 ZoneId::Dungeon => {
-                    GameState::new_dungeon(new_seed, next_archetype.as_deref(), &guard.registry)
+                    if let Some(alloc) = next_alloc {
+                        GameState::new_dungeon_with_allocation(new_seed, alloc, &guard.registry)
+                    } else {
+                        GameState::new_dungeon(
+                            new_seed,
+                            next_archetype.as_deref(),
+                            &guard.registry,
+                        )
+                    }
                 }
             };
             match new_game_res {
                 Ok(new_game) => {
+                    guard.logger.log_reset(new_seed, target_zone);
                     guard.initial_zone = target_zone;
                     guard.current_archetype = next_archetype;
                     guard.game = new_game;
-                    let view = build_game_view(&guard.game, &guard.registry);
+                    let ServerState {
+                        registry,
+                        game,
+                        logger,
+                        ..
+                    } = &mut *guard;
+                    logger.start_session(game, registry);
+                    let view = build_game_view(game, registry);
                     let resp = ActionResponse {
                         prev_world_tick: 0,
                         state: view,

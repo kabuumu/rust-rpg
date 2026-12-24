@@ -8,9 +8,10 @@ use rpg_core::items::{
 use rpg_core::model_schema::DungeonPropPlacement;
 use rpg_core::{
     can_backstab_target, compute_enemy_hearing_range, compute_enemy_vision_cone_with_props,
-    state_hash, AccessoryKind, AlertState, ContentRegistry, DeathInfo, Disposition, DoorState,
-    GameEvent, GameState, InitiativeEntry, PaperdollSlot, PlaythroughTelemetry, QuestObjective,
-    QuestStatus, SiteKind, VictorySummary, ZoneId, ZonePortal,
+    state_hash, AbilityAllocation, AccessoryKind, AlertState, ContentRegistry, DeathInfo,
+    DerivedAbilityStats, Disposition, DoorState, GameEvent, GameState, InitiativeEntry,
+    PaperdollSlot, PlaythroughTelemetry, QuestObjective, QuestStatus, SiteKind, VictorySummary,
+    ZoneId, ZonePortal,
 };
 use serde::Serialize;
 
@@ -374,6 +375,12 @@ pub struct GameView {
     pub region_name: String,
     pub can_rest: bool,
     pub archetype_id: String,
+    pub ability_allocation: Option<AbilityAllocation>,
+    pub ability_budget: u32,
+    pub ability_min: u32,
+    pub ability_max: u32,
+    pub default_ability_allocation: AbilityAllocation,
+    pub derived_stats: Option<DerivedAbilityStats>,
     pub doors: Vec<DoorState>,
     pub world_flags: Vec<String>,
     pub telemetry: PlaythroughTelemetry,
@@ -1426,6 +1433,16 @@ pub fn build_game_view(
         region_name: state.region.region_name.clone(),
         can_rest: state.can_player_rest(),
         archetype_id: state.archetype_id.clone(),
+        ability_allocation: state.ability_allocation,
+        ability_budget: reg.dungeon.ability_allocation.budget,
+        ability_min: reg.dungeon.ability_allocation.min_per_ability,
+        ability_max: reg.dungeon.ability_allocation.max_per_ability,
+        default_ability_allocation: AbilityAllocation::new(
+            reg.dungeon.ability_allocation.default_strength,
+            reg.dungeon.ability_allocation.default_charisma,
+            reg.dungeon.ability_allocation.default_stealth,
+        ),
+        derived_stats: state.ability_allocation.map(|a| a.derived_stats()),
         doors: state
             .doors
             .values()

@@ -59,6 +59,14 @@ pub fn state_hash(state: &GameState) -> u64 {
         }],
     );
     mix_str(&mut h, &state.archetype_id);
+    if let Some(alloc) = state.ability_allocation {
+        mix_bytes(&mut h, &[1]);
+        mix_u64(&mut h, alloc.strength as u64);
+        mix_u64(&mut h, alloc.charisma as u64);
+        mix_u64(&mut h, alloc.stealth as u64);
+    } else {
+        mix_bytes(&mut h, &[0]);
+    }
 
     mix_u64(&mut h, state.grid.width as u64);
     mix_u64(&mut h, state.grid.height as u64);

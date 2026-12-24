@@ -1,8 +1,8 @@
 id = "sunken_vault_ironcrown"
-name = "Sunken Vault of Ironcrown"
+name = "Ironcrown Keep"
 width = 58
-height = 56
-player_spawn = [28, 50]
+height = 76
+player_spawn = [28, 70]
 player_facing = [0, -1]
 goal_tag = "dungeon_goal"
 goal_item_id = "ironcrown_seal"
@@ -22,6 +22,9 @@ wall_tiles = [
   [11, 18], [12, 18], [13, 18], [14, 18],
   # Drainage Cellar internal divider wall separating 2x2 entry from 1x1 rat pocket
   [50, 44], [50, 45], [50, 46], [50, 47], [50, 49], [50, 50], [50, 51], [50, 52], [50, 53],
+  # Outer Bailey / Approach Camp low stone wall baffle (leaves x=27..=30 open for approach)
+  [20, 65], [21, 65], [22, 65], [23, 65], [24, 65], [25, 65], [26, 65],
+  [31, 65], [32, 65], [33, 65], [34, 65], [35, 65], [36, 65], [37, 65],
 ]
 
 grate_tiles = [
@@ -44,6 +47,12 @@ pillar_tiles = [
 rubble_tiles = [
   [24, 52], [33, 47], [18, 41], [39, 36], [20, 29], [38, 21],
   [5, 39], [53, 18], [18, 12], [39, 12], [45, 51],
+  [18, 62], [37, 63], [10, 52], [35, 70],
+]
+
+carved_rects = [
+  # Shadowed West Garden opening into Outer Bailey (4 tiles tall for 2x2 passage)
+  [15, 58, 1, 4],
 ]
 
 shadow_rects = [
@@ -53,6 +62,8 @@ shadow_rects = [
   [2, 14, 5, 29],
   # Throne Room west shadowed flank
   [16, 7, 5, 12],
+  # Outdoor Shadowed West Garden approach to West Postern Gate
+  [2, 44, 6, 22],
 ]
 
 # =============================================================================
@@ -124,6 +135,31 @@ y = 44
 w = 13
 h = 10
 
+[[rooms]]
+id = "outer_approach_camp"
+name = "Approach Camp"
+x = 20
+y = 66
+w = 18
+h = 8
+is_safe_room = true
+
+[[rooms]]
+id = "outer_bailey"
+name = "Outer Bailey"
+x = 16
+y = 56
+w = 26
+h = 10
+
+[[rooms]]
+id = "west_garden_approach"
+name = "Shadowed West Garden"
+x = 2
+y = 44
+w = 13
+h = 24
+
 # =============================================================================
 # Linked Doors (all 2-tile wide for 2x2 actors; locked doors smashable or pickable)
 # =============================================================================
@@ -142,7 +178,7 @@ door_id = 2
 tiles = [[15, 38], [15, 39]]
 open = false
 locked = true
-lock_dc = 45
+lock_dc = 42
 hp = 40
 label = "Cloister Lock Door"
 
@@ -169,7 +205,7 @@ door_id = 5
 tiles = [[28, 19], [29, 19]]
 open = false
 locked = true
-lock_dc = 55
+lock_dc = 50
 key_tag = "garrison_key"
 hp = 55
 label = "Iron Garrison Gate"
@@ -179,7 +215,7 @@ door_id = 6
 tiles = [[15, 15], [15, 16]]
 open = false
 locked = true
-lock_dc = 50
+lock_dc = 45
 hp = 45
 label = "Cloister Postern"
 
@@ -188,7 +224,7 @@ door_id = 8
 tiles = [[42, 15], [42, 16]]
 open = false
 locked = true
-lock_dc = 55
+lock_dc = 50
 key_tag = "tribute_key"
 hp = 50
 label = "Tribute Gallery Gate"
@@ -198,7 +234,7 @@ door_id = 9
 tiles = [[28, 6], [29, 6]]
 open = false
 locked = true
-lock_dc = 60
+lock_dc = 58
 key_tag = "vault_master_key"
 hp = 65
 label = "Sovereign Vault Gate"
@@ -226,7 +262,7 @@ door_id = 12
 tiles = [[19, 6], [20, 6]]
 open = false
 locked = true
-lock_dc = 65
+lock_dc = 60
 hp = 70
 label = "Vault Shadow Postern"
 
@@ -238,6 +274,25 @@ locked = false
 lock_dc = 0
 hp = 35
 label = "Drainage Cellar Door"
+
+[[doors]]
+door_id = 14
+tiles = [[28, 55], [29, 55]]
+open = false
+locked = true
+lock_dc = 38
+key_tag = "outer_gate_key"
+hp = 45
+label = "Ironcrown Outer Gate"
+
+[[doors]]
+door_id = 15
+tiles = [[5, 43], [6, 43]]
+open = false
+locked = true
+lock_dc = 35
+hp = 35
+label = "West Postern Gate"
 
 # =============================================================================
 # Actor Spawns (resolved exclusively by structural role)
@@ -320,6 +375,24 @@ facing = [-1, 0]
 role = "vermin"
 pos = [52, 50]
 facing = [-1, 0]
+
+# Outdoor Gatehouse Warden (Charisma entry: parley to unlock Door #14)
+[[actor_spawns]]
+role = "dungeon_gatekeeper"
+pos = [32, 57]
+facing = [0, 1]
+disposition = "Neutral"
+key_drop_item_id = "iron_signet_ring"
+key_drop_name = "Outer Gate Key"
+key_drop_tag = "outer_gate_key"
+
+# Outdoor Bailey Watch Patrol (Strength/Stealth entry hazard outside Door #14)
+[[actor_spawns]]
+role = "dungeon_patrol"
+faction = "ironcrown_gate"
+pos = [20, 58]
+facing = [-1, 0]
+patrol_waypoints = [[20, 58], [24, 58]]
 
 # =============================================================================
 # Loot & Props (covering all 5 body armour + 6 accessory slots in-dungeon)
@@ -549,3 +622,156 @@ distractible = true
 distraction_noise_radius = 10
 distraction_volume = 90
 distraction_label = "Cellar Barrel"
+
+# Outdoor Approach Camp & Bailey Props
+[[prop_spawns]]
+pos = [22, 72]
+tile_model_id = "village_pine"
+yaw_deg = 15.0
+solid = true
+
+[[prop_spawns]]
+pos = [36, 72]
+tile_model_id = "village_tree"
+yaw_deg = 40.0
+solid = true
+
+[[prop_spawns]]
+pos = [21, 67]
+tile_model_id = "lantern_post"
+yaw_deg = 0.0
+solid = false
+light_radius = 4.0
+
+[[prop_spawns]]
+pos = [36, 67]
+tile_model_id = "lantern_post"
+yaw_deg = 0.0
+solid = false
+light_radius = 4.0
+
+[[prop_spawns]]
+pos = [26, 56]
+tile_model_id = "brazier_iron"
+yaw_deg = 0.0
+solid = false
+light_radius = 3.5
+distractible = true
+extinguishable = true
+distraction_noise_radius = 12
+distraction_volume = 100
+distraction_label = "Gatehouse Brazier"
+
+[[prop_spawns]]
+pos = [31, 56]
+tile_model_id = "brazier_iron"
+yaw_deg = 0.0
+solid = false
+light_radius = 3.5
+distractible = true
+extinguishable = true
+distraction_noise_radius = 12
+distraction_volume = 100
+distraction_label = "Gatehouse Brazier"
+
+[[prop_spawns]]
+pos = [18, 64]
+tile_model_id = "wood_crate"
+yaw_deg = 0.0
+solid = false
+distractible = true
+distraction_noise_radius = 10
+distraction_volume = 95
+distraction_label = "Supply Crate"
+
+[[prop_spawns]]
+pos = [39, 58]
+tile_model_id = "wood_barrel"
+yaw_deg = 0.0
+solid = false
+distractible = true
+distraction_noise_radius = 10
+distraction_volume = 95
+distraction_label = "Bailey Barrel"
+
+# Shadowed West Garden outdoor cover & distraction lure
+[[prop_spawns]]
+pos = [10, 56]
+tile_model_id = "village_tree"
+yaw_deg = 90.0
+solid = true
+
+[[prop_spawns]]
+pos = [4, 62]
+tile_model_id = "village_pine"
+yaw_deg = 25.0
+solid = true
+
+[[prop_spawns]]
+pos = [11, 47]
+tile_model_id = "wood_crate"
+yaw_deg = 0.0
+solid = false
+distractible = true
+distraction_noise_radius = 12
+distraction_volume = 100
+distraction_label = "Garden Crate"
+
+# =============================================================================
+# Points-Based Ability Allocation (Strength / Charisma / Stealth)
+# =============================================================================
+
+[ability_allocation]
+budget = 10
+min_per_ability = 0
+max_per_ability = 10
+base_creature_role = "player_base"
+default_strength = 4
+default_charisma = 3
+default_stealth = 3
+
+[[ability_allocation.loadout_tiers]]
+ability = "strength"
+min_points = 4
+main_hand = "arming_sword"
+off_hand = "heater_shield"
+armour = ["kettle_helm", "mail_hauberk"]
+inventory_items = ["apothecary_tonic", "linen_bandage"]
+
+[[ability_allocation.loadout_tiers]]
+ability = "strength"
+min_points = 7
+main_hand = "battle_axe"
+off_hand = "heater_shield"
+armour = ["kettle_helm", "steel_cuirass", "plate_gauntlets", "mail_chausses", "sabatons"]
+accessories = ["iron_girdle", "bloodstone_ring"]
+inventory_items = ["raven_warhammer", "apothecary_tonic", "apothecary_tonic", "apothecary_tonic", "linen_bandage", "linen_bandage"]
+
+[[ability_allocation.loadout_tiers]]
+ability = "stealth"
+min_points = 4
+stance_id = "gap_seeker"
+main_hand = "rondel_dagger"
+armour = ["hooded_mantle", "padded_gloves"]
+inventory_items = ["hunting_bow", "iron_arrows"]
+
+[[ability_allocation.loadout_tiers]]
+ability = "stealth"
+min_points = 7
+stance_id = "gap_seeker"
+main_hand = "rondel_dagger"
+armour = ["hooded_mantle", "linen_gambeson", "padded_gloves", "padded_chausses", "leather_boots"]
+accessories = ["shadow_cloak"]
+inventory_items = ["hunting_bow", "iron_arrows", "linen_bandage"]
+
+[[ability_allocation.loadout_tiers]]
+ability = "charisma"
+min_points = 4
+accessories = ["envoy_signet"]
+inventory_items = ["linen_bandage"]
+
+[[ability_allocation.loadout_tiers]]
+ability = "charisma"
+min_points = 7
+accessories = ["heraldic_mantle", "envoy_signet", "oath_reliquary"]
+inventory_items = ["apothecary_tonic"]

@@ -1146,6 +1146,78 @@ pub struct DungeonPropSpawnDef {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoadoutTierDef {
+    pub ability: String,
+    pub min_points: u32,
+    #[serde(default)]
+    pub stance_id: Option<String>,
+    #[serde(default)]
+    pub main_hand: Option<String>,
+    #[serde(default)]
+    pub off_hand: Option<String>,
+    #[serde(default)]
+    pub armour: Vec<String>,
+    #[serde(default)]
+    pub accessories: Vec<String>,
+    #[serde(default)]
+    pub inventory_items: Vec<String>,
+}
+
+fn default_alloc_budget() -> u32 {
+    10
+}
+fn default_alloc_max() -> u32 {
+    10
+}
+fn default_base_creature_role() -> String {
+    "player".to_string()
+}
+fn default_alloc_strength() -> u32 {
+    4
+}
+fn default_alloc_charisma() -> u32 {
+    3
+}
+fn default_alloc_stealth() -> u32 {
+    3
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AbilityAllocationConfig {
+    #[serde(default = "default_alloc_budget")]
+    pub budget: u32,
+    #[serde(default)]
+    pub min_per_ability: u32,
+    #[serde(default = "default_alloc_max")]
+    pub max_per_ability: u32,
+    #[serde(default = "default_base_creature_role")]
+    pub base_creature_role: String,
+    #[serde(default = "default_alloc_strength")]
+    pub default_strength: u32,
+    #[serde(default = "default_alloc_charisma")]
+    pub default_charisma: u32,
+    #[serde(default = "default_alloc_stealth")]
+    pub default_stealth: u32,
+    #[serde(default)]
+    pub loadout_tiers: Vec<LoadoutTierDef>,
+}
+
+impl Default for AbilityAllocationConfig {
+    fn default() -> Self {
+        Self {
+            budget: default_alloc_budget(),
+            min_per_ability: 0,
+            max_per_ability: default_alloc_max(),
+            base_creature_role: default_base_creature_role(),
+            default_strength: default_alloc_strength(),
+            default_charisma: default_alloc_charisma(),
+            default_stealth: default_alloc_stealth(),
+            loadout_tiers: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DungeonConfig {
     pub id: String,
     pub name: String,
@@ -1158,6 +1230,8 @@ pub struct DungeonConfig {
     pub goal_pos: [i32; 2],
     pub goal_pedestal_pos: [i32; 2],
     pub rooms: Vec<DungeonRoomDef>,
+    #[serde(default)]
+    pub ability_allocation: AbilityAllocationConfig,
     #[serde(default)]
     pub carved_rects: Vec<[i32; 4]>,
     #[serde(default)]

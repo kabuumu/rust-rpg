@@ -4,9 +4,12 @@ use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
 
-use crate::actor::{Actor, AlertState, Disposition};
+use crate::actor::{AbilityAllocation, Actor, AlertState, Disposition};
+use crate::equipment::EquipSlot;
 use crate::grid::{DoorState, TileGrid, TileKind, TileSurface, ZoneId, ZonePortal};
-use crate::items::{AccessoryKind, AiArchetype, ContentRegistry, HandSlot, ItemInstance};
+use crate::items::{
+    AccessoryKind, AiArchetype, ContentRegistry, HandSlot, ItemInstance, LoadoutTierDef,
+};
 use crate::model_schema::DungeonPropPlacement;
 use crate::world::SubRegionBox;
 
@@ -29,13 +32,105 @@ pub struct GeneratedDungeon {
     pub doors: BTreeMap<u32, DoorState>,
     pub sub_regions: Vec<SubRegionBox>,
     pub archetype_id: String,
+    pub ability_allocation: AbilityAllocation,
+}
+
+fn apply_loadout_tier(
+    actor: &mut Actor,
+    tier: &LoadoutTierDef,
+    next_item_id: &mut u64,
+    reg: &ContentRegistry,
+) -> Result<(), String> {
+    if let Some(ref st) = tier.stance_id {
+        if reg.stances.contains_key(st) {
+            actor.stance_id = st.clone();
+        }
+    }
+    if let Some(ref mh_id) = tier.main_hand {
+        let iid = *next_item_id;
+        *next_item_id += 1;
+        let inst = reg.instantiate_weapon(iid, mh_id, None)?;
+        let _ = actor.equipment.equip_item(inst, Some(EquipSlot::MainHand), reg)?;
+    }
+    if let Some(ref oh_id) = tier.off_hand {
+        let iid = *next_item_id;
+        *next_item_id += 1;
+        let inst = reg.instantiate_weapon(iid, oh_id, None)?;
+        let _ = actor.equipment.equip_item(inst, Some(EquipSlot::OffHand), reg)?;
+    }
+    for arm_id in &tier.armour {
+        let iid = *next_item_id;
+        *next_item_id += 1;
+        let inst = reg.instantiate_armour(iid, arm_id, None)?;
+        let _ = actor.equipment.equip_item(inst, None, reg)?;
+    }
+    for acc_id in &tier.accessories {
+        let iid = *next_item_id;
+        *next_item_id += 1;
+        let inst = reg.instantiate_accessory(iid, acc_id)?;
+        let _ = actor.equipment.equip_item(inst, None, reg)?;
+    }
+    for inv_id in &tier.inventory_items {
+        let iid = *next_item_id;
+        *next_item_id += 1;
+        let inst = reg.instantiate_by_id(iid, inv_id, None)?;
+        let _ = actor.inventory.auto_place_item(inst, reg);
+    }
+    Ok(())
+}
+
+/// Apply derived stats and data-driven `loadout_tiers` from `dungeon.toml` onto the base player actor.
+pub fn apply_ability_allocation_to_actor(
+    actor: &mut Actor,
+    alloc: AbilityAllocation,
+    next_item_id: &mut u64,
+    reg: &ContentRegistry,
+) -> Result<(), String> {
+    let cfg = &reg.dungeon.ability_allocation;
+    alloc.validate(cfg)?;
+
+    let derived = alloc.derived_stats();
+    actor.base_max_hp = derived.max_hp;
+    actor.base_max_stamina = derived.max_stamina;
+    actor.base_speed = derived.base_speed;
+    actor.base_move_ticks = derived.base_move_ticks;
+    actor.base_attack_ticks = derived.base_attack_ticks;
+    actor.combat_skill = derived.combat_skill;
+    actor.might_skill = derived.might_skill;
+    actor.stealth_skill = derived.stealth_skill;
+    actor.persuasion_skill = derived.persuasion_skill;
+    actor.perception_skill = derived.perception_skill;
+
+    // Pick the highest matching tier for each ability, ordered by ascending points so the
+    // player's primary ability gets final say on conflicting slots (weapon/stance/armour).
+    let mut selected: Vec<(u32, &str, &LoadoutTierDef)> = Vec::new();
+    for ability in ["charisma", "stealth", "strength"] {
+        let pts = alloc.points_for(ability);
+        if let Some(best) = cfg
+            .loadout_tiers
+            .iter()
+            .filter(|t| t.ability == ability && pts >= t.min_points)
+            .max_by_key(|t| t.min_points)
+        {
+            selected.push((pts, ability, best));
+        }
+    }
+    selected.sort_by_key(|(pts, ability, _)| (*pts, *ability));
+    for (_, _, tier) in selected {
+        apply_loadout_tier(actor, tier, next_item_id, reg)?;
+    }
+
+    actor.refresh_derived_stats(reg);
+    actor.hp = actor.max_hp;
+    actor.stamina = actor.max_stamina;
+    Ok(())
 }
 
 /// Deterministically builds the data-driven Sunken Vault dungeon from `data/dungeon.toml`.
 /// Zero room coordinates, door IDs, lock DCs, or creature IDs are hardcoded in Rust.
 pub fn generate_dungeon_from_config(
     reg: &ContentRegistry,
-    archetype_role_or_id: Option<&str>,
+    alloc: AbilityAllocation,
     next_actor_id: &mut u64,
     next_item_id: &mut u64,
 ) -> Result<GeneratedDungeon, String> {
@@ -147,21 +242,13 @@ pub fn generate_dungeon_from_config(
         });
     }
 
-    let archetypes = reg.playable_archetypes();
-    let player_def = if let Some(req) = archetype_role_or_id {
-        archetypes
-            .iter()
-            .copied()
-            .find(|c| c.id == req || c.role == req)
-            .or_else(|| reg.creatures.get(req))
-            .or_else(|| reg.first_creature_by_role(req))
-            .ok_or_else(|| format!("Unknown player archetype '{req}'"))?
-    } else if let Some(first) = archetypes.first().copied() {
-        first
-    } else {
-        reg.first_creature_by_role("player")
-            .ok_or_else(|| "No playable archetype or 'player' creature in creatures.toml".to_string())?
-    };
+    let base_role = reg.dungeon.ability_allocation.base_creature_role.as_str();
+    let player_def = reg
+        .first_creature_by_role(base_role)
+        .or_else(|| reg.first_creature_by_role("player"))
+        .ok_or_else(|| {
+            format!("No playable base creature with role '{base_role}' or 'player' in creatures.toml")
+        })?;
 
     let mut actors = Vec::new();
     let pid = *next_actor_id;
@@ -174,9 +261,10 @@ pub fn generate_dungeon_from_config(
         next_item_id,
         reg,
     )?;
+    apply_ability_allocation_to_actor(&mut player, alloc, next_item_id, reg)?;
     player.facing = (cfg.player_facing[0], cfg.player_facing[1]);
     player.alert_state = AlertState::Unaware;
-    let archetype_id = player_def.id.clone();
+    let archetype_id = alloc.key();
     actors.push(player);
 
     for sp in &cfg.actor_spawns {
@@ -250,6 +338,7 @@ pub fn generate_dungeon_from_config(
         doors,
         sub_regions,
         archetype_id,
+        ability_allocation: alloc,
     })
 }
 

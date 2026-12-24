@@ -13,7 +13,7 @@ pub mod model_schema;
 pub mod world;
 pub mod world_gen;
 
-pub use actor::{AlertState, DeathInfo, Disposition};
+pub use actor::{AbilityAllocation, AlertState, DeathInfo, DerivedAbilityStats, Disposition};
 pub use dialogue::{
     ActiveDialogue, DialogueChoiceDef, DialogueCondition, DialogueDef, DialogueEffect,
     DialogueNodeDef, DialogueSkillCheck, QuestDef, QuestObjective, QuestStatus,
@@ -31,8 +31,8 @@ pub use game::{
 pub use grid::{DoorState, TileSurface, ZoneId, ZonePortal};
 pub use hash::state_hash;
 pub use items::{
-    AccessoryKind, ArmourClass, AttackStyle, ContentRegistry, ContentSources, DungeonConfig,
-    EquipSocket, HitZone, SkillKind,
+    AbilityAllocationConfig, AccessoryKind, ArmourClass, AttackStyle, ContentRegistry,
+    ContentSources, DungeonConfig, EquipSocket, HitZone, LoadoutTierDef, SkillKind,
 };
 pub use world::{
     CardinalDir, GlobalTileCoord, MacroCell, MacroCoord, MacroTerrain, SiteKind, SubRegionBox,

@@ -6,16 +6,127 @@ use crate::combat::weapon_hit_fraction;
 use crate::equipment::{Equipment, InventoryGrid};
 use crate::grid::Footprint;
 use crate::items::{
-    ActorMagicState, AiArchetype, ContentRegistry, CreatureDef, EquipSocket, HandSlot, HitZone,
-    SkillKind, StanceDef,
+    AbilityAllocationConfig, ActorMagicState, AiArchetype, ContentRegistry, CreatureDef,
+    EquipSocket, HandSlot, HitZone, SkillKind, StanceDef,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AbilityAllocation {
+    pub strength: u32,
+    pub charisma: u32,
+    pub stealth: u32,
+}
+
+impl Default for AbilityAllocation {
+    fn default() -> Self {
+        Self {
+            strength: 4,
+            charisma: 3,
+            stealth: 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DerivedAbilityStats {
+    pub max_hp: i32,
+    pub max_stamina: i32,
+    pub base_speed: u32,
+    pub base_move_ticks: u32,
+    pub base_attack_ticks: u32,
+    pub combat_skill: u32,
+    pub might_skill: u32,
+    pub stealth_skill: u32,
+    pub persuasion_skill: u32,
+    pub perception_skill: u32,
+}
+
+impl AbilityAllocation {
+    pub const DEFAULT_BUDGET: u32 = 10;
+
+    pub fn new(strength: u32, charisma: u32, stealth: u32) -> Self {
+        Self {
+            strength,
+            charisma,
+            stealth,
+        }
+    }
+
+    pub fn total(self) -> u32 {
+        self.strength
+            .saturating_add(self.charisma)
+            .saturating_add(self.stealth)
+    }
+
+    pub fn key(self) -> String {
+        format!("alloc_{}_{}_{}", self.strength, self.charisma, self.stealth)
+    }
+
+    pub fn display_label(self) -> String {
+        format!(
+            "STR {} / CHA {} / STL {}",
+            self.strength, self.charisma, self.stealth
+        )
+    }
+
+    pub fn validate(self, cfg: &AbilityAllocationConfig) -> Result<(), String> {
+        for (name, val) in [
+            ("strength", self.strength),
+            ("charisma", self.charisma),
+            ("stealth", self.stealth),
+        ] {
+            if val < cfg.min_per_ability || val > cfg.max_per_ability {
+                return Err(format!(
+                    "{name} must be between {} and {} (got {val})",
+                    cfg.min_per_ability, cfg.max_per_ability
+                ));
+            }
+        }
+        let sum = self.total();
+        if sum != cfg.budget {
+            return Err(format!(
+                "Ability points must sum to {} (got {sum}: STR {} + CHA {} + STL {})",
+                cfg.budget, self.strength, self.charisma, self.stealth
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn points_for(self, ability: &str) -> u32 {
+        match ability {
+            "strength" => self.strength,
+            "charisma" => self.charisma,
+            "stealth" => self.stealth,
+            _ => 0,
+        }
+    }
+
+    /// Deterministically derive core combat/exploration stats from the 3-ability allocation.
+    pub fn derived_stats(self) -> DerivedAbilityStats {
+        let s = self.strength;
+        let c = self.charisma;
+        let t = self.stealth;
+        DerivedAbilityStats {
+            max_hp: (70 + 8 * s + 2 * c) as i32,
+            max_stamina: (70 + 2 * s + 2 * t + c) as i32,
+            base_speed: 92 + 2 * t + c,
+            base_move_ticks: (58i32 - t as i32).max(46) as u32,
+            base_attack_ticks: (98i32 - 2 * t as i32 - (s as i32 / 2)).max(68) as u32,
+            combat_skill: (10 + 7 * s + 3 * t).min(100),
+            might_skill: (10 + 8 * s).min(100),
+            stealth_skill: (2 + 9 * t).min(100),
+            persuasion_skill: (2 + 9 * c).min(100),
+            perception_skill: (40 + 2 * t + 2 * c).min(100),
+        }
+    }
+}
 
 pub const BASE_WAIT_TICKS: u32 = 50;
 pub const BASE_DOOR_TICKS: u32 = 60;
 pub const BASE_PICKUP_TICKS: u32 = 50;
 pub const BASE_DROP_TICKS: u32 = 35;
-pub const BASE_OGRE_WINDUP_TICKS: u64 = 165;
-pub const BASE_OGRE_RECOVERY_TICKS: u32 = 115;
+pub const BASE_OGRE_WINDUP_TICKS: u64 = 260;
+pub const BASE_OGRE_RECOVERY_TICKS: u32 = 185;
 pub const BASE_IDLE_TICKS: u32 = 50;
 pub const BASE_REST_TICKS: u64 = 400;
 pub const PATROL_DWELL_STEP_TICKS: u64 = 50;
@@ -356,9 +467,9 @@ impl Actor {
     pub fn low_stamina_penalty(&self) -> i32 {
         let ratio = self.stamina as f32 / self.max_stamina.max(1) as f32;
         if ratio <= 0.25 {
-            15
+            8
         } else if ratio <= 0.50 {
-            6
+            3
         } else {
             0
         }

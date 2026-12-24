@@ -15,7 +15,7 @@ fn setup(role: &str, foe: &str) -> (ContentRegistry, GameState, usize, usize) {
 #[test]
 fn melee_cannot_hit_through_walls_or_closed_doors() {
     for x in [28, 24] {
-        let (reg, mut s, p, e) = setup("player_murder_hobo", "dungeon_sentry");
+        let (reg, mut s, p, e) = setup("alloc_10_0_0", "dungeon_sentry");
         s.actors[p].footprint = Footprint::new(x, 45, 2, 2);
         s.actors[e].footprint = Footprint::new(x, 42, 2, 2);
         s.actors[e].alert_state = AlertState::Alerted;
@@ -34,7 +34,7 @@ fn melee_cannot_hit_through_walls_or_closed_doors() {
 
 #[test]
 fn alerted_guard_calms_down_after_losing_the_player() {
-    let (reg, mut s, _p, e) = setup("player_sneak_thief", "dungeon_sentry");
+    let (reg, mut s, _p, e) = setup("alloc_0_0_10", "dungeon_sentry");
     s.actors[e].alert_state = AlertState::Alerted;
     for _ in 0..20 {
         step_action(&mut s, &reg, PlayerAction::Wait);
@@ -44,7 +44,7 @@ fn alerted_guard_calms_down_after_losing_the_player() {
 
 #[test]
 fn captain_opens_gate_after_faction_was_already_pacified() {
-    let (reg, mut s, p, e) = setup("player_pacifist", "dungeon_captain");
+    let (reg, mut s, p, e) = setup("alloc_0_10_0", "dungeon_captain");
     s.world_flags.insert("learned_watchword".into());
     s.actors[e].disposition = Disposition::Pacified;
     let f = s.actors[e].footprint;
@@ -73,7 +73,7 @@ fn talking_again_after_success_does_not_replay_the_opening() {
         ("dungeon_captain", "cap_persuade_watchword", "cap_parley"),
         ("dungeon_warlord", "varek_invoke_oath", "varek_parley"),
     ] {
-        let (reg, mut s, p, e) = setup("player_pacifist", foe);
+        let (reg, mut s, p, e) = setup("alloc_0_10_0", foe);
         s.world_flags.insert("learned_watchword".into());
         s.world_flags.insert("learned_boss_secret".into());
         let f = s.actors[e].footprint;
@@ -111,7 +111,7 @@ fn warlord_has_innate_interrupt_resistance() {
 
 #[test]
 fn guard_investigates_each_corpse_only_once() {
-    let (reg, mut s, p, e) = setup("player_sneak_thief", "dungeon_sentry");
+    let (reg, mut s, p, e) = setup("alloc_0_0_10", "dungeon_sentry");
     // Move player far away so guard never spots them
     s.actors[p].footprint = Footprint::new(5, 48, 2, 2);
     // Find a second Ironcrown actor to serve as the corpse in the guard's view
@@ -159,7 +159,7 @@ fn guard_investigates_each_corpse_only_once() {
 
 #[test]
 fn hailed_guard_recovers_and_alerted_guard_is_not_demoted_by_hail() {
-    let (reg, mut s, p, e) = setup("player_pacifist", "dungeon_sentry");
+    let (reg, mut s, p, e) = setup("alloc_0_10_0", "dungeon_sentry");
     let e_fp = s.actors[e].footprint;
     // Alerted guard who has not yet challenged player must NOT drop back to Suspicious to hail
     s.actors[e].alert_state = AlertState::Alerted;
@@ -174,7 +174,7 @@ fn hailed_guard_recovers_and_alerted_guard_is_not_demoted_by_hail() {
     );
 
     // Suspicious guard with no target (post-hail dead end) must return to Unaware cleanly
-    let (reg, mut s, _p, e) = setup("player_pacifist", "dungeon_sentry");
+    let (reg, mut s, _p, e) = setup("alloc_0_10_0", "dungeon_sentry");
     s.actors[e].alert_state = AlertState::Suspicious;
     s.actors[e].challenged_player = true;
     s.actors[e].suspicious_target = None;
@@ -186,7 +186,7 @@ fn hailed_guard_recovers_and_alerted_guard_is_not_demoted_by_hail() {
 
 #[test]
 fn patrolling_guard_completes_round_trip_over_500_waits() {
-    let (reg, mut s, p, _e) = setup("player_sneak_thief", "dungeon_sentry");
+    let (reg, mut s, p, _e) = setup("alloc_0_0_10", "dungeon_sentry");
     let pat_idx = s
         .actors
         .iter()
@@ -224,7 +224,7 @@ fn patrolling_guard_completes_round_trip_over_500_waits() {
 
 #[test]
 fn interrupted_rest_does_not_grant_full_recovery() {
-    let (reg, mut s, _p, e) = setup("player_murder_hobo", "dungeon_sentry");
+    let (reg, mut s, _p, e) = setup("alloc_10_0_0", "dungeon_sentry");
     let e_id = s.actors[e].id;
     s.actors.retain(|a| a.is_player || a.id == e_id);
     let p = s.player_idx().unwrap();
@@ -268,7 +268,7 @@ fn interrupted_rest_does_not_grant_full_recovery() {
 
 #[test]
 fn dialogue_reply_rejects_dead_speaker_and_attack_clears_dialogue() {
-    let (reg, mut s, p, _) = setup("player_pacifist", "dungeon_sentry");
+    let (reg, mut s, p, _) = setup("alloc_0_10_0", "dungeon_sentry");
     let h_idx = s
         .actors
         .iter()
@@ -299,7 +299,7 @@ fn dialogue_reply_rejects_dead_speaker_and_attack_clears_dialogue() {
 
 #[test]
 fn toggle_door_requires_adjacency() {
-    let (reg, mut s, p, _e) = setup("player_murder_hobo", "dungeon_sentry");
+    let (reg, mut s, p, _e) = setup("alloc_10_0_0", "dungeon_sentry");
     let door_id = *s.doors.keys().next().unwrap();
     let door_tiles = s.grid.door_tiles(door_id);
     // Ensure player is far from this door
@@ -333,7 +333,7 @@ fn toggle_door_requires_adjacency() {
 
 #[test]
 fn unlocking_door_via_dialogue_recomputes_fov() {
-    let (reg, mut s, p, e) = setup("player_pacifist", "dungeon_captain");
+    let (reg, mut s, p, e) = setup("alloc_0_10_0", "dungeon_captain");
     s.world_flags.insert("learned_watchword".into());
     let f = s.actors[e].footprint;
     s.actors[p].footprint = Footprint::new(f.x, f.y + 3, 2, 2);
