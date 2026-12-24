@@ -729,6 +729,7 @@ base_creature_role = "player_base"
 default_strength = 4
 default_charisma = 3
 default_stealth = 3
+starter_weapons = ["rondel_dagger", "arming_sword", "raven_warhammer", "battle_axe", "iron_spear", "hunting_bow"]
 
 [[ability_allocation.loadout_tiers]]
 ability = "strength"

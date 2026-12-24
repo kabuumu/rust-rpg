@@ -443,6 +443,14 @@ pub struct WeaponDef {
     pub is_ranged: bool,
     pub can_sweep: bool,
     #[serde(default)]
+    pub cleave_adjacent: bool,
+    #[serde(default)]
+    pub push_tiles: u32,
+    #[serde(default)]
+    pub interrupt_bonus_pct: u32,
+    #[serde(default)]
+    pub backstab_bonus_mult: f32,
+    #[serde(default)]
     pub ammo_type: Option<String>,
     pub weight_g: u32,
     pub base_durability: i32,
@@ -1200,6 +1208,8 @@ pub struct AbilityAllocationConfig {
     pub default_stealth: u32,
     #[serde(default)]
     pub loadout_tiers: Vec<LoadoutTierDef>,
+    #[serde(default)]
+    pub starter_weapons: Vec<String>,
 }
 
 impl Default for AbilityAllocationConfig {
@@ -1213,6 +1223,7 @@ impl Default for AbilityAllocationConfig {
             default_charisma: default_alloc_charisma(),
             default_stealth: default_alloc_stealth(),
             loadout_tiers: Vec::new(),
+            starter_weapons: Vec::new(),
         }
     }
 }

@@ -1355,11 +1355,11 @@
               variant: "active",
               bg: "#2d2618",
               color: UI_PAL.bone,
-              onClick: () => resetGame(state.seed, "dungeon", curAlloc),
+              onClick: () => resetGame(state.seed, "dungeon", curAlloc, state.starting_weapons || null),
             });
             drawButton("victory-new-build", mx + mw - 126, my + 132, 106, 19, "NEW BUILD", {
               variant: "iron",
-              onClick: () => openCharacterCreator(curAlloc),
+              onClick: () => openCharacterCreator(curAlloc, state.starting_weapons || null),
             });
             drawText("TRY A DIFFERENT ALLOCATION", 214, my + 160, UI_PAL.muted, "#07080c", "center");
           }
@@ -1387,11 +1387,11 @@
               variant: "alert",
               bg: "#381818",
               color: UI_PAL.bone,
-              onClick: () => resetGame(state.seed, retryZone, curAlloc),
+              onClick: () => resetGame(state.seed, retryZone, curAlloc, state.starting_weapons || null),
             });
             drawButton("death-new-build", dx + dw - 114, dy + 51, 98, 19, "NEW BUILD", {
               variant: "iron",
-              onClick: () => openCharacterCreator(curAlloc),
+              onClick: () => openCharacterCreator(curAlloc, state.starting_weapons || null),
             });
           }
 
@@ -2893,6 +2893,27 @@
       }
 
       let draftAlloc = null;
+      let draftWeapons = [];
+      let lastToggledWeaponId = null;
+
+      function getStarterWeapons() {
+        return (state && Array.isArray(state.starter_weapons)) ? state.starter_weapons : [];
+      }
+
+      function normalizeDraftWeapons(list) {
+        const avail = getStarterWeapons();
+        const validIds = new Set(avail.map((w) => w.id));
+        const out = [];
+        if (Array.isArray(list)) {
+          for (const id of list) {
+            if (typeof id === "string" && (avail.length === 0 || validIds.has(id)) && !out.includes(id)) {
+              out.push(id);
+              if (out.length >= 2) break;
+            }
+          }
+        }
+        return out;
+      }
 
       function getAbilityConfig() {
         const budget = (state && typeof state.ability_budget === "number") ? state.ability_budget : 10;
@@ -2928,9 +2949,11 @@
         return draftAlloc;
       }
 
-      function openCharacterCreator(seedAlloc = null) {
+      function openCharacterCreator(seedAlloc = null, seedWeapons = null) {
         const cfg = getAbilityConfig();
         draftAlloc = cloneAlloc(seedAlloc || (state && state.ability_allocation) || cfg.defaults, cfg);
+        draftWeapons = normalizeDraftWeapons(seedWeapons !== null ? seedWeapons : (state && state.starting_weapons));
+        lastToggledWeaponId = draftWeapons.length > 0 ? draftWeapons[draftWeapons.length - 1] : null;
         modalMode = "archetypes";
         syncCursorVisibility();
         renderScene();
@@ -2999,11 +3022,11 @@
         const retryZone = state.zone_id === "Dungeon" ? "dungeon" : null;
         drawButton("pause-retry", mx + 44, my + 72, mw - 88, 19, "RETRY", {
           variant: "iron",
-          onClick: () => resetGame(state.seed, retryZone, curAlloc),
+          onClick: () => resetGame(state.seed, retryZone, curAlloc, state.starting_weapons || null),
         });
         drawButton("pause-new-build", mx + 44, my + 98, mw - 88, 19, "NEW BUILD", {
           variant: "iron",
-          onClick: () => openCharacterCreator(curAlloc),
+          onClick: () => openCharacterCreator(curAlloc, state.starting_weapons || null),
         });
 
         drawDivider(mx + 14, my + 126, mw - 28);
@@ -3041,10 +3064,13 @@
         const derived = computeDerivedStats(draft);
         const gearLines = summarizeStartingGear(draft);
         const ready = remaining === 0;
+        const starterWeapons = getStarterWeapons();
+        draftWeapons = normalizeDraftWeapons(draftWeapons);
 
         window.__CHARACTER_CREATOR = {
           open: true,
           draft: { ...draft },
+          startingWeapons: [...draftWeapons],
           budget: cfg.budget,
           spent,
           remaining,
@@ -3052,22 +3078,22 @@
           ready,
         };
 
-        drawNineSliceFrame(18, 12, 392, 216, { variant: "iron", bg: "rgba(14, 16, 22, 0.98)", rivets: true });
-        drawText("SUNKEN VAULT - CHARACTER CREATOR", 214, 21, UI_PAL.bone, "#07080c", "center");
-        drawButton("close-archetypes", 386, 18, 16, 12, "X", {
+        drawNineSliceFrame(18, 6, 392, 228, { variant: "iron", bg: "rgba(14, 16, 22, 0.98)", rivets: true });
+        drawText("IRONCROWN KEEP - CHARACTER CREATOR", 214, 14, UI_PAL.bone, "#07080c", "center");
+        drawButton("close-archetypes", 386, 11, 16, 12, "X", {
           onClick: () => { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); },
         });
-        drawDivider(28, 33, 372);
+        drawDivider(28, 25, 372);
 
         // Budget banner
-        drawText("ALLOCATE ABILITY POINTS", 30, 41, UI_PAL.muted, "#07080c", "left");
+        drawText("ALLOCATE ABILITY POINTS", 30, 30, UI_PAL.muted, "#07080c", "left");
         const ptsTxt = ready
           ? `READY (${spent}/${cfg.budget})`
           : `POINTS LEFT: ${remaining} / ${cfg.budget}`;
-        drawText(ptsTxt, 398, 41, ready ? UI_PAL.sage : UI_PAL.amber, "#07080c", "right");
+        drawText(ptsTxt, 398, 30, ready ? UI_PAL.sage : UI_PAL.amber, "#07080c", "right");
 
         // Left column: ability allocators
-        drawNineSliceFrame(26, 53, 198, 114, { variant: "recessed", bg: "rgba(18, 20, 28, 0.92)", rivets: false });
+        drawNineSliceFrame(26, 40, 198, 104, { variant: "recessed", bg: "rgba(18, 20, 28, 0.92)", rivets: false });
         const rows = [
           { key: "strength", label: "STRENGTH", hint: "MELEE / DOORS", col: UI_PAL.crimson },
           { key: "charisma", label: "CHARISMA", hint: "PARLEY / MERCY", col: UI_PAL.sage },
@@ -3079,14 +3105,14 @@
         const pipW = Math.max(4, Math.floor((pipAreaW - pipGap * (pipCount - 1)) / pipCount));
         for (let i = 0; i < rows.length; i++) {
           const r = rows[i];
-          const ry = 60 + i * 35;
+          const ry = 46 + i * 32;
           const val = draft[r.key];
           drawText(r.label, 33, ry, r.col, "#07080c", "left");
           drawText(r.hint, 217, ry, UI_PAL.dim, "#07080c", "right");
 
           const canDec = val > cfg.min;
           const canInc = val < cfg.max && remaining > 0;
-          drawButton(`alloc-dec-${r.key}`, 32, ry + 11, 16, 14, "-", {
+          drawButton(`alloc-dec-${r.key}`, 32, ry + 10, 16, 13, "-", {
             disabled: !canDec,
             variant: "iron",
             onClick: () => {
@@ -3098,7 +3124,7 @@
           });
 
           const pipStartX = 52;
-          const pipY = ry + 14;
+          const pipY = ry + 13;
           const filled = val - cfg.min;
           for (let pIdx = 0; pIdx < pipCount; pIdx++) {
             const px = pipStartX + pIdx * (pipW + pipGap);
@@ -3112,9 +3138,9 @@
             }
           }
 
-          drawText(String(val), 184, ry + 15, UI_PAL.bone, "#07080c", "center");
+          drawText(String(val), 184, ry + 14, UI_PAL.bone, "#07080c", "center");
 
-          drawButton(`alloc-inc-${r.key}`, 200, ry + 11, 16, 14, "+", {
+          drawButton(`alloc-inc-${r.key}`, 200, ry + 10, 16, 13, "+", {
             disabled: !canInc,
             variant: "iron",
             onClick: () => {
@@ -3126,14 +3152,14 @@
           });
 
           if (i < rows.length - 1) {
-            drawDivider(33, ry + 30, 184);
+            drawDivider(33, ry + 27, 184);
           }
         }
 
         // Right column: derived stats & starting gear preview
-        drawNineSliceFrame(232, 53, 170, 114, { variant: "recessed", bg: "rgba(18, 20, 28, 0.92)", rivets: false });
-        drawText("DERIVED STATS", 317, 59, UI_PAL.amber, "#07080c", "center");
-        drawDivider(240, 68, 154);
+        drawNineSliceFrame(232, 40, 170, 104, { variant: "recessed", bg: "rgba(18, 20, 28, 0.92)", rivets: false });
+        drawText("DERIVED STATS", 317, 45, UI_PAL.amber, "#07080c", "center");
+        drawDivider(240, 53, 154);
 
         const statPairs = [
           ["HP", String(derived.max_hp), UI_PAL.bone, "STA", String(derived.max_stamina), UI_PAL.bone],
@@ -3144,35 +3170,88 @@
         ];
         for (let i = 0; i < statPairs.length; i++) {
           const [l1, v1, c1, l2, v2, c2] = statPairs[i];
-          const sy = 73 + i * 9;
+          const sy = 57 + i * 9;
           drawText(l1, 240, sy, UI_PAL.muted, "#07080c", "left");
           drawText(v1, 310, sy, c1, "#07080c", "right");
           drawText(l2, 324, sy, UI_PAL.muted, "#07080c", "left");
           drawText(v2, 394, sy, c2, "#07080c", "right");
         }
 
-        drawDivider(240, 121, 154);
-        drawText("STARTING GEAR", 317, 127, UI_PAL.amber, "#07080c", "center");
+        drawDivider(240, 103, 154);
+        drawText("STARTING GEAR", 317, 108, UI_PAL.amber, "#07080c", "center");
         for (let i = 0; i < Math.min(3, gearLines.length); i++) {
-          drawText(fitLabel(gearLines[i], 26), 317, 137 + i * 9, i === 0 ? UI_PAL.bone : UI_PAL.muted, "#07080c", "center");
+          drawText(fitLabel(gearLines[i], 26), 317, 117 + i * 8, i === 0 ? UI_PAL.bone : UI_PAL.muted, "#07080c", "center");
+        }
+
+        // Compact 1-row starting weapons toggle strip (up to 2)
+        const wList = starterWeapons.slice(0, 6);
+        let hoveredWep = null;
+        if (mouseVirtual && wList.length > 0) {
+          for (let i = 0; i < wList.length; i++) {
+            const wx = 26 + i * 63;
+            if (mouseVirtual.vx >= wx && mouseVirtual.vx < wx + 60 && mouseVirtual.vy >= 160 && mouseVirtual.vy < 175) {
+              hoveredWep = wList[i];
+              break;
+            }
+          }
+        }
+        const hintWep = hoveredWep || wList.find((w) => w.id === lastToggledWeaponId) || null;
+        drawText(`WEAPONS (${draftWeapons.length}/2)`, 28, 150, UI_PAL.amber, "#07080c", "left");
+        const wepHint = hintWep
+          ? `${hintWep.short_label}: ${fitLabel(hintWep.trait_hint || "", 34)}`
+          : "PICK UP TO 2 (SLOT 1 EQUIPPED)";
+        drawText(wepHint, 400, 150, hintWep ? UI_PAL.bone : UI_PAL.dim, "#07080c", "right");
+
+        if (wList.length > 0) {
+          for (let i = 0; i < wList.length; i++) {
+            const w = wList[i];
+            const selIdx = draftWeapons.indexOf(w.id);
+            const isSel = selIdx >= 0;
+            const wx = 26 + i * 63;
+            drawButton(`starter-weapon-${w.id}`, wx, 160, 60, 15, fitLabel(w.short_label || w.name, 9), {
+              active: isSel,
+              variant: isSel ? "active" : "iron",
+              bg: isSel ? "#2d2618" : "#181a22",
+              color: isSel ? UI_PAL.bone : UI_PAL.muted,
+              onClick: () => {
+                const idx = draftWeapons.indexOf(w.id);
+                if (idx >= 0) {
+                  draftWeapons.splice(idx, 1);
+                } else if (draftWeapons.length < 2) {
+                  draftWeapons.push(w.id);
+                } else {
+                  draftWeapons.shift();
+                  draftWeapons.push(w.id);
+                }
+                lastToggledWeaponId = w.id;
+                renderHud();
+              },
+            });
+          }
+        } else {
+          drawText("DEFAULT LOADOUT WEAPONS", 214, 164, UI_PAL.dim, "#07080c", "center");
         }
 
         // Action row
-        drawButton("alloc-reset", 26, 174, 58, 18, "DEFAULT", {
+        drawButton("alloc-reset", 26, 184, 58, 17, "DEFAULT", {
           variant: "iron",
           onClick: () => {
             draftAlloc = cloneAlloc(cfg.defaults, cfg);
+            draftWeapons = [];
+            lastToggledWeaponId = null;
             renderHud();
           },
         });
-        drawButton("alloc-clear", 90, 174, 52, 18, "CLEAR", {
+        drawButton("alloc-clear", 90, 184, 52, 17, "CLEAR", {
           variant: "iron",
           onClick: () => {
             draftAlloc = { strength: cfg.min, charisma: cfg.min, stealth: cfg.min };
+            draftWeapons = [];
+            lastToggledWeaponId = null;
             renderHud();
           },
         });
-        drawButton("begin-run", 232, 174, 170, 18, ready ? "BEGIN RUN" : `ALLOCATE ${remaining} MORE`, {
+        drawButton("begin-run", 232, 184, 170, 17, ready ? "BEGIN RUN" : `ALLOCATE ${remaining} MORE`, {
           disabled: !ready,
           active: ready,
           variant: ready ? "active" : "recessed",
@@ -3180,12 +3259,12 @@
           color: ready ? UI_PAL.bone : "#545966",
           onClick: () => {
             if (!ready) return;
-            resetGame(state.seed, "dungeon", { ...draft });
+            resetGame(state.seed, "dungeon", { ...draft }, draftWeapons.slice());
           },
         });
 
         // Frontier shortcut
-        drawButton("launch-frontier", 136, 198, 156, 15, "EXPLORE THE FRONTIER", {
+        drawButton("launch-frontier", 136, 205, 156, 15, "EXPLORE THE FRONTIER", {
           active: state.zone_id !== "Dungeon",
           variant: state.zone_id !== "Dungeon" ? "active" : "iron",
           onClick: () => {
@@ -3199,7 +3278,7 @@
             }
           },
         });
-        drawText("ESC TO CLOSE", 214, 217, UI_PAL.dim, "#07080c", "center");
+        drawText("ESC TO CLOSE", 214, 224, UI_PAL.dim, "#07080c", "center");
       }
 
       function drawDialogueBox(dlg) {
@@ -4971,7 +5050,7 @@
         }
       }
 
-      async function resetGame(seed, zone = null, abilityAllocation = null) {
+      async function resetGame(seed, zone = null, abilityAllocation = null, startingWeapons = null) {
         if (busy) return;
         busy = true;
         try {
@@ -4985,6 +5064,9 @@
             };
           } else if (typeof abilityAllocation === "string" && abilityAllocation) {
             payload.archetype = abilityAllocation;
+          }
+          if (Array.isArray(startingWeapons) && startingWeapons.length > 0) {
+            payload.starting_weapons = startingWeapons.slice(0, 2);
           }
           const res = await fetch("/api/reset", {
             method: "POST",
@@ -5242,7 +5324,7 @@
         }
         if ((k === "r" || k === "R") && state && !state.player_alive) {
           const retryZone = state.zone_id === "Dungeon" ? "dungeon" : null;
-          resetGame(state.seed, retryZone, state.ability_allocation || null);
+          resetGame(state.seed, retryZone, state.ability_allocation || null, state.starting_weapons || null);
           return;
         }
         if (modalMode) return;

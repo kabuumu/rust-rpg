@@ -432,6 +432,7 @@ pub struct GameState {
     pub zone_id: ZoneId,
     pub archetype_id: String,
     pub ability_allocation: Option<AbilityAllocation>,
+    pub starting_weapons: Vec<String>,
     pub region: RegionMeta,
     pub grid: TileGrid,
     pub visible: Vec<bool>,
@@ -492,6 +493,7 @@ impl GameState {
             zone_id: ZoneId::Keep,
             archetype_id: String::new(),
             ability_allocation: None,
+            starting_weapons: Vec::new(),
             region: RegionMeta::default(),
             grid: slice.grid,
             visible: vec![false; total],
@@ -541,6 +543,7 @@ impl GameState {
             zone_id: ZoneId::Village,
             archetype_id: String::new(),
             ability_allocation: None,
+            starting_weapons: Vec::new(),
             region: RegionMeta {
                 region_name: "Oakhaven Village Square".to_string(),
                 ..RegionMeta::default()
@@ -592,6 +595,7 @@ impl GameState {
             zone_id: ZoneId::Frontier,
             archetype_id: String::new(),
             ability_allocation: None,
+            starting_weapons: Vec::new(),
             region: RegionMeta {
                 region_id: "oakhaven_frontier".to_string(),
                 region_name: "Oakhaven Village Square".to_string(),
@@ -683,6 +687,7 @@ impl GameState {
             zone_id: ZoneId::World,
             archetype_id: String::new(),
             ability_allocation: None,
+            starting_weapons: Vec::new(),
             region: RegionMeta {
                 region_id,
                 region_name,
@@ -724,11 +729,25 @@ impl GameState {
         alloc: AbilityAllocation,
         reg: &ContentRegistry,
     ) -> Result<Self, String> {
+        Self::new_dungeon_with_loadout(seed, alloc, &[], reg)
+    }
+
+    pub fn new_dungeon_with_loadout(
+        seed: u64,
+        alloc: AbilityAllocation,
+        starting_weapons: &[String],
+        reg: &ContentRegistry,
+    ) -> Result<Self, String> {
         let rng = ChaCha8Rng::seed_from_u64(seed);
         let mut next_actor_id = 1u64;
         let mut next_item_id = 1u64;
-        let dungeon =
-            generate_dungeon_from_config(reg, alloc, &mut next_actor_id, &mut next_item_id)?;
+        let dungeon = generate_dungeon_from_config(
+            reg,
+            alloc,
+            starting_weapons,
+            &mut next_actor_id,
+            &mut next_item_id,
+        )?;
         let total = (dungeon.slice.grid.width * dungeon.slice.grid.height) as usize;
 
         let mut state = Self {
@@ -743,6 +762,7 @@ impl GameState {
             zone_id: ZoneId::Dungeon,
             archetype_id: dungeon.archetype_id,
             ability_allocation: Some(dungeon.ability_allocation),
+            starting_weapons: dungeon.starting_weapons,
             region: RegionMeta {
                 region_id: reg.dungeon.id.clone(),
                 region_name: reg.dungeon.name.clone(),
@@ -3647,7 +3667,7 @@ fn execute_player_attack(
         emit_noise_with_volume(state, t_fp, 10, 90, events);
     }
 
-    let is_sweep = stance.as_ref().is_some_and(|s| s.sweep_arc);
+    let is_sweep = stance.as_ref().is_some_and(|s| s.sweep_arc) || weapon.cleave_adjacent;
     let mut target_ids = vec![state.actors[t_idx].id];
     if is_sweep && !weapon.is_ranged {
         for (idx, a) in state.actors.iter().enumerate() {
@@ -3667,7 +3687,7 @@ fn execute_player_attack(
         if can_backstab_target(&state.actors[p_idx], &state.actors[t_idx], reg) {
             let in_shadow = state.is_footprint_in_shadow(p_fp);
             let eff_stealth = state.actors[p_idx].effective_stealth(in_shadow, reg);
-            let mult = 1.5 + (eff_stealth as f32 / 35.0);
+            let mult = 1.5 + (eff_stealth as f32 / 35.0) + weapon.backstab_bonus_mult;
             (true, mult)
         } else {
             if weapon.is_ranged && state.actors[p_idx].stealth_active {
@@ -4067,6 +4087,82 @@ fn resolve_pending_attack(
                             "INTERRUPTED - {} loses {verb} ({flinch_dur}t flinch).",
                             defender_name
                         ));
+                    }
+                }
+            }
+        }
+
+        let primary_tid = pending.target_ids.first().copied().unwrap_or(defender_id);
+        let is_cleave_secondary =
+            weapon.cleave_adjacent && !weapon.is_ranged && defender_id != primary_tid;
+        if is_cleave_secondary && outcome.total_damage > 0 {
+            let reduced = ((outcome.total_damage * 65) / 100).max(1);
+            let delta = outcome.total_damage - reduced;
+            state.actors[def_idx].hp = (state.actors[def_idx].hp + delta)
+                .min(state.actors[def_idx].max_hp);
+            outcome.total_damage = reduced;
+            outcome.notes.push("Cleave".to_string());
+        }
+
+        // Spatial pushback (e.g. raven_warhammer push_tiles = 1) + wall slam bonus
+        if weapon.push_tiles > 0
+            && !matches!(defense, DefenseResult::Parried)
+            && state.actors[def_idx].is_alive()
+        {
+            let (acx, acy) = attacker_fp.center_f32();
+            let (dcx, dcy) = dfp.center_f32();
+            let dx = dcx - acx;
+            let dy = dcy - acy;
+            let (step_x, step_y) = if dx.abs() >= dy.abs() {
+                (dx.signum() as i32, 0)
+            } else {
+                (0, dy.signum() as i32)
+            };
+            if step_x != 0 || step_y != 0 {
+                if dfp.w >= 4 || dfp.h >= 4 {
+                    let stagger_until = now + 90;
+                    state.actors[def_idx].stagger_until_tick =
+                        state.actors[def_idx].stagger_until_tick.max(stagger_until);
+                    state.actors[def_idx].next_act_tick =
+                        state.actors[def_idx].next_act_tick.max(stagger_until);
+                    outcome.notes.push("Heavy stagger!".to_string());
+                } else {
+                    let mut pushed_fp = dfp;
+                    let mut slammed = false;
+                    for _ in 0..weapon.push_tiles {
+                        let cand = pushed_fp.shifted(step_x, step_y);
+                        if state.grid.can_place_footprint(cand)
+                            && state.is_footprint_free(cand, Some(defender_id))
+                        {
+                            pushed_fp = cand;
+                        } else {
+                            slammed = true;
+                            break;
+                        }
+                    }
+                    if pushed_fp != dfp {
+                        state.actors[def_idx].footprint = pushed_fp;
+                        events.push(GameEvent::Moved {
+                            tick: now,
+                            actor_id: defender_id,
+                            from_x: dfp.x,
+                            from_y: dfp.y,
+                            x: pushed_fp.x,
+                            y: pushed_fp.y,
+                            duration_ticks: 24,
+                            nudged: false,
+                        });
+                    }
+                    if slammed {
+                        let slam_dmg = 8;
+                        state.actors[def_idx].hp = (state.actors[def_idx].hp - slam_dmg).max(0);
+                        outcome.total_damage += slam_dmg;
+                        let stagger_until = now + 90;
+                        state.actors[def_idx].stagger_until_tick =
+                            state.actors[def_idx].stagger_until_tick.max(stagger_until);
+                        state.actors[def_idx].next_act_tick =
+                            state.actors[def_idx].next_act_tick.max(stagger_until);
+                        outcome.notes.push("Wall slam!".to_string());
                     }
                 }
             }

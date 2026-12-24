@@ -33,6 +33,82 @@ pub struct GeneratedDungeon {
     pub sub_regions: Vec<SubRegionBox>,
     pub archetype_id: String,
     pub ability_allocation: AbilityAllocation,
+    pub starting_weapons: Vec<String>,
+}
+
+/// Validate and apply up to 2 player-selected starting weapons from `dungeon.toml` `[ability_allocation].starter_weapons`.
+/// Weapon #1 is equipped in `MainHand` (clearing off-hand if `TwoHand`). Weapon #2 is placed in `inventory`.
+/// If any selected weapon requires ammo, one stack of matching ammo is added to `inventory` data-driven from `reg.ammo`.
+pub fn apply_starting_weapons(
+    actor: &mut Actor,
+    starting_weapons: &[String],
+    next_item_id: &mut u64,
+    reg: &ContentRegistry,
+) -> Result<(), String> {
+    if starting_weapons.is_empty() {
+        return Ok(());
+    }
+    if starting_weapons.len() > 2 {
+        return Err(format!(
+            "At most 2 starting weapons allowed (got {})",
+            starting_weapons.len()
+        ));
+    }
+    let allowed = &reg.dungeon.ability_allocation.starter_weapons;
+    let mut seen: Vec<&str> = Vec::new();
+    for wid in starting_weapons {
+        if !allowed.is_empty() && !allowed.iter().any(|a| a == wid) {
+            return Err(format!("Weapon '{wid}' is not in starter_weapons"));
+        }
+        if !reg.weapons.contains_key(wid) {
+            return Err(format!("Unknown weapon '{wid}'"));
+        }
+        if seen.contains(&wid.as_str()) {
+            return Err(format!("Duplicate starting weapon '{wid}'"));
+        }
+        seen.push(wid.as_str());
+    }
+
+    let mut needs_ammo_types: Vec<String> = Vec::new();
+    for (idx, wid) in starting_weapons.iter().enumerate() {
+        let wdef = reg.weapons.get(wid).unwrap();
+        let iid = *next_item_id;
+        *next_item_id += 1;
+        let inst = reg.instantiate_weapon(iid, wid, None)?;
+        if idx == 0 {
+            if wdef.hand_slot == HandSlot::TwoHand {
+                actor.equipment.off_hand = None;
+            }
+            let _ = actor.equipment.equip_item(inst, Some(EquipSlot::MainHand), reg)?;
+        } else {
+            let _ = actor.inventory.auto_place_item(inst, reg);
+        }
+        if let Some(ref atype) = wdef.ammo_type {
+            if !needs_ammo_types.iter().any(|t| t == atype) {
+                needs_ammo_types.push(atype.clone());
+            }
+        }
+    }
+
+    // Ensure matching ammo exists for any chosen ranged weapon (resolved from ContentRegistry)
+    for atype in needs_ammo_types {
+        let already_has = actor.inventory.placements.iter().any(|p| {
+            reg.ammo
+                .get(p.item.def_id())
+                .is_some_and(|a| a.ammo_type == atype)
+        });
+        if !already_has {
+            if let Some((ammo_id, _)) = reg.ammo.iter().find(|(_, a)| a.ammo_type == atype) {
+                let iid = *next_item_id;
+                *next_item_id += 1;
+                let inst = reg.instantiate_ammo(iid, ammo_id, None)?;
+                let _ = actor.inventory.auto_place_item(inst, reg);
+            }
+        }
+    }
+
+    actor.refresh_derived_stats(reg);
+    Ok(())
 }
 
 fn apply_loadout_tier(
@@ -131,6 +207,7 @@ pub fn apply_ability_allocation_to_actor(
 pub fn generate_dungeon_from_config(
     reg: &ContentRegistry,
     alloc: AbilityAllocation,
+    starting_weapons: &[String],
     next_actor_id: &mut u64,
     next_item_id: &mut u64,
 ) -> Result<GeneratedDungeon, String> {
@@ -262,6 +339,7 @@ pub fn generate_dungeon_from_config(
         reg,
     )?;
     apply_ability_allocation_to_actor(&mut player, alloc, next_item_id, reg)?;
+    apply_starting_weapons(&mut player, starting_weapons, next_item_id, reg)?;
     player.facing = (cfg.player_facing[0], cfg.player_facing[1]);
     player.alert_state = AlertState::Unaware;
     let archetype_id = alloc.key();
@@ -339,6 +417,7 @@ pub fn generate_dungeon_from_config(
         sub_regions,
         archetype_id,
         ability_allocation: alloc,
+        starting_weapons: starting_weapons.to_vec(),
     })
 }
 

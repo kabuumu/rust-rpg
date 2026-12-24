@@ -67,6 +67,10 @@ pub fn state_hash(state: &GameState) -> u64 {
     } else {
         mix_bytes(&mut h, &[0]);
     }
+    mix_u64(&mut h, state.starting_weapons.len() as u64);
+    for wid in &state.starting_weapons {
+        mix_str(&mut h, wid);
+    }
 
     mix_u64(&mut h, state.grid.width as u64);
     mix_u64(&mut h, state.grid.height as u64);

@@ -39,6 +39,8 @@ struct ResetRequest {
     #[serde(default)]
     ability_allocation: Option<AbilityAllocation>,
     #[serde(default)]
+    starting_weapons: Vec<String>,
+    #[serde(default)]
     zone: Option<String>,
 }
 
@@ -721,6 +723,7 @@ fn handle_client(
                     seed: None,
                     archetype: None,
                     ability_allocation: None,
+                    starting_weapons: Vec::new(),
                     zone: None,
                 }
             } else {
@@ -760,6 +763,13 @@ fn handle_client(
             } else {
                 None
             };
+            if req.starting_weapons.len() > 2 {
+                let msg = serde_json::json!({
+                    "error": format!("At most 2 starting weapons allowed (got {})", req.starting_weapons.len())
+                })
+                .to_string();
+                return write_response(&mut stream, 400, "application/json", msg.as_bytes());
+            }
             let next_archetype = next_alloc
                 .map(|a| a.key())
                 .or_else(|| req.archetype.clone())
@@ -770,8 +780,21 @@ fn handle_client(
                 ZoneId::Frontier => GameState::new_frontier(new_seed, &guard.registry),
                 ZoneId::World => GameState::new_world(new_seed, &guard.registry),
                 ZoneId::Dungeon => {
-                    if let Some(alloc) = next_alloc {
-                        GameState::new_dungeon_with_allocation(new_seed, alloc, &guard.registry)
+                    let alloc = next_alloc.unwrap_or_else(|| {
+                        let c = &guard.registry.dungeon.ability_allocation;
+                        AbilityAllocation::new(
+                            c.default_strength,
+                            c.default_charisma,
+                            c.default_stealth,
+                        )
+                    });
+                    if next_alloc.is_some() || !req.starting_weapons.is_empty() {
+                        GameState::new_dungeon_with_loadout(
+                            new_seed,
+                            alloc,
+                            &req.starting_weapons,
+                            &guard.registry,
+                        )
                     } else {
                         GameState::new_dungeon(
                             new_seed,
@@ -807,8 +830,17 @@ fn handle_client(
                     write_response(&mut stream, 200, "application/json", &json)
                 }
                 Err(e) => {
+                    let status = if e.contains("starting weapon")
+                        || e.contains("starter_weapons")
+                        || e.contains("Unknown weapon")
+                        || e.contains("At most 2")
+                    {
+                        400
+                    } else {
+                        500
+                    };
                     let msg = serde_json::json!({ "error": e.to_string() }).to_string();
-                    write_response(&mut stream, 500, "application/json", msg.as_bytes())
+                    write_response(&mut stream, status, "application/json", msg.as_bytes())
                 }
             }
         }

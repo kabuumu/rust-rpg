@@ -169,7 +169,7 @@ pub fn roll_interrupt(
         .get(&defender.def_id)
         .map_or(0, |c| c.interrupt_resist_pct);
     let resist_pct = innate + defender.equipment.accessory_totals(reg).stagger_resist_pct;
-    let chance = interrupt_chance(
+    let raw_chance = interrupt_chance(
         attacker.combat_skill(),
         defender.combat_skill(),
         damage,
@@ -178,6 +178,7 @@ pub fn roll_interrupt(
         resist_pct,
         &reg.combat,
     );
+    let chance = (raw_chance + weapon.interrupt_bonus_pct as f32 / 100.0).clamp(0.0, 0.95);
     chance > 0.0 && rng.gen::<f32>() < chance
 }
 

@@ -1,0 +1,59 @@
+{
+  "id": "spear",
+  "name": "Iron Spear",
+  "scale": 1.0,
+  "rot_deg": [0, 22, -12],
+  "icon_rot_deg": [12, 22, -24],
+  "grip_offset": [0.0, 0.0, 0.0],
+  "grip_rot_deg": [77.0, 0.0, 0.0],
+  "hand_scale": 1.25,
+  "ground_rot_deg": [90.0, 0.0, 77.0],
+  "ground_scale": 0.95,
+  "tip_anchor": [0.0, 0.99, 0.0],
+  "materials": {
+    "shaft": {
+      "rgb": [120, 84, 52],
+      "metalness": 0.0,
+      "roughness": 0.85
+    },
+    "blade": {
+      "rgb": [196, 206, 220],
+      "metalness": 0.86,
+      "roughness": 0.28
+    },
+    "trim": {
+      "rgb": [156, 162, 174],
+      "metalness": 0.78,
+      "roughness": 0.4
+    }
+  },
+  "parts": [
+    {
+      "material_role": "shaft",
+      "offset": [0, -0.1, 0],
+      "kind": "frustum",
+      "bottom": [0.036, 0.036],
+      "top": [0.036, 0.036],
+      "height": 1.45,
+      "sides": 6
+    },
+    {
+      "material_role": "trim",
+      "offset": [0, 0.62, 0],
+      "kind": "frustum",
+      "bottom": [0.052, 0.052],
+      "top": [0.044, 0.044],
+      "height": 0.14,
+      "sides": 6
+    },
+    {
+      "material_role": "blade",
+      "offset": [0, 0.82, 0],
+      "kind": "frustum",
+      "bottom": [0.085, 0.024],
+      "top": [0.008, 0.006],
+      "height": 0.34,
+      "sides": 4
+    }
+  ]
+}

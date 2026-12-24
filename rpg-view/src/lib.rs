@@ -16,6 +16,16 @@ use rpg_core::{
 use serde::Serialize;
 
 #[derive(Serialize)]
+pub struct StarterWeaponView {
+    pub id: String,
+    pub name: String,
+    pub short_label: String,
+    pub trait_hint: String,
+    pub is_ranged: bool,
+    pub hand_slot: String,
+}
+
+#[derive(Serialize)]
 pub struct ActionResponse {
     pub prev_world_tick: u64,
     pub state: GameView,
@@ -376,6 +386,8 @@ pub struct GameView {
     pub can_rest: bool,
     pub archetype_id: String,
     pub ability_allocation: Option<AbilityAllocation>,
+    pub starting_weapons: Vec<String>,
+    pub starter_weapons: Vec<StarterWeaponView>,
     pub ability_budget: u32,
     pub ability_min: u32,
     pub ability_max: u32,
@@ -1434,6 +1446,45 @@ pub fn build_game_view(
         can_rest: state.can_player_rest(),
         archetype_id: state.archetype_id.clone(),
         ability_allocation: state.ability_allocation,
+        starting_weapons: state.starting_weapons.clone(),
+        starter_weapons: reg
+            .dungeon
+            .ability_allocation
+            .starter_weapons
+            .iter()
+            .filter_map(|wid| {
+                let w = reg.weapons.get(wid)?;
+                let short_label = w.weapon_class.to_ascii_uppercase();
+                let trait_hint = if w.cleave_adjacent {
+                    format!("Cleave adj. 65% dmg (R{})", w.reach_tiles)
+                } else if w.push_tiles > 0 {
+                    format!("Push {}t / Wall slam +8", w.push_tiles)
+                } else if w.is_ranged && w.interrupt_bonus_pct > 0 {
+                    format!("Ranged R{} / +{}% interrupt", w.reach_tiles, w.interrupt_bonus_pct)
+                } else if w.backstab_bonus_mult > 0.0 {
+                    format!(
+                        "Fast {}t / +{:.1}x backstab",
+                        w.attack_ticks, w.backstab_bonus_mult
+                    )
+                } else if w.reach_tiles >= 3 {
+                    format!("Reach {}t thrust", w.reach_tiles)
+                } else {
+                    format!(
+                        "Guard {}% / {}% mit.",
+                        (w.block_chance * 100.0).round() as u32,
+                        (w.block_mitigation * 100.0).round() as u32
+                    )
+                };
+                Some(StarterWeaponView {
+                    id: w.id.clone(),
+                    name: w.name.clone(),
+                    short_label,
+                    trait_hint,
+                    is_ranged: w.is_ranged,
+                    hand_slot: format!("{:?}", w.hand_slot),
+                })
+            })
+            .collect(),
         ability_budget: reg.dungeon.ability_allocation.budget,
         ability_min: reg.dungeon.ability_allocation.min_per_ability,
         ability_max: reg.dungeon.ability_allocation.max_per_ability,
