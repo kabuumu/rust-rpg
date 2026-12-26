@@ -2338,9 +2338,9 @@
               const isLocked = Boolean(dInfo && dInfo.locked && !dInfo.broken && !open);
               const isReinforced = Boolean(dInfo && (dInfo.key_tag || dInfo.max_hp >= 50));
               const doorPal = isReinforced
-                ? { ...(dMap.palette_overrides || {}), wood: [74, 80, 92], iron: [118, 126, 140], brass: [178, 152, 92] }
+                ? { ...(dMap.palette_overrides || {}), iron: [118, 126, 140], brass: [188, 158, 92] }
                 : dMap.palette_overrides;
-              const doorTex = isReinforced ? { wood: "metal" } : null;
+              const doorTex = null;
               hingedDoors.push({
                 doorId: did,
                 tileModelId: dMap.tile_model_id,
@@ -2458,7 +2458,14 @@
   // Per-door swing tracker (presentation only; passability follows the core `open` flag immediately).
   const DoorSwing = {
     durationMs: 420,
+    zoneKey: "",
     doors: new Map(),
+    syncZone(key) {
+      if (key !== this.zoneKey) {
+        this.zoneKey = key;
+        this.doors.clear();
+      }
+    },
     progress(doorId, open, nowMs) {
       const target = open ? 1 : 0;
       let entry = this.doors.get(doorId);
@@ -2850,11 +2857,13 @@
 
     // 1b. Hinged doors ease between closed/open poses; destroyed doors render as broken frames + splintered rubble
     const nowMs = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+    const macroKey = state.world_map ? `${state.world_map.current_x},${state.world_map.current_y}` : "";
+    DoorSwing.syncZone(`${state.seed}:${state.zone_id}:${macroKey}:${w}x${h}`);
     for (const door of ((envData && envData.hingedDoors) || [])) {
       const bp = TileModelEngine.get(door.tileModelId);
       if (!bp) continue;
       if (door.broken) {
-        const mats = (bp.def && bp.def.materials) || {};
+        const mats = bp.materials || {};
         const jambCol = (mats.jamb && mats.jamb.rgb) || [88, 94, 108];
         const woodCol = (mats.wood && mats.wood.rgb) || [142, 92, 52];
         const ironCol = (mats.iron && mats.iron.rgb) || [152, 160, 174];
@@ -2897,7 +2906,7 @@
           x: door.mat[12],
           y: 0.92,
           z: door.mat[14],
-          color: [0.95 * pulse, 0.72 * pulse, 0.25 * pulse],
+          rgb: [Math.round(242 * pulse), Math.round(184 * pulse), Math.round(64 * pulse)],
           radius: 1.35,
           flicker: 0.0,
         });
@@ -3015,7 +3024,8 @@
       const hearingTiles = [];
       for (const a of state.actors) {
         if (!a.alive) continue;
-        if (Array.isArray(a.vision_cone_tiles)) {
+        // Hide amber stealth vision cone once an actor is ALERT (!) so red telegraphs own the floor in combat
+        if (a.alert_state !== "Alerted" && Array.isArray(a.vision_cone_tiles)) {
           for (const [tx, ty] of a.vision_cone_tiles) {
             if (state.visible && !state.visible[ty * w + tx]) continue;
             const key = `${tx},${ty}`;
@@ -3287,11 +3297,64 @@
       mb.texId = TEX_NONE;
     }
 
-    const pulseCol = (Math.floor(curTick / 16) % 2 === 0) ? [235, 76, 44] : [255, 152, 48];
+    // Weapon-shaped ground telegraphs (dithered hatching + directional border cues + overlap counting)
+    // Only render telegraph tiles within player's active FOV so hidden monsters never leak through fog.
+    const tileHeat = new Map();
     for (const a of state.actors) {
       if (!a.alive || !a.telegraph_tiles || a.telegraph_tiles.length === 0) continue;
       for (const [tx, ty] of a.telegraph_tiles) {
-        mb.addFlatRect(tx + 0.08, 0.025, ty + 0.08, tx + 0.92, ty + 0.92, pulseCol);
+        if (visible && !visible[ty * w + tx]) continue;
+        const k = `${tx},${ty}`;
+        tileHeat.set(k, (tileHeat.get(k) || 0) + 1);
+      }
+    }
+    const pulseOn = (Math.floor(curTick / 16) % 2 === 0);
+    for (const a of state.actors) {
+      if (!a.alive || !a.telegraph_tiles || a.telegraph_tiles.length === 0) continue;
+      const visTiles = visible
+        ? a.telegraph_tiles.filter(([tx, ty]) => visible[ty * w + tx])
+        : a.telegraph_tiles;
+      if (visTiles.length === 0) continue;
+      const shape = a.telegraph_shape || "slam";
+      const ticksUntil = typeof a.telegraph_ticks_until === "number" ? a.telegraph_ticks_until : 0;
+      const dim = ticksUntil > 180 ? 0.68 : 0.92;
+      for (const [tx, ty] of visTiles) {
+        const stacked = (tileHeat.get(`${tx},${ty}`) || 1) > 1;
+        let fillCol;
+        let edgeCol;
+        if (stacked) {
+          fillCol = pulseOn ? [214, 52, 42] : [224, 108, 46];
+          edgeCol = [255, 198, 102];
+        } else if (shape === "line") {
+          fillCol = pulseOn ? [188, 92, 42] : [214, 140, 56];
+          edgeCol = [245, 208, 118];
+        } else if (shape === "arc") {
+          fillCol = pulseOn ? [196, 68, 42] : [218, 122, 52];
+          edgeCol = [245, 184, 106];
+        } else if (shape === "front") {
+          fillCol = pulseOn ? [188, 58, 46] : [208, 98, 56];
+          edgeCol = [242, 168, 98];
+        } else {
+          fillCol = pulseOn ? [198, 52, 40] : [218, 112, 48];
+          edgeCol = [248, 192, 108];
+        }
+        fillCol = [Math.round(fillCol[0] * dim), Math.round(fillCol[1] * dim), Math.round(fillCol[2] * dim)];
+        mb.texId = TEX_DITHER_OVERLAY;
+        const pad = shape === "line" ? 0.14 : (shape === "front" ? 0.09 : 0.06);
+        mb.addFlatRect(tx + pad, 0.025, ty + pad, tx + 1 - pad, ty + 1 - pad, fillCol);
+        mb.texId = TEX_NONE;
+        addFloorBrackets(tx + 0.04, ty + 0.04, 0.92, 0.92, edgeCol, 0.036, 0.22, 0.03);
+      }
+      if (a.telegraph_push_tiles > 0 && Array.isArray(a.telegraph_push_dir) && visTiles.length > 0) {
+        const [pdx, pdy] = a.telegraph_push_dir;
+        let sumX = 0, sumY = 0;
+        for (const [tx, ty] of visTiles) { sumX += tx + 0.5; sumY += ty + 0.5; }
+        const cx = sumX / visTiles.length;
+        const cz = sumY / visTiles.length;
+        const yaw = Math.atan2(pdx, pdy);
+        const base = mat4RotateY(mat4Translate(mat4Identity(), cx, 0.045, cz), yaw);
+        const tipMat = mat4RotateX(mat4Translate(base, 0, 0.015, 0.12), Math.PI * 0.5);
+        mb.addCone(tipMat, 0.24, 0.035, 0.28, 4, [238, 214, 128], 0.0);
       }
     }
 
@@ -3375,6 +3438,51 @@
         mb.addTaperedBox(mat4RotateY(xm, Math.PI * 0.5), 0.34, 0.06, 0.34, 0.06, 0.03, 0, [214, 76, 68], 0.0);
       } else if (mouseIntent.kind === "wait" && p) {
         addFloorBrackets(p.x, p.y, p.w, p.h, [224, 186, 98], 0.05, 0.28, 0.032);
+      }
+
+      // Live tactical preview phantoms: subtle dithered destination outline & arrow matching stonework
+      const prev = mouseIntent.preview;
+      if (prev) {
+        const drawGhostPhantom = (fx, fy, fw, fh, toX, toY, outlineCol, arrowCol) => {
+          mb.texId = TEX_DITHER_OVERLAY;
+          mb.addFlatRect(toX + 0.08, 0.022, toY + 0.08, toX + fw - 0.08, toY + fh - 0.08, outlineCol);
+          mb.texId = TEX_NONE;
+          addFloorBrackets(toX + 0.04, toY + 0.04, fw - 0.08, fh - 0.08, outlineCol, 0.045, 0.28, 0.032);
+          const dx = toX - fx;
+          const dy = toY - fy;
+          const midX = (fx + toX + fw) * 0.5;
+          const midZ = (fy + toY + fh) * 0.5;
+          addFloorArrow(midX, midZ, dx, dy, arrowCol, [226, 224, 210]);
+        };
+        if (prev.player_push_dest && p) {
+          drawGhostPhantom(
+            p.x, p.y, p.w, p.h,
+            prev.player_push_dest[0], prev.player_push_dest[1],
+            [208, 128, 76], [224, 168, 98]
+          );
+        }
+        if (Array.isArray(prev.targets)) {
+          for (const t of prev.targets) {
+            const act = (state.actors || []).find((a) => a.id === t.actor_id);
+            const fw = act ? act.w : 2;
+            const fh = act ? act.h : 2;
+            if (t.is_cleave && act) {
+              addFloorBrackets(act.x + 0.06, act.y + 0.06, fw - 0.12, fh - 0.12, [212, 138, 68], 0.045, 0.24, 0.032);
+            }
+            if (t.push_dest) {
+              drawGhostPhantom(
+                t.from_pos[0], t.from_pos[1], fw, fh,
+                t.push_dest[0], t.push_dest[1],
+                [148, 174, 186], [186, 206, 214]
+              );
+            } else if (t.wall_slam) {
+              const cx = t.from_pos[0] + fw * 0.5;
+              const cz = t.from_pos[1] + fh * 0.5;
+              addFloorBrackets(t.from_pos[0] - 0.06, t.from_pos[1] - 0.06, fw + 0.12, fh + 0.12, [238, 192, 86], 0.065, 0.30, 0.04);
+              mb.addFlatRect(cx - 0.16, 0.045, cz - 0.16, cx + 0.16, cz + 0.16, [242, 214, 122]);
+            }
+          }
+        }
       }
     } else if (hoverTile && hoverTile.x >= 0 && hoverTile.y >= 0 && hoverTile.x < w && hoverTile.y < h) {
       let col = [210, 220, 235];
@@ -3478,7 +3586,7 @@
         mb.surfaceClass = SURF_EMISSIVE;
         const fCol = a.is_player
           ? [79, 163, 227]
-          : (a.is_friendly_npc || a.disposition === "Pacified" || a.disposition === "Neutral")
+          : (a.disposition !== "Hostile" && (a.is_friendly_npc || a.disposition === "Pacified" || a.disposition === "Neutral"))
             ? [108, 198, 142]
             : [214, 104, 83];
         const fx0 = drawX + 0.06, fx1 = drawX + a.w - 0.06;
@@ -3763,7 +3871,12 @@
           mb.addTaperedBox(bgMat, barW + 0.08, 0.06, barW + 0.08, 0.06, 0.14, 0, [14, 16, 22], 0.0);
           const fillW = Math.max(0.02, barW * hpRatio);
           const fillMat = mat4Translate(bgMat, -(barW - fillW) * 0.5, 0.02, 0.04);
-          mb.addTaperedBox(fillMat, fillW, 0.04, fillW, 0.04, 0.10, 0, a.is_player ? [78, 168, 100] : [201, 74, 56], 0.0);
+          const hpBarCol = a.is_player
+            ? [78, 168, 100]
+            : (a.disposition !== "Hostile" && (a.is_friendly_npc || a.disposition === "Pacified"))
+              ? [121, 201, 143]
+              : [201, 74, 56];
+          mb.addTaperedBox(fillMat, fillW, 0.04, fillW, 0.04, 0.10, 0, hpBarCol, 0.0);
         }
       }
     }
@@ -4128,7 +4241,7 @@
   out vec4 vColor;
 
   mat4 jointMat(float j) {
-    int i = int(j) * 3;
+    int i = clamp(int(j), 0, 71) * 3;
     return transpose(mat4(uJointRows[i], uJointRows[i + 1], uJointRows[i + 2], vec4(0.0, 0.0, 0.0, 1.0)));
   }
 

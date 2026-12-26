@@ -1,8 +1,7 @@
-use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
 
-use crate::actor::Actor;
+use crate::actor::{Actor, PARRY_COOLDOWN_TICKS, PARRY_STAMINA_COST};
 use crate::grid::{Footprint, TileGrid, TileKind};
 use crate::items::{ArmourClass, CombatRules, ContentRegistry, HitZone, StanceDef, WeaponDef};
 
@@ -29,6 +28,14 @@ pub struct AttackOutcome {
     pub interrupted: bool,
     #[serde(default)]
     pub backstab: bool,
+    #[serde(default)]
+    pub grazed: bool,
+    #[serde(default)]
+    pub is_cleave: bool,
+    #[serde(default)]
+    pub knocked_back: bool,
+    #[serde(default)]
+    pub wall_slam_damage: i32,
     pub block_mitigated: i32,
     pub total_damage: i32,
     pub shock_damage: i32,
@@ -92,7 +99,10 @@ pub fn roll_defense(
     roll_defense_for_attack(attacker, defender, false, reg, rng)
 }
 
-/// Rolls automatic defense; ranged attacks may only be blocked with a shield and never parried.
+/// Deterministic defense resolution when an idle, facing defender is attacked.
+/// - Parry: melee attack against a `parry_window` weapon when attacker's `stagger_power <= defender.combat_skill() / 5`,
+///   defender has `>= PARRY_STAMINA_COST` stamina, and parry cooldown (`PARRY_COOLDOWN_TICKS`) has elapsed.
+/// - Block: fixed mitigation from equipped shield or guarding weapon (ranged attacks require a shield).
 pub fn roll_defense_for_attack(
     attacker: &Actor,
     defender: &Actor,
@@ -100,14 +110,44 @@ pub fn roll_defense_for_attack(
     reg: &ContentRegistry,
     rng: &mut ChaCha8Rng,
 ) -> DefenseResult {
+    roll_defense_for_attack_at(attacker, defender, is_ranged, u64::MAX, reg, rng)
+}
+
+/// Tick-aware deterministic defense resolution enforcing parry stamina and cooldown.
+pub fn roll_defense_for_attack_at(
+    attacker: &Actor,
+    defender: &Actor,
+    is_ranged: bool,
+    now_tick: u64,
+    reg: &ContentRegistry,
+    rng: &mut ChaCha8Rng,
+) -> DefenseResult {
+    let att_stagger = attacker
+        .equipment
+        .main_weapon_def(reg)
+        .map(|w| w.stagger_power)
+        .unwrap_or(8);
+    roll_defense_with_stagger_at(att_stagger, defender, is_ranged, now_tick, reg, rng)
+}
+
+/// Tick-aware deterministic defense resolution using an explicit incoming attack `stagger_power`.
+pub fn roll_defense_with_stagger_at(
+    att_stagger: i32,
+    defender: &Actor,
+    is_ranged: bool,
+    now_tick: u64,
+    reg: &ContentRegistry,
+    _rng: &mut ChaCha8Rng,
+) -> DefenseResult {
     let with_shield = defender.has_shield(reg);
     if is_ranged && !with_shield {
         return DefenseResult::Open;
     }
+    let main_wep = defender.equipment.main_weapon_def(reg);
     let guard_item = if with_shield {
         defender.equipment.off_weapon_def(reg)
     } else {
-        defender.equipment.main_weapon_def(reg)
+        main_wep
     };
     let Some(bdef) = guard_item else {
         return DefenseResult::Open;
@@ -115,20 +155,31 @@ pub fn roll_defense_for_attack(
     if !with_shield && bdef.block_chance <= 0.0 {
         return DefenseResult::Open;
     }
-    let (block_chance, parry_chance) = block_and_parry_chances(
-        attacker.combat_skill(),
-        defender.combat_skill(),
-        bdef.block_chance,
-        &reg.combat,
-    );
-    if rng.gen::<f32>() >= block_chance {
-        return DefenseResult::Open;
-    }
-    if !is_ranged && rng.gen::<f32>() < parry_chance {
+    let has_parry_window = main_wep.is_some_and(|w| w.parry_window) || bdef.parry_window;
+    let parry_threshold = (defender.combat_skill() / 5) as i32;
+    let parry_ready = defender.last_parry_tick == 0
+        || now_tick >= defender.last_parry_tick.saturating_add(PARRY_COOLDOWN_TICKS);
+    if !is_ranged
+        && has_parry_window
+        && att_stagger <= parry_threshold
+        && defender.stamina >= PARRY_STAMINA_COST
+        && parry_ready
+    {
         DefenseResult::Parried
-    } else {
+    } else if defender.stamina > 0 {
         DefenseResult::Blocked { with_shield }
+    } else {
+        DefenseResult::Open
     }
+}
+
+/// Computes an actor's deterministic poise threshold for resisting mid-attack interrupts.
+pub fn defender_poise(defender: &Actor, reg: &ContentRegistry) -> i32 {
+    let cdef = reg.creatures.get(&defender.def_id);
+    let base = cdef.and_then(|c| c.poise).unwrap_or(10);
+    let innate_resist = cdef.map_or(0, |c| c.interrupt_resist_pct) as i32;
+    let acc_resist = defender.equipment.accessory_totals(reg).stagger_resist_pct as i32;
+    (base + innate_resist / 2 + acc_resist / 5).max(1)
 }
 
 /// Computes the probability of interrupting a mid-attack defender given skill difference,
@@ -155,31 +206,23 @@ pub fn interrupt_chance(
     (raw * resist).clamp(0.0, 1.0)
 }
 
-/// Rolls whether a hit dealing `damage > 0` interrupts a mid-attack defender.
+/// Deterministically checks whether a hit dealing `damage > 0` interrupts a winding-up defender.
 pub fn roll_interrupt(
     attacker: &Actor,
     defender: &Actor,
     weapon: &WeaponDef,
     damage: i32,
     reg: &ContentRegistry,
-    rng: &mut ChaCha8Rng,
+    _rng: &mut ChaCha8Rng,
 ) -> bool {
-    let innate = reg
-        .creatures
-        .get(&defender.def_id)
-        .map_or(0, |c| c.interrupt_resist_pct);
-    let resist_pct = innate + defender.equipment.accessory_totals(reg).stagger_resist_pct;
-    let raw_chance = interrupt_chance(
-        attacker.combat_skill(),
-        defender.combat_skill(),
-        damage,
-        defender.max_hp,
-        weapon.stagger_power,
-        resist_pct,
-        &reg.combat,
-    );
-    let chance = (raw_chance + weapon.interrupt_bonus_pct as f32 / 100.0).clamp(0.0, 0.95);
-    chance > 0.0 && rng.gen::<f32>() < chance
+    if damage <= 0 {
+        return false;
+    }
+    let skill_bonus = (attacker.combat_skill() / 20) as f32;
+    let eff_stagger = (weapon.stagger_power as f32 + skill_bonus)
+        * (1.0 + weapon.interrupt_bonus_pct as f32 / 100.0);
+    let poise = defender_poise(defender, reg) as f32;
+    eff_stagger >= poise
 }
 
 /// Returns `true` when `attacker_fp` lies within `defender`'s frontal defense arc.
@@ -208,17 +251,17 @@ pub fn pick_hit_zone(
     defender: &Actor,
     stance: Option<&StanceDef>,
     reg: &ContentRegistry,
-    rng: &mut ChaCha8Rng,
+    _rng: &mut ChaCha8Rng,
 ) -> HitZone {
+    let zones: &[HitZone] = if defender.available_zones.is_empty() {
+        &HitZone::ALL
+    } else {
+        &defender.available_zones
+    };
     if let Some(st) = stance {
         if st.target_weakest_zone {
-            let mut best_zone = HitZone::Torso;
+            let mut best_zone = zones[0];
             let mut best_score = f32::MAX;
-            let zones: &[HitZone] = if defender.available_zones.is_empty() {
-                &HitZone::ALL
-            } else {
-                &defender.available_zones
-            };
             for &zone in zones {
                 let sum = defender.equipment.zone_summary(zone, reg);
                 let score = sum.slash_res + sum.pierce_res * 1.2 + sum.blunt_res * 0.8;
@@ -229,20 +272,14 @@ pub fn pick_hit_zone(
             }
             return best_zone;
         }
-        if !st.preferred_zones.is_empty() && rng.gen_bool(0.72) {
-            let idx = rng.gen_range(0..st.preferred_zones.len());
-            return st.preferred_zones[idx];
+        if let Some(&preferred) = st.preferred_zones.iter().find(|z| zones.contains(z)) {
+            return preferred;
         }
     }
-
-    // Standard anatomical distribution weighted toward Torso/Hands/Head/Legs
-    let roll = rng.gen_range(0..100);
-    match roll {
-        0..=14 => HitZone::Head,
-        15..=54 => HitZone::Torso,
-        55..=72 => HitZone::Hands,
-        73..=91 => HitZone::Legs,
-        _ => HitZone::Feet,
+    if zones.contains(&HitZone::Torso) {
+        HitZone::Torso
+    } else {
+        zones[0]
     }
 }
 
@@ -305,15 +342,50 @@ pub fn resolve_attack_full(
     defender: &mut Actor,
     weapon: &WeaponDef,
     attacker_stance: Option<&StanceDef>,
-    _defender_stance: Option<&StanceDef>,
+    defender_stance: Option<&StanceDef>,
     flanking_bonus: bool,
     defense: DefenseResult,
     backstab_mult: Option<f32>,
     reg: &ContentRegistry,
     rng: &mut ChaCha8Rng,
 ) -> AttackOutcome {
+    resolve_attack_with_mult(
+        attacker,
+        defender,
+        weapon,
+        attacker_stance,
+        defender_stance,
+        flanking_bonus,
+        defense,
+        backstab_mult,
+        1.0,
+        reg,
+        rng,
+    )
+}
+
+/// Fully deterministic attack resolution with optional backstab and graze multiplier (`0.5` for graze).
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_attack_with_mult(
+    attacker: &Actor,
+    defender: &mut Actor,
+    weapon: &WeaponDef,
+    attacker_stance: Option<&StanceDef>,
+    _defender_stance: Option<&StanceDef>,
+    flanking_bonus: bool,
+    defense: DefenseResult,
+    backstab_mult: Option<f32>,
+    damage_mult: f32,
+    reg: &ContentRegistry,
+    rng: &mut ChaCha8Rng,
+) -> AttackOutcome {
     let hit_zone = pick_hit_zone(defender, attacker_stance, reg, rng);
     let mut notes = Vec::new();
+    let dmg_mult = damage_mult.clamp(0.0, 4.0);
+    let grazed = dmg_mult <= 0.55;
+    if grazed {
+        notes.push("Graze (50%)".to_string());
+    }
 
     let slash_mult = attacker_stance.map(|s| s.slash_mult).unwrap_or(1.0);
     let pierce_mult = attacker_stance.map(|s| s.pierce_mult).unwrap_or(1.0);
@@ -327,9 +399,16 @@ pub fn resolve_attack_full(
         .map(|i| i.durability_factor())
         .unwrap_or(1.0);
 
-    let mut rem_slash = weapon.slash_dmg as f32 * slash_mult * weapon_df;
-    let mut rem_pierce = weapon.pierce_dmg as f32 * pierce_mult * weapon_df;
-    let mut rem_blunt = weapon.blunt_dmg as f32 * blunt_mult * weapon_df;
+    // Deterministic Strength (`might_skill`) melee scaling: +0% at 10 up to +25% at 90+.
+    let might_mult = if weapon.is_ranged {
+        1.0
+    } else {
+        1.0 + (attacker.might_skill.saturating_sub(10).min(80) as f32 / 80.0) * 0.25
+    };
+
+    let mut rem_slash = weapon.slash_dmg as f32 * slash_mult * weapon_df * dmg_mult * might_mult;
+    let mut rem_pierce = weapon.pierce_dmg as f32 * pierce_mult * weapon_df * dmg_mult * might_mult;
+    let mut rem_blunt = weapon.blunt_dmg as f32 * blunt_mult * weapon_df * dmg_mult * might_mult;
 
     let is_backstab = backstab_mult.is_some();
     if let Some(mult) = backstab_mult {
@@ -348,6 +427,7 @@ pub fn resolve_attack_full(
 
     if let DefenseResult::Parried = defense {
         let raw_mit = (rem_slash + rem_pierce + rem_blunt).round() as i32;
+        defender.stamina = (defender.stamina - PARRY_STAMINA_COST).max(0);
         notes.push("Parried!".to_string());
         return AttackOutcome {
             hit_zone,
@@ -355,6 +435,10 @@ pub fn resolve_attack_full(
             parried: true,
             interrupted: false,
             backstab: false,
+            grazed,
+            is_cleave: false,
+            knocked_back: false,
+            wall_slam_damage: 0,
             block_mitigated: raw_mit.max(0),
             total_damage: 0,
             shock_damage: 0,
@@ -371,6 +455,9 @@ pub fn resolve_attack_full(
     let in_front_arc = is_in_front_arc(attacker.footprint, defender.footprint, defender.facing);
 
     if !in_front_arc && !flanking_bonus {
+        rem_slash *= 1.20;
+        rem_pierce *= 1.20;
+        rem_blunt *= 1.15;
         notes.push("Rear Flank".to_string());
     }
 
@@ -382,10 +469,18 @@ pub fn resolve_attack_full(
             } else {
                 defender.equipment.main_weapon_def(reg)
             };
-            let mit = bdef
+            let base_mit = bdef
                 .map(|w| w.block_mitigation)
                 .unwrap_or(0.35)
                 .clamp(0.1, 0.85);
+            // Crushing heavy brute strikes (high stagger_power) overwhelm static blocks:
+            // halve block mitigation and drain extra stamina so dodging the telegraph pays off.
+            let is_guard_crush = weapon.stagger_power >= 28;
+            let mit = if is_guard_crush {
+                base_mit * 0.5
+            } else {
+                base_mit
+            };
             let before = rem_slash + rem_pierce + rem_blunt;
             rem_slash *= 1.0 - mit;
             rem_pierce *= 1.0 - mit;
@@ -393,7 +488,13 @@ pub fn resolve_attack_full(
             let after = rem_slash + rem_pierce + rem_blunt;
             block_mitigated = (before - after).round() as i32;
             let label = bdef.map(|w| w.name.as_str()).unwrap_or("Guard");
-            notes.push(format!("Blocked ({label})"));
+            let block_stam_cost = if is_guard_crush { 22 } else { 6 };
+            defender.stamina = (defender.stamina - block_stam_cost).max(0);
+            if is_guard_crush {
+                notes.push(format!("Guard Crushed ({label})"));
+            } else {
+                notes.push(format!("Blocked ({label})"));
+            }
         }
         DefenseResult::Open => {}
         DefenseResult::Parried => unreachable!(),
@@ -413,23 +514,30 @@ pub fn resolve_attack_full(
             let r_pierce = def.base_pierce_res * mat.pierce_mult * df;
             let r_blunt = def.base_blunt_res * mat.blunt_mult * df;
 
-            // Pierce gap-finding check: can slip past high-tier but imperfect coverage
-            // Backstab deterministically bypasses armour seams
-            let effective_cov = (def.coverage - total_gap_find).clamp(0.10, 1.0);
-            let gap_bypassed = is_backstab || (rem_pierce > 0.5 && rng.gen::<f32>() >= effective_cov);
+            // Deterministic coverage-blended pierce bypass (no combat RNG):
+            // Backstab bypasses seams completely; normal pierce slips through `(1 - coverage + gap_find)`.
+            let effective_cov = (def.coverage - total_gap_find).clamp(0.0, 1.0);
+            let bypass_frac = (1.0 - effective_cov).clamp(0.0, 1.0);
+            let gap_bypassed = is_backstab || (rem_pierce > 0.5 && bypass_frac >= 0.50);
 
             let mut abs_slash = 0.0f32;
             let mut abs_pierce = 0.0f32;
             let mut abs_blunt = 0.0f32;
             let mut shock_gen = 0.0f32;
 
-            if !gap_bypassed {
+            if is_backstab {
+                notes.push(format!("Gap bypass ({})", def.armour_class.label()));
+            } else {
                 abs_slash = rem_slash.min(r_slash).max(0.0);
                 rem_slash -= abs_slash;
-                abs_pierce = rem_pierce.min(r_pierce).max(0.0);
-                rem_pierce -= abs_pierce;
-            } else {
-                notes.push(format!("Gap bypass ({})", def.armour_class.label()));
+
+                let pierce_bypass = rem_pierce * bypass_frac;
+                let pierce_pool = rem_pierce - pierce_bypass;
+                abs_pierce = pierce_pool.min(r_pierce).max(0.0);
+                rem_pierce = (pierce_pool - abs_pierce) + pierce_bypass;
+                if gap_bypassed {
+                    notes.push(format!("Gap bypass ({})", def.armour_class.label()));
+                }
             }
 
             // Blunt & shock: rigid pieces deflect part of the blow but transmit shock inward;
@@ -486,18 +594,21 @@ pub fn resolve_attack_full(
 
     defender.hp = (defender.hp - total_damage).max(0);
 
-    let mut bleed_applied = if !blocked && rem_slash >= 5.0 && total_damage >= 5 {
-        2
+    let raw_bleed = if !blocked && total_damage >= 5 && rem_slash >= 6.0 {
+        (rem_slash / 6.0).floor() as u32
     } else {
         0
     };
-    if bleed_applied > 0
-        && ward.bleed_resist_pct > 0
-        && rng.gen_range(0..100u32) < ward.bleed_resist_pct
-    {
-        notes.push("Bleed resisted".to_string());
-        bleed_applied = 0;
-    }
+    let bleed_applied = if raw_bleed > 0 {
+        let kept = (raw_bleed as f32 * (1.0 - ward.bleed_resist_pct.min(100) as f32 / 100.0))
+            .floor() as u32;
+        if kept == 0 && ward.bleed_resist_pct > 0 {
+            notes.push("Bleed resisted".to_string());
+        }
+        kept.min(3)
+    } else {
+        0
+    };
     if bleed_applied > 0 {
         defender.bleed_turns = (defender.bleed_turns + bleed_applied).min(3);
         notes.push("Bleeding".to_string());
@@ -524,6 +635,10 @@ pub fn resolve_attack_full(
         parried: false,
         interrupted: false,
         backstab: is_backstab,
+        grazed,
+        is_cleave: false,
+        knocked_back: false,
+        wall_slam_damage: 0,
         block_mitigated,
         total_damage,
         shock_damage,
@@ -535,6 +650,130 @@ pub fn resolve_attack_full(
     }
 }
 
+/// Computes an 8-directional weapon-shaped telegraph tile zone aimed from `attacker_fp`
+/// toward `target_fp`, guaranteed to overlap `target_fp` on the windup tick when in range.
+/// Shapes: `"front"` (tight contact strip), `"line"` (corridor thrust), `"arc"` (wide cleave),
+/// `"slam"` (heavy multi-tile slam / sweep).
+pub fn compute_weapon_telegraph_tiles(
+    grid: &TileGrid,
+    attacker_fp: Footprint,
+    target_fp: Footprint,
+    reach: u32,
+    shape: &str,
+) -> Vec<(i32, i32)> {
+    let (acx, acy) = attacker_fp.center_f32();
+    let (tcx, tcy) = target_fp.center_f32();
+    let dx = tcx - acx;
+    let dy = tcy - acy;
+
+    // Snap to 8 directions (cardinal or diagonal) using 22.5-degree ratio threshold (~0.414)
+    let abs_x = dx.abs();
+    let abs_y = dy.abs();
+    let (dir_x, dir_y) = if abs_x < 0.001 && abs_y < 0.001 {
+        (0, 1)
+    } else if abs_x > abs_y * 2.414 {
+        (if dx >= 0.0 { 1 } else { -1 }, 0)
+    } else if abs_y > abs_x * 2.414 {
+        (0, if dy >= 0.0 { 1 } else { -1 })
+    } else {
+        (if dx >= 0.0 { 1 } else { -1 }, if dy >= 0.0 { 1 } else { -1 })
+    };
+
+    let (depth, wing_pad) = match shape {
+        "line" => (reach.max(2) as i32, 0i32),
+        "front" => (reach.max(1) as i32, 0i32),
+        "arc" => (reach.max(2) as i32, 1i32),
+        _ => (reach.max(2) as i32, 1i32), // "slam"
+    };
+
+    let mut tiles = Vec::new();
+    let push_tile = |tiles: &mut Vec<(i32, i32)>, x: i32, y: i32| {
+        if let Some(kind) = grid.get(x, y) {
+            if !matches!(
+                kind,
+                TileKind::Wall
+                    | TileKind::Pillar
+                    | TileKind::PropSolid
+                    | TileKind::LinkedDoor { open: false, .. }
+            ) && !attacker_fp.contains(x, y)
+                && crate::fov::has_line_of_sight(grid, attacker_fp, Footprint::new(x, y, 1, 1))
+                && !tiles.contains(&(x, y))
+            {
+                tiles.push((x, y));
+            }
+        }
+    };
+
+    // Always project the weapon zone from attacker toward target along the 8-way axis
+    if dir_x != 0 && dir_y != 0 {
+        // Diagonal 8-way projection anchored near the target footprint
+        let tx0 = target_fp.x;
+        let ty0 = target_fp.y;
+        let tx1 = target_fp.x + target_fp.w as i32 - 1;
+        let ty1 = target_fp.y + target_fp.h as i32 - 1;
+        let extra = (depth - 1).max(0);
+        let min_x = (tx0 - wing_pad).min(tx0 + if dir_x < 0 { -extra / 2 } else { 0 });
+        let max_x = (tx1 + wing_pad).max(tx1 + if dir_x > 0 { extra / 2 } else { 0 });
+        let min_y = (ty0 - wing_pad).min(ty0 + if dir_y < 0 { -extra / 2 } else { 0 });
+        let max_y = (ty1 + wing_pad).max(ty1 + if dir_y > 0 { extra / 2 } else { 0 });
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                push_tile(&mut tiles, x, y);
+            }
+        }
+    } else {
+        // Cardinal projection centered on the target's cross-axis coordinate
+        let (min_x, max_x, min_y, max_y) = if dir_x > 0 {
+            (
+                attacker_fp.x + attacker_fp.w as i32,
+                attacker_fp.x + attacker_fp.w as i32 + depth - 1,
+                attacker_fp.y - wing_pad,
+                attacker_fp.y + attacker_fp.h as i32 - 1 + wing_pad,
+            )
+        } else if dir_x < 0 {
+            (
+                attacker_fp.x - depth,
+                attacker_fp.x - 1,
+                attacker_fp.y - wing_pad,
+                attacker_fp.y + attacker_fp.h as i32 - 1 + wing_pad,
+            )
+        } else if dir_y > 0 {
+            (
+                attacker_fp.x - wing_pad,
+                attacker_fp.x + attacker_fp.w as i32 - 1 + wing_pad,
+                attacker_fp.y + attacker_fp.h as i32,
+                attacker_fp.y + attacker_fp.h as i32 + depth - 1,
+            )
+        } else {
+            (
+                attacker_fp.x - wing_pad,
+                attacker_fp.x + attacker_fp.w as i32 - 1 + wing_pad,
+                attacker_fp.y - depth,
+                attacker_fp.y - 1,
+            )
+        };
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                push_tile(&mut tiles, x, y);
+            }
+        }
+    }
+
+    // Guarantee invariant: if the target footprint is within reach, ensure at least its closest
+    // walkable overlap tiles are included so the telegraph never whiffs at windup start.
+    let overlaps_target = tiles.iter().any(|&(x, y)| target_fp.contains(x, y));
+    if !overlaps_target && attacker_fp.edge_distance(target_fp) <= reach + 1 {
+        for y in target_fp.y..(target_fp.y + target_fp.h as i32) {
+            for x in target_fp.x..(target_fp.x + target_fp.w as i32) {
+                push_tile(&mut tiles, x, y);
+            }
+        }
+    }
+
+    tiles.sort();
+    tiles
+}
+
 /// Computes a multi-tile smash telegraph zone aimed from `attacker_fp` toward `target_fp`.
 pub fn compute_ogre_telegraph_tiles(
     grid: &TileGrid,
@@ -542,57 +781,5 @@ pub fn compute_ogre_telegraph_tiles(
     target_fp: Footprint,
     reach: u32,
 ) -> Vec<(i32, i32)> {
-    let (acx, acy) = attacker_fp.center_f32();
-    let (tcx, tcy) = target_fp.center_f32();
-    let dx = tcx - acx;
-    let dy = tcy - acy;
-
-    let (dir_x, dir_y) = if dx.abs() >= dy.abs() {
-        (if dx >= 0.0 { 1 } else { -1 }, 0)
-    } else {
-        (0, if dy >= 0.0 { 1 } else { -1 })
-    };
-
-    let depth = reach.max(2) as i32;
-    let (min_x, max_x, min_y, max_y) = if dir_x > 0 {
-        (
-            attacker_fp.x + attacker_fp.w as i32,
-            attacker_fp.x + attacker_fp.w as i32 + depth - 1,
-            attacker_fp.y - 1,
-            attacker_fp.y + attacker_fp.h as i32,
-        )
-    } else if dir_x < 0 {
-        (
-            attacker_fp.x - depth,
-            attacker_fp.x - 1,
-            attacker_fp.y - 1,
-            attacker_fp.y + attacker_fp.h as i32,
-        )
-    } else if dir_y > 0 {
-        (
-            attacker_fp.x - 1,
-            attacker_fp.x + attacker_fp.w as i32,
-            attacker_fp.y + attacker_fp.h as i32,
-            attacker_fp.y + attacker_fp.h as i32 + depth - 1,
-        )
-    } else {
-        (
-            attacker_fp.x - 1,
-            attacker_fp.x + attacker_fp.w as i32,
-            attacker_fp.y - depth,
-            attacker_fp.y - 1,
-        )
-    };
-
-    let mut tiles = Vec::new();
-    for y in min_y..=max_y {
-        for x in min_x..=max_x {
-            if let Some(kind) = grid.get(x, y) {
-                if !matches!(kind, TileKind::Wall | TileKind::Pillar) {
-                    tiles.push((x, y));
-                }
-            }
-        }
-    }
-    tiles
+    compute_weapon_telegraph_tiles(grid, attacker_fp, target_fp, reach, "slam")
 }

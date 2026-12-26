@@ -118,7 +118,9 @@ fn guard_investigates_each_corpse_only_once() {
     let victim_idx = s
         .actors
         .iter()
-        .position(|a| !a.is_player && a.role != "dungeon_sentry" && a.faction == s.actors[e].faction)
+        .position(|a| {
+            !a.is_player && a.role != "dungeon_sentry" && a.faction.starts_with("ironcrown")
+        })
         .unwrap();
     let e_fp = s.actors[e].footprint;
     s.actors[e].alert_state = AlertState::Unaware;

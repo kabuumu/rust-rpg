@@ -1,12 +1,14 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use rpg_core::{
-    step_action, AbilityAllocation, ContentRegistry, GameEvent, GameState, PlayerAction, ZoneId,
+    preview_action, step_action, AbilityAllocation, ContentRegistry, GameEvent, GameState,
+    PlayerAction, ZoneId,
 };
 use serde::Deserialize;
 
@@ -378,14 +380,39 @@ pub fn serve(
         logger,
     }));
 
+    let active_conns = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         match stream {
-            Ok(stream) => {
+            Ok(mut stream) => {
+                if active_conns.fetch_add(1, Ordering::AcqRel) >= MAX_CONCURRENT_CONNECTIONS {
+                    active_conns.fetch_sub(1, Ordering::AcqRel);
+                    let _ = write_response(
+                        &mut stream,
+                        503,
+                        "application/json",
+                        br#"{"error":"Too many concurrent connections"}"#,
+                    );
+                    continue;
+                }
                 let st = Arc::clone(&shared);
                 let fg = Arc::clone(&forge);
-                thread::spawn(move || {
-                    let _ = handle_client(stream, st, fg);
-                });
+                let conns = Arc::clone(&active_conns);
+                if thread::Builder::new()
+                    .name("http-worker".into())
+                    .spawn(move || {
+                        struct ConnGuard(Arc<AtomicUsize>);
+                        impl Drop for ConnGuard {
+                            fn drop(&mut self) {
+                                self.0.fetch_sub(1, Ordering::AcqRel);
+                            }
+                        }
+                        let _guard = ConnGuard(conns);
+                        let _ = handle_client(stream, st, fg);
+                    })
+                    .is_err()
+                {
+                    active_conns.fetch_sub(1, Ordering::AcqRel);
+                }
             }
             Err(err) => eprintln!("Accept error: {err}"),
         }
@@ -393,8 +420,51 @@ pub fn serve(
     Ok(())
 }
 
+const MAX_CONCURRENT_CONNECTIONS: usize = 64;
 const MAX_REQUEST_BODY_BYTES: usize = 1024 * 1024;
+const MAX_HEADER_LINE_BYTES: usize = 8192;
+const MAX_HEADERS: usize = 64;
 const SOCKET_READ_TIMEOUT: Duration = Duration::from_secs(5);
+const SOCKET_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn read_bounded_line<R: BufRead>(reader: &mut R, max_bytes: usize) -> io::Result<Option<String>> {
+    let mut buf = Vec::new();
+    let mut limited = reader.take((max_bytes + 1) as u64);
+    let n = limited.read_until(b'\n', &mut buf)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if buf.len() > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "HTTP header line exceeds limit",
+        ));
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Invalid UTF-8 in HTTP header"))
+}
+
+fn is_local_host_or_origin(val: &str) -> bool {
+    let trimmed = val.trim();
+    let host_port = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+        .unwrap_or(trimmed)
+        .split('/')
+        .next()
+        .unwrap_or("");
+    let host = if host_port.starts_with('[') {
+        host_port
+            .split(']')
+            .next()
+            .map(|h| format!("{h}]"))
+            .unwrap_or_default()
+    } else {
+        host_port.split(':').next().unwrap_or("").to_string()
+    };
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "[::1]"
+}
 
 fn handle_client(
     mut stream: TcpStream,
@@ -402,13 +472,18 @@ fn handle_client(
     forge: Arc<Mutex<ForgeRuntime>>,
 ) -> io::Result<()> {
     let _ = stream.set_read_timeout(Some(SOCKET_READ_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(SOCKET_WRITE_TIMEOUT));
     let cloned = stream.try_clone()?;
     let mut reader = BufReader::new(cloned);
 
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line)? == 0 {
+    let Some(request_line) = (match read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES) {
+        Ok(line) => line,
+        Err(_) => {
+            return write_response(&mut stream, 431, "text/plain", b"Request Header Too Large");
+        }
+    }) else {
         return Ok(());
-    }
+    };
     let parts: Vec<&str> = request_line.trim_end().split_whitespace().collect();
     if parts.len() < 2 {
         return write_response(&mut stream, 400, "text/plain", b"Bad Request");
@@ -416,39 +491,108 @@ fn handle_client(
     let method = parts[0];
     let path = parts[1].split('?').next().unwrap_or("/");
 
-    let mut content_length = 0usize;
+    let mut content_length: Option<usize> = None;
+    let mut host_header: Option<String> = None;
+    let mut origin_header: Option<String> = None;
+    let mut content_type: Option<String> = None;
+    let mut header_count = 0usize;
     loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
-            break;
-        }
+        let line = match read_bounded_line(&mut reader, MAX_HEADER_LINE_BYTES) {
+            Ok(Some(l)) => l,
+            Ok(None) => break,
+            Err(_) => {
+                return write_response(
+                    &mut stream,
+                    431,
+                    "text/plain",
+                    b"Request Header Fields Too Large",
+                );
+            }
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             break;
         }
+        header_count += 1;
+        if header_count > MAX_HEADERS {
+            return write_response(
+                &mut stream,
+                431,
+                "text/plain",
+                b"Too Many Request Headers",
+            );
+        }
         if let Some((k, v)) = trimmed.split_once(':') {
+            let val = v.trim();
             if k.eq_ignore_ascii_case("content-length") {
-                match v.trim().parse::<usize>() {
-                    Ok(n) if n <= MAX_REQUEST_BODY_BYTES => content_length = n,
+                if content_length.is_some() {
+                    let msg = serde_json::json!({ "error": "Duplicate Content-Length header" })
+                        .to_string();
+                    return write_response(&mut stream, 400, "application/json", msg.as_bytes());
+                }
+                match val.parse::<usize>() {
+                    Ok(n) if n <= MAX_REQUEST_BODY_BYTES => content_length = Some(n),
                     Ok(_) => {
                         let msg = serde_json::json!({ "error": "Request body exceeds 1 MB limit" })
                             .to_string();
                         return write_response(&mut stream, 413, "application/json", msg.as_bytes());
                     }
                     Err(_) => {
-                        let msg =
-                            serde_json::json!({ "error": "Invalid Content-Length header" })
-                                .to_string();
+                        let msg = serde_json::json!({ "error": "Invalid Content-Length header" })
+                            .to_string();
                         return write_response(&mut stream, 400, "application/json", msg.as_bytes());
                     }
                 }
+            } else if k.eq_ignore_ascii_case("transfer-encoding") {
+                let msg = serde_json::json!({ "error": "Transfer-Encoding is not supported" })
+                    .to_string();
+                return write_response(&mut stream, 400, "application/json", msg.as_bytes());
+            } else if k.eq_ignore_ascii_case("host") {
+                host_header = Some(val.to_string());
+            } else if k.eq_ignore_ascii_case("origin") {
+                origin_header = Some(val.to_string());
+            } else if k.eq_ignore_ascii_case("content-type") {
+                content_type = Some(val.to_string());
             }
         }
     }
 
-    let mut body = vec![0u8; content_length];
+    if let Some(ref host) = host_header {
+        if !is_local_host_or_origin(host) {
+            let msg = serde_json::json!({ "error": "Forbidden Host header" }).to_string();
+            return write_response(&mut stream, 403, "application/json", msg.as_bytes());
+        }
+    }
+    if method == "POST" {
+        if let Some(ref origin) = origin_header {
+            if !is_local_host_or_origin(origin) {
+                let msg = serde_json::json!({ "error": "Forbidden cross-origin POST" }).to_string();
+                return write_response(&mut stream, 403, "application/json", msg.as_bytes());
+            }
+        }
+        if content_length.unwrap_or(0) > 0 {
+            let is_json = content_type
+                .as_deref()
+                .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("application/json"));
+            if !is_json {
+                let msg =
+                    serde_json::json!({ "error": "Content-Type must be application/json" })
+                        .to_string();
+                return write_response(&mut stream, 415, "application/json", msg.as_bytes());
+            }
+        }
+    }
+
+    let content_length = content_length.unwrap_or(0);
+    let mut body = Vec::with_capacity(content_length.min(4096));
     if content_length > 0 {
-        reader.read_exact(&mut body)?;
+        (&mut reader)
+            .take(content_length as u64)
+            .read_to_end(&mut body)?;
+        if body.len() != content_length {
+            let msg = serde_json::json!({ "error": "Incomplete request body" }).to_string();
+            return write_response(&mut stream, 400, "application/json", msg.as_bytes());
+        }
     }
 
     match (method, path) {
@@ -496,7 +640,7 @@ fn handle_client(
         ),
         ("GET", "/api/forge/config") => {
             let json = {
-                let guard = forge.lock().unwrap();
+                let guard = forge.lock().unwrap_or_else(|e| e.into_inner());
                 serde_json::to_vec(guard.config()).unwrap()
             };
             write_response(&mut stream, 200, "application/json", &json)
@@ -506,7 +650,7 @@ fn handle_client(
             match parsed {
                 Ok(spec) => {
                     let res = {
-                        let mut guard = forge.lock().unwrap();
+                        let mut guard = forge.lock().unwrap_or_else(|e| e.into_inner());
                         guard.compile_dynamic_creature(&spec)
                     };
                     match res {
@@ -535,7 +679,7 @@ fn handle_client(
         ("GET", p) if p.starts_with("/api/forge/creature/") && p.ends_with(".glb") => {
             let id = &p["/api/forge/creature/".len()..p.len() - 4];
             let res = {
-                let mut guard = forge.lock().unwrap();
+                let mut guard = forge.lock().unwrap_or_else(|e| e.into_inner());
                 guard.compile_creature_recipe(id)
             };
             match res {
@@ -546,7 +690,7 @@ fn handle_client(
         ("GET", p) if p.starts_with("/api/forge/item/") && p.ends_with(".glb") => {
             let id = &p["/api/forge/item/".len()..p.len() - 4];
             let res = {
-                let mut guard = forge.lock().unwrap();
+                let mut guard = forge.lock().unwrap_or_else(|e| e.into_inner());
                 guard.compile_item_recipe(id)
             };
             match res {
@@ -557,7 +701,7 @@ fn handle_client(
         ("GET", p) if p.starts_with("/api/forge/gen/") && p.ends_with(".glb") => {
             let hash = &p["/api/forge/gen/".len()..p.len() - 4];
             let bytes_opt = {
-                let guard = forge.lock().unwrap();
+                let guard = forge.lock().unwrap_or_else(|e| e.into_inner());
                 guard.get_dynamic_glb(hash)
             };
             match bytes_opt {
@@ -572,7 +716,7 @@ fn handle_client(
                 return write_response(&mut stream, 404, "text/plain", b"Not Found");
             }
             let data_dir = {
-                let guard = shared.lock().unwrap();
+                let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
                 guard.data_dir.clone()
             };
             let candidate_root = data_dir
@@ -615,7 +759,7 @@ fn handle_client(
         }
         ("GET", "/api/models") => {
             let data_dir = {
-                let guard = shared.lock().unwrap();
+                let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
                 guard.data_dir.clone()
             };
             match models::build_models_response(&data_dir) {
@@ -631,7 +775,7 @@ fn handle_client(
         }
         ("GET", "/api/item_models") => {
             let data_dir = {
-                let guard = shared.lock().unwrap();
+                let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
                 guard.data_dir.clone()
             };
             match models::build_item_models_response(&data_dir) {
@@ -647,7 +791,7 @@ fn handle_client(
         }
         ("GET", "/api/tile_models") => {
             let (data_dir, registry) = {
-                let guard = shared.lock().unwrap();
+                let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
                 (guard.data_dir.clone(), guard.registry.clone())
             };
             match models::build_tile_models_response(&data_dir, &registry) {
@@ -663,7 +807,7 @@ fn handle_client(
         }
         ("GET", "/api/lab_gear") => {
             let (data_dir, registry) = {
-                let guard = shared.lock().unwrap();
+                let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
                 (guard.data_dir.clone(), guard.registry.clone())
             };
             match models::build_lab_gear_response(&data_dir, &registry) {
@@ -682,10 +826,25 @@ fn handle_client(
             write_response(&mut stream, 200, "application/json", br#"{"ok":true}"#)
         }
         ("GET", "/api/state") => {
-            let guard = shared.lock().unwrap();
+            let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
             let mut view = build_game_view(&guard.game, &guard.registry);
             view.needs_character_select = guard.current_archetype.is_none();
             let json = serde_json::to_vec(&view).unwrap();
+            write_response(&mut stream, 200, "application/json", &json)
+        }
+        ("POST", "/api/preview") => {
+            let action: PlayerAction = match serde_json::from_slice(&body) {
+                Ok(a) => a,
+                Err(e) => {
+                    let msg =
+                        serde_json::json!({ "error": format!("Invalid preview action JSON: {e}") })
+                            .to_string();
+                    return write_response(&mut stream, 400, "application/json", msg.as_bytes());
+                }
+            };
+            let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+            let prev = preview_action(&guard.game, &guard.registry, &action);
+            let json = serde_json::to_vec(&prev).unwrap();
             write_response(&mut stream, 200, "application/json", &json)
         }
         ("POST", "/api/action") => {
@@ -698,7 +857,7 @@ fn handle_client(
                     return write_response(&mut stream, 400, "application/json", msg.as_bytes());
                 }
             };
-            let mut guard = shared.lock().unwrap();
+            let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
             let ServerState {
                 registry,
                 game,
@@ -743,7 +902,7 @@ fn handle_client(
                     }
                 }
             };
-            let mut guard = shared.lock().unwrap();
+            let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
             let new_seed = req.seed.unwrap_or(guard.game.seed);
             let target_zone = match req.zone.as_deref().map(|s| s.to_ascii_lowercase()).as_deref() {
                 Some("keep") => ZoneId::Keep,

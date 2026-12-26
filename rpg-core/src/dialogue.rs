@@ -65,6 +65,7 @@ pub enum DialogueCondition {
         skill: SkillKind,
         min: u32,
     },
+    SpeakerPacified,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -87,9 +87,54 @@ All inner keep rooms (`y = 1..54`) were preserved and expanded southward with **
 
 ---
 
-## 4. Next Tuning Opportunities
+## 4. Round 3 Tuning & Combat Threat Pass (Dec 26)
 
-1. **Give pure Charisma (`C >= 7`, `T = 0`) a diplomatic unlock for the inner locked gate** so `(0, 10, 0)`, `(1, 8, 1)`, and `(3, 7, 0)` can convert their `0`-damage, `8`-pacified runs into `100%` pacifist clears without needing a `T >= 3` lockpick splash.
-2. **Give flat balanced builds (`(4, 3, 3)`, `(3, 4, 3)`) a viable middle-ground path** (e.g. slightly lower outer watchpost attrition or a side-route key easily reached with `3–4` points in any stat).
-3. **Slightly reduce `brawler` attrition** (`340–358` HP lost, all `8` heals burned) or let pure `brawler` finish more consistently (`60%` → `75–80%`).
-4. **Fix the two minor `playtest_sim.rs` edge cases**: `(3, 3, 4) hybrid` stalling outside at `y_progress = 14`, and `(0, 7, 3) / (3, 7, 0) stealth` stalling outdoors at `y_progress = 7–10`.
+### Diagnosis from Live `4/3/3` Human Playtest (`session_1798290507_2`)
+A human `4/3/3` default run cleared Ironcrown Keep in 155 turns purely by brawling (`0` stealth, `0` parley, `0` lockpicks) while taking `0–4` damage on 5 of 7 fights (and only `44` damage on Warlord Varek vs `134` on Ironcrown Captain):
+1. **`STR 4` loadout cliff:** `strength >= 4` previously granted free `arming_sword + heater_shield + kettle_helm + mail_hauberk + tonic + bandage` on top of `player_base`, turning `4/3/3` into a mid-tier knight at turn 0.
+2. **Trash-mob damage & poise floor:** `bandit_shortsword` (`10/6/2`) dealt only `2 dmg` unblocked against starting mail, while default `poise = 10` let basic sword swings interrupt-lock Stalkers and Wardens for `0` damage taken.
+3. **Final boss tempo & shield-tank exploit:** Warlord Varek's `260t` windup + `185t` recovery left `5` free swings between sweeps, and holding `Space` with a Wooden Round Shield absorbed `Ironbound Greatclub Sweep` for `21 dmg` with minimal stamina loss.
+4. **Closed-door witness bug:** Smashing locked Door #14 provoked `Friendly` Brother Corvus behind the closed door because witness LOS targeted the door tile itself instead of strict LOS to the player for `Neutral` guards only.
+
+### Round 3 Changes Applied
+- **Tiered Strength Loadouts (`data/dungeon.toml`):**
+  - `STR 4`: light skirmisher (`bandit_shortsword` fallback + `1× linen_bandage`, keeping padded `player_base` armour — no free shield, mail, or extra tonic).
+  - `STR 6`: mid brawler (`arming_sword + heater_shield + kettle_helm + mail_hauberk + 1× apothecary_tonic`).
+  - `STR 7+`: juggernaut brawler (`battle_axe + heater_shield + steel_cuirass + kettle_helm + plate_gauntlets + mail_chausses + sabatons + iron_girdle + bloodstone_ring + raven_warhammer + 3× tonic + 2× bandage`).
+- **Guard Threat & Poise (`data/creatures.toml`, `data/weapons.toml`):**
+  - `bandit_shortsword`: `10/6/2 → 12/8/5` (slash/pierce/blunt) so unblocked hits bite through light/mail armour.
+  - Guard HP & poise: Sentry `34→44 HP, poise 16`; Stalker `38→46 HP, poise 16`; Skirmisher `34→42 HP, poise 12`; Warden `52→58 HP, poise 18`; Captain `poise 25`. Light `4/3/3` sword swings (`eff_stagger = 10`) no longer interrupt-lock trained guards, while heavy brawler weapons (`battle_axe` / `raven_warhammer`) still do.
+- **Warlord Varek Final Boss (`rpg-core/src/actor.rs`, `rpg-core/src/combat.rs`, `data/creatures.toml`):**
+  - `max_hp: 140 → 155`, added `kettle_helm`, tightened tempo (`BASE_OGRE_WINDUP_TICKS: 260 → 200`, `BASE_OGRE_RECOVERY_TICKS: 185 → 125`).
+  - **Guard Crush** on crushing blows (`stagger_power >= 28`): static blocks suffer `50%` reduced mitigation and `22` stamina drain (`"Guard Crushed"`), making dodging out of red sweep tiles clearly superior to face-tanking with `Space`.
+- **Scoped Pacification & Smash Fix (`rpg-core/src/game.rs`):**
+  - Per-squad pacification (`bailey_pacified`, `watchpost_pacified`, `garrison_pacified`, `tribute_pacified`), no mid-combat parley, and gate-smash provocation restricted to `Neutral` guards with strict LOS to the player.
+
+### Round 3 Results Table (`380` headless runs: `19` builds × `4` policies × `5` seeds `1–5`)
+
+| Build `(S,C,T)` | Group | Best Policy | Win Rate | Keep% | Avg HP Lost | Avg Heals | Kills / Pac | Avg Ticks | Policy Summary |
+|---|---|---|---:|---:|---:|---:|---|---:|---|
+| `(10, 0, 0)` | Pure Str | `brawler` | **80% (4/5)** | 100% | 368.4 | 8.0 | 2.0 / 0.0 | 8,717 | `bra: 4/5`, `hyb: 4/5`, `ste: 1/5` |
+| `(8, 1, 1)` | Heavy Str | `stealth` | **80% (4/5)** | 100% | 351.4 | 7.2 | 1.8 / 0.0 | 11,367 | `ste: 4/5`, `bra: 1/5`, `hyb: 1/5` |
+| `(7, 3, 0)` | Str+Cha | `stealth` | **80% (4/5)** | 100% | 242.2 | 5.4 | 3.8 / 0.0 | 15,360 | `ste: 4/5`, `bra: 1/5`, `hyb: 1/5` |
+| `(7, 0, 3)` | Str+Stealth | `stealth` | **100% (5/5)** | 100% | 167.6 | 3.4 | 2.4 / 0.0 | 11,305 | `ste: 5/5`, `hyb: 2/5` |
+| `(6, 2, 2)` | Mid Brawler | `stealth` | **40% (2/5)** | 100% | 212.4 | 4.0 | 1.4 / 0.0 | 8,088 | `ste: 2/5`, `bra: 0/5` |
+| `(5, 5, 0)` | Str+Cha | `stealth` | **40% (2/5)** | 100% | 210.4 | 4.6 | 0.8 / 0.0 | 7,396 | `ste: 2/5`, `bra: 0/5` |
+| `(5, 0, 5)` | Str+Stealth | `stealth` | **60% (3/5)** | 100% | 188.8 | 4.0 | 0.2 / 0.0 | 6,595 | `ste: 3/5`, `bra: 0/5` |
+| **`(4, 3, 3)`** | **Default Bal** | **`stealth`** | **20% (1/5)** | **100%** | **193.0** | **4.0** | **0.8 / 0.0** | **5,991** | **`bra: 0/5`, `ste: 1/5`** |
+| `(3, 0, 7)` | Stealth+Str | `stealth` | **80% (4/5)** | 100% | 118.4 | 3.0 | 0.2 / 0.0 | 6,161 | `ste: 4/5` |
+| `(1, 1, 8)` | Heavy Stealth | `stealth` | **60% (3/5)** | 100% | 140.8 | 3.6 | 0.0 / 0.0 | 6,820 | `ste: 3/5` |
+
+*Note on Pure Envoy `(0, 10, 0)` and Pure Ghost `(0, 0, 10)`:* Both remain **100% deterministic clears** in `rpg-core/tests/dungeon_archetypes.rs` (`test_persuasive_pacifist_full_playthrough_zero_combat`, `test_envoy_full_playthrough_after_active_patrol_cycles`, `test_sneak_thief_ghost_playthrough_zero_detection`). `playtest_sim`'s naive shortest-path router still walks pacifists straight into the newly independent Garrison Hall instead of routing via Tribute Chamber (Quartermaster Hark -> Door #8 -> Varek).
+
+### Key Takeaway
+- **Pure Brawlers (`STR 7–10`)** now decisively own straight-up martial clearing (`80–100%` best-policy win rate, `80%` pure `brawler` on `(10, 0, 0)`).
+- **Balanced `4/3/3`** is genuinely playable (`100%` keep entry, `20%` even under an automated bot with no dialogue/looting upgrades) while failing `0/5` under mindless brawling — rewarding humans who mix positioning, looting, stealth openers, and parley.
+
+---
+
+## 5. Next Tuning Opportunities
+
+1. **Teach `playtest_sim` Envoy routing via Tribute Chamber (Door #4 → Hark → Door #8 → Varek)** so pure Charisma runs reflect real human pacifist routing under scoped per-squad pacification.
+2. **Give `player_base` a baseline sidearm (or pass default starter weapons in `playtest_sim`)** so `STR < 4, STL < 4` builds like `(3, 4, 3)` never spawn unarmed in headless simulation.
+3. **Continue `ISSUES_PLAN.md` Section A:** visible turn-order strip + hovered tick cost (`#3.1`) and defending/parry tempo payoff (`#3.2`).

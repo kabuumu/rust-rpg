@@ -37,6 +37,7 @@ fn main() {
     }
 
     let models_dir = data_dir.join("models");
+    println!("cargo:rerun-if-changed={}", models_dir.display());
     let mut model_paths: Vec<_> = fs::read_dir(&models_dir)
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))

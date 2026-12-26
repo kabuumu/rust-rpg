@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -10,10 +10,14 @@ use forge_schema::{
     ForgeConfig,
 };
 
+const MAX_DYNAMIC_CACHE_ENTRIES: usize = 64;
+
 pub struct ForgeRuntime {
     recipes_dir: PathBuf,
     config: ForgeConfig,
     cache: BTreeMap<String, Vec<u8>>,
+    dynamic_clips: BTreeMap<String, Vec<String>>,
+    dynamic_order: VecDeque<String>,
 }
 
 impl ForgeRuntime {
@@ -30,6 +34,8 @@ impl ForgeRuntime {
             recipes_dir,
             config,
             cache: BTreeMap::new(),
+            dynamic_clips: BTreeMap::new(),
+            dynamic_order: VecDeque::new(),
         }
     }
 
@@ -96,16 +102,28 @@ impl ForgeRuntime {
         let canonical = serde_json::to_vec(spec).map_err(|e| e.to_string())?;
         let hash = fnv1a_hex64(&canonical);
         let cache_key = format!("gen:{hash}");
+        if let (Some(cached), Some(clips)) = (
+            self.cache.get(&cache_key),
+            self.dynamic_clips.get(&cache_key),
+        ) {
+            return Ok((hash, cached.clone(), clips.clone()));
+        }
         let resolved = resolve_creature(spec).map_err(|e| format!("resolve: {e}"))?;
         let compiled = build_creature_with_config(spec, &self.config)
             .map_err(|e| format!("build: {e}"))?;
         let clips = generate_clips_with_config(&resolved, &compiled, &self.config);
         let clip_names: Vec<String> = clips.iter().map(|c| c.name.clone()).collect();
-        if let Some(cached) = self.cache.get(&cache_key) {
-            return Ok((hash, cached.clone(), clip_names));
-        }
         let glb = export_glb(&compiled, &clips).map_err(|e| format!("export: {e}"))?;
-        self.cache.insert(cache_key, glb.clone());
+        while self.dynamic_order.len() >= MAX_DYNAMIC_CACHE_ENTRIES {
+            if let Some(evicted) = self.dynamic_order.pop_front() {
+                self.cache.remove(&evicted);
+                self.dynamic_clips.remove(&evicted);
+            }
+        }
+        self.cache.insert(cache_key.clone(), glb.clone());
+        self.dynamic_clips
+            .insert(cache_key.clone(), clip_names.clone());
+        self.dynamic_order.push_back(cache_key);
         Ok((hash, glb, clip_names))
     }
 

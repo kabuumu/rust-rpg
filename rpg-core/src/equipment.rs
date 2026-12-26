@@ -202,7 +202,8 @@ impl InventoryGrid {
         Ok((x, y))
     }
 
-    /// Merges stackable ammo into existing matching stacks up to `max_stack`, placing any remainder via `auto_place_item`.
+    /// Atomically merges stackable ammo into existing matching stacks up to `max_stack`,
+    /// placing any remainder via `auto_place_item`. Never partially mutates existing stacks on `Err`.
     pub fn auto_place_or_stack_item(
         &mut self,
         mut item: ItemInstance,
@@ -210,10 +211,31 @@ impl InventoryGrid {
     ) -> Result<(u8, u8), String> {
         if let ItemKind::Ammo(ref ammo_id) = item.kind {
             if let Some(def) = reg.ammo.get(ammo_id) {
+                let matching_space: u32 = self
+                    .placements
+                    .iter()
+                    .filter(|p| {
+                        p.item.def_id() == ammo_id.as_str()
+                            && p.item.material_id == item.material_id
+                            && p.item.custom_name == item.custom_name
+                            && p.item.quest_tag == item.quest_tag
+                            && p.item.quantity < def.max_stack
+                    })
+                    .map(|p| def.max_stack - p.item.quantity)
+                    .sum();
+                let remainder = item.quantity.saturating_sub(matching_space);
+                if remainder > 0 {
+                    let (w, h) = item.grid_size(reg);
+                    if self.find_first_fit(w, h).is_none() {
+                        return Err("Backpack grid has no space for this item.".into());
+                    }
+                }
                 let mut last_pos = None;
                 for p in &mut self.placements {
                     if p.item.def_id() == ammo_id.as_str()
                         && p.item.material_id == item.material_id
+                        && p.item.custom_name == item.custom_name
+                        && p.item.quest_tag == item.quest_tag
                         && p.item.quantity < def.max_stack
                     {
                         let space = def.max_stack - p.item.quantity;
@@ -234,6 +256,122 @@ impl InventoryGrid {
             }
         }
         self.auto_place_item(item, reg)
+    }
+
+    /// Places all `items` into the grid atomically: sorts largest-first, attempts direct placement
+    /// first, and falls back to defragmenting existing placements so packed swaps (e.g. 2H <-> 1H+Shield)
+    /// succeed whenever total free grid area permits. Leaves `self` unchanged on `Err`.
+    pub fn auto_place_all_atomic(
+        &mut self,
+        mut items: Vec<ItemInstance>,
+        reg: &ContentRegistry,
+    ) -> Result<(), String> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        items.sort_by(|a, b| {
+            let (aw, ah) = a.grid_size(reg);
+            let (bw, bh) = b.grid_size(reg);
+            (bw * bh)
+                .cmp(&(aw * ah))
+                .then_with(|| bw.max(bh).cmp(&aw.max(ah)))
+                .then_with(|| a.instance_id.cmp(&b.instance_id))
+        });
+
+        // 1. Try placing into current layout without disturbing existing item positions
+        let mut trial = self.clone();
+        let mut direct_ok = true;
+        for it in items.clone() {
+            if trial.auto_place_or_stack_item(it, reg).is_err() {
+                direct_ok = false;
+                break;
+            }
+        }
+        if direct_ok {
+            *self = trial;
+            return Ok(());
+        }
+
+        // 2. Defragment: repack existing items + incoming items largest-first into a fresh grid
+        let mut repacked = InventoryGrid::new(self.width, self.height);
+        let mut combined: Vec<ItemInstance> = self
+            .placements
+            .iter()
+            .map(|p| p.item.clone())
+            .chain(items)
+            .collect();
+        combined.sort_by(|a, b| {
+            let (aw, ah) = a.grid_size(reg);
+            let (bw, bh) = b.grid_size(reg);
+            (bw * bh)
+                .cmp(&(aw * ah))
+                .then_with(|| bw.max(bh).cmp(&aw.max(ah)))
+                .then_with(|| a.instance_id.cmp(&b.instance_id))
+        });
+        for it in combined {
+            repacked.auto_place_or_stack_item(it, reg)?;
+        }
+        *self = repacked;
+        Ok(())
+    }
+
+    /// Ensures space for a priority item (`w x h`), such as a quest key or the dungeon goal relic.
+    /// Defragments first; if still full, evicts the lowest-priority non-quest items so junk loot
+    /// can never deadlock quest progression (caller drops evicted items to ground for item conservation).
+    pub fn make_room_for_priority_item(
+        &mut self,
+        w: u8,
+        h: u8,
+        goal_item_id: &str,
+        reg: &ContentRegistry,
+    ) -> Vec<ItemInstance> {
+        if self.find_first_fit(w, h).is_some() {
+            return Vec::new();
+        }
+        // Try defragmenting without evicting anything first
+        let mut repacked = InventoryGrid::new(self.width, self.height);
+        let mut existing: Vec<ItemInstance> = self.placements.iter().map(|p| p.item.clone()).collect();
+        existing.sort_by(|a, b| {
+            let (aw, ah) = a.grid_size(reg);
+            let (bw, bh) = b.grid_size(reg);
+            (bw * bh)
+                .cmp(&(aw * ah))
+                .then_with(|| a.instance_id.cmp(&b.instance_id))
+        });
+        if existing
+            .into_iter()
+            .all(|it| repacked.auto_place_item(it, reg).is_ok())
+            && repacked.find_first_fit(w, h).is_some()
+        {
+            *self = repacked;
+            return Vec::new();
+        }
+
+        // Evict lowest-priority non-quest loot until the priority item fits
+        let mut evicted = Vec::new();
+        while self.find_first_fit(w, h).is_none() {
+            let victim_id = self
+                .placements
+                .iter()
+                .filter(|p| p.item.quest_tag.is_none() && p.item.def_id() != goal_item_id)
+                .min_by_key(|p| {
+                    let is_essential = matches!(
+                        p.item.kind,
+                        ItemKind::Consumable(_) | ItemKind::Ammo(_) | ItemKind::Weapon(_)
+                    );
+                    (is_essential, p.w * p.h, p.item.instance_id)
+                })
+                .map(|p| p.item.instance_id);
+            let Some(vid) = victim_id else {
+                break;
+            };
+            if let Some(removed) = self.remove_item(vid) {
+                evicted.push(removed);
+            } else {
+                break;
+            }
+        }
+        evicted
     }
 
     pub fn remove_item(&mut self, item_id: u64) -> Option<ItemInstance> {

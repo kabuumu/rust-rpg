@@ -2,16 +2,17 @@ use std::collections::BTreeMap;
 
 use rpg_core::actor::ActorActionKind;
 use rpg_core::equipment::{AccessorySlot, Equipment};
+use rpg_core::grid::TileKind;
 use rpg_core::items::{
     AccessoryTotals, ArmourClass, EquipSocket, HitZone, ItemInstance, ItemKind, StanceDef,
 };
 use rpg_core::model_schema::DungeonPropPlacement;
 use rpg_core::{
     can_backstab_target, compute_enemy_hearing_range, compute_enemy_vision_cone_with_props,
-    state_hash, AbilityAllocation, AccessoryKind, AlertState, ContentRegistry, DeathInfo,
-    DerivedAbilityStats, Disposition, DoorState, GameEvent, GameState, InitiativeEntry,
-    PaperdollSlot, PlaythroughTelemetry, QuestObjective, QuestStatus, SiteKind, VictorySummary,
-    ZoneId, ZonePortal,
+    preview_action, state_hash, AbilityAllocation, AccessoryKind, ActionPreview, AlertState,
+    ContentRegistry, DeathInfo, DerivedAbilityStats, Disposition, DoorState, GameEvent, GameState,
+    InitiativeEntry, PaperdollSlot, PlayerAction, PlaythroughTelemetry, QuestObjective,
+    QuestStatus, SiteKind, VictorySummary, ZoneId, ZonePortal,
 };
 use serde::Serialize;
 
@@ -204,6 +205,9 @@ pub struct ActorView {
     pub telegraph_tiles: Vec<(i32, i32)>,
     pub telegraph_name: Option<String>,
     pub telegraph_ticks_until: Option<u64>,
+    pub telegraph_shape: Option<String>,
+    pub telegraph_push_dir: Option<(i32, i32)>,
+    pub telegraph_push_tiles: u32,
     pub equipment: EquipmentView,
     pub inventory: Vec<ItemView>,
     pub inventory_grid: InventoryGridView,
@@ -363,7 +367,7 @@ pub struct GameView {
     pub is_outdoor: bool,
     pub width: u32,
     pub height: u32,
-    pub tiles: Vec<serde_json::Value>,
+    pub tiles: Vec<TileKind>,
     pub building_ids: Vec<Option<u16>>,
     pub surface_tags: Vec<u8>,
     pub portals: Vec<ZonePortal>,
@@ -399,6 +403,7 @@ pub struct GameView {
     pub victory: Option<VictorySummary>,
     pub archetypes: Vec<ArchetypeView>,
     pub needs_character_select: bool,
+    pub block_preview: Option<ActionPreview>,
 }
 
 fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry) -> ItemView {
@@ -766,36 +771,27 @@ pub fn build_game_view(
     reg: &ContentRegistry,
     static_meshes: Vec<StaticMeshPlacement>,
 ) -> GameView {
-    let tiles = state
-        .grid
-        .tiles
-        .iter()
-        .map(|t| serde_json::to_value(t).unwrap_or(serde_json::Value::Null))
-        .collect();
+    let tiles = state.grid.tiles.clone();
+    let all_quest_defs = state.all_quest_defs(reg);
 
     let player_ref = state.player();
     let player_fp = player_ref.map(|p| p.footprint);
     let player_sneaking = player_ref.is_some_and(|p| p.stealth_active);
-    let player_in_shadow = player_ref
-        .is_some_and(|p| state.is_footprint_in_shadow(p.footprint));
+    let any_alerted = state.is_player_spotted();
+    let player_in_shadow = !any_alerted
+        && player_ref.is_some_and(|p| state.is_footprint_in_shadow(p.footprint));
     let player_eff_stealth_lit = player_ref
-        .map(|p| p.effective_stealth(false, reg))
+        .map(|p| p.raw_stealth_lit(reg))
         .unwrap_or(0);
     let player_effective_stealth = player_ref
         .map(|p| p.effective_stealth(player_in_shadow, reg))
         .unwrap_or(0);
-    let any_alerted = state.actors.iter().any(|a| {
-        !a.is_player
-            && a.is_alive()
-            && a.disposition == Disposition::Hostile
-            && a.alert_state == AlertState::Alerted
-            && player_fp.is_some_and(|pfp| state.is_footprint_visible(a.footprint) && a.footprint.edge_distance(pfp) <= a.vision_radius)
-    });
     let any_suspicious = state.actors.iter().any(|a| {
         !a.is_player
             && a.is_alive()
             && a.disposition == Disposition::Hostile
             && a.alert_state == AlertState::Suspicious
+            && state.is_footprint_visible(a.footprint)
     });
     let stealth_status = if state.zone_id != ZoneId::Dungeon {
         "OFF".to_string()
@@ -1015,7 +1011,7 @@ pub fn build_game_view(
                     .and_then(|w| w.site_at(w.current_cell))
                     .map(|s| s.id);
                 let mut marker: Option<String> = None;
-                for q in state.all_quest_defs(reg) {
+                for q in &all_quest_defs {
                     let st = state.quest_status(&q.id);
                     let ready = state.is_quest_ready_to_turn_in(&q.id, reg);
                     if let Some(QuestObjective::TalkToSiteNpc { site_id, npc_role }) = &q.objective {
@@ -1056,9 +1052,14 @@ pub fn build_game_view(
                 can_parley: !a.is_player
                     && a.is_alive()
                     && a.dialogue_id.is_some()
-                    && a.disposition != Disposition::Pacified
-                    && (a.is_friendly_npc()
-                        || (a.alert_state != AlertState::Alerted
+                    && ((a.disposition == Disposition::Pacified
+                        && state.actor_has_unconsumed_dialogue(a, reg))
+                        || (a.is_friendly_npc() && a.disposition != Disposition::Hostile)
+                        || (a.disposition == Disposition::Hostile
+                            && a.alert_state != AlertState::Alerted
+                            && a.telegraph.is_none()
+                            && a.pending_attack.is_none()
+                            && !any_alerted
                             && !state.world_flags.contains("bloodstained"))),
                 backstab_eligible: !a.is_player
                     && player_ref.is_some_and(|p| can_backstab_target(p, a, reg)),
@@ -1176,6 +1177,13 @@ pub fn build_game_view(
                     .telegraph
                     .as_ref()
                     .map(|t| t.executes_at_tick.saturating_sub(state.world_tick)),
+                telegraph_shape: a
+                    .telegraph
+                    .as_ref()
+                    .map(|t| t.shape.clone())
+                    .filter(|s| !s.is_empty()),
+                telegraph_push_dir: a.telegraph.as_ref().and_then(|t| t.push_dir),
+                telegraph_push_tiles: a.telegraph.as_ref().map(|t| t.push_tiles).unwrap_or(0),
                 equipment: eq,
                 inventory: a
                     .inventory
@@ -1411,6 +1419,29 @@ pub fn build_game_view(
         }
     });
 
+    let block_preview = state.player().and_then(|p| {
+        let threatened = state.actors.iter().any(|a| {
+            a.is_alive()
+                && !a.is_player
+                && (a
+                    .telegraph
+                    .as_ref()
+                    .is_some_and(|t| {
+                        t.target_tiles
+                            .iter()
+                            .any(|&(tx, ty)| p.footprint.contains(tx, ty))
+                    })
+                    || a.pending_attack
+                        .as_ref()
+                        .is_some_and(|pa| !pa.resolved && pa.target_ids.contains(&p.id)))
+        });
+        if threatened {
+            Some(preview_action(state, reg, &PlayerAction::Wait))
+        } else {
+            None
+        }
+    });
+
     GameView {
         seed: state.seed,
         turn: state.turn,
@@ -1468,10 +1499,14 @@ pub fn build_game_view(
                     )
                 } else if w.reach_tiles >= 3 {
                     format!("Reach {}t thrust", w.reach_tiles)
+                } else if w.parry_window {
+                    format!(
+                        "Parry window / {}% blk mit.",
+                        (w.block_mitigation * 100.0).round() as u32
+                    )
                 } else {
                     format!(
-                        "Guard {}% / {}% mit.",
-                        (w.block_chance * 100.0).round() as u32,
+                        "Guard {}% mit.",
                         (w.block_mitigation * 100.0).round() as u32
                     )
                 };
@@ -1529,5 +1564,97 @@ pub fn build_game_view(
             })
             .collect(),
         needs_character_select: false,
+        block_preview,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rpg_core::actor::{AlertState, Disposition};
+    use rpg_core::game::{step_action, PlayerAction};
+    use rpg_core::grid::Footprint;
+    use std::path::Path;
+
+    fn load_reg() -> ContentRegistry {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let data_dir = manifest_dir.parent().unwrap().join("data");
+        ContentRegistry::load_from_dir(&data_dir).expect("data/*.toml should load")
+    }
+
+    #[test]
+    fn test_pacified_npc_keeps_can_parley_until_gate_node_consumed() {
+        let reg = load_reg();
+        let mut state = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+        let cap_idx = state
+            .actors
+            .iter()
+            .position(|a| a.role == "dungeon_captain")
+            .unwrap();
+        let cap_id = state.actors[cap_idx].id;
+
+        // Pacify Captain without unbarring Door #5 yet
+        state.actors[cap_idx].disposition = Disposition::Pacified;
+        state.world_flags.insert("garrison_pacified".into());
+        // Make Captain visible to player
+        let c_fp = state.actors[cap_idx].footprint;
+        state.actors[0].footprint = Footprint::new(c_fp.x, c_fp.y + 2, 2, 2);
+        step_action(&mut state, &reg, PlayerAction::Wait);
+
+        let view_before = build_game_view(&state, &reg, Vec::new());
+        let cap_view_before = view_before
+            .actors
+            .iter()
+            .find(|a| a.id == cap_id)
+            .expect("captain in view");
+        assert!(
+            cap_view_before.can_parley,
+            "Pacified Captain must keep can_parley=true while garrison_gate_unbarred is still unconsumed"
+        );
+
+        // Once garrison_gate_unbarred is consumed, can_parley turns false
+        state.world_flags.insert("garrison_gate_unbarred".into());
+        let view_after = build_game_view(&state, &reg, Vec::new());
+        let cap_view_after = view_after
+            .actors
+            .iter()
+            .find(|a| a.id == cap_id)
+            .expect("captain in view");
+        assert!(
+            !cap_view_after.can_parley,
+            "Pacified Captain should set can_parley=false once unbar choice is consumed"
+        );
+    }
+
+    #[test]
+    fn test_spotted_strips_shadow_bonus_in_view() {
+        let reg = load_reg();
+        let mut state = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
+        // Put thief on shadow tile inside Watchpost west shadowed lane [16, 35, 6, 9]
+        state.actors[0].footprint = Footprint::new(17, 37, 2, 2);
+        let view_hidden = build_game_view(&state, &reg, Vec::new());
+        assert!(view_hidden.player_in_shadow, "should be in shadow while not SPOTTED");
+        let stealth_in_shadow = view_hidden.player_effective_stealth;
+
+        // Alert sentry -> player is now SPOTTED
+        let sentry_idx = state
+            .actors
+            .iter()
+            .position(|a| a.role == "dungeon_sentry")
+            .unwrap();
+        state.actors[sentry_idx].alert_state = AlertState::Alerted;
+
+        let view_spotted = build_game_view(&state, &reg, Vec::new());
+        assert_eq!(view_spotted.stealth_status, "SPOTTED");
+        assert!(
+            !view_spotted.player_in_shadow,
+            "SPOTTED must strip player_in_shadow so shadow bonus is not granted in combat"
+        );
+        assert!(
+            view_spotted.player_effective_stealth < stealth_in_shadow,
+            "SPOTTED effective stealth ({}) must drop below shadow-boosted stealth ({})",
+            view_spotted.player_effective_stealth,
+            stealth_in_shadow
+        );
     }
 }

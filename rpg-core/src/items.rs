@@ -451,6 +451,12 @@ pub struct WeaponDef {
     #[serde(default)]
     pub backstab_bonus_mult: f32,
     #[serde(default)]
+    pub telegraph_shape: Option<String>,
+    #[serde(default)]
+    pub windup_ticks: Option<u64>,
+    #[serde(default)]
+    pub parry_window: bool,
+    #[serde(default)]
     pub ammo_type: Option<String>,
     pub weight_g: u32,
     pub base_durability: i32,
@@ -657,6 +663,8 @@ pub struct CreatureDef {
     /// Innate % resistance to losing a swing or telegraph when hit (0 = none, 100 = immune).
     #[serde(default)]
     pub interrupt_resist_pct: u32,
+    #[serde(default)]
+    pub poise: Option<i32>,
     #[serde(default = "default_aggression")]
     pub aggression: f32,
     pub default_stance: String,
@@ -1821,6 +1829,17 @@ impl ContentRegistry {
         if wg.village_styles.is_empty() || wg.dungeon_styles.is_empty() {
             return Err("worldgen.toml: village_styles and dungeon_styles must not be empty".into());
         }
+        for ds in &wg.dungeon_styles {
+            if ds.room_count_min == 0 || ds.room_count_min > ds.room_count_max {
+                return Err(format!(
+                    "worldgen.toml: dungeon style '{}' has invalid room_count range ({}..={})",
+                    ds.id, ds.room_count_min, ds.room_count_max
+                ));
+            }
+        }
+        if wg.quest_templates.is_empty() {
+            return Err("worldgen.toml: quest_templates must not be empty".into());
+        }
         for qt in &wg.quest_templates {
             if !self.has_item_def(&qt.target_item_id) {
                 return Err(format!(
@@ -2003,6 +2022,73 @@ impl ContentRegistry {
             }
         }
 
+        let alloc = &d.ability_allocation;
+        if self.first_creature_by_role(&alloc.base_creature_role).is_none() {
+            return Err(format!(
+                "dungeon.toml: ability_allocation.base_creature_role '{}' not found in creatures.toml",
+                alloc.base_creature_role
+            ));
+        }
+        for wid in &alloc.starter_weapons {
+            if !self.weapons.contains_key(wid) {
+                return Err(format!(
+                    "dungeon.toml: ability_allocation.starter_weapons references unknown weapon '{}'",
+                    wid
+                ));
+            }
+        }
+        for tier in &alloc.loadout_tiers {
+            let tlabel = format!("{}@{}", tier.ability, tier.min_points);
+            if let Some(ref mh) = tier.main_hand {
+                if !self.weapons.contains_key(mh) {
+                    return Err(format!(
+                        "dungeon.toml: loadout_tier '{}' references unknown main_hand '{}'",
+                        tlabel, mh
+                    ));
+                }
+            }
+            if let Some(ref oh) = tier.off_hand {
+                if !self.weapons.contains_key(oh) {
+                    return Err(format!(
+                        "dungeon.toml: loadout_tier '{}' references unknown off_hand '{}'",
+                        tlabel, oh
+                    ));
+                }
+            }
+            for aid in &tier.armour {
+                if !self.armour.contains_key(aid) {
+                    return Err(format!(
+                        "dungeon.toml: loadout_tier '{}' references unknown armour '{}'",
+                        tlabel, aid
+                    ));
+                }
+            }
+            for acc in &tier.accessories {
+                if !self.accessories.contains_key(acc) {
+                    return Err(format!(
+                        "dungeon.toml: loadout_tier '{}' references unknown accessory '{}'",
+                        tlabel, acc
+                    ));
+                }
+            }
+            for iid in &tier.inventory_items {
+                if !self.has_item_def(iid) {
+                    return Err(format!(
+                        "dungeon.toml: loadout_tier '{}' references unknown inventory item '{}'",
+                        tlabel, iid
+                    ));
+                }
+            }
+            if let Some(ref st) = tier.stance_id {
+                if !self.stances.contains_key(st) {
+                    return Err(format!(
+                        "dungeon.toml: loadout_tier '{}' references unknown stance_id '{}'",
+                        tlabel, st
+                    ));
+                }
+            }
+        }
+
         Ok(())
     }
 
@@ -2053,7 +2139,8 @@ impl ContentRegistry {
             }
             DialogueCondition::FlagSet { .. }
             | DialogueCondition::FlagNotSet { .. }
-            | DialogueCondition::SkillAtLeast { .. } => {}
+            | DialogueCondition::SkillAtLeast { .. }
+            | DialogueCondition::SpeakerPacified => {}
         }
         Ok(())
     }

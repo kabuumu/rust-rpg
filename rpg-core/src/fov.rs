@@ -122,7 +122,7 @@ fn cast_light(
 pub fn has_line_of_sight(grid: &TileGrid, from: Footprint, to: Footprint) -> bool {
     for (fx, fy) in from.tiles() {
         for (tx, ty) in to.tiles() {
-            if bresenham_clear(grid, fx, fy, tx, ty) {
+            if bresenham_clear(grid, fx, fy, tx, ty, false) {
                 return true;
             }
         }
@@ -130,7 +130,41 @@ pub fn has_line_of_sight(grid: &TileGrid, from: Footprint, to: Footprint) -> boo
     false
 }
 
-fn bresenham_clear(grid: &TileGrid, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
+/// Strict line of sight that forbids diagonal peeking around ANY solid wall/pillar/closed-door corner.
+pub fn has_strict_line_of_sight(grid: &TileGrid, from: Footprint, to: Footprint) -> bool {
+    for (fx, fy) in from.tiles() {
+        for (tx, ty) in to.tiles() {
+            if bresenham_clear(grid, fx, fy, tx, ty, true) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Stricter melee cleave path check: checks only the closest-reach tile pairs between `from` and `to`
+/// and forbids swinging diagonally around ANY solid wall/pillar/closed-door corner.
+pub fn has_melee_cleave_path(grid: &TileGrid, from: Footprint, to: Footprint) -> bool {
+    let min_dist = from.edge_distance(to);
+    for (fx, fy) in from.tiles() {
+        for (tx, ty) in to.tiles() {
+            let d = (fx - tx).unsigned_abs().max((fy - ty).unsigned_abs());
+            if d == min_dist && bresenham_clear(grid, fx, fy, tx, ty, true) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn bresenham_clear(
+    grid: &TileGrid,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    strict_corners: bool,
+) -> bool {
     let mut x = x0;
     let mut y = y0;
     let dx = (x1 - x0).abs();
@@ -148,14 +182,36 @@ fn bresenham_clear(grid: &TileGrid, x0: i32, y0: i32, x1: i32, y1: i32) -> bool 
                 return false;
             }
         }
+        let prev_x = x;
+        let prev_y = y;
         let e2 = 2 * err;
-        if e2 >= dy {
+        let step_x = e2 >= dy;
+        let step_y = e2 <= dx;
+        if step_x {
             err += dy;
             x += sx;
         }
-        if e2 <= dx {
+        if step_y {
             err += dx;
             y += sy;
+        }
+        // Prevent diagonal steps from cutting through solid wall corners
+        if step_x && step_y {
+            let side_x_blocked = grid
+                .get(prev_x + sx, prev_y)
+                .map(|t| t.blocks_sight())
+                .unwrap_or(true);
+            let side_y_blocked = grid
+                .get(prev_x, prev_y + sy)
+                .map(|t| t.blocks_sight())
+                .unwrap_or(true);
+            if strict_corners {
+                if side_x_blocked || side_y_blocked {
+                    return false;
+                }
+            } else if side_x_blocked && side_y_blocked {
+                return false;
+            }
         }
     }
 }

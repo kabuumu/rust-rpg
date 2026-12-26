@@ -125,8 +125,10 @@ pub const BASE_WAIT_TICKS: u32 = 50;
 pub const BASE_DOOR_TICKS: u32 = 60;
 pub const BASE_PICKUP_TICKS: u32 = 50;
 pub const BASE_DROP_TICKS: u32 = 35;
-pub const BASE_OGRE_WINDUP_TICKS: u64 = 260;
-pub const BASE_OGRE_RECOVERY_TICKS: u32 = 185;
+pub const BASE_OGRE_WINDUP_TICKS: u64 = 200;
+pub const BASE_OGRE_RECOVERY_TICKS: u32 = 125;
+pub const PARRY_COOLDOWN_TICKS: u64 = 120;
+pub const PARRY_STAMINA_COST: i32 = 10;
 pub const BASE_IDLE_TICKS: u32 = 50;
 pub const BASE_REST_TICKS: u64 = 400;
 pub const PATROL_DWELL_STEP_TICKS: u64 = 50;
@@ -197,6 +199,18 @@ pub struct TelegraphedAttack {
     pub raw_blunt: i32,
     pub stagger_power: i32,
     pub executes_at_tick: u64,
+    #[serde(default)]
+    pub shape: String,
+    #[serde(default)]
+    pub weapon_def_id: String,
+    #[serde(default)]
+    pub stance_id: String,
+    #[serde(default)]
+    pub push_dir: Option<(i32, i32)>,
+    #[serde(default)]
+    pub push_tiles: u32,
+    #[serde(default)]
+    pub recovery_ticks: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -296,6 +310,8 @@ pub struct Actor {
     pub telegraph: Option<TelegraphedAttack>,
     pub pending_attack: Option<PendingAttack>,
     pub stagger_until_tick: u64,
+    #[serde(default)]
+    pub last_parry_tick: u64,
     pub magic_state: ActorMagicState,
     pub death_info: Option<DeathInfo>,
     /// Visual snapshot `(zone, def_id, material_id)` of armour/cloak worn at death so persistent
@@ -439,6 +455,7 @@ impl Actor {
             telegraph: None,
             pending_attack: None,
             stagger_until_tick: 0,
+            last_parry_tick: 0,
             magic_state: ActorMagicState::default(),
             death_info: None,
             corpse_armour_visuals: Vec::new(),
@@ -539,11 +556,15 @@ impl Actor {
         raw.max(0) as u32
     }
 
-    pub fn effective_stealth(&self, in_shadow: bool, reg: &ContentRegistry) -> i32 {
+    /// Unclamped lit stealth value before shadow bonus and zero floor (used so shadow calculations
+    /// match between enemy detection and rendered vision-cone previews).
+    pub fn raw_stealth_lit(&self, reg: &ContentRegistry) -> i32 {
         let acc = self.equipment.accessory_totals(reg);
-        (self.stealth_skill as i32 + acc.stealth_bonus - self.equipment.noise_rating(reg) * 2
-            + if in_shadow { 20 } else { 0 })
-        .max(0)
+        self.stealth_skill as i32 + acc.stealth_bonus - self.equipment.noise_rating(reg) * 2
+    }
+
+    pub fn effective_stealth(&self, in_shadow: bool, reg: &ContentRegistry) -> i32 {
+        (self.raw_stealth_lit(reg) + if in_shadow { 20 } else { 0 }).max(0)
     }
 
     pub fn can_be_attacked_by_player(&self) -> bool {

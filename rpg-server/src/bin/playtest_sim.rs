@@ -1237,9 +1237,68 @@ fn decide_world_action(
         return PlayerAction::ToggleStealth;
     }
 
-    // 3. Talk to adjacent unvisited dialogue NPCs.
+    // 2.5 Dodge out of massive brute telegraphed sweeps (e.g. Warlord Varek) when a safe tile exists.
+    let in_brute_telegraph = state.actors.iter().any(|a| {
+        !a.is_player
+            && a.is_alive()
+            && a.footprint.w >= 3
+            && a.telegraph.as_ref().is_some_and(|tel| {
+                tel.target_tiles
+                    .iter()
+                    .any(|&(tx, ty)| pfp.contains(tx, ty))
+            })
+    });
+    if in_brute_telegraph {
+        let mut danger = BTreeSet::new();
+        for a in &state.actors {
+            if !a.is_player && a.is_alive() && a.footprint.w >= 3 {
+                if let Some(tel) = &a.telegraph {
+                    for &tile in &tel.target_tiles {
+                        danger.insert(tile);
+                    }
+                }
+            }
+        }
+        let escape = [
+            (-1, 0), (1, 0), (0, -1), (0, 1),
+            (-1, -1), (1, -1), (-1, 1), (1, 1),
+        ]
+        .into_iter()
+        .filter(|&(dx, dy)| {
+            let nfp = pfp.shifted(dx, dy);
+            state.grid.can_place_footprint(nfp)
+                && state.is_footprint_free(nfp, Some(player.id))
+        })
+        .min_by_key(|&(dx, dy)| {
+            let nfp = pfp.shifted(dx, dy);
+            nfp.tiles().iter().filter(|t| danger.contains(t)).count()
+        });
+        if let Some((dx, dy)) = escape {
+            let next_ov = pfp
+                .shifted(dx, dy)
+                .tiles()
+                .iter()
+                .filter(|t| danger.contains(t))
+                .count();
+            if next_ov == 0 {
+                return PlayerAction::Move { dx, dy };
+            }
+        }
+    }
+
+    // 3. Talk to unvisited dialogue NPCs (dist <= 2 for Friendly/Neutral, dist <= 6 + LOS for non-Alerted Hostile).
     if matches!(policy, Policy::Pacifist | Policy::Hybrid) {
+        let spotted = state.is_player_spotted();
         if let Some(npc) = state.actors.iter().find(|a| {
+            let max_r = if a.disposition == Disposition::Hostile {
+                6
+            } else {
+                2
+            };
+            let hostile_ok = a.disposition != Disposition::Hostile
+                || (!spotted
+                    && a.alert_state != AlertState::Alerted
+                    && has_line_of_sight(state, pfp, a.footprint));
             !a.is_player
                 && a.hp > 0
                 && a.disposition != Disposition::Pacified
@@ -1249,7 +1308,8 @@ fn decide_world_action(
                     .creatures
                     .get(&a.def_id)
                     .is_some_and(|c| c.dialogue_id.is_some())
-                && pfp.edge_distance(a.footprint) <= 2
+                && pfp.edge_distance(a.footprint) <= max_r
+                && hostile_ok
                 && (policy == Policy::Pacifist
                     || a.disposition != Disposition::Hostile
                     || player.persuasion_skill >= 38)

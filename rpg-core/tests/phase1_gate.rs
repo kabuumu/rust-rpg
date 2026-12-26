@@ -1651,7 +1651,7 @@ fn test_accessory_bleed_resist_and_global_ward() {
             &reg,
             &mut r1,
         );
-        bare_bleeds += (o.bleed_applied > 0) as i32;
+        bare_bleeds += o.bleed_applied as i32;
         bare_dmg += o.total_damage;
         let mut d = dressed(Some("silver_ward_amulet"));
         let o = resolve_attack(
@@ -1664,7 +1664,7 @@ fn test_accessory_bleed_resist_and_global_ward() {
             &reg,
             &mut r2,
         );
-        amulet_bleeds += (o.bleed_applied > 0) as i32;
+        amulet_bleeds += o.bleed_applied as i32;
         amulet_dmg += o.total_damage;
     }
     assert!(bare_bleeds > 0);

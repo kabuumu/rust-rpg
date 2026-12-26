@@ -10,6 +10,7 @@ pub mod grid;
 pub mod hash;
 pub mod items;
 pub mod model_schema;
+pub mod preview;
 pub mod world;
 pub mod world_gen;
 
@@ -34,6 +35,7 @@ pub use items::{
     AbilityAllocationConfig, AccessoryKind, ArmourClass, AttackStyle, ContentRegistry,
     ContentSources, DungeonConfig, EquipSocket, HitZone, LoadoutTierDef, SkillKind,
 };
+pub use preview::{preview_action, ActionPreview, TargetOutcomePreview};
 pub use world::{
     CardinalDir, GlobalTileCoord, MacroCell, MacroCoord, MacroTerrain, SiteKind, SubRegionBox,
     WorldMap, WorldSite,

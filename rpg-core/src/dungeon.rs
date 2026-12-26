@@ -69,6 +69,21 @@ pub fn apply_starting_weapons(
         seen.push(wid.as_str());
     }
 
+    // Deduplicate chosen starting_weapons against any weapons granted by stat loadout_tiers
+    // (e.g. STR 7+ grants raven_warhammer in inventory; STL 4+ grants hunting_bow in inventory).
+    actor
+        .inventory
+        .placements
+        .retain(|p| !starting_weapons.iter().any(|wid| wid == p.item.def_id()));
+    if actor
+        .equipment
+        .off_hand
+        .as_ref()
+        .is_some_and(|i| starting_weapons.iter().any(|wid| wid == i.def_id()))
+    {
+        actor.equipment.off_hand = None;
+    }
+
     let mut needs_ammo_types: Vec<String> = Vec::new();
     for (idx, wid) in starting_weapons.iter().enumerate() {
         let wdef = reg.weapons.get(wid).unwrap();
@@ -375,7 +390,12 @@ pub fn generate_dungeon_from_config(
             let mut key_inst = reg.instantiate_by_id(iid, key_item_id, None)?;
             key_inst.custom_name = sp.key_drop_name.clone();
             key_inst.quest_tag = sp.key_drop_tag.clone();
-            let _ = actor.inventory.auto_place_item(key_inst, reg);
+            actor.inventory.auto_place_item(key_inst, reg).map_err(|e| {
+                format!(
+                    "Failed placing key '{}' on actor '{}': {e}",
+                    key_item_id, sp.role
+                )
+            })?;
         }
 
         actors.push(actor);

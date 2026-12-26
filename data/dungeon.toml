@@ -311,6 +311,7 @@ key_drop_tag = "hermit_key"
 # Room 2: Crossroads Watchpost Sentry
 [[actor_spawns]]
 role = "dungeon_sentry"
+faction = "ironcrown_watchpost"
 pos = [28, 37]
 facing = [1, 0]
 patrol_waypoints = [[28, 37], [34, 37]]
@@ -318,13 +319,14 @@ patrol_waypoints = [[28, 37], [34, 37]]
 # Room 3: Garrison Hall Skirmisher & Captain
 [[actor_spawns]]
 role = "skirmisher"
-faction = "ironcrown_guard"
+faction = "ironcrown_garrison"
 pos = [22, 27]
 facing = [1, 0]
 patrol_waypoints = [[22, 27], [34, 27]]
 
 [[actor_spawns]]
 role = "dungeon_captain"
+faction = "ironcrown_garrison"
 pos = [28, 22]
 facing = [1, 0]
 patrol_waypoints = [[28, 22], [33, 22], [24, 22]]
@@ -335,6 +337,7 @@ key_drop_tag = "garrison_key"
 # Room 4: Shadow Cloister Patrol Guard (keeps northern gap clear of postern guard's lure path)
 [[actor_spawns]]
 role = "dungeon_patrol"
+faction = "ironcrown_tribute"
 pos = [11, 32]
 facing = [0, -1]
 patrol_waypoints = [[11, 32], [11, 26]]
@@ -342,6 +345,7 @@ patrol_waypoints = [[11, 32], [11, 26]]
 # Room 4: Shadow Cloister Postern Chokepoint Guard (must be distracted to reach Door #6 unseen)
 [[actor_spawns]]
 role = "dungeon_patrol"
+faction = "ironcrown_tribute"
 pos = [10, 15]
 facing = [-1, 0]
 patrol_waypoints = [[10, 15]]
@@ -349,6 +353,7 @@ patrol_waypoints = [[10, 15]]
 # Room 5: Tribute Chamber Quartermaster
 [[actor_spawns]]
 role = "dungeon_quartermaster"
+faction = "ironcrown_tribute"
 pos = [50, 29]
 facing = [0, 1]
 patrol_waypoints = [[50, 29], [53, 29], [53, 33], [50, 33]]
@@ -379,6 +384,7 @@ facing = [-1, 0]
 # Outdoor Gatehouse Warden (Charisma entry: parley to unlock Door #14)
 [[actor_spawns]]
 role = "dungeon_gatekeeper"
+faction = "ironcrown_bailey"
 pos = [32, 57]
 facing = [0, 1]
 disposition = "Neutral"
@@ -389,7 +395,7 @@ key_drop_tag = "outer_gate_key"
 # Outdoor Bailey Watch Patrol (Strength/Stealth entry hazard outside Door #14)
 [[actor_spawns]]
 role = "dungeon_patrol"
-faction = "ironcrown_gate"
+faction = "ironcrown_bailey"
 pos = [20, 58]
 facing = [-1, 0]
 patrol_waypoints = [[20, 58], [24, 58]]
@@ -734,10 +740,16 @@ starter_weapons = ["rondel_dagger", "arming_sword", "raven_warhammer", "battle_a
 [[ability_allocation.loadout_tiers]]
 ability = "strength"
 min_points = 4
+main_hand = "bandit_shortsword"
+inventory_items = ["linen_bandage"]
+
+[[ability_allocation.loadout_tiers]]
+ability = "strength"
+min_points = 6
 main_hand = "arming_sword"
 off_hand = "heater_shield"
 armour = ["kettle_helm", "mail_hauberk"]
-inventory_items = ["apothecary_tonic", "linen_bandage"]
+inventory_items = ["apothecary_tonic"]
 
 [[ability_allocation.loadout_tiers]]
 ability = "strength"
@@ -751,7 +763,6 @@ inventory_items = ["raven_warhammer", "apothecary_tonic", "apothecary_tonic", "a
 [[ability_allocation.loadout_tiers]]
 ability = "stealth"
 min_points = 4
-stance_id = "gap_seeker"
 main_hand = "rondel_dagger"
 armour = ["hooded_mantle", "padded_gloves"]
 inventory_items = ["hunting_bow", "iron_arrows"]
@@ -759,7 +770,6 @@ inventory_items = ["hunting_bow", "iron_arrows"]
 [[ability_allocation.loadout_tiers]]
 ability = "stealth"
 min_points = 7
-stance_id = "gap_seeker"
 main_hand = "rondel_dagger"
 armour = ["hooded_mantle", "linen_gambeson", "padded_gloves", "padded_chausses", "leather_boots"]
 accessories = ["shadow_cloak"]

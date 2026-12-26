@@ -58,14 +58,10 @@
       background: transparent;
       pointer-events: auto;
     }
-    .hit-btn.stealth-active {
-      box-shadow: 0 0 0 2px #7d9be0, 0 0 9px rgba(125, 155, 224, 0.78);
-    }
-    .hit-btn.stealth-active.stealth-caution {
-      box-shadow: 0 0 0 2px #e6b44c, 0 0 9px rgba(230, 180, 76, 0.78);
-    }
+    .hit-btn.stealth-active,
+    .hit-btn.stealth-active.stealth-caution,
     .hit-btn.stealth-active.stealth-spotted {
-      box-shadow: 0 0 0 2px #e05a4d, 0 0 9px rgba(224, 90, 77, 0.78);
+      box-shadow: none;
     }
     .retro-stage {
       cursor: default;
@@ -138,8 +134,8 @@
         bevelHi: "#5c6170",
         bevelMid: "#2c303a",
         bevelLo: "#14161c",
-        rivetHi: "#7a8092",
-        rivetLo: "#14161b",
+        rivetHi: "#c49f59",
+        rivetLo: "#46351a",
         brassHi: "#c99f54",
         brassMid: "#8c6d39",
         brassLo: "#46351a",
@@ -149,6 +145,10 @@
         stealthHi: "#7d9be0",
         stealthMid: "#475c8f",
         stealthLo: "#202b47",
+        sageHi: "#79c98f",
+        sageMid: "#457a55",
+        sageLo: "#1d3826",
+        fillSage: "rgba(18, 34, 24, 0.95)",
         bone: "#eae3d2",
         muted: "#9a9387",
         dim: "#8e887d",
@@ -184,6 +184,10 @@
       let displayWidth = VIRTUAL_W * 3;
       let displayHeight = VIRTUAL_H * 3;
       let hoverTile = null;
+      let hoverPreview = null;
+      let hoverPreviewKey = "";
+      const previewCache = new Map();
+      let previewRequestSeq = 0;
       let mouseVirtual = null; // { vx, vy }
       let mouseIntent = null;
       let lastIntentKey = "";
@@ -200,6 +204,7 @@
       let shakeStartMs = 0;
       let shakeUntilMs = 0;
       let shakeMag = 0;
+      let staminaFlashUntilMs = 0;
       function shortestAngleDelta(from, to) {
         let d = (to - from) % (Math.PI * 2);
         if (d > Math.PI) d -= Math.PI * 2;
@@ -347,7 +352,8 @@
         const b = String(border || "").toLowerCase();
         if (b === "#b83b3b" || b === "#e85d4a" || b === "#8f3c38" || b === "#8c4a42") return "alert";
         if (b === "#5499d4" || b === "#5486a8" || b === "#4a739c") return "stealth";
-        if (b === "#f2c14e" || b === "#c9a84c" || b === "#d9a94b" || b === "#ffe078") return "active";
+        if (b === "#6c8c58" || b === "#79c98f" || b === "#457a55") return "sage";
+        if (b === "#f2c14e" || b === "#c9a84c" || b === "#d9a94b" || b === "#ffe078" || b === "#b58b42" || b === "#d9a84e") return "active";
         return "iron";
       }
 
@@ -388,6 +394,13 @@
           rimLo = UI_PAL.stealthLo;
           rivHi = "#9fb7eb";
           rivLo = "#182138";
+        } else if (variant === "sage") {
+          fill = opts.bg || UI_PAL.fillSage;
+          rimHi = UI_PAL.sageHi;
+          rimMid = UI_PAL.sageMid;
+          rimLo = UI_PAL.sageLo;
+          rivHi = "#a5deb5";
+          rivLo = "#152a1c";
         } else if (variant === "recessed") {
           fill = opts.bg || UI_PAL.fillWell;
           rimHi = "#0e1016";
@@ -512,8 +525,8 @@
         drawNineSliceFrame(x, y, w, h, {
           variant,
           bg,
-          rivets: w >= 40 && h >= 14,
-          thin: h <= 12,
+          rivets: opts.rivets !== undefined ? opts.rivets : (w >= 70 && h >= 17),
+          thin: h <= 13,
         });
         drawText(label, x + Math.floor(w / 2), y + Math.floor((h - 5) / 2), txtCol, "#07080c", "center");
         hitButtons.push({ id, x, y, w, h, disabled, onClick: disabled ? null : opts.onClick });
@@ -521,12 +534,12 @@
 
       function drawTwoTierTooltip(line1, line2, anchorVx, anchorVy, opts = {}) {
         if (!line1) return;
-        const padX = 7;
-        const padY = 6;
+        const padX = 6;
+        const padY = 5;
         const w1 = measureText(String(line1).toUpperCase());
         const w2 = line2 ? measureText(String(line2).toUpperCase()) : 0;
         const tw = Math.max(w1, w2) + padX * 2;
-        const th = line2 ? (padY * 2 + 13) : (padY * 2 + 6);
+        const th = line2 ? (padY * 2 + 14) : (padY * 2 + 6);
         let tx;
         if (opts.align === "right") {
           tx = Math.round(anchorVx - tw);
@@ -536,11 +549,16 @@
           tx = Math.round(anchorVx - tw * 0.5);
         }
         tx = Math.max(6, Math.min(VIRTUAL_W - tw - 6, tx));
-        const ty = Math.max(6, Math.min(VIRTUAL_H - th - 6, Math.round(anchorVy - th)));
+        let ty = Math.round(anchorVy - th);
+        if (ty < 6) {
+          ty = Math.round(anchorVy + 16);
+        }
+        ty = Math.max(6, Math.min(VIRTUAL_H - th - 6, ty));
         drawNineSliceFrame(tx, ty, tw, th, {
           variant: opts.variant || "iron",
-          bg: "rgba(14, 16, 22, 0.96)",
-          rivets: true,
+          bg: "#101218",
+          rivets: false,
+          thin: true,
         });
         drawText(line1, tx + padX, ty + padY, opts.line1Color || UI_PAL.bone, "#07080c", "left");
         if (line2) {
@@ -1132,6 +1150,22 @@
             continue;
           }
           if (ev && ev.type === "Info" && typeof ev.message === "string") {
+            if (ev.message.indexOf("Too exhausted") >= 0) {
+              staminaFlashUntilMs = nowMs + 750;
+              const pCur = getPlayer();
+              if (pCur && pCur.alive) {
+                floatingPopups.push({
+                  wx: pCur.x + pCur.w * 0.5,
+                  wy: 2.35,
+                  wz: pCur.y + pCur.h * 0.5,
+                  text: "NO STAMINA! [SPACE]",
+                  color: "#ff7466",
+                  variant: "alert",
+                  startMs: nowMs,
+                  durationMs: 1100,
+                });
+              }
+            }
             const hailIdx = ev.message.indexOf(" hails you:");
             if (hailIdx > 0 && state && Array.isArray(state.actors)) {
               const hailName = ev.message.slice(0, hailIdx).trim();
@@ -1198,51 +1232,55 @@
           // --- BARE-BONES NORMAL HUD: HEALTH ORB + COMPACT IRON DOCKS ---
           const dispHp = hudHpPreview ? hudHpPreview.hp : hp;
           const dispMaxHp = hudHpPreview ? hudHpPreview.maxHp : maxHp;
-          drawHealthGlobe(dispHp, dispMaxHp, performance.now());
-
-          // Compact visible stamina bar directly above the bottom-left dock beside the health orb
-          if (!isAnyModalOpen() && p) {
-            const stRatio = maxStm > 0 ? Math.max(0, Math.min(1, stm / maxStm)) : 0;
-            const stX = BL_DOCK_RECT.x;
-            const stY = 203;
-            const stW = BL_DOCK_RECT.w;
-            const stH = 6;
-            hudCtx.fillStyle = "#07080c";
-            hudCtx.fillRect(stX, stY, stW, stH);
-            hudCtx.fillStyle = "#1a1814";
-            hudCtx.fillRect(stX + 1, stY + 1, stW - 2, stH - 2);
-            const fillW = Math.round((stW - 2) * stRatio);
-            if (fillW > 0) {
-              hudCtx.fillStyle = stRatio < 0.25 ? "#cf5c3a" : "#d9a84e";
-              hudCtx.fillRect(stX + 1, stY + 1, fillW, stH - 2);
-              hudCtx.fillStyle = stRatio < 0.25 ? "#f28a68" : "#f2d282";
-              hudCtx.fillRect(stX + 1, stY + 1, fillW, 1);
-            }
-          }
-
-          if (!isAnyModalOpen() && p && p.bleed_turns > 0) {
-            const bTxt = `BLEEDING (${p.bleed_turns}) · [H] HEAL`;
-            const bW = measureText(bTxt) + 12;
-            drawNineSliceFrame(42, 188, bW, 13, { variant: "alert", bg: "rgba(38, 12, 12, 0.94)", rivets: false, thin: true });
-            drawText(bTxt, 48, 192, UI_PAL.bone, "#07080c");
-          }
-
-          if (!isAnyModalOpen() && p && p.weapon_is_ranged) {
-            const cnt = typeof p.ammo_count === "number" ? p.ammo_count : 0;
-            const aTxt = `ARROWS · ${cnt}`;
-            const aW = measureText(aTxt) + 12;
-            const ay = p.bleed_turns > 0 ? 173 : 188;
-            drawNineSliceFrame(42, ay, aW, 13, { variant: cnt > 0 ? "iron" : "alert", bg: "rgba(18, 20, 26, 0.94)", rivets: false, thin: true });
-            drawText(aTxt, 48, ay + 4, cnt > 0 ? UI_PAL.bone : "#f09080", "#07080c");
-          }
-
-          if (!isAnyModalOpen() && mouseVirtual && isOverHealthGlobe(mouseVirtual.vx, mouseVirtual.vy)) {
-            drawTwoTierTooltip("VITALITY", `HP ${dispHp}/${dispMaxHp} · ST ${stm}/${maxStm}`, 6, 201, { align: "left" });
-          }
-
           const hasOverlayModal = Boolean(modalMode || state.active_dialogue || state.victory || !state.player_alive);
+
           if (!hasOverlayModal) {
+            drawHealthGlobe(dispHp, dispMaxHp, performance.now());
+
+            // Framed stamina bar directly above the bottom-left dock beside the health orb
+            let blStackTopY = 202;
+            if (p) {
+              const stRatio = maxStm > 0 ? Math.max(0, Math.min(1, stm / maxStm)) : 0;
+              const stX = BL_DOCK_RECT.x;
+              const stY = blStackTopY;
+              const stW = BL_DOCK_RECT.w;
+              const stH = 7;
+              const flashExhausted = performance.now() < staminaFlashUntilMs;
+              drawNineSliceFrame(stX, stY, stW, stH, {
+                variant: flashExhausted ? "alert" : "recessed",
+                bg: flashExhausted ? "#401412" : "#141210",
+                rivets: false,
+                thin: true,
+              });
+              const innerW = stW - 4;
+              const fillW = Math.round(innerW * stRatio);
+              if (fillW > 0) {
+                hudCtx.fillStyle = stRatio < 0.25 ? UI_PAL.crimson : UI_PAL.amber;
+                hudCtx.fillRect(stX + 2, stY + 2, fillW, stH - 4);
+                hudCtx.fillStyle = stRatio < 0.25 ? "#e88a7d" : "#f0cf7d";
+                hudCtx.fillRect(stX + 2, stY + 2, fillW, 1);
+              }
+            }
+
+            if (p && p.bleed_turns > 0) {
+              blStackTopY -= 15;
+              const bTxt = `BLEEDING (${p.bleed_turns}) · [H] HEAL`;
+              const bW = Math.max(BL_DOCK_RECT.w, measureText(bTxt) + 12);
+              drawNineSliceFrame(BL_DOCK_RECT.x, blStackTopY, bW, 13, { variant: "alert", bg: "#281010", rivets: false, thin: true });
+              drawText(bTxt, BL_DOCK_RECT.x + 6, blStackTopY + 4, UI_PAL.bone, "#07080c");
+            }
+
+            if (p && p.weapon_is_ranged) {
+              blStackTopY -= 15;
+              const cnt = typeof p.ammo_count === "number" ? p.ammo_count : 0;
+              const aTxt = `ARROWS · ${cnt}`;
+              const aW = Math.max(BL_DOCK_RECT.w, measureText(aTxt) + 12);
+              drawNineSliceFrame(BL_DOCK_RECT.x, blStackTopY, aW, 13, { variant: cnt > 0 ? "iron" : "alert", bg: cnt > 0 ? UI_PAL.fillSolid : "#281010", rivets: false, thin: true });
+              drawText(aTxt, BL_DOCK_RECT.x + 6, blStackTopY + 4, cnt > 0 ? UI_PAL.bone : "#f08276", "#07080c");
+            }
+
             drawNpcMarkersAndNameplates();
+            blStackTopY = drawCombatPreviewOverlay(p, dispHp, dispMaxHp, blStackTopY);
             // Floating combat popups render above nameplates and GUARD badges, vertically stacked to avoid overlap
             if (floatingPopups.length > 0 && window.SceneRenderer && window.SceneRenderer.worldToVirtual) {
               const nowMs = performance.now();
@@ -1282,7 +1320,7 @@
                   placed.push({ tx, ty: by + 3, pw });
                   drawNineSliceFrame(bx, by, pw, ph, {
                     variant: fp.variant || "iron",
-                    bg: fp.variant === "alert" ? "rgba(44, 14, 14, 0.96)" : fp.variant === "active" ? "rgba(40, 28, 12, 0.96)" : "rgba(14, 16, 22, 0.92)",
+                    bg: fp.variant === "alert" ? "#2c1010" : fp.variant === "active" ? "#281e10" : "#101218",
                     rivets: false,
                     thin: true,
                   });
@@ -1291,8 +1329,11 @@
               }
             }
             drawAutoFadingRoomBanner();
-            drawBottomLeftDock(p);
+            drawBottomLeftDock(p, blStackTopY);
             drawBottomRightDock();
+            if (mouseVirtual && isOverHealthGlobe(mouseVirtual.vx, mouseVirtual.vy)) {
+              drawTwoTierTooltip("VITALITY", `HP ${dispHp}/${dispMaxHp} · ST ${stm}/${maxStm}`, 6, Math.min(200, blStackTopY - 3), { align: "left" });
+            }
           } else {
             drawModalVignette();
             if (modalMode === "pause") {
@@ -1838,7 +1879,7 @@
       const PACK_X = 220;
       const PACK_Y = 24;
       const GROUND_X = 220;
-      const GROUND_Y = 176;
+      const GROUND_Y = 178;
       const GROUND_COLS = 10;
       const GROUND_ROWS = 3;
       const GROUND_W = GROUND_COLS * CELL_PX;
@@ -1917,12 +1958,12 @@
       }
 
       function getCategoryTint(it) {
-        if (!it) return "#1c2230";
-        if (it.kind === "Consumable") return "#2d1d24";
-        if (it.kind === "Ammo") return "#2a241c";
-        if (it.kind === "Weapon") return "#232a3a";
-        if (it.kind === "Accessory") return "#2b251c";
-        return "#212838";
+        if (!it) return "#15171e";
+        if (it.kind === "Consumable") return "#29181c";
+        if (it.kind === "Ammo") return "#262118";
+        if (it.kind === "Weapon") return "#1f222c";
+        if (it.kind === "Accessory") return "#282218";
+        return "#1b1e27";
       }
 
       function getPackedGroundItems(p) {
@@ -2028,9 +2069,9 @@
       }
 
       function drawRecessedCell(x, y, size) {
-        hudCtx.fillStyle = "#11151f";
+        hudCtx.fillStyle = "#0b0c10";
         hudCtx.fillRect(x, y, size, size);
-        hudCtx.fillStyle = "#1c2230";
+        hudCtx.fillStyle = "#14161d";
         hudCtx.fillRect(x + 1, y + 1, size - 2, size - 2);
       }
 
@@ -2040,25 +2081,25 @@
 
         const lines = [];
         const it = hoveredHit.item;
-        lines.push({ text: fitLabel(it.name, 34), col: "#f2c14e" });
+        const title = fitLabel(it.name, 34);
         const sz = `${it.grid_w || 1}X${it.grid_h || 1}`;
         const mat = fitLabel(it.material_name || "", 12);
         const wt = `${((it.weight_g || 0) / 1000).toFixed(1)}KG`;
-        lines.push({ text: `${sz} ${mat} ${wt}`, col: "#9ec2ff" });
+        lines.push({ text: `${sz} ${mat} ${wt}`, col: UI_PAL.muted });
         if (it.kind === "Weapon") {
-          lines.push({ text: `SL:${it.slash_dmg || 0} PI:${it.pierce_dmg || 0} BL:${it.blunt_dmg || 0}`, col: "#e7edf7" });
-          lines.push({ text: `RCH:${it.reach_tiles || 1} ${it.hand_slot || ""} SWP:${it.equip_ticks || 0}T`, col: "#7ef09c" });
+          lines.push({ text: `SL:${it.slash_dmg || 0} PI:${it.pierce_dmg || 0} BL:${it.blunt_dmg || 0}`, col: UI_PAL.bone });
+          lines.push({ text: `RCH:${it.reach_tiles || 1} ${it.hand_slot || ""} SWP:${it.equip_ticks || 0}T`, col: UI_PAL.sage });
           if (it.is_ranged) {
-            lines.push({ text: `RANGED AMMO:${String(it.ammo_type || "").toUpperCase()}`, col: "#f2c14e" });
+            lines.push({ text: `RANGED AMMO:${String(it.ammo_type || "").toUpperCase()}`, col: UI_PAL.amber });
           }
         } else if (it.kind === "Ammo") {
-          lines.push({ text: `QTY:${it.quantity || 1} PIERCE:+${it.pierce_dmg || 0}`, col: "#f2c14e" });
-          lines.push({ text: "AUTO-DRAWN BY BOWS", col: "#7ef09c" });
+          lines.push({ text: `QTY:${it.quantity || 1} PIERCE:+${it.pierce_dmg || 0}`, col: UI_PAL.amber });
+          lines.push({ text: "AUTO-DRAWN BY BOWS", col: UI_PAL.sage });
         } else if (it.kind === "Consumable") {
-          lines.push({ text: `HEAL:+${it.heal_hp || 0} STM:+${it.restore_stamina || 0}`, col: "#7ef09c" });
-          lines.push({ text: `${it.stops_bleeding ? "STOPS BLEED " : ""}USE:${it.use_ticks || 60}T`, col: "#f09080" });
+          lines.push({ text: `HEAL:+${it.heal_hp || 0} STM:+${it.restore_stamina || 0}`, col: UI_PAL.sage });
+          lines.push({ text: `${it.stops_bleeding ? "STOPS BLEED " : ""}USE:${it.use_ticks || 60}T`, col: UI_PAL.crimson });
         } else if (it.kind === "Accessory") {
-          lines.push({ text: `${String(it.slot_kind || "ACC").toUpperCase()} ACCESSORY`, col: "#e7edf7" });
+          lines.push({ text: `${String(it.slot_kind || "ACC").toUpperCase()} ACCESSORY`, col: UI_PAL.bone });
           const m = it.mods || {};
           const sgn = (v) => (v > 0 ? `+${v}` : `${v}`);
           const parts = [];
@@ -2073,40 +2114,42 @@
           if (m.light_radius_bonus) parts.push(`LIGHT+${m.light_radius_bonus}`);
           if (m.noise_delta) parts.push(`NOISE${sgn(m.noise_delta)}`);
           for (let i = 0; i < parts.length; i += 3) {
-            lines.push({ text: parts.slice(i, i + 3).join(" "), col: "#a8d4ff" });
+            lines.push({ text: parts.slice(i, i + 3).join(" "), col: UI_PAL.sage });
           }
-          lines.push({ text: `EQP:${it.equip_ticks || 0}T`, col: "#cfd9ea" });
+          lines.push({ text: `EQP:${it.equip_ticks || 0}T`, col: UI_PAL.muted });
         } else {
           const cls = CLASS_SHORT[it.armour_class] || "";
-          lines.push({ text: `${cls} ${fitLabel(String(it.zone || "").toUpperCase(), 12)}`, col: "#e7edf7" });
+          lines.push({ text: `${cls} ${fitLabel(String(it.zone || "").toUpperCase(), 12)}`, col: UI_PAL.bone });
           lines.push({
             text: `SL:${it.slash_res} PI:${it.pierce_res} BL:${it.blunt_res} COV:${it.coverage || 0}%`,
-            col: "#a8d4ff",
+            col: UI_PAL.bone,
           });
-          lines.push({ text: `SHOCK:${Math.round((it.blunt_transmission || 0) * 100)}%`, col: "#f09080" });
-          lines.push({ text: `DUR:${it.durability}/${it.max_durability} EQP:${it.equip_ticks || 0}T`, col: "#cfd9ea" });
+          lines.push({ text: `SHOCK:${Math.round((it.blunt_transmission || 0) * 100)}%`, col: UI_PAL.crimson });
+          lines.push({ text: `DUR:${it.durability}/${it.max_durability} EQP:${it.equip_ticks || 0}T`, col: UI_PAL.muted });
         }
-        lines.push({ text: "DRAG MOVE/EQ  R-CLICK QUICK", col: "#7c8ca8" });
+        lines.push({ text: "DRAG MOVE/EQ · R-CLICK QUICK", col: UI_PAL.dim });
 
         const tw = 192;
-        const th = 10 + lines.length * 10;
+        const th = 22 + lines.length * 9;
         const onRight = !mouseVirtual || mouseVirtual.vx < 214;
         const tx = onRight ? 224 : 12;
         const anchorY = mouseVirtual ? Math.round(mouseVirtual.vy - th * 0.5) : 40;
         const ty = Math.max(18, Math.min(VIRTUAL_H - th - 4, anchorY));
 
-        drawPanel(tx, ty, tw, th, "rgba(10, 14, 24, 0.96)", "#6e82a8", "#9ab2de");
+        drawNineSliceFrame(tx, ty, tw, th, { variant: "iron", bg: "#101218", rivets: false, thin: true });
+        drawText(title, tx + 6, ty + 5, UI_PAL.amber, "#07080c");
+        drawDivider(tx + 5, ty + 13, tw - 10);
         for (let i = 0; i < lines.length; i++) {
-          drawText(lines[i].text, tx + 6, ty + 6 + i * 10, lines[i].col);
+          drawText(lines[i].text, tx + 6, ty + 17 + i * 9, lines[i].col, "#07080c");
         }
       }
 
       function drawPaperDollModal(p) {
-        // Full-screen 428x240 Arcanum-style backdrop
-        hudCtx.fillStyle = "#080b12";
+        // Full-screen 428x240 gothic dark-iron equipment & pack screen
+        hudCtx.fillStyle = "#08090d";
         hudCtx.fillRect(0, 0, VIRTUAL_W, VIRTUAL_H);
-        drawPanel(0, 15, 214, 225, "#0d121d", "#3c4b68", null);
-        drawPanel(214, 15, 214, 225, "#0d121d", "#3c4b68", null);
+        drawNineSliceFrame(0, 15, 214, 225, { variant: "iron", bg: UI_PAL.fillSolid, rivets: true });
+        drawNineSliceFrame(214, 15, 214, 225, { variant: "iron", bg: UI_PAL.fillSolid, rivets: true });
 
         // Slim Top Header Strip (y = 0..14)
         drawNineSliceFrame(0, 0, VIRTUAL_W, 15, { variant: "iron", bg: "#14161e", rivets: false, thin: true });
@@ -2116,26 +2159,30 @@
         const rawEnc = (eqObj.encumbrance || "Light").toUpperCase();
         const encShort = rawEnc === "OVERBURDENED" ? "OVER" : rawEnc;
         const arcPct = Math.round(eqObj.arcane_interference || 0);
-        drawText(`SPD:${Math.round(p.effective_speed)} ENC:${encShort} ARC:${arcPct}%`, 104, 5, "#9ec2ff", "#080b11");
+        drawText(`SPD ${Math.round(p.effective_speed)} · ENC ${encShort} · ARC ${arcPct}%`, 104, 5, UI_PAL.muted, "#07080c");
 
-        drawButton("scale-mode-gear", 336, 2, 24, 11, scaleMode, {
-          active: scaleMode === "FILL",
+        drawButton("scale-mode-gear", 360, 2, 24, 11, scaleMode, {
+          variant: "iron",
+          color: UI_PAL.muted,
           onClick: () => toggleScaleMode(),
         });
-        drawButton("fullscreen-gear", 362, 2, 16, 11, "F", {
-          active: !!document.fullscreenElement,
+        drawButton("fullscreen-gear", 386, 2, 16, 11, "F", {
+          variant: document.fullscreenElement ? "active" : "iron",
+          color: document.fullscreenElement ? UI_PAL.bone : UI_PAL.muted,
           onClick: () => toggleFullscreen(),
         });
-        drawButton("close-doll", 380, 2, 45, 11, "[X]CLOSE", {
+        drawButton("close-doll", 406, 2, 16, 11, "X", {
+          variant: "iron",
           onClick: () => { dragState = null; modalMode = null; renderHud(); },
         });
 
         // Left Pane: Generous Graphical Paperdoll Alcove + Enlarged Anatomical Slots
-        drawPanel(ALCOVE_RECT.x, ALCOVE_RECT.y, ALCOVE_RECT.w, ALCOVE_RECT.h, "#111622", "#475776", "#6b80a8");
-        if (dragState && mouseVirtual && vxInRect(mouseVirtual.vx, mouseVirtual.vy, ALCOVE_RECT) && dragState.item.kind === "Armour") {
-          hudCtx.strokeStyle = "#f2c14e";
-          hudCtx.strokeRect(ALCOVE_RECT.x + 1.5, ALCOVE_RECT.y + 1.5, ALCOVE_RECT.w - 3, ALCOVE_RECT.h - 3);
-        }
+        const alcoveDragValid = Boolean(dragState && mouseVirtual && vxInRect(mouseVirtual.vx, mouseVirtual.vy, ALCOVE_RECT) && dragState.item.kind === "Armour");
+        drawNineSliceFrame(ALCOVE_RECT.x, ALCOVE_RECT.y, ALCOVE_RECT.w, ALCOVE_RECT.h, {
+          variant: alcoveDragValid ? "active" : "recessed",
+          bg: alcoveDragValid ? "#211c14" : UI_PAL.fillWell,
+          rivets: false,
+        });
         if (window.SpriteBaker) {
           try {
             const f = FACINGS_8[dollFacingIdx];
@@ -2167,26 +2214,21 @@
           const isCompat = dragState && isItemAllowedInSlot(dragState.item, s, p);
           const isHovered = hoveredHit && hoveredHit.kind === "slot" && hoveredHit.slot.id === s.id;
 
-          let border = dispItem ? "#5c7096" : "#303c54";
-          let bg = dispItem ? getCategoryTint(dispItem) : "#1c2230";
-          if (isCompat) border = "#f2c14e";
-          if (isHovered) border = "#8cb8ff";
-          drawPanel(s.x, s.y, s.w, s.h, bg, border, isCompat ? "#ffe08a" : null);
+          const variant = isCompat || isHovered ? "active" : (dispItem ? "iron" : "recessed");
+          const bg = dispItem ? getCategoryTint(dispItem) : UI_PAL.fillWell;
+          drawNineSliceFrame(s.x, s.y, s.w, s.h, { variant, bg, rivets: false, thin: true });
           if (!dispItem) {
-            hudCtx.fillStyle = "#11151f";
-            hudCtx.fillRect(s.x + 2, s.y + 2, s.w - 4, 1);
-            hudCtx.fillRect(s.x + 2, s.y + 2, 1, s.h - 4);
-            drawText(s.label, s.x + Math.floor(s.w * 0.5), s.y + Math.floor(s.h * 0.5) - 3, "#4d5d7a", null, "center");
+            drawText(s.label, s.x + Math.floor(s.w * 0.5), s.y + Math.floor(s.h * 0.5) - 3, "#5a554c", null, "center");
           } else if (!isDragOrigin) {
             const iconH = s.h - 4;
             drawItemIconInBox(dispItem, s.x + 2, s.y + 2, s.w - 4, iconH);
           }
         }
 
-        // Footer stats (y = 204..236)
-        drawPanel(4, 203, 206, 33, "#0b0f18", "#33425e", null);
-        drawText(`HP:${p.hp}/${p.max_hp} ST:${p.stamina}/${p.max_stamina} SPD:${Math.round(p.effective_speed)}`, 8, 206, "#e7edf7");
-        drawText(`RCH:${p.weapon_reach} PEN:${Math.round(p.armour_speed_penalty || 0)}`, 8, 213, "#f2c14e");
+        // Footer stats (y = 203..236)
+        drawNineSliceFrame(4, 203, 206, 33, { variant: "recessed", bg: UI_PAL.fillWell, rivets: false, thin: true });
+        drawText(`HP ${p.hp}/${p.max_hp} · ST ${p.stamina}/${p.max_stamina} · SPD ${Math.round(p.effective_speed)}`, 8, 206, UI_PAL.bone);
+        drawText(`RCH ${p.weapon_reach} · PEN ${Math.round(p.armour_speed_penalty || 0)}`, 8, 213, UI_PAL.amber);
         const zs = (eqObj.zone_summaries || []).filter((z) => z.item_name);
         const avg = (k) => (zs.length ? Math.round(zs.reduce((a, z) => a + (z[k] || 0), 0) / zs.length) : 0);
         const tor = (eqObj.zone_summaries || []).find((z) => z.zone === "Torso");
@@ -2201,15 +2243,15 @@
         if (acc.light_radius_bonus) bonus.push(`LT+${acc.light_radius_bonus}`);
         if (acc.consumable_tick_reduction) bonus.push(`USE-${acc.consumable_tick_reduction}`);
         if (acc.noise_delta) bonus.push(`NS${acc.noise_delta > 0 ? "+" : ""}${acc.noise_delta}`);
-        drawText(`AVG S/P/B:${avg("slash_res")}/${avg("pierce_res")}/${avg("blunt_res")} TOR:${tor ? tor.slash_res + "/" + tor.pierce_res + "/" + tor.blunt_res : "-"}`, 8, 220, "#a8d4ff");
-        drawText(bonus.length ? fitLabel(bonus.join(" "), 40) : "NO ACCESSORY BONUS", 8, 227, bonus.length ? "#7ef09c" : "#4d5d7a");
+        drawText(`AVG S/P/B ${avg("slash_res")}/${avg("pierce_res")}/${avg("blunt_res")} · TOR ${tor ? tor.slash_res + "/" + tor.pierce_res + "/" + tor.blunt_res : "-"}`, 8, 220, UI_PAL.muted);
+        drawText(bonus.length ? fitLabel(bonus.join(" "), 40) : "NO ACCESSORY BONUS", 8, 227, bonus.length ? UI_PAL.sage : UI_PAL.dim);
 
         // Right Pane: Large Spatial Backpack Grid (10x7 @ 20px = 200x140)
         const grid = p.inventory_grid || { width: 10, height: 7, placements: [] };
-        drawText(`PACK ${grid.width}X${grid.height}`, PACK_X, 17, "#9eb0ce");
+        drawText(`PACK ${grid.width}X${grid.height}`, PACK_X, 17, UI_PAL.muted);
         const gwPx = grid.width * CELL_PX;
         const ghPx = grid.height * CELL_PX;
-        drawPanel(PACK_X - 1, PACK_Y - 1, gwPx + 2, ghPx + 2, "#0d111a", "#435372", null);
+        drawNineSliceFrame(PACK_X - 1, PACK_Y - 1, gwPx + 2, ghPx + 2, { variant: "recessed", bg: "#0b0c10", rivets: false, thin: true });
         for (let gy = 0; gy < grid.height; gy++) {
           for (let gx = 0; gx < grid.width; gx++) {
             drawRecessedCell(PACK_X + gx * CELL_PX, PACK_Y + gy * CELL_PX, CELL_PX - 1);
@@ -2223,15 +2265,20 @@
           const bw = pl.w * CELL_PX - 1;
           const bh = pl.h * CELL_PX - 1;
           const isHov = hoveredHit && hoveredHit.kind === "pack" && hoveredHit.item && hoveredHit.item.instance_id === pl.item.instance_id;
-          drawPanel(bx, by, bw, bh, isOrigin ? "#141925" : getCategoryTint(pl.item), isHov ? "#8cb8ff" : "#586c91", null);
+          drawNineSliceFrame(bx, by, bw, bh, {
+            variant: isHov ? "active" : "iron",
+            bg: isOrigin ? "#111319" : getCategoryTint(pl.item),
+            rivets: false,
+            thin: true,
+          });
           if (!isOrigin) {
             drawItemIconInBox(pl.item, bx + 1, by + 1, bw - 2, bh - 2);
             if ((pl.item.quantity || 1) > 1) {
               const qTxt = String(pl.item.quantity);
               const qW = qTxt.length * 5 + 3;
-              hudCtx.fillStyle = "rgba(8, 10, 16, 0.88)";
+              hudCtx.fillStyle = "rgba(8, 10, 14, 0.92)";
               hudCtx.fillRect(bx + bw - qW - 1, by + bh - 8, qW, 8);
-              drawText(qTxt, bx + bw - 2, by + bh - 7, "#f2c14e", "#06080e", "right");
+              drawText(qTxt, bx + bw - 2, by + bh - 7, UI_PAL.amber, "#07080c", "right");
             }
           }
         }
@@ -2244,50 +2291,61 @@
           const rw = prev.iw * CELL_PX - 1;
           const rh = prev.ih * CELL_PX - 1;
           hudCtx.fillStyle = prev.status === "valid"
-            ? "rgba(80, 220, 120, 0.28)"
+            ? "rgba(121, 201, 143, 0.24)"
             : prev.status === "swap"
-              ? "rgba(242, 193, 78, 0.28)"
-              : "rgba(220, 70, 70, 0.30)";
+              ? "rgba(217, 168, 78, 0.24)"
+              : "rgba(207, 78, 66, 0.28)";
           hudCtx.fillRect(rx, ry, rw, rh);
-          hudCtx.strokeStyle = prev.status === "valid" ? "#50dc78" : prev.status === "swap" ? "#f2c14e" : "#dc4646";
+          hudCtx.strokeStyle = prev.status === "valid" ? UI_PAL.sage : prev.status === "swap" ? UI_PAL.amber : UI_PAL.crimson;
           hudCtx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
         }
 
         // Right Pane: Ground Loot Tray (10x3 @ 20px = 200x60)
         const nearbyGround = getNearbyGroundItems(p);
-        drawText(`GROUND (${nearbyGround.length})`, GROUND_X, 168, "#9eb0ce");
-        drawButton("grab-ground", 382, 165, 38, 10, "GRAB", {
+        drawText(`GROUND (${nearbyGround.length})`, GROUND_X, 169, UI_PAL.muted);
+        drawButton("grab-ground", 382, 166, 38, 10, "GRAB", {
           active: nearbyGround.length > 0,
+          variant: nearbyGround.length > 0 ? "active" : "iron",
           onClick: () => sendAction({ type: "PickupNearby" }),
         });
         const groundDropHov = dragState && hoveredHit && hoveredHit.kind === "ground";
-        drawPanel(GROUND_X - 1, GROUND_Y - 1, GROUND_W + 2, GROUND_H + 2, "#0d111a", groundDropHov ? "#5ce1e6" : "#435372", null);
+        drawNineSliceFrame(GROUND_X - 1, GROUND_Y - 1, GROUND_W + 2, GROUND_H + 2, {
+          variant: groundDropHov ? "active" : "recessed",
+          bg: "#0b0c10",
+          rivets: false,
+          thin: true,
+        });
         for (let gy = 0; gy < GROUND_ROWS; gy++) {
           for (let gx = 0; gx < GROUND_COLS; gx++) {
             drawRecessedCell(GROUND_X + gx * CELL_PX, GROUND_Y + gy * CELL_PX, CELL_PX - 1);
           }
         }
         if (groundDropHov) {
-          hudCtx.fillStyle = "rgba(92, 225, 230, 0.16)";
+          hudCtx.fillStyle = "rgba(217, 168, 78, 0.16)";
           hudCtx.fillRect(GROUND_X, GROUND_Y, GROUND_W, GROUND_H);
-          drawText("DROP TO GROUND", GROUND_X + Math.floor(GROUND_W * 0.5), GROUND_Y + 27, "#5ce1e6", "#080b11", "center");
+          drawText("DROP TO GROUND", GROUND_X + Math.floor(GROUND_W * 0.5), GROUND_Y + 27, UI_PAL.amber, "#07080c", "center");
         } else {
           const packedGround = getPackedGroundItems(p);
           if (packedGround.length === 0) {
-            drawText("NO NEARBY LOOT", GROUND_X + Math.floor(GROUND_W * 0.5), GROUND_Y + 27, "#4d5d7a", null, "center");
+            drawText("NO NEARBY LOOT", GROUND_X + Math.floor(GROUND_W * 0.5), GROUND_Y + 27, "#5a554c", null, "center");
           } else {
             packedGround.forEach((g, idx) => {
               const isHov = hoveredHit && hoveredHit.kind === "ground" && hoveredHit.groundIdx === idx;
               const isOrig = dragState && dragState.source === "ground" && dragState.item.instance_id === g.item.instance_id;
-              drawPanel(g.x, g.y, g.w, g.h, isOrig ? "#141925" : getCategoryTint(g.item), isHov ? "#8cb8ff" : "#586c91", null);
+              drawNineSliceFrame(g.x, g.y, g.w, g.h, {
+                variant: isHov ? "active" : "iron",
+                bg: isOrig ? "#111319" : getCategoryTint(g.item),
+                rivets: false,
+                thin: true,
+              });
               if (!isOrig) {
                 drawItemIconInBox(g.item, g.x + 1, g.y + 1, g.w - 2, g.h - 2);
                 if ((g.item.quantity || 1) > 1) {
                   const qTxt = String(g.item.quantity);
                   const qW = qTxt.length * 5 + 3;
-                  hudCtx.fillStyle = "rgba(8, 10, 16, 0.88)";
+                  hudCtx.fillStyle = "rgba(8, 10, 14, 0.92)";
                   hudCtx.fillRect(g.x + g.w - qW - 1, g.y + g.h - 8, qW, 8);
-                  drawText(qTxt, g.x + g.w - 2, g.y + g.h - 7, "#f2c14e", "#06080e", "right");
+                  drawText(qTxt, g.x + g.w - 2, g.y + g.h - 7, UI_PAL.amber, "#07080c", "right");
                 }
               }
             });
@@ -2303,7 +2361,7 @@
           const ih = (dragState.item.grid_h || 1) * CELL_PX;
           const fx = Math.round(mouseVirtual.vx - iw * 0.5);
           const fy = Math.round(mouseVirtual.vy - ih * 0.5);
-          drawPanel(fx, fy, iw, ih, "rgba(35, 42, 58, 0.90)", "#f2c14e", null);
+          drawNineSliceFrame(fx, fy, iw, ih, { variant: "active", bg: "rgba(32, 28, 22, 0.92)", rivets: false, thin: true });
           drawItemIconInBox(dragState.item, fx + 1, fy + 1, iw - 2, ih - 2);
         }
       }
@@ -2456,27 +2514,18 @@
 
         const label = fitLabel(regName, 40).toUpperCase();
         const tw = measureText(label);
-        const bw = tw + 24;
+        const bw = tw + 18;
         const bx = Math.round(214 - bw * 0.5);
-        const by = 11;
+        const by = 4;
 
         hudCtx.save();
         hudCtx.globalAlpha = alpha;
-        // Subtle dark atmospheric backing gradient — no heavy box border
-        const g = hudCtx.createLinearGradient(bx - 14, by, bx + bw + 14, by);
-        g.addColorStop(0, "rgba(7, 8, 12, 0)");
-        g.addColorStop(0.22, "rgba(7, 8, 12, 0.72)");
-        g.addColorStop(0.78, "rgba(7, 8, 12, 0.72)");
-        g.addColorStop(1, "rgba(7, 8, 12, 0)");
-        hudCtx.fillStyle = g;
-        hudCtx.fillRect(bx - 14, by - 2, bw + 28, 13);
-        hudCtx.fillStyle = "rgba(154, 147, 135, 0.45)";
-        hudCtx.fillRect(bx + 6, by + 10, bw - 12, 1);
-        drawText(label, 214, by + 2, UI_PAL.bone, "#07080c", "center");
+        drawNineSliceFrame(bx, by, bw, 12, { variant: "active", bg: "#12141a", rivets: false, thin: true });
+        drawText(label, 214, by + 3, UI_PAL.bone, "#07080c", "center");
         hudCtx.restore();
       }
 
-      function drawBottomLeftDock(p) {
+      function drawBottomLeftDock(p, tooltipAnchorY = 202) {
         const pal = {
           "#": "#07080c",
           "W": UI_PAL.bone,
@@ -2503,27 +2552,27 @@
         let eyeVariant = "recessed";
         let eyeBg = "#12141b";
         let eyeLabel = "STANDING";
-        let eyeColor = UI_PAL.muted;
+        let eyeColor = UI_PAL.bone;
         let eyeBtnClass = "";
         if (rawStatus === "SPOTTED") {
           eyeGlyph = GLYPH_EYE_SPOTTED;
           eyeVariant = "alert";
-          eyeBg = "#461818";
+          eyeBg = "#341414";
           eyeLabel = "SPOTTED";
-          eyeColor = UI_PAL.crimson;
+          eyeColor = "#f08276";
           if (sneaking) eyeBtnClass = "stealth-active stealth-spotted";
         } else if (sneaking) {
           if (inShadow && rawStatus !== "CAUTION") {
             eyeGlyph = GLYPH_EYE_HIDDEN;
             eyeVariant = "stealth";
-            eyeBg = "#1f2e54";
+            eyeBg = "#1b2746";
             eyeLabel = "HIDDEN";
             eyeColor = UI_PAL.indigo;
             eyeBtnClass = "stealth-active";
           } else {
             eyeGlyph = GLYPH_EYE_CAUTION;
             eyeVariant = "active";
-            eyeBg = "#402e12";
+            eyeBg = "#302412";
             eyeLabel = "IN LIGHT";
             eyeColor = UI_PAL.amber;
             eyeBtnClass = "stealth-active stealth-caution";
@@ -2537,18 +2586,7 @@
           rivets: false,
           thin: true,
         });
-        if (sneaking) {
-          hudCtx.fillStyle = rawStatus === "SPOTTED" ? "#ff7d70" : (inShadow && rawStatus !== "CAUTION" ? "#a6c2ff" : "#ffd670");
-          hudCtx.fillRect(ex + 1, ey + 1, ew - 2, 1);
-          hudCtx.fillRect(ex + 1, ey + eh - 2, ew - 2, 1);
-          hudCtx.fillRect(ex + 1, ey + 1, 1, eh - 2);
-          hudCtx.fillRect(ex + ew - 2, ey + 1, 1, eh - 2);
-        }
         drawGlyphPixels(ex + 8, ey + 8, eyeGlyph, pal, null);
-        if (sneaking) {
-          hudCtx.fillStyle = rawStatus === "SPOTTED" ? "#ff7d70" : (inShadow && rawStatus !== "CAUTION" ? "#a6c2ff" : "#ffd670");
-          hudCtx.fillRect(ex + 12, ey + 2, 2, 2);
-        }
         hitButtons.push({
           id: "toggle-stealth",
           x: ex,
@@ -2560,7 +2598,7 @@
           onClick: () => sendAction({ type: "ToggleStealth" }),
         });
         if (eyeHov) {
-          drawTwoTierTooltip("STEALTH", `[TAB] \u00b7 ${eyeLabel}`, ex, ey - 3, { align: "left", line1Color: eyeColor });
+          drawTwoTierTooltip("STEALTH", `[TAB] \u00b7 ${eyeLabel}`, BL_DOCK_RECT.x, tooltipAnchorY - 3, { align: "left", line1Color: eyeColor });
         }
 
         // Subtle iron divider between Stealth Eye and Action Modes
@@ -2586,8 +2624,8 @@
             mode: "talk",
             x: 87,
             glyph: GLYPH_TALK,
-            variant: "active",
-            bg: "#162a1e",
+            variant: "sage",
+            bg: "#16281c",
             title: "TALK",
             meta: "SPEAK OR PARLEY",
           },
@@ -2625,7 +2663,7 @@
             },
           });
           if (isHov) {
-            drawTwoTierTooltip(m.title, isAct ? "ACTIVE \u00b7 CLICK TO CLEAR" : m.meta, m.x + 8, ey - 3, { align: "center" });
+            drawTwoTierTooltip(m.title, isAct ? "ACTIVE \u00b7 CLICK TO CLEAR" : m.meta, m.x + 8, tooltipAnchorY - 3, { align: "center" });
           }
         }
       }
@@ -2710,6 +2748,243 @@
         }
       }
 
+      function hasActiveTelegraph() {
+        return Boolean(
+          state && Array.isArray(state.actors) &&
+          state.actors.some((a) => a.alive && !a.is_player && Array.isArray(a.telegraph_tiles) && a.telegraph_tiles.length > 0)
+        );
+      }
+
+      function intentToPreviewAction(intent) {
+        if (!intent || !state || !state.player_alive || isAnyModalOpen()) return null;
+        if (intent.kind === "attack" && intent.target) {
+          return { type: "Attack", target_id: intent.target.id };
+        }
+        if (intent.kind === "move" && hasActiveTelegraph() && (intent.dx !== 0 || intent.dy !== 0)) {
+          return { type: "Move", dx: intent.dx, dy: intent.dy };
+        }
+        return null;
+      }
+
+      function clearHoverPreview(clearCache = false) {
+        previewRequestSeq++;
+        hoverPreview = null;
+        hoverPreviewKey = "";
+        window.__HOVER_PREVIEW = null;
+        if (mouseIntent) mouseIntent.preview = null;
+        if (clearCache) previewCache.clear();
+      }
+
+      async function requestHoverPreview(intent) {
+        const act = intentToPreviewAction(intent);
+        if (!act || !state) {
+          const hadPrev = hoverPreview !== null;
+          clearHoverPreview(false);
+          if (hadPrev) {
+            renderScene();
+            renderHud();
+          }
+          return;
+        }
+        const key = `${state.state_hash || state.world_tick}:${JSON.stringify(act)}`;
+        if (key === hoverPreviewKey) {
+          if (mouseIntent) mouseIntent.preview = hoverPreview;
+          return;
+        }
+        hoverPreviewKey = key;
+        if (previewCache.has(key)) {
+          hoverPreview = previewCache.get(key);
+          window.__HOVER_PREVIEW = hoverPreview;
+          if (mouseIntent) mouseIntent.preview = hoverPreview;
+          renderScene();
+          renderHud();
+          return;
+        }
+        // Clear stale preview immediately while the new preview request is in flight
+        hoverPreview = null;
+        window.__HOVER_PREVIEW = null;
+        if (mouseIntent) mouseIntent.preview = null;
+        const reqId = ++previewRequestSeq;
+        try {
+          const res = await fetch("/api/preview", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(act),
+          });
+          if (!res.ok || reqId !== previewRequestSeq || key !== hoverPreviewKey) return;
+          const prev = await res.json();
+          if (!prev || typeof prev !== "object" || typeof prev.error === "string") return;
+          if (previewCache.size > 96) previewCache.clear();
+          previewCache.set(key, prev);
+          hoverPreview = prev;
+          window.__HOVER_PREVIEW = prev;
+          if (mouseIntent) mouseIntent.preview = prev;
+          renderScene();
+          renderHud();
+        } catch (_) {}
+      }
+
+      function drawCombatPreviewOverlay(p, hp, maxHp, blStackTopY = 202) {
+        if (!p || !state) return blStackTopY;
+        const activePrev = hoverPreview || state.block_preview || null;
+        if (!activePrev) return blStackTopY;
+
+        // 1. Player incoming damage / block / dodge preview bar + compact badge
+        const showPlayerBanner =
+          activePrev.player_hp_loss > 0 ||
+          activePrev.player_dodged ||
+          activePrev.player_parried ||
+          activePrev.player_blocked;
+        if (showPlayerBanner) {
+          let label = "";
+          let variant = "alert";
+          let col = UI_PAL.bone;
+          if (activePrev.player_parried) {
+            label = "SPACE: PARRY! 0 DMG";
+            variant = "active";
+            col = UI_PAL.sage;
+          } else if (activePrev.player_dodged) {
+            label = "DODGE! 0 DMG";
+            variant = "active";
+            col = UI_PAL.sage;
+          } else if (activePrev.player_blocked) {
+            const prefix = activePrev === state.block_preview ? "SPACE BLK: " : "BLK: ";
+            label = `${prefix}-${activePrev.player_hp_loss} (SAVED ${activePrev.player_block_saved})`;
+            variant = "active";
+            col = UI_PAL.amber;
+          } else if (activePrev.player_grazed) {
+            label = `GRAZE -${activePrev.player_hp_loss}`;
+            variant = "active";
+            col = UI_PAL.amber;
+          } else if (activePrev.player_too_slow) {
+            label = `TOO SLOW -${activePrev.player_hp_loss}`;
+            variant = "alert";
+            col = "#f08276";
+          } else {
+            label = `INCOMING -${activePrev.player_hp_loss}`;
+            variant = "alert";
+            col = "#f08276";
+          }
+          if (activePrev.player_wall_slam) label += " · SLAM";
+          else if (activePrev.player_push_dest) label += " · PUSH";
+
+          blStackTopY -= 22;
+          const bx = BL_DOCK_RECT.x;
+          const by = blStackTopY;
+          const bw = Math.max(88, measureText(label) + 12);
+          drawNineSliceFrame(bx, by, bw, 20, {
+            variant,
+            bg: variant === "alert" ? "#281010" : "#1c1810",
+            rivets: false,
+            thin: true,
+          });
+          drawText(label, bx + 6, by + 3, col, "#07080c");
+
+          // Miniature predicted HP delta bar inside the badge
+          const barX = bx + 6;
+          const barY = by + 13;
+          const barW = bw - 12;
+          const barH = 4;
+          const safeMax = Math.max(1, maxHp);
+          const afterHp = Math.max(0, hp - activePrev.player_hp_loss);
+          const remW = Math.round((afterHp / safeMax) * barW);
+          const lossW = Math.min(barW - remW, Math.round((activePrev.player_hp_loss / safeMax) * barW));
+          const savedW = Math.min(barW - remW - lossW, Math.round((activePrev.player_block_saved / safeMax) * barW));
+          hudCtx.fillStyle = "#090a0e";
+          hudCtx.fillRect(barX, barY, barW, barH);
+          if (remW > 0) {
+            hudCtx.fillStyle = "#b82e2e";
+            hudCtx.fillRect(barX, barY, remW, barH);
+          }
+          if (lossW > 0) {
+            hudCtx.fillStyle = "#ff5c48";
+            hudCtx.fillRect(barX + remW, barY, lossW, barH);
+            hudCtx.fillStyle = "#3a0b0b";
+            for (let sx = 0; sx < lossW; sx += 3) {
+              hudCtx.fillRect(barX + remW + sx, barY, 1, barH);
+            }
+          }
+          if (savedW > 0) {
+            hudCtx.fillStyle = "#f2b84b";
+            hudCtx.fillRect(barX + remW + lossW, barY, savedW, barH);
+          }
+        }
+
+        // 2. Secondary (cleave / friendly fire) preview tags only; primary hovered enemy is merged into its unified nameplate card below
+        if (hoverPreview && Array.isArray(hoverPreview.targets) && window.SceneRenderer && window.SceneRenderer.worldToVirtual) {
+          const hoveredId = mouseIntent && mouseIntent.target ? mouseIntent.target.id : null;
+          for (const t of hoverPreview.targets) {
+            if (hoveredId !== null && t.actor_id === hoveredId) continue;
+            const act = (state.actors || []).find((a) => a.id === t.actor_id);
+            const fw = act ? act.w : 2;
+            const fh = act ? act.h : 2;
+            const pt = window.SceneRenderer.worldToVirtual(
+              t.from_pos[0] + fw * 0.5,
+              Math.max(fw, fh) >= 3 ? 2.85 : 2.15,
+              t.from_pos[1] + fh * 0.5
+            );
+            if (!pt) continue;
+            const zoneTag = t.hit_zone ? ` >${String(t.hit_zone).toUpperCase().slice(0, 3)}` : "";
+            const hitDmg = (typeof t.attack_damage === "number" && t.attack_damage > 0) ? t.attack_damage : t.damage;
+            let tag = t.is_kill ? `KILL -${hitDmg}${zoneTag}` : `-${hitDmg}${zoneTag}`;
+            if (t.bleed_damage > 0) tag += ` +${t.bleed_damage} BLD`;
+            if (t.wall_slam) tag += ` +${t.wall_slam_damage || 8} SLAM`;
+            else if (t.push_dest) tag += " PUSH";
+            if (t.interrupted) tag += " INT!";
+            if (t.is_cleave) tag += " CLV";
+            if (t.friendly_fire) tag += " FF";
+
+            const pw = Math.max(46, measureText(tag) + 10);
+            const ph = 18;
+            const tx = Math.max(6, Math.min(VIRTUAL_W - pw - 6, Math.round(pt.vx - pw * 0.5)));
+            const ty = Math.max(6, Math.min(VIRTUAL_H - ph - 6, Math.round(pt.vy - 20)));
+            drawNineSliceFrame(tx, ty, pw, ph, {
+              variant: t.is_kill ? "alert" : "active",
+              bg: t.is_kill ? "rgba(48, 12, 12, 0.96)" : "rgba(18, 20, 28, 0.95)",
+              rivets: false,
+              thin: true,
+            });
+            drawText(tag, tx + 5, ty + 3, t.is_kill ? "#ff8878" : (t.wall_slam ? "#ffd266" : UI_PAL.bone), "#07080c");
+
+            const eMax = Math.max(1, act ? act.max_hp : t.hp_before);
+            const eBarX = tx + 5;
+            const eBarY = ty + 12;
+            const eBarW = pw - 10;
+            const eRemW = Math.round((Math.max(0, t.hp_after) / eMax) * eBarW);
+            const eLossW = Math.min(eBarW - eRemW, Math.round((t.damage / eMax) * eBarW));
+            hudCtx.fillStyle = "#090a0e";
+            hudCtx.fillRect(eBarX, eBarY, eBarW, 3);
+            if (eRemW > 0) {
+              hudCtx.fillStyle = "#5aa864";
+              hudCtx.fillRect(eBarX, eBarY, eRemW, 3);
+            }
+            if (eLossW > 0) {
+              hudCtx.fillStyle = "#ff5c48";
+              hudCtx.fillRect(eBarX + eRemW, eBarY, eLossW, 3);
+            }
+          }
+        }
+        return blStackTopY;
+      }
+
+      function isActorFootprintVisible(a) {
+        if (!a || !state) return false;
+        if (a.is_player) return true;
+        const w = state.width;
+        const h = state.height;
+        const vis = state.visible || [];
+        for (let dy = 0; dy < a.h; dy++) {
+          const ty = a.y + dy;
+          if (ty < 0 || ty >= h) continue;
+          for (let dx = 0; dx < a.w; dx++) {
+            const tx = a.x + dx;
+            if (tx < 0 || tx >= w) continue;
+            if (vis[ty * w + tx]) return true;
+          }
+        }
+        return false;
+      }
+
       function drawNpcMarkersAndNameplates() {
         if (!window.SceneRenderer || !window.SceneRenderer.worldToVirtual) return;
         const w = state.width;
@@ -2717,10 +2992,7 @@
         const guardBadges = [];
         for (const a of (state.actors || [])) {
           if (!a.alive) continue;
-          const isVis = a.is_player
-            || vis[a.y * w + a.x]
-            || vis[(a.y + a.h - 1) * w + (a.x + a.w - 1)];
-          if (!isVis) continue;
+          if (!isActorFootprintVisible(a)) continue;
           const isHovered = Boolean(
             mouseIntent
             && (mouseIntent.kind === "attack" || mouseIntent.kind === "talk")
@@ -2728,7 +3000,7 @@
             && mouseIntent.target.id === a.id
           );
           const actorSize = Math.max(a.w, a.h);
-          if (!a.is_player && a.is_friendly_npc && a.quest_marker && !state.active_dialogue) {
+          if (!a.is_player && a.is_friendly_npc && a.disposition !== "Hostile" && a.quest_marker && !state.active_dialogue) {
             const pt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, 2.25, a.y + a.h * 0.5);
             if (pt) {
               const bx = Math.max(6, Math.min(VIRTUAL_W - 12 - 6, Math.round(pt.vx) - 6));
@@ -2740,8 +3012,10 @@
               drawText(sym, bx + 6, by + 3, col, "#07080c", "center");
             }
           }
-          if (!a.is_player && !a.is_friendly_npc && !isHovered && !state.active_dialogue) {
-            const isChallenging = Boolean(a.challenged_player && a.can_parley);
+          if (!a.is_player && (!a.is_friendly_npc || a.disposition === "Hostile") && !isHovered && !state.active_dialogue) {
+            const isChallenging = Boolean(
+              a.can_parley && (a.challenged_player || a.disposition === "Pacified")
+            );
             const showAlertBadge = isChallenging || (state.zone_id === "Dungeon" && (a.alert_state === "Suspicious" || a.alert_state === "Alerted"));
             if (showAlertBadge) {
               const badgeY = actorSize >= 3 ? 2.95 : 2.25;
@@ -2780,11 +3054,19 @@
               let line1 = String(a.name || "ACTOR");
               let line2 = `HP ${a.hp}/${a.max_hp}`;
               let variant = "iron";
-              if (a.is_friendly_npc) {
-                line2 = `TALK \u00b7 HP ${a.hp}/${a.max_hp}`;
-                variant = "active";
+              if (a.is_friendly_npc && a.disposition !== "Hostile") {
+                if (cursorActionMode === "attack" && a.attackable_by_player) {
+                  line2 = `ATTACK \u00b7 HP ${a.hp}/${a.max_hp}`;
+                  variant = "alert";
+                } else {
+                  line2 = `TALK \u00b7 HP ${a.hp}/${a.max_hp}`;
+                  variant = "active";
+                }
               } else if (a.disposition === "Pacified") {
-                line2 = `PACIFIED \u00b7 HP ${a.hp}/${a.max_hp}`;
+                line2 = a.can_parley
+                  ? `PACIFIED \u00b7 [T] PARLEY \u00b7 HP ${a.hp}/${a.max_hp}`
+                  : `PACIFIED \u00b7 HP ${a.hp}/${a.max_hp}`;
+                if (a.can_parley) variant = "active";
               } else {
                 const isPatrolling = Boolean(Array.isArray(a.patrol_waypoints) && a.patrol_waypoints.length > 1);
                 const parts = [`HP ${a.hp}/${a.max_hp}`];
@@ -2809,7 +3091,60 @@
                 }
                 line2 = parts.join(" \u00b7 ");
               }
-              drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 4, { align: "center", variant });
+              const prevTgt = (hoverPreview && Array.isArray(hoverPreview.targets))
+                ? hoverPreview.targets.find((t) => t.actor_id === a.id)
+                : null;
+              const isAttackIntent = Boolean(
+                mouseIntent && mouseIntent.kind === "attack" && mouseIntent.target && mouseIntent.target.id === a.id
+              );
+              if (prevTgt && (!a.is_friendly_npc || a.disposition === "Hostile" || isAttackIntent)) {
+                const zoneTag = prevTgt.hit_zone ? ` >${String(prevTgt.hit_zone).toUpperCase().slice(0, 3)}` : "";
+                const hitDmg = (typeof prevTgt.attack_damage === "number" && prevTgt.attack_damage > 0)
+                  ? prevTgt.attack_damage
+                  : prevTgt.damage;
+                let tags = prevTgt.is_kill ? `KILL -${hitDmg}${zoneTag}` : `-${hitDmg}${zoneTag}`;
+                if (prevTgt.bleed_damage > 0) tags += ` +${prevTgt.bleed_damage} BLD`;
+                if (prevTgt.wall_slam) tags += ` +${prevTgt.wall_slam_damage || 8} SLAM`;
+                else if (prevTgt.push_dest) tags += " PUSH";
+                if (prevTgt.interrupted) tags += " INT!";
+                if (prevTgt.is_cleave) tags += " CLV";
+                const cw = Math.max(76, Math.max(measureText(line1), measureText(tags)) + 14);
+                const ch = 29;
+                const cx = Math.max(6, Math.min(VIRTUAL_W - cw - 6, Math.round(pt.vx - cw * 0.5)));
+                let cy = Math.round(pt.vy - ch - 2);
+                if (cy < 6) cy = Math.round(pt.vy + 16);
+                cy = Math.max(6, Math.min(VIRTUAL_H - ch - 6, cy));
+                drawNineSliceFrame(cx, cy, cw, ch, {
+                  variant: prevTgt.is_kill ? "alert" : variant,
+                  bg: prevTgt.is_kill ? "rgba(44, 12, 12, 0.96)" : "rgba(14, 16, 22, 0.95)",
+                  rivets: false,
+                  thin: true,
+                });
+                drawText(line1, cx + 6, cy + 3, UI_PAL.bone, "#07080c");
+                const bx = cx + 6;
+                const by = cy + 12;
+                const bw = cw - 12;
+                const eMax = Math.max(1, a.max_hp);
+                const remW = Math.round((Math.max(0, prevTgt.hp_after) / eMax) * bw);
+                const lossW = Math.min(bw - remW, Math.round((prevTgt.damage / eMax) * bw));
+                hudCtx.fillStyle = "#090a0e";
+                hudCtx.fillRect(bx, by, bw, 4);
+                if (remW > 0) {
+                  hudCtx.fillStyle = "#5aa864";
+                  hudCtx.fillRect(bx, by, remW, 4);
+                }
+                if (lossW > 0) {
+                  hudCtx.fillStyle = "#ff5c48";
+                  hudCtx.fillRect(bx + remW, by, lossW, 4);
+                  hudCtx.fillStyle = "#3a0b0b";
+                  for (let sx = 0; sx < lossW; sx += 3) {
+                    hudCtx.fillRect(bx + remW + sx, by, 1, 4);
+                  }
+                }
+                drawText(tags, cx + 6, cy + 18, prevTgt.is_kill ? "#ff8878" : (prevTgt.wall_slam ? "#ffd266" : UI_PAL.amber), "#07080c");
+              } else {
+                drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 4, { align: "center", variant });
+              }
             }
           }
         }
@@ -2818,7 +3153,7 @@
           const pr = mouseIntent.target;
           const pIdx = pr.y * state.width + pr.x;
           if (vis[pIdx]) {
-            const pt = window.SceneRenderer.worldToVirtual(pr.x + 0.5, 1.45, pr.y + 0.5);
+            const pt = window.SceneRenderer.worldToVirtual(pr.x + 0.5, 1.9, pr.y + 0.5);
             if (pt) {
               const line1 = String(pr.distraction_label || "PROP").toUpperCase();
               const isLit = Boolean(pr.extinguishable && !pr.extinguished);
@@ -2839,7 +3174,7 @@
                   ? `DOUSE \u00b7 ${nRad}T NOISE`
                   : `DISTRACT \u00b7 ${nRad}T NOISE`;
               }
-              drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 4, { align: "center", variant });
+              drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 10, { align: "center", variant });
             }
           }
         }
@@ -2851,11 +3186,16 @@
           const pt = dSeen ? window.SceneRenderer.worldToVirtual(mouseIntent.tile.x + 0.5, 1.5, mouseIntent.tile.y + 0.5) : null;
           if (pt) {
             const line1 = String(di.label || "DOOR");
-            const line2 = di.locked
-              ? `LOCKED \u00b7 DC ${di.lock_dc} \u00b7 ${di.hp}/${di.max_hp} HP`
-              : (mouseIntent.open ? `OPEN \u00b7 ${di.hp}/${di.max_hp} HP` : `UNLOCKED \u00b7 ${di.hp}/${di.max_hp} HP`);
+            const isSpottedPick = Boolean(di.locked && mouseIntent.kind === "pick" && state.stealth_status === "SPOTTED");
+            const line2 = isSpottedPick
+              ? "SPOTTED \u00b7 CANNOT PICK IN COMBAT"
+              : (di.locked
+                ? `LOCKED \u00b7 DC ${di.lock_dc} \u00b7 ${di.hp}/${di.max_hp} HP`
+                : (mouseIntent.open ? `OPEN \u00b7 ${di.hp}/${di.max_hp} HP` : `UNLOCKED \u00b7 ${di.hp}/${di.max_hp} HP`));
             let variant = "iron";
-            if (di.locked && mouseIntent.kind === "pick") {
+            if (isSpottedPick) {
+              variant = "alert";
+            } else if (di.locked && mouseIntent.kind === "pick") {
               const odds = getLockpickOdds(di);
               variant = odds.tier === "unlikely" ? "alert" : (odds.tier === "risky" ? "active" : "iron");
             }
@@ -2871,8 +3211,8 @@
             const tw = measureText(label) + 10;
             const tx = Math.max(6, Math.min(VIRTUAL_W - tw - 6, Math.round(pt.vx - tw * 0.5)));
             const ty = Math.max(6, Math.min(VIRTUAL_H - 11 - 6, Math.round(pt.vy - 11)));
-            drawNineSliceFrame(tx, ty, tw, 11, { variant: "stealth", bg: "rgba(14, 18, 28, 0.94)", rivets: false, thin: true });
-            drawText(label, tx + Math.floor(tw * 0.5), ty + 3, "#a9d7ff", "#07080c", "center");
+            drawNineSliceFrame(tx, ty, tw, 11, { variant: "stealth", bg: "#101420", rivets: false, thin: true });
+            drawText(label, tx + Math.floor(tw * 0.5), ty + 3, UI_PAL.indigo, "#07080c", "center");
           }
         }
         // Draw compact signpost labels above visible road exit portals
@@ -2883,11 +3223,11 @@
             const pt = window.SceneRenderer.worldToVirtual(ptInfo.x + ptInfo.w * 0.5, 1.35, ptInfo.y + ptInfo.h * 0.5);
             if (!pt) continue;
             const lbl = fitLabel(ptInfo.label || "ROAD EXIT", 20);
-            const tw = lbl.length * 5 + 8;
+            const tw = measureText(lbl) + 10;
             const tx = Math.max(4, Math.min(VIRTUAL_W - tw - 4, Math.round(pt.vx - tw * 0.5)));
-            const ty = Math.max(32, Math.min(VIRTUAL_H - 18, Math.round(pt.vy - 6)));
-            drawPanel(tx, ty, tw, 10, "rgba(18, 14, 8, 0.88)", "#b58b42", "#e8c47a");
-            drawText(lbl, tx + Math.floor(tw * 0.5), ty + 2, "#ffe296", "#08090d", "center");
+            const ty = Math.max(24, Math.min(VIRTUAL_H - 18, Math.round(pt.vy - 6)));
+            drawNineSliceFrame(tx, ty, tw, 11, { variant: "active", bg: "#1c160e", rivets: false, thin: true });
+            drawText(lbl, tx + Math.floor(tw * 0.5), ty + 3, UI_PAL.amber, "#07080c", "center");
           }
         }
       }
@@ -2978,17 +3318,27 @@
         };
       }
 
-      function summarizeStartingGear(alloc) {
+      function summarizeStartingGear(alloc, selectedWeaponIds, starterWeapons) {
         const lines = [];
+        const picked = Array.isArray(selectedWeaponIds) ? selectedWeaponIds : [];
+        if (picked.length > 0 && Array.isArray(starterWeapons)) {
+          const names = picked.map((wid) => {
+            const w = starterWeapons.find((sw) => sw.id === wid);
+            return w ? String(w.short_label || w.name || wid).toUpperCase() : String(wid).toUpperCase();
+          });
+          lines.push(`WEAPONS: ${names.join(" + ")}`);
+        }
         if (alloc.strength >= 7) {
-          lines.push("BATTLE AXE, SHIELD, PLATE");
+          lines.push(picked.length > 0 ? "SHIELD, PLATE ARMOUR" : "BATTLE AXE, SHIELD, PLATE");
+        } else if (alloc.strength >= 6) {
+          lines.push(picked.length > 0 ? "SHIELD, MAIL ARMOUR" : "ARMING SWORD, SHIELD, MAIL");
         } else if (alloc.strength >= 4) {
-          lines.push("ARMING SWORD, SHIELD, MAIL");
+          lines.push(picked.length > 0 ? "PADDED ARMOUR, BANDAGE" : "SHORTSWORD, PADDED KIT");
         }
         if (alloc.stealth >= 7) {
-          lines.push("DAGGER, BOW, SHADOW CLOAK");
+          lines.push(picked.length > 0 ? "SHADOW CLOAK, LIGHT KIT" : "DAGGER, BOW, SHADOW CLOAK");
         } else if (alloc.stealth >= 4) {
-          lines.push("DAGGER, BOW, HOODED MANTLE");
+          lines.push(picked.length > 0 ? "HOODED MANTLE, LIGHT KIT" : "DAGGER, BOW, HOODED MANTLE");
         }
         if (alloc.charisma >= 7) {
           lines.push("HERALDIC MANTLE, RELIQUARY");
@@ -3005,6 +3355,9 @@
         const mx = 86, my = 44, mw = 256, mh = 152;
         drawNineSliceFrame(mx, my, mw, mh, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
         drawText("PAUSED", 214, my + 12, UI_PAL.bone, "#07080c", "center");
+        drawButton("close-pause", mx + mw - 24, my + 8, 16, 12, "X", {
+          onClick: () => { modalMode = null; syncCursorVisibility(); renderHud(); },
+        });
         const curAlloc = state.ability_allocation || null;
         const sub = curAlloc
           ? `STR ${curAlloc.strength} / CHA ${curAlloc.charisma} / STL ${curAlloc.stealth}`
@@ -3062,10 +3415,10 @@
         const spent = draft.strength + draft.charisma + draft.stealth;
         const remaining = cfg.budget - spent;
         const derived = computeDerivedStats(draft);
-        const gearLines = summarizeStartingGear(draft);
         const ready = remaining === 0;
         const starterWeapons = getStarterWeapons();
         draftWeapons = normalizeDraftWeapons(draftWeapons);
+        const gearLines = summarizeStartingGear(draft, draftWeapons, starterWeapons);
 
         window.__CHARACTER_CREATOR = {
           open: true,
@@ -3263,10 +3616,10 @@
           },
         });
 
-        // Frontier shortcut
+        // Frontier shortcut (secondary CTA so BEGIN RUN remains the single primary CTA)
         drawButton("launch-frontier", 136, 205, 156, 15, "EXPLORE THE FRONTIER", {
-          active: state.zone_id !== "Dungeon",
-          variant: state.zone_id !== "Dungeon" ? "active" : "iron",
+          variant: "iron",
+          color: UI_PAL.muted,
           onClick: () => {
             if (state.zone_id !== "Dungeon") {
               modalMode = null;
@@ -3282,8 +3635,8 @@
       }
 
       function drawDialogueBox(dlg) {
-        const bx = 44;
-        const bw = 378;
+        const bx = 26;
+        const bw = 376;
         const tx = bx + 68;
         const tw = bw - 76;
         const choices = (Array.isArray(dlg.choices) ? dlg.choices : []).slice(0, 4);
@@ -3293,15 +3646,15 @@
             ? `[${ch.skill_check_label}${ch.fail_consequence && !ch.will_succeed ? " -> " + ch.fail_consequence : ""}] `
             : "";
           const fullText = `[${i + 1}] ${badge}${ch.label}`;
-          const lines = wrapText(fullText, 59).slice(0, 2);
-          return { ch, lines, height: Math.max(10, lines.length * 8 + 3) };
+          const lines = wrapText(fullText, 57).slice(0, 3);
+          return { ch, lines, height: Math.max(14, lines.length * 8 + 6) };
         });
         const totalChoicesH = wrappedChoices.reduce((sum, item) => sum + item.height + 2, 0);
-        const proseBottom = 18 + proseLines.length * 8 + 3;
-        const minDivY = Math.max(46, proseBottom);
-        const neededBh = Math.max(112, minDivY + 4 + totalChoicesH + 6);
-        const by = Math.max(24, VIRTUAL_H - 6 - neededBh);
-        const bh = VIRTUAL_H - 6 - by;
+        const proseBottom = 21 + proseLines.length * 8 + 4;
+        const minDivY = Math.max(50, proseBottom);
+        const neededBh = Math.max(114, minDivY + 5 + totalChoicesH + 7);
+        const by = Math.max(20, VIRTUAL_H - 8 - neededBh);
+        const bh = VIRTUAL_H - 8 - by;
         drawNineSliceFrame(bx, by, bw, bh, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
 
         // Portrait alcove (left — tight Diablo/Arcanum head-and-shoulders framing)
@@ -3309,7 +3662,7 @@
         const py = by + 8;
         const pw = 54;
         const ph = 64;
-        drawNineSliceFrame(px, py, pw, ph, { variant: "recessed", bg: "#101218", rivets: false });
+        drawNineSliceFrame(px, py, pw, ph, { variant: "recessed", bg: UI_PAL.fillWell, rivets: false });
         const npc = (state.actors || []).find((a) => a.id === dlg.npc_id);
         if (npc && window.SpriteBaker) {
           try {
@@ -3326,40 +3679,46 @@
         }
         const nameParts = String(dlg.speaker_name || "NPC").trim().split(/\s+/);
         const shortName = nameParts.length > 1 ? nameParts[nameParts.length - 1] : nameParts[0];
-        drawText(fitLabel(shortName, 11), px + Math.floor(pw * 0.5), py + ph + 4, "#cfa65e", "#08090d", "center");
+        drawText(fitLabel(shortName, 11), px + Math.floor(pw * 0.5), py + ph + 4, UI_PAL.amber, "#07080c", "center");
 
-        // Header & close button
-        drawText(fitLabel(dlg.speaker_title || dlg.speaker_name || "", 46), tx, by + 7, "#f2c14e", "#08090d");
+        // Header, divider & close button
+        drawText(fitLabel(dlg.speaker_title || dlg.speaker_name || "", 46), tx, by + 8, UI_PAL.amber, "#07080c");
         drawButton("close-dlg", bx + bw - 23, by + 6, 16, 12, "X", {
           onClick: () => sendAction({ type: "CloseDialogue" }),
         });
+        drawDivider(tx, by + 17, tw - 20);
 
         // NPC dialogue prose (word wrapped)
         for (let i = 0; i < proseLines.length; i++) {
-          drawText(proseLines[i], tx, by + 18 + i * 8, UI_PAL.bone, "#07080c");
+          drawText(proseLines[i], tx, by + 22 + i * 8, UI_PAL.bone, "#07080c");
         }
 
         // Subtle iron divider rule
         const divY = by + minDivY;
         drawDivider(tx, divY, tw);
 
-        // Numbered Arcanum/Diablo dialogue choices (wrapped up to 2 lines, informed skill badges)
-        let cy = divY + 4;
+        // Numbered dialogue choices in matching 9-slice frames with semantic left accent bars
+        let cy = divY + 5;
         for (let i = 0; i < wrappedChoices.length; i++) {
           const { ch, lines, height } = wrappedChoices[i];
           const isHov = mouseVirtual && mouseVirtual.vx >= tx && mouseVirtual.vx < tx + tw && mouseVirtual.vy >= cy && mouseVirtual.vy < cy + height;
+          const rowVariant = isHov
+            ? (ch.skill_check_label ? (ch.will_succeed ? "sage" : "alert") : "active")
+            : "recessed";
+          const rowBg = isHov
+            ? (ch.skill_check_label ? (ch.will_succeed ? "#17291e" : "#2c1414") : "#282116")
+            : "#13151c";
           const accentCol = ch.skill_check_label
-            ? (ch.will_succeed ? "#5fe39a" : "#ff6b5e")
-            : (isHov ? "#d9b061" : "#4a3b25");
+            ? (ch.will_succeed ? UI_PAL.sage : UI_PAL.crimson)
+            : (isHov ? UI_PAL.amber : UI_PAL.brassLo);
           const txtCol = ch.skill_check_label
-            ? (ch.will_succeed ? (isHov ? "#c9ffe0" : "#8df0b8") : (isHov ? "#ffd1cc" : "#ff9b91"))
-            : (isHov ? "#fff0bf" : "#d8c49a");
-          hudCtx.fillStyle = isHov ? "rgba(92, 70, 34, 0.55)" : "rgba(24, 21, 20, 0.72)";
-          hudCtx.fillRect(tx, cy, tw, height);
+            ? (ch.will_succeed ? (isHov ? "#b5e8c2" : UI_PAL.sage) : (isHov ? "#f2aba4" : "#e07b71"))
+            : (isHov ? UI_PAL.bone : UI_PAL.muted);
+          drawNineSliceFrame(tx, cy, tw, height, { variant: rowVariant, bg: rowBg, rivets: false, thin: true });
           hudCtx.fillStyle = accentCol;
-          hudCtx.fillRect(tx, cy, 2, height);
+          hudCtx.fillRect(tx + 1, cy + 1, 2, height - 2);
           for (let li = 0; li < lines.length; li++) {
-            drawText(lines[li], tx + 5, cy + 2 + li * 8, txtCol, "#08090d");
+            drawText(lines[li], tx + 6, cy + 3 + li * 8, txtCol, "#07080c");
           }
           hitButtons.push({
             id: `dlg-choice-${ch.id}`,
@@ -3374,25 +3733,24 @@
       }
 
       function drawJournalModal() {
-        drawNineSliceFrame(46, 28, 336, 180, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
-        drawText(state.zone_id === "Dungeon" ? "VAULT JOURNAL & NOTES" : "FRONTIER QUEST JOURNAL", 56, 37, UI_PAL.bone);
-        drawButton("close-journal", 358, 33, 16, 12, "X", {
+        drawNineSliceFrame(46, 26, 336, 184, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
+        drawText(state.zone_id === "Dungeon" ? "VAULT JOURNAL & NOTES" : "FRONTIER QUEST JOURNAL", 56, 35, UI_PAL.bone);
+        drawButton("close-journal", 358, 31, 16, 12, "X", {
           onClick: () => { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); },
         });
-        drawDivider(54, 49, 320);
+        drawDivider(54, 47, 320);
 
-        let y = 56;
+        let y = 54;
         if (state.zone_id === "Dungeon") {
           const objDone = Boolean(state.victory);
-          drawText("CLAIM THE IRONCROWN SEAL", 56, y, "#f5e6c4");
-          drawText(objDone ? "COMPLETED" : "ACTIVE", 372, y, objDone ? "#7ef0b0" : "#f2c14e", "#08090d", "right");
+          drawText("CLAIM THE IRONCROWN SEAL", 56, y, UI_PAL.bone);
+          drawText(objDone ? "COMPLETED" : "ACTIVE", 372, y, objDone ? UI_PAL.sage : UI_PAL.amber, "#07080c", "right");
           y += 9;
-          drawText("Reach the Sovereign Vault beyond Warlord Varek's throne room.", 60, y, "#cfd6e0");
+          drawText("Reach the Sovereign Vault beyond Warlord Varek's throne room.", 60, y, UI_PAL.muted);
           y += 12;
-          hudCtx.fillStyle = "#4a3b25";
-          hudCtx.fillRect(54, y, 320, 1);
+          drawDivider(54, y, 320);
           y += 7;
-          drawText("RECORDED NOTES & LEVERAGE", 56, y, "#cfa65e");
+          drawText("RECORDED NOTES & LEVERAGE", 56, y, UI_PAL.amber);
           y += 11;
           const flags = Array.isArray(state.world_flags) ? state.world_flags : [];
           const noteDefs = [
@@ -3400,37 +3758,37 @@
               flag: "learned_watchword",
               title: "WATCHWORD: 'ASHEN CROWN'",
               detail: "Auto-offered to Ironcrown Sentry & Quartermaster Hark (-20 DC).",
-              color: "#7ef0b0",
+              color: UI_PAL.sage,
             },
             {
               flag: "learned_boss_secret",
               title: "WARLORD VAREK'S IRON OATH",
               detail: "Auto-offered to Varek: sworn never to bar a peaceful envoy (-25 DC).",
-              color: "#7ef0b0",
+              color: UI_PAL.sage,
             },
             {
               flag: "tribute_ledger",
               title: "HARK'S TRIBUTE LEDGER",
               detail: "Auto-offered to Ironcrown Captain (-25 DC) & Warlord Varek (-25 DC).",
-              color: "#ffe28a",
+              color: UI_PAL.amber,
             },
             {
               flag: "boss_persuaded",
               title: "VAREK STANDS DOWN",
               detail: "The Sovereign Vault gate stands unbarred.",
-              color: "#9bd6ff",
+              color: UI_PAL.indigo,
             },
             {
               flag: "bloodstained",
               title: "BLOODSTAINED",
               detail: "You spilled blood in the vault; guards will refuse parley.",
-              color: "#ff9185",
+              color: UI_PAL.crimson,
             },
           ];
           const recorded = noteDefs.filter((n) => flags.includes(n.flag));
           if (recorded.length === 0) {
             for (const ln of wrapText("No notes recorded yet. Speak with Brother Corvus in the Antechamber.", 58)) {
-              drawText(ln, 58, y, "#9aa3b2");
+              drawText(ln, 58, y, UI_PAL.muted);
               y += 8;
             }
           } else {
@@ -3439,67 +3797,78 @@
               y += 8;
               const lines = wrapText(note.detail, 56).slice(0, 2);
               for (const ln of lines) {
-                drawText(ln, 62, y, "#cfd6e0");
+                drawText(ln, 62, y, UI_PAL.muted);
                 y += 7;
               }
               y += 5;
-              if (y > 180) break;
+              if (y > 176) break;
             }
           }
         } else {
           const quests = Array.isArray(state.quests) ? state.quests : [];
           if (quests.length === 0) {
-            drawText("NO QUESTS RECORDED.", 58, y, "#9aa3b2");
+            drawText("NO QUESTS RECORDED.", 58, y, UI_PAL.muted);
           } else {
             for (const q of quests) {
               const stCol = q.status === "Completed"
-                ? "#7ef0b0"
+                ? UI_PAL.sage
                 : q.status === "Ready"
-                  ? "#ffe28a"
+                  ? UI_PAL.amber
                   : q.status === "Active"
-                    ? "#f2c14e"
-                    : "#9ca6b8";
+                    ? UI_PAL.amber
+                    : UI_PAL.muted;
               const stTxt = q.status === "NotStarted"
                 ? "AVAILABLE"
                 : q.status === "Ready"
                   ? "DELIVER"
                   : q.status.toUpperCase();
-              drawText(fitLabel(q.title, 36), 56, y, "#f5e6c4");
-              drawText(stTxt, 372, y, stCol, "#08090d", "right");
+              drawText(fitLabel(q.title, 36), 56, y, UI_PAL.bone);
+              drawText(stTxt, 372, y, stCol, "#07080c", "right");
               y += 9;
               const lines = wrapText(q.summary || "", 60).slice(0, 2);
               for (const ln of lines) {
-                drawText(ln, 60, y, "#cfd6e0");
+                drawText(ln, 60, y, UI_PAL.muted);
                 y += 7;
               }
               y += 6;
-              if (y > 180) break;
+              if (y > 176) break;
             }
           }
         }
+        drawDivider(54, 187, 320);
         drawText(
           state.zone_id === "Dungeon"
-            ? "WASD MOVE  [TAB] SNEAK  [P] PICK  [B] SMASH  [T] PARLEY  [K] HIT"
-            : "WASD MOVE  [M] MAP  [SPACE] WAIT  [H] HEAL  [I] GEAR  [L] LOG",
-          56,
-          192,
-          "#9a8a6c"
+            ? "WASD MOVE · [TAB] SNEAK · [P] PICK · [B] SMASH · [T] PARLEY"
+            : "WASD MOVE · [M] MAP · [SPACE] WAIT · [H] HEAL · [I] GEAR",
+          214,
+          195,
+          UI_PAL.dim,
+          "#07080c",
+          "center"
         );
       }
 
       function drawWorldMapModal() {
+        const wm = state.world_map;
+        if (!wm) {
+          const mx = 76, my = 76, mw = 276, mh = 86;
+          drawNineSliceFrame(mx, my, mw, mh, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
+          drawText("IRONCROWN KEEP - MAP", mx + 12, my + 10, UI_PAL.bone);
+          drawButton("close-map", mx + mw - 24, my + 7, 16, 12, "X", {
+            onClick: () => { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); },
+          });
+          drawDivider(mx + 10, my + 22, mw - 20);
+          drawText("OVERWORLD MAP UNAVAILABLE INSIDE THE KEEP.", 214, my + 40, UI_PAL.muted, "#07080c", "center");
+          drawText("EXPLORE ROOMS OR CHECK [J] VAULT JOURNAL.", 214, my + 54, UI_PAL.dim, "#07080c", "center");
+          return;
+        }
+
         drawNineSliceFrame(18, 16, 392, 206, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
         drawText(`FRONTIER WORLD MAP  (SEED ${state.seed})`, 28, 23, UI_PAL.bone);
         drawButton("close-map", 386, 20, 16, 12, "X", {
           onClick: () => { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); },
         });
         drawDivider(26, 35, 376);
-
-        const wm = state.world_map;
-        if (!wm) {
-          drawText("WORLD MAP UNAVAILABLE IN THIS MODE.", 30, 50, "#9aa3b2");
-          return;
-        }
 
         const cellSize = 18;
         const mapX = 28;
@@ -3585,18 +3954,18 @@
 
         // Right-hand site list & macro/micro alignment telemetry
         const rx = 234;
-        drawText(`CELL: (${wm.current_x},${wm.current_y})`, rx, 40, "#d8c49a");
-        drawText(`GLOBAL: (${wm.global_x},${wm.global_y})`, rx, 49, "#9cb0c9");
-        drawText(`CHUNK: ${wm.chunk_size}X${wm.chunk_size} TILES`, rx, 58, "#7e8fa6");
+        drawText(`CELL: (${wm.current_x},${wm.current_y})`, rx, 40, UI_PAL.bone);
+        drawText(`GLOBAL: (${wm.global_x},${wm.global_y})`, rx, 49, UI_PAL.muted);
+        drawText(`CHUNK: ${wm.chunk_size}X${wm.chunk_size} TILES`, rx, 58, UI_PAL.dim);
 
         if (!state.can_rest) {
-          drawText("FOES NEARBY - CLEAR TO TRAVEL", rx, 69, "#ff8b7d");
+          drawText("FOES NEARBY - CLEAR TO TRAVEL", rx, 69, UI_PAL.crimson);
         } else {
-          drawText("CLICK A SITE OR ROAD TO TRAVEL", rx, 69, "#7ef0b0");
+          drawText("CLICK A SITE OR ROAD TO TRAVEL", rx, 69, UI_PAL.sage);
         }
 
         let sy = 80;
-        drawText("VILLAGES & DUNGEONS:", rx, sy, "#f2c14e");
+        drawText("VILLAGES & DUNGEONS:", rx, sy, UI_PAL.amber);
         sy += 9;
         for (const site of (wm.sites || []).slice(0, 7)) {
           const isHere = site.x === wm.current_x && site.y === wm.current_y;
@@ -3605,9 +3974,9 @@
           const lbl = fitLabel(`${prefix}: ${site.name}`, 24);
           drawButton(`travel-site-${site.id}`, rx, sy, 166, 13, lbl, {
             active: isHere,
-            bg: isHere ? "#2e2818" : (isVillage ? "#1a2218" : "#261618"),
-            border: isHere ? "#ffe078" : (isVillage ? "#6c8c58" : "#8c4a42"),
-            color: isHere ? "#ffe296" : (isVillage ? "#dce8c8" : "#f0b8b0"),
+            variant: isHere ? "active" : (isVillage ? "sage" : "alert"),
+            bg: isHere ? "#2d2618" : (isVillage ? "#162219" : "#261416"),
+            color: isHere ? UI_PAL.bone : (isVillage ? "#cde3d3" : "#ebd0cc"),
             onClick: () => {
               hoverTile = null;
               mouseIntent = null;
@@ -3624,7 +3993,7 @@
         }
 
         // Seed switcher row (great for testing & replayability)
-        drawText("SEEDS:", rx, 194, "#b8a882");
+        drawText("SEEDS:", rx, 194, UI_PAL.muted);
         drawButton("seed-42", rx + 34, 191, 34, 13, "42", {
           active: state.seed === 42,
           onClick: () => resetGame(42),
@@ -3647,17 +4016,21 @@
         drawDivider(44, 44, 340);
         let rowY = 50;
         const maxY = 200;
+        if (eventLog.length === 0) {
+          drawText("NO EVENTS RECORDED YET.", 46, rowY, UI_PAL.muted);
+          return;
+        }
         for (let i = 0; i < eventLog.length && rowY <= maxY; i++) {
           const entry = eventLog[i];
           const upper = String(entry || "").toUpperCase();
           let rowCol = i === 0 ? UI_PAL.amber : UI_PAL.muted;
           if (i > 0) {
             if (upper.startsWith("YOU ->") || upper.startsWith("YOU SHOT") || upper.startsWith("YOU INTERRUPTED") || upper.includes("SLAIN!")) {
-              rowCol = "#8fd9a8";
+              rowCol = UI_PAL.sage;
             } else if (upper.includes("-> YOU") || upper.includes("SHOT YOU") || upper.includes("INTERRUPTED YOU") || upper.includes("SWINGS!")) {
-              rowCol = "#ff968a";
+              rowCol = "#e07b71";
             } else if (upper.includes("PARRIED") || upper.includes("BLOCKED")) {
-              rowCol = "#86d9ff";
+              rowCol = UI_PAL.indigo;
             }
           }
           const wrapped = wrapText(entry, 64);
@@ -4285,21 +4658,15 @@
         const px = p.x + p.w * 0.5;
         const pz = p.y + p.h * 0.5;
 
-        // 0. Unified actor check (friendly NPCs & enemies: footprint OR 3D torso hit-test)
+        // 0. Unified actor check (friendly NPCs & enemies: visible footprint OR 3D torso hit-test)
         let targetActor = (state.actors || []).find(
-          (a) => !a.is_player && a.alive && tx >= a.x && tx < a.x + a.w && ty >= a.y && ty < a.y + a.h
+          (a) => !a.is_player && a.alive && isActorFootprintVisible(a) && tx >= a.x && tx < a.x + a.w && ty >= a.y && ty < a.y + a.h
         );
         if (!targetActor && window.SceneRenderer.worldToVirtual) {
           let bestDist = Infinity;
-          const sw = state.width;
-          const vis = state.visible || [];
           for (const a of (state.actors || [])) {
             if (a.is_player || !a.alive) continue;
-            const isVis = vis[a.y * sw + a.x]
-              || vis[(a.y + a.h - 1) * sw + (a.x + a.w - 1)]
-              || vis[a.y * sw + (a.x + a.w - 1)]
-              || vis[(a.y + a.h - 1) * sw + a.x];
-            if (!isVis) continue;
+            if (!isActorFootprintVisible(a)) continue;
             const size = Math.max(a.w, a.h);
             const heights = size >= 3 ? [0.65, 1.35, 2.05, 2.65] : size >= 2 ? [0.6, 1.2, 1.75] : [0.45, 0.85];
             const hitRadius = 11 + size * 4;
@@ -4322,7 +4689,10 @@
           const tcx = targetActor.x + targetActor.w * 0.5;
           const tcz = targetActor.y + targetActor.h * 0.5;
           const screenDir = computeScreenDir(px, pz, tcx, tcz);
-          const isFriendlyLike = Boolean(targetActor.is_friendly_npc || targetActor.disposition === "Pacified");
+          const isFriendlyLike = Boolean(
+            (targetActor.is_friendly_npc && targetActor.disposition !== "Hostile")
+            || targetActor.disposition === "Pacified"
+          );
           const playerHasWeaponEquipped = Boolean((p.equipment && p.equipment.main_hand) || p.visual_main_hand);
           const playerPersuasion = getPlayerPersuasionSkill(p);
           const shouldAutoTalk = Boolean(
@@ -4468,7 +4838,9 @@
               dx: Math.sign(hitProp.x + 0.5 - px),
               dy: Math.sign(hitProp.y + 0.5 - pz),
               screenDir: computeScreenDir(px, pz, hitProp.x + 0.5, hitProp.y + 0.5),
-              action: { type: "ShootProp", prop_id: hitProp.id },
+              action: (isRanged && inRange && hasLos)
+                ? { type: "ShootProp", prop_id: hitProp.id }
+                : null,
               label,
             };
           }
@@ -4523,7 +4895,9 @@
                   dy: step ? step.dy : Math.sign(doorHitTy + 0.5 - pz),
                   screenDir,
                   action: step ? { type: "Move", dx: step.dx, dy: step.dy } : null,
-                  label: cursorActionMode === "attack" ? `SMASH ${dInfo.hp}/${dInfo.max_hp}` : `PICK DC${dInfo.lock_dc}`,
+                  label: cursorActionMode === "attack"
+                    ? `SMASH ${dInfo.hp}/${dInfo.max_hp}`
+                    : (state.stealth_status === "SPOTTED" ? "SPOTTED (NO PICK)" : `PICK DC${dInfo.lock_dc}`),
                 };
               }
               return {
@@ -4537,7 +4911,9 @@
                 action: cursorActionMode === "attack"
                   ? { type: "SmashDoor", door_id: dId }
                   : { type: "PickLock", door_id: dId },
-                label: cursorActionMode === "attack" ? `SMASH ${dInfo.hp}/${dInfo.max_hp}` : `PICK DC${dInfo.lock_dc}`,
+                label: cursorActionMode === "attack"
+                  ? `SMASH ${dInfo.hp}/${dInfo.max_hp}`
+                  : (state.stealth_status === "SPOTTED" ? "SPOTTED (NO PICK)" : `PICK DC${dInfo.lock_dc}`),
               };
             }
             if (!isBroken && (isAdj || isLocked)) {
@@ -4601,7 +4977,7 @@
         );
         if (bumpActor) {
           if (
-            bumpActor.is_friendly_npc
+            (bumpActor.is_friendly_npc && bumpActor.disposition !== "Hostile")
             || bumpActor.disposition === "Pacified"
             || bumpActor.disposition === "Neutral"
           ) {
@@ -4648,7 +5024,7 @@
                     dy,
                     screenDir,
                     action: { type: "PickLock", door_id: dId },
-                    label: `PICK DC${dInfo.lock_dc}`,
+                    label: state.stealth_status === "SPOTTED" ? "SPOTTED (NO PICK)" : `PICK DC${dInfo.lock_dc}`,
                   };
                 }
                 if (isLocked && cursorActionMode === "attack") {
@@ -4752,10 +5128,16 @@
           : null;
         hoverTile = (nextIntent.kind !== "ui" && picked) ? picked : null;
         mouseIntent = nextIntent;
+        const previewAct = intentToPreviewAction(nextIntent);
+        const expectedKey = (previewAct && state)
+          ? `${state.state_hash || state.world_tick}:${JSON.stringify(previewAct)}`
+          : "";
+        mouseIntent.preview = (expectedKey && expectedKey === hoverPreviewKey) ? hoverPreview : null;
         updateCursorStatus(nextIntent);
         const intentKey = `${nextIntent.kind}:${nextIntent.dx}:${nextIntent.dy}:${nextIntent.screenDir}:${nextIntent.dest ? `${nextIntent.dest.x},${nextIntent.dest.y}` : ""}:${nextIntent.target ? nextIntent.target.id : ""}:${nextIntent.tile ? `${nextIntent.tile.x},${nextIntent.tile.y}` : ""}:${hoverTile ? `${hoverTile.x},${hoverTile.y}` : ""}`;
         if (forceScene || intentKey !== lastIntentKey) {
           lastIntentKey = intentKey;
+          requestHoverPreview(nextIntent);
           renderScene();
         }
       }
@@ -4767,6 +5149,9 @@
           fetch("/api/tile_models"),
           fetch("/api/state"),
         ]);
+        if (!modelsRes.ok || !itemModelsRes.ok || !tileModelsRes.ok || !stateRes.ok) {
+          throw new Error(`Initial load failed (${modelsRes.status}/${itemModelsRes.status}/${tileModelsRes.status}/${stateRes.status})`);
+        }
         const modelsData = await modelsRes.json();
         if (modelsData && modelsData.models && window.ModelEngine) {
           window.ModelEngine.setBlueprints(modelsData.models);
@@ -4788,7 +5173,12 @@
             tileModelsData.all_ids
           );
         }
-        state = await stateRes.json();
+        const nextState = await stateRes.json();
+        if (!nextState || typeof nextState.error === "string" || !Array.isArray(nextState.actors)) {
+          throw new Error((nextState && nextState.error) || "Invalid state payload");
+        }
+        state = nextState;
+        clearHoverPreview(true);
         if (window.QuaterniusAssets && window.SceneRenderer && window.SceneRenderer.getGL) {
           await window.QuaterniusAssets.preload(window.SceneRenderer.getGL());
           if (state && Array.isArray(state.static_meshes) && state.static_meshes.length > 0) {
@@ -4862,13 +5252,31 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(action),
           });
+          if (!res.ok) {
+            let errMsg = `Action failed (HTTP ${res.status})`;
+            try {
+              const errData = await res.json();
+              if (errData && typeof errData.error === "string") errMsg = errData.error;
+            } catch (_) {}
+            eventLog.push(errMsg.toUpperCase());
+            renderHud();
+            return;
+          }
           const data = await res.json();
+          if (!data || typeof data.error === "string") {
+            eventLog.push(String((data && data.error) || "Action failed").toUpperCase());
+            renderHud();
+            return;
+          }
           const prevTick = typeof data.prev_world_tick === "number"
             ? data.prev_world_tick
             : (state ? state.world_tick : 0);
           const prevZone = state ? state.zone_id : null;
           const prevMacro = state && state.world_map ? `${state.world_map.current_x},${state.world_map.current_y}` : null;
-          if (data.state) state = data.state;
+          if (data.state && Array.isArray(data.state.actors)) {
+            state = data.state;
+            clearHoverPreview(true);
+          }
           if (data.events) ingestEvents(data.events, wasInStealth, preSnapshot);
           if (action && action.type === "ToggleStealth") {
             const postP = getPlayer();
@@ -5073,8 +5481,27 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
           });
+          if (!res.ok) {
+            let errMsg = `Reset failed (HTTP ${res.status})`;
+            try {
+              const errData = await res.json();
+              if (errData && typeof errData.error === "string") errMsg = errData.error;
+            } catch (_) {}
+            eventLog.push(errMsg.toUpperCase());
+            renderHud();
+            return;
+          }
           const data = await res.json();
-          state = data.state || data;
+          const nextState = data && (data.state || (Array.isArray(data.actors) ? data : null));
+          if (!nextState || typeof data.error === "string") {
+            eventLog.push(String((data && data.error) || "Reset failed").toUpperCase());
+            renderHud();
+            return;
+          }
+          state = nextState;
+          clearHoverPreview(true);
+          mouseIntent = null;
+          lastIntentKey = "";
           if (state && window.QuaterniusAssets && window.SceneRenderer && window.SceneRenderer.getGL && Array.isArray(state.static_meshes) && state.static_meshes.length > 0) {
             await window.QuaterniusAssets.preloadStaticUrls(
               window.SceneRenderer.getGL(),
@@ -5206,6 +5633,7 @@
         mouseIntent = null;
         hoverTile = null;
         lastIntentKey = "";
+        clearHoverPreview(false);
         retroStage.classList.remove("custom-cursor");
         updateCursorStatus(null);
         renderScene();
@@ -5218,8 +5646,16 @@
         if (isOverAnyHudElement(vx, vy)) return;
         const intent = resolveMouseIntent(vx, vy);
         if (e.shiftKey && intent && intent.target && intent.target.attackable_by_player) {
-          sendAction({ type: "Attack", target_id: intent.target.id });
-          return;
+          const p = getPlayer();
+          if (p) {
+            const t = intent.target;
+            const ex = Math.max(0, t.x - (p.x + p.w - 1), p.x - (t.x + t.w - 1));
+            const ey = Math.max(0, t.y - (p.y + p.h - 1), p.y - (t.y + t.h - 1));
+            if (Math.max(ex, ey) <= p.weapon_reach) {
+              sendAction({ type: "Attack", target_id: t.id });
+              return;
+            }
+          }
         }
         if (intent && intent.action) {
           sendAction(intent.action);
@@ -5458,7 +5894,8 @@
                   wy: imp.wy,
                   wz: imp.wz,
                   text: imp.whiffed ? "MISS" : imp.parried ? "PARRY!" : imp.interrupted ? (imp.damage > 0 ? `-${imp.damage} INTERRUPT!` : "INTERRUPT!") : imp.blocked ? (imp.damage > 0 ? `BLOCK -${imp.damage}` : "BLOCK") : imp.damage > 0 ? `-${imp.damage}` : "DEFLECT",
-                  color: imp.whiffed ? "#9ab0cc" : imp.parried ? "#5ce6ff" : imp.interrupted ? "#ffd166" : imp.blocked ? "#86d9ff" : imp.damage > 0 ? "#ff6b57" : "#a8c0e0",
+                  color: imp.whiffed ? UI_PAL.muted : imp.parried ? UI_PAL.amber : imp.interrupted ? UI_PAL.amber : imp.blocked ? UI_PAL.indigo : imp.damage > 0 ? "#e87064" : UI_PAL.muted,
+                  variant: imp.parried || imp.interrupted ? "active" : imp.blocked ? "stealth" : imp.damage > 0 ? "alert" : "iron",
                   startMs: nowMs,
                   durationMs: 700,
                 });

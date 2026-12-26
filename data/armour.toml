@@ -4,7 +4,7 @@
 [[armour]]
 id = "padded_coif"
 name = "Padded Coif"
-description = "Quilted arming cap that cushions cranial impacts under mail or helm."
+description = "Quilted arming cap that cushions cranial impacts and deadens blunt shock."
 default_material = "linen"
 zone = "Head"
 armour_class = "padded"
@@ -314,7 +314,7 @@ loot_tier = 3
 [[armour]]
 id = "sabatons"
 name = "Articulated Sabatons"
-description = "Laminated steel foot armour worn over boots."
+description = "Laminated steel foot armour protecting the instep and ankle."
 default_material = "steel"
 zone = "Feet"
 armour_class = "plate"
@@ -339,7 +339,7 @@ loot_tier = 3
 [[armour]]
 id = "hooded_mantle"
 name = "Traveller's Hood"
-description = "Cowl worn over a helm or coif against rain and ash."
+description = "Heavy wool cowl shielding the head against rain, ash, and light cuts."
 default_material = "wool"
 zone = "Head"
 armour_class = "padded"

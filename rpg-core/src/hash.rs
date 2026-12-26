@@ -1,7 +1,11 @@
-use crate::actor::{AlertState, Disposition};
+use crate::actor::{Actor, ActorActionKind, AlertState, Disposition};
 use crate::dialogue::QuestStatus;
-use crate::game::GameState;
-use crate::grid::{TileKind, ZoneId};
+use crate::dungeon::GroundItem;
+use crate::equipment::AccessorySlot;
+use crate::game::{DecalKind, GameState, ZoneSnapshot};
+use crate::grid::{DoorState, TileGrid, TileKind, ZoneId};
+use crate::items::ItemInstance;
+use crate::model_schema::DungeonPropPlacement;
 
 const FNV_OFFSET: u64 = 0xcbf29ce484222325;
 const FNV_PRIME: u64 = 0x100000001b3;
@@ -34,6 +38,307 @@ fn mix_f32(h: &mut u64, v: f32) {
 fn mix_str(h: &mut u64, s: &str) {
     mix_u64(h, s.len() as u64);
     mix_bytes(h, s.as_bytes());
+}
+
+#[inline]
+fn mix_opt_str(h: &mut u64, s: Option<&str>) {
+    match s {
+        Some(v) => {
+            mix_bytes(h, &[1]);
+            mix_str(h, v);
+        }
+        None => mix_bytes(h, &[0]),
+    }
+}
+
+fn mix_item(h: &mut u64, it: &ItemInstance) {
+    mix_u64(h, it.instance_id);
+    mix_str(h, it.def_id());
+    mix_str(h, &it.material_id);
+    mix_i32(h, it.durability);
+    mix_u64(h, it.quantity as u64);
+    mix_opt_str(h, it.custom_name.as_deref());
+    mix_opt_str(h, it.quest_tag.as_deref());
+}
+
+fn mix_grid_and_doors(
+    h: &mut u64,
+    grid: &TileGrid,
+    explored: &[bool],
+    doors: &std::collections::BTreeMap<u32, DoorState>,
+) {
+    mix_u64(h, grid.width as u64);
+    mix_u64(h, grid.height as u64);
+    for tile in &grid.tiles {
+        match *tile {
+            TileKind::Floor => mix_bytes(h, &[0]),
+            TileKind::Wall => mix_bytes(h, &[1]),
+            TileKind::Grate1x1 => mix_bytes(h, &[2]),
+            TileKind::Pillar => mix_bytes(h, &[3]),
+            TileKind::Rubble => mix_bytes(h, &[4]),
+            TileKind::LinkedDoor { door_id, open } => {
+                mix_bytes(h, &[5, u8::from(open)]);
+                mix_u64(h, door_id as u64);
+            }
+            TileKind::PropSolid => mix_bytes(h, &[6]),
+        }
+    }
+    mix_u64(h, grid.shadow_tiles.len() as u64);
+    for &s in &grid.shadow_tiles {
+        mix_bytes(h, &[u8::from(s)]);
+    }
+    mix_u64(h, explored.len() as u64);
+    for &e in explored {
+        mix_bytes(h, &[u8::from(e)]);
+    }
+    mix_u64(h, doors.len() as u64);
+    for (did, ds) in doors {
+        mix_u64(h, *did as u64);
+        mix_bytes(h, &[u8::from(ds.locked), u8::from(ds.broken)]);
+        mix_u64(h, ds.lock_dc as u64);
+        mix_i32(h, ds.hp);
+        mix_i32(h, ds.max_hp);
+        mix_opt_str(h, ds.key_tag.as_deref());
+    }
+}
+
+fn mix_actors(h: &mut u64, actors: &[Actor]) {
+    let mut actor_indices: Vec<usize> = (0..actors.len()).collect();
+    actor_indices.sort_by_key(|&i| actors[i].id);
+    mix_u64(h, actor_indices.len() as u64);
+    for idx in actor_indices {
+        let a = &actors[idx];
+        mix_u64(h, a.id);
+        mix_str(h, &a.def_id);
+        mix_i32(h, a.footprint.x);
+        mix_i32(h, a.footprint.y);
+        mix_u64(h, a.footprint.w as u64);
+        mix_u64(h, a.footprint.h as u64);
+        mix_i32(h, a.facing.0);
+        mix_i32(h, a.facing.1);
+        mix_i32(h, a.hp);
+        mix_i32(h, a.max_hp);
+        mix_i32(h, a.stamina);
+        mix_i32(h, a.max_stamina);
+        mix_u64(h, a.next_act_tick);
+        mix_u64(h, a.last_status_tick);
+        mix_u64(h, a.last_attack_tick.unwrap_or(u64::MAX));
+        mix_u64(h, a.last_parry_tick);
+        mix_bytes(
+            h,
+            &[match a.action_kind {
+                ActorActionKind::Idle => 0,
+                ActorActionKind::Move => 1,
+                ActorActionKind::Attack => 2,
+                ActorActionKind::Windup => 3,
+                ActorActionKind::Guard => 4,
+                ActorActionKind::Stagger => 5,
+                ActorActionKind::Equip => 6,
+                ActorActionKind::Interact => 7,
+                ActorActionKind::Wait => 8,
+            }],
+        );
+        mix_u64(h, a.action_start_tick);
+        mix_u64(h, a.action_end_tick);
+        mix_str(h, &a.stance_id);
+        mix_u64(h, a.bleed_turns as u64);
+        mix_u64(h, a.stagger_until_tick);
+        mix_u64(h, a.combat_skill as u64);
+        mix_u64(h, a.might_skill as u64);
+        mix_u64(h, a.stealth_skill as u64);
+        mix_u64(h, a.persuasion_skill as u64);
+        mix_u64(h, a.perception_skill as u64);
+        mix_bytes(
+            h,
+            &[
+                u8::from(a.attackable_by_player),
+                match a.disposition {
+                    Disposition::Friendly => 0,
+                    Disposition::Neutral => 1,
+                    Disposition::Hostile => 2,
+                    Disposition::Pacified => 3,
+                },
+                match a.alert_state {
+                    AlertState::Unaware => 0,
+                    AlertState::Suspicious => 1,
+                    AlertState::Alerted => 2,
+                },
+                u8::from(a.stealth_active),
+                u8::from(a.challenged_player),
+            ],
+        );
+        if let Some((sx, sy)) = a.suspicious_target {
+            mix_bytes(h, &[1]);
+            mix_i32(h, sx);
+            mix_i32(h, sy);
+        } else {
+            mix_bytes(h, &[0]);
+        }
+        mix_u64(h, a.suspicious_wait_until_tick);
+        mix_u64(h, a.investigated_corpse_ids.len() as u64);
+        for &cid in &a.investigated_corpse_ids {
+            mix_u64(h, cid);
+        }
+        mix_u64(h, a.noise_awareness as u64);
+        mix_u64(h, a.last_noise_heard_tick);
+        mix_u64(h, a.patrol_index as u64);
+        mix_u64(h, a.patrol_dir as u64);
+        mix_u64(h, a.patrol_wait_until_tick);
+        mix_u64(h, a.patrol_scan_step as u64);
+        mix_u64(h, a.challenge_until_tick);
+        if let Some(pa) = &a.pending_attack {
+            mix_bytes(h, &[1, u8::from(pa.resolved), u8::from(pa.is_backstab)]);
+            mix_u64(h, pa.attack_id);
+            mix_u64(h, pa.start_tick);
+            mix_u64(h, pa.impact_tick);
+            mix_u64(h, pa.end_tick);
+            mix_opt_str(h, pa.ammo_def_id.as_deref());
+            mix_u64(h, pa.target_ids.len() as u64);
+            for &tid in &pa.target_ids {
+                mix_u64(h, tid);
+            }
+        } else {
+            mix_bytes(h, &[0]);
+        }
+        if let Some(di) = &a.death_info {
+            mix_bytes(h, &[1]);
+            mix_u64(h, di.death_tick);
+            mix_u64(h, di.impact_tick);
+            mix_f32(h, di.impulse_dir[0]);
+            mix_f32(h, di.impulse_dir[1]);
+            mix_f32(h, di.impact_force);
+            mix_str(h, di.hit_zone.label());
+            mix_u64(h, di.attacker_id.unwrap_or(u64::MAX));
+        } else {
+            mix_bytes(h, &[0]);
+        }
+        if let Some(tel) = &a.telegraph {
+            mix_bytes(h, &[1]);
+            mix_u64(h, tel.executes_at_tick);
+            mix_i32(h, tel.raw_blunt);
+            mix_i32(h, tel.stagger_power);
+            mix_str(h, &tel.shape);
+            mix_str(h, &tel.weapon_def_id);
+            mix_str(h, &tel.stance_id);
+            if let Some((px, py)) = tel.push_dir {
+                mix_bytes(h, &[1]);
+                mix_i32(h, px);
+                mix_i32(h, py);
+            } else {
+                mix_bytes(h, &[0]);
+            }
+            mix_u64(h, tel.push_tiles as u64);
+            mix_u64(h, tel.recovery_ticks as u64);
+            mix_u64(h, tel.target_tiles.len() as u64);
+            for &(tx, ty) in &tel.target_tiles {
+                mix_i32(h, tx);
+                mix_i32(h, ty);
+            }
+        } else {
+            mix_bytes(h, &[0]);
+        }
+
+        // Hash equipped items with explicit slot bindings
+        if let Some(ref mh) = a.equipment.main_hand {
+            mix_bytes(h, &[1]);
+            mix_item(h, mh);
+        } else {
+            mix_bytes(h, &[0]);
+        }
+        if let Some(ref oh) = a.equipment.off_hand {
+            mix_bytes(h, &[1]);
+            mix_item(h, oh);
+        } else {
+            mix_bytes(h, &[0]);
+        }
+        mix_u64(h, a.equipment.armour.len() as u64);
+        for (&zone, it) in &a.equipment.armour {
+            mix_str(h, zone.label());
+            mix_item(h, it);
+        }
+        mix_u64(h, a.equipment.accessories.len() as u64);
+        for (&slot, it) in &a.equipment.accessories {
+            mix_bytes(
+                h,
+                &[match slot {
+                    AccessorySlot::Cloak => 0,
+                    AccessorySlot::Neck => 1,
+                    AccessorySlot::Belt => 2,
+                    AccessorySlot::RingLeft => 3,
+                    AccessorySlot::RingRight => 4,
+                    AccessorySlot::Focus => 5,
+                }],
+            );
+            mix_item(h, it);
+        }
+
+        mix_bytes(h, &[a.inventory.width, a.inventory.height]);
+        let mut inv_placements: Vec<_> = a.inventory.placements.iter().collect();
+        inv_placements.sort_by_key(|p| p.item.instance_id);
+        mix_u64(h, inv_placements.len() as u64);
+        for p in inv_placements {
+            mix_bytes(h, &[p.x, p.y, p.w, p.h]);
+            mix_item(h, &p.item);
+        }
+    }
+}
+
+fn mix_ground_and_props(
+    h: &mut u64,
+    ground_items: &[GroundItem],
+    props: &[DungeonPropPlacement],
+    decals: &std::collections::BTreeMap<(i32, i32), DecalKind>,
+) {
+    let mut g_indices: Vec<usize> = (0..ground_items.len()).collect();
+    g_indices.sort_by_key(|&i| ground_items[i].item.instance_id);
+    mix_u64(h, g_indices.len() as u64);
+    for idx in g_indices {
+        let g = &ground_items[idx];
+        mix_i32(h, g.x);
+        mix_i32(h, g.y);
+        mix_item(h, &g.item);
+    }
+
+    let mut p_indices: Vec<usize> = (0..props.len()).collect();
+    p_indices.sort_by_key(|&i| {
+        let pr = &props[i];
+        (pr.id, pr.x, pr.y)
+    });
+    mix_u64(h, p_indices.len() as u64);
+    for idx in p_indices {
+        let pr = &props[idx];
+        mix_u64(h, pr.id as u64);
+        mix_i32(h, pr.x);
+        mix_i32(h, pr.y);
+        mix_str(h, &pr.tile_model_id);
+        mix_bytes(
+            h,
+            &[
+                u8::from(pr.distractible),
+                u8::from(pr.extinguishable),
+                u8::from(pr.extinguished),
+            ],
+        );
+        mix_u64(h, pr.distraction_noise_radius as u64);
+        mix_u64(h, pr.distraction_volume as u64);
+        mix_u64(h, pr.hit_count as u64);
+        mix_f32(h, pr.effective_light_radius());
+    }
+
+    mix_u64(h, decals.len() as u64);
+    for (&(dx, dy), &kind) in decals {
+        mix_i32(h, dx);
+        mix_i32(h, dy);
+        mix_bytes(h, &[kind as u8]);
+    }
+}
+
+fn mix_zone_snapshot(h: &mut u64, snap: &ZoneSnapshot) {
+    mix_grid_and_doors(h, &snap.grid, &snap.explored, &snap.doors);
+    mix_actors(h, &snap.actors);
+    mix_ground_and_props(h, &snap.ground_items, &snap.props, &snap.decals);
+    mix_i32(h, snap.default_spawn.0);
+    mix_i32(h, snap.default_spawn.1);
 }
 
 /// Canonical 64-bit FNV-1a state hash for deterministic replay verification.
@@ -72,38 +377,7 @@ pub fn state_hash(state: &GameState) -> u64 {
         mix_str(&mut h, wid);
     }
 
-    mix_u64(&mut h, state.grid.width as u64);
-    mix_u64(&mut h, state.grid.height as u64);
-    for tile in &state.grid.tiles {
-        match *tile {
-            TileKind::Floor => mix_bytes(&mut h, &[0]),
-            TileKind::Wall => mix_bytes(&mut h, &[1]),
-            TileKind::Grate1x1 => mix_bytes(&mut h, &[2]),
-            TileKind::Pillar => mix_bytes(&mut h, &[3]),
-            TileKind::Rubble => mix_bytes(&mut h, &[4]),
-            TileKind::LinkedDoor { door_id, open } => {
-                mix_bytes(&mut h, &[5, u8::from(open)]);
-                mix_u64(&mut h, door_id as u64);
-            }
-            TileKind::PropSolid => mix_bytes(&mut h, &[6]),
-        }
-    }
-
-    for &s in &state.grid.shadow_tiles {
-        mix_bytes(&mut h, &[u8::from(s)]);
-    }
-
-    mix_u64(&mut h, state.doors.len() as u64);
-    for (did, ds) in &state.doors {
-        mix_u64(&mut h, *did as u64);
-        mix_bytes(&mut h, &[u8::from(ds.locked), u8::from(ds.broken)]);
-        mix_u64(&mut h, ds.lock_dc as u64);
-        mix_i32(&mut h, ds.hp);
-        mix_i32(&mut h, ds.max_hp);
-        if let Some(ref kt) = ds.key_tag {
-            mix_str(&mut h, kt);
-        }
-    }
+    mix_grid_and_doors(&mut h, &state.grid, &state.explored, &state.doors);
 
     mix_u64(&mut h, state.world_flags.len() as u64);
     for fl in &state.world_flags {
@@ -133,179 +407,22 @@ pub fn state_hash(state: &GameState) -> u64 {
         mix_bytes(&mut h, &[0]);
     }
 
-    let mut actor_indices: Vec<usize> = (0..state.actors.len()).collect();
-    actor_indices.sort_by_key(|&i| state.actors[i].id);
-    mix_u64(&mut h, actor_indices.len() as u64);
-    for idx in actor_indices {
-        let a = &state.actors[idx];
-        mix_u64(&mut h, a.id);
-        mix_str(&mut h, &a.def_id);
-        mix_i32(&mut h, a.footprint.x);
-        mix_i32(&mut h, a.footprint.y);
-        mix_u64(&mut h, a.footprint.w as u64);
-        mix_u64(&mut h, a.footprint.h as u64);
-        mix_i32(&mut h, a.hp);
-        mix_i32(&mut h, a.stamina);
-        mix_u64(&mut h, a.next_act_tick);
-        mix_u64(&mut h, a.last_status_tick);
-        mix_u64(&mut h, a.last_attack_tick.unwrap_or(u64::MAX));
-        mix_str(&mut h, &a.stance_id);
-        mix_u64(&mut h, a.bleed_turns as u64);
-        mix_u64(&mut h, a.stagger_until_tick);
-        mix_u64(&mut h, a.might_skill as u64);
-        mix_u64(&mut h, a.stealth_skill as u64);
-        mix_u64(&mut h, a.persuasion_skill as u64);
-        mix_u64(&mut h, a.perception_skill as u64);
+    mix_actors(&mut h, &state.actors);
+    mix_ground_and_props(&mut h, &state.ground_items, &state.props, &state.decals);
+
+    mix_u64(&mut h, state.cached_zones.len() as u64);
+    for (&zid, snap) in &state.cached_zones {
         mix_bytes(
             &mut h,
-            &[
-                u8::from(a.attackable_by_player),
-                match a.disposition {
-                    Disposition::Friendly => 0,
-                    Disposition::Neutral => 1,
-                    Disposition::Hostile => 2,
-                    Disposition::Pacified => 3,
-                },
-                match a.alert_state {
-                    AlertState::Unaware => 0,
-                    AlertState::Suspicious => 1,
-                    AlertState::Alerted => 2,
-                },
-                u8::from(a.stealth_active),
-                u8::from(a.challenged_player),
-            ],
+            &[match zid {
+                ZoneId::Keep => 0,
+                ZoneId::Village => 1,
+                ZoneId::Frontier => 2,
+                ZoneId::World => 3,
+                ZoneId::Dungeon => 4,
+            }],
         );
-        if let Some((sx, sy)) = a.suspicious_target {
-            mix_bytes(&mut h, &[1]);
-            mix_i32(&mut h, sx);
-            mix_i32(&mut h, sy);
-        } else {
-            mix_bytes(&mut h, &[0]);
-        }
-        mix_u64(&mut h, a.suspicious_wait_until_tick);
-        mix_u64(&mut h, a.investigated_corpse_ids.len() as u64);
-        for &cid in &a.investigated_corpse_ids {
-            mix_u64(&mut h, cid);
-        }
-        mix_u64(&mut h, a.noise_awareness as u64);
-        mix_u64(&mut h, a.last_noise_heard_tick);
-        mix_u64(&mut h, a.patrol_index as u64);
-        mix_u64(&mut h, a.patrol_dir as u64);
-        mix_u64(&mut h, a.patrol_wait_until_tick);
-        mix_u64(&mut h, a.patrol_scan_step as u64);
-        mix_u64(&mut h, a.challenge_until_tick);
-        if let Some(pa) = &a.pending_attack {
-            mix_bytes(&mut h, &[1, u8::from(pa.resolved)]);
-            mix_u64(&mut h, pa.attack_id);
-            mix_u64(&mut h, pa.start_tick);
-            mix_u64(&mut h, pa.impact_tick);
-            mix_u64(&mut h, pa.end_tick);
-            mix_u64(&mut h, pa.target_ids.len() as u64);
-            for &tid in &pa.target_ids {
-                mix_u64(&mut h, tid);
-            }
-        } else {
-            mix_bytes(&mut h, &[0]);
-        }
-        if let Some(di) = &a.death_info {
-            mix_bytes(&mut h, &[1]);
-            mix_u64(&mut h, di.death_tick);
-            mix_u64(&mut h, di.impact_tick);
-            mix_f32(&mut h, di.impulse_dir[0]);
-            mix_f32(&mut h, di.impulse_dir[1]);
-            mix_f32(&mut h, di.impact_force);
-            mix_str(&mut h, di.hit_zone.label());
-            mix_u64(&mut h, di.attacker_id.unwrap_or(u64::MAX));
-        } else {
-            mix_bytes(&mut h, &[0]);
-        }
-        if let Some(tel) = &a.telegraph {
-            mix_bytes(&mut h, &[1]);
-            mix_u64(&mut h, tel.executes_at_tick);
-            mix_u64(&mut h, tel.target_tiles.len() as u64);
-            for &(tx, ty) in &tel.target_tiles {
-                mix_i32(&mut h, tx);
-                mix_i32(&mut h, ty);
-            }
-        } else {
-            mix_bytes(&mut h, &[0]);
-        }
-
-        let mut eq_items = a.equipment.all_items();
-        eq_items.sort_by_key(|i| i.instance_id);
-        mix_u64(&mut h, eq_items.len() as u64);
-        for it in eq_items {
-            mix_u64(&mut h, it.instance_id);
-            mix_i32(&mut h, it.durability);
-            mix_u64(&mut h, it.quantity as u64);
-            if let Some(ref cn) = it.custom_name {
-                mix_str(&mut h, cn);
-            }
-            if let Some(ref qt) = it.quest_tag {
-                mix_str(&mut h, qt);
-            }
-        }
-
-        mix_bytes(&mut h, &[a.inventory.width, a.inventory.height]);
-        let mut inv_placements: Vec<_> = a.inventory.placements.iter().collect();
-        inv_placements.sort_by_key(|p| p.item.instance_id);
-        mix_u64(&mut h, inv_placements.len() as u64);
-        for p in inv_placements {
-            mix_u64(&mut h, p.item.instance_id);
-            mix_bytes(&mut h, &[p.x, p.y, p.w, p.h]);
-            mix_i32(&mut h, p.item.durability);
-            mix_u64(&mut h, p.item.quantity as u64);
-            if let Some(ref cn) = p.item.custom_name {
-                mix_str(&mut h, cn);
-            }
-            if let Some(ref qt) = p.item.quest_tag {
-                mix_str(&mut h, qt);
-            }
-        }
-    }
-
-    let mut g_indices: Vec<usize> = (0..state.ground_items.len()).collect();
-    g_indices.sort_by_key(|&i| state.ground_items[i].item.instance_id);
-    mix_u64(&mut h, g_indices.len() as u64);
-    for idx in g_indices {
-        let g = &state.ground_items[idx];
-        mix_i32(&mut h, g.x);
-        mix_i32(&mut h, g.y);
-        mix_u64(&mut h, g.item.instance_id);
-        mix_u64(&mut h, g.item.quantity as u64);
-    }
-
-    let mut p_indices: Vec<usize> = (0..state.props.len()).collect();
-    p_indices.sort_by_key(|&i| {
-        let pr = &state.props[i];
-        (pr.id, pr.x, pr.y)
-    });
-    mix_u64(&mut h, p_indices.len() as u64);
-    for idx in p_indices {
-        let pr = &state.props[idx];
-        mix_u64(&mut h, pr.id as u64);
-        mix_i32(&mut h, pr.x);
-        mix_i32(&mut h, pr.y);
-        mix_str(&mut h, &pr.tile_model_id);
-        mix_bytes(
-            &mut h,
-            &[
-                u8::from(pr.distractible),
-                u8::from(pr.extinguishable),
-                u8::from(pr.extinguished),
-            ],
-        );
-        mix_u64(&mut h, pr.distraction_noise_radius as u64);
-        mix_u64(&mut h, pr.distraction_volume as u64);
-        mix_u64(&mut h, pr.hit_count as u64);
-        mix_f32(&mut h, pr.effective_light_radius());
-    }
-
-    mix_u64(&mut h, state.decals.len() as u64);
-    for (&(dx, dy), &kind) in &state.decals {
-        mix_i32(&mut h, dx);
-        mix_i32(&mut h, dy);
-        mix_bytes(&mut h, &[kind as u8]);
+        mix_zone_snapshot(&mut h, snap);
     }
 
     mix_u64(&mut h, state.quests.len() as u64);
@@ -335,6 +452,11 @@ pub fn state_hash(state: &GameState) -> u64 {
         mix_i32(&mut h, world.current_cell.x);
         mix_i32(&mut h, world.current_cell.y);
         mix_u64(&mut h, state.cached_chunks.len() as u64);
+        for (mc, snap) in &state.cached_chunks {
+            mix_i32(&mut h, mc.x);
+            mix_i32(&mut h, mc.y);
+            mix_zone_snapshot(&mut h, snap);
+        }
         for site in &world.sites {
             mix_u64(&mut h, site.id as u64);
             mix_bytes(&mut h, &[u8::from(site.boss_defeated)]);

@@ -27,15 +27,15 @@ These rules are permanent and non-negotiable across all phases of `frontier-rpg`
 - Encode tactical rules directly into `cargo test --workspace` with zero warnings (`RUSTFLAGS="-D warnings"`):
   1. `ContentRegistry` loads and cross-validates all `data/*.toml` files.
   2. Deterministic replay produces identical `state_hash()`.
-  3. Single-slot composite armour resolution on the 5 body zones (`Head`, `Torso`, `Hands`, `Legs`, `Feet`, at most 1 item each, no layer stacking): Slash deflection, Pierce gap-finding (`Gap-Seeker` vs `coverage`), and Blunt shock transmission (`blunt_transmission`) of rigid Plate vs cushioning Padded pieces, plus the 6 active accessory slots (`Cloak`, `Neck`, `Belt`, `RingLeft`, `RingRight`, `Focus`) applying their data-driven bonuses.
+  3. Single-slot composite armour resolution on the 5 body zones (`Head`, `Torso`, `Hands`, `Legs`, `Feet`, at most 1 item each, no layer stacking): Slash deflection, deterministic coverage-blended Pierce gap-finding (`Gap-Seeker` vs `coverage`), and Blunt shock transmission (`blunt_transmission`) of rigid Plate vs cushioning Padded pieces, plus the 6 active accessory slots (`Cloak`, `Neck`, `Belt`, `RingLeft`, `RingRight`, `Focus`) applying their data-driven bonuses.
   4. Multi-tile clearance: `1×1` actors pass `Grate1x1` while `2×2` and `4×4` cannot; `4×4` ogre cannot enter `2`- or `3`-tile doorways; exact edge-to-edge distance.
   5. Doorway auto-nudge for off-axis `2×2` movement.
   6. Linked door atomic toggle and crush prevention.
-  7. Telegraphed sweep hit when standing inside hazard vs 0-damage dodge when stepping out.
+  7. Tile-locked telegraph: full hit inside, graze (50%) on partial overlap, 0 damage when fully clear; friendly fire applies.
   8. Strict item conservation across pickup, single-slot armour swaps, accessory swaps, 2H/off-hand swaps, unequip, and drop, plus encumbrance & `arcane_interference` updates.
   9. Footprint-union FOV visibility.
   10. Rig math (`node --test rpg-server/tests/*.test.cjs`, run from `cargo test --workspace`): per-`attack_style` F3 forward weapon alignment, tip-anchored impact VFX, 2H/bow secondary-grip tolerance, arachnid leg travel & grounding, quadruped knee orientation, and door-leaf hinge rotation.
-  11. Simplified combat: idle (standing/waiting) facing defenders automatically roll block/parry scaled by skill; moving or acting leaves the defender open; attacking a defender mid-attack can interrupt their swing scaled by skill and damage; parried attackers are staggered and open for normal counter-attacks (no riposte bonus, no dodge/stance-switch actions).
+  11. Deterministic combat: waiting facing defenders apply a fixed `block_mitigation`; parry, interrupt (`poise`), and bleed use data-driven thresholds scaled by skill; no combat RNG; moving or acting leaves the defender open; `preview_action` matches `step_action` diff across scripted states.
 
 ## 5. Fresh Adversarial Browser Playtester Protocol
 - **Never grade your own UI in the same context.**

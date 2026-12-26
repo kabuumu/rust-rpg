@@ -812,6 +812,7 @@
           }
           this.ready = true;
         } catch (err) {
+          this.loadingPromise = null;
           console.error("Quaternius preload error:", err);
         }
       })();
@@ -907,8 +908,11 @@
 
       const typed = idx instanceof Uint32Array ? new Uint32Array(kept) : new Uint16Array(kept);
       const ibo = this.gl.createBuffer();
+      // Unbind any active VAO so ELEMENT_ARRAY_BUFFER binding does not mutate an unrelated VAO.
+      if (this.gl.bindVertexArray) this.gl.bindVertexArray(null);
       this.gl.bindBuffer(this.gl.ELEMENT_ARRAY_BUFFER, ibo);
       this.gl.bufferData(this.gl.ELEMENT_ARRAY_BUFFER, typed, this.gl.STATIC_DRAW);
+      this.gl.bindBuffer(this.gl.ELEMENT_ARRAY_BUFFER, null);
       const entry = { ibo, drawCount: typed.length };
       pr.maskedIboCache.set(cacheKey, entry);
       return entry;

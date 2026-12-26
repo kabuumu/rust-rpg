@@ -1,7 +1,11 @@
+use std::alloc::{alloc, dealloc, Layout};
 use std::cell::RefCell;
 use std::slice;
 
-use rpg_core::{step_action, ContentRegistry, GameEvent, GameState, PlayerAction, ZoneId};
+use rpg_core::{
+    preview_action, step_action, AbilityAllocation, ContentRegistry, GameEvent, GameState,
+    PlayerAction, ZoneId,
+};
 use rpg_view::{build_game_view, ActionResponse};
 use serde::Deserialize;
 
@@ -53,6 +57,10 @@ struct ResetRequest {
     #[serde(default)]
     archetype: Option<String>,
     #[serde(default)]
+    ability_allocation: Option<AbilityAllocation>,
+    #[serde(default)]
+    starting_weapons: Vec<String>,
+    #[serde(default)]
     zone: Option<String>,
 }
 
@@ -82,16 +90,33 @@ fn ensure_app<F: FnOnce(&mut WasmApp) -> u64>(f: F) -> u64 {
 
 #[no_mangle]
 pub extern "C" fn wasm_alloc(len: usize) -> *mut u8 {
-    let mut buf = Vec::<u8>::with_capacity(len);
-    let ptr = buf.as_mut_ptr();
-    std::mem::forget(buf);
-    ptr
+    if len == 0 {
+        return std::ptr::null_mut();
+    }
+    let Ok(layout) = Layout::from_size_align(len, 1) else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: `layout` has non-zero size (`len > 0`) and valid power-of-two alignment 1.
+    unsafe { alloc(layout) }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn wasm_free(ptr: *mut u8, len: usize) {
-    if !ptr.is_null() && len > 0 {
-        drop(Vec::from_raw_parts(ptr, 0, len));
+    if ptr.is_null() || len == 0 {
+        return;
+    }
+    if let Ok(layout) = Layout::from_size_align(len, 1) {
+        dealloc(ptr, layout);
+    }
+}
+
+unsafe fn input_slice<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
+    if ptr.is_null() || len == 0 {
+        Some(&[])
+    } else if len <= isize::MAX as usize {
+        Some(slice::from_raw_parts(ptr, len))
+    } else {
+        None
     }
 }
 
@@ -108,11 +133,27 @@ pub extern "C" fn wasm_get_state() -> u64 {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn wasm_preview_action(ptr: *const u8, len: usize) -> u64 {
+    let Some(input) = input_slice(ptr, len) else {
+        return ensure_app(|app| app.set_error("Invalid input slice length".to_string()));
+    };
+    ensure_app(|app| {
+        let action: PlayerAction = match serde_json::from_slice(input) {
+            Ok(a) => a,
+            Err(e) => return app.set_error(format!("Invalid preview action JSON: {e}")),
+        };
+        let prev = preview_action(&app.game, &app.registry, &action);
+        match serde_json::to_vec(&prev) {
+            Ok(bytes) => app.set_output_bytes(bytes),
+            Err(e) => app.set_error(format!("Failed serializing preview response: {e}")),
+        }
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn wasm_step_action(ptr: *const u8, len: usize) -> u64 {
-    let input = if ptr.is_null() || len == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(ptr, len)
+    let Some(input) = input_slice(ptr, len) else {
+        return ensure_app(|app| app.set_error("Invalid input slice length".to_string()));
     };
     ensure_app(|app| {
         let action: PlayerAction = match serde_json::from_slice(input) {
@@ -136,16 +177,16 @@ pub unsafe extern "C" fn wasm_step_action(ptr: *const u8, len: usize) -> u64 {
 
 #[no_mangle]
 pub unsafe extern "C" fn wasm_reset(ptr: *const u8, len: usize) -> u64 {
-    let input = if ptr.is_null() || len == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(ptr, len)
+    let Some(input) = input_slice(ptr, len) else {
+        return ensure_app(|app| app.set_error("Invalid input slice length".to_string()));
     };
     ensure_app(|app| {
         let req: ResetRequest = if input.iter().all(|b| b.is_ascii_whitespace()) {
             ResetRequest {
                 seed: None,
                 archetype: None,
+                ability_allocation: None,
+                starting_weapons: Vec::new(),
                 zone: None,
             }
         } else {
@@ -163,14 +204,49 @@ pub unsafe extern "C" fn wasm_reset(ptr: *const u8, len: usize) -> u64 {
             Some("dungeon") => ZoneId::Dungeon,
             _ => app.initial_zone,
         };
-        let next_archetype = req.archetype.clone().or_else(|| app.current_archetype.clone());
+        let alloc_cfg = &app.registry.dungeon.ability_allocation;
+        let next_alloc = if let Some(a) = req.ability_allocation {
+            if let Err(err) = a.validate(alloc_cfg) {
+                return app.set_error(err);
+            }
+            Some(a)
+        } else {
+            None
+        };
+        if req.starting_weapons.len() > 2 {
+            return app.set_error(format!(
+                "At most 2 starting weapons allowed (got {})",
+                req.starting_weapons.len()
+            ));
+        }
+        let next_archetype = next_alloc
+            .map(|a| a.key())
+            .or_else(|| req.archetype.clone())
+            .or_else(|| app.current_archetype.clone());
         let new_game_res = match target_zone {
             ZoneId::Keep => GameState::new_watchtower(new_seed, &app.registry),
             ZoneId::Village => GameState::new_village(new_seed, &app.registry),
             ZoneId::Frontier => GameState::new_frontier(new_seed, &app.registry),
             ZoneId::World => GameState::new_world(new_seed, &app.registry),
             ZoneId::Dungeon => {
-                GameState::new_dungeon(new_seed, next_archetype.as_deref(), &app.registry)
+                let alloc = next_alloc.unwrap_or_else(|| {
+                    let c = &app.registry.dungeon.ability_allocation;
+                    AbilityAllocation::new(
+                        c.default_strength,
+                        c.default_charisma,
+                        c.default_stealth,
+                    )
+                });
+                if next_alloc.is_some() || !req.starting_weapons.is_empty() {
+                    GameState::new_dungeon_with_loadout(
+                        new_seed,
+                        alloc,
+                        &req.starting_weapons,
+                        &app.registry,
+                    )
+                } else {
+                    GameState::new_dungeon(new_seed, next_archetype.as_deref(), &app.registry)
+                }
             }
         };
         match new_game_res {
