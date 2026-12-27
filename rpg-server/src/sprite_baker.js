@@ -2773,7 +2773,7 @@
     mb.addFrustum(mat4Translate(arrowMat, 0, -0.92, 0), 0.012, 0.012, 0.03, 0.03, 0.5, 4, [255, 240, 180], 0.0);
   }
 
-  function buildDynamicScene(state, envData, hoverTile, displayTick, animOverrides, mouseIntent, liveDeathIds, showVisionCones, activeNoiseWaves, waveNowMs, activeProjectiles) {
+  function buildDynamicScene(state, envData, hoverTile, displayTick, animOverrides, mouseIntent, liveDeathIds, showVisionCones, activeNoiseWaves, waveNowMs, activeProjectiles, spellPreviewTiles, spellPreviewOverchannel, channelHoverMode) {
     const mb = new MeshBuilder();
     const w = state.width;
     const h = state.height;
@@ -2991,6 +2991,49 @@
         if (draws && draws.length > 0) {
           staticGltfDraws.push(...draws);
         }
+      }
+    }
+
+    // 1b. Dynamic point lights from glowing tile hazards and active channeling casters
+    if (Array.isArray(state.tile_hazards)) {
+      for (const hz of state.tile_hazards) {
+        if (!hz || !(hz.light_radius > 0)) continue;
+        const hIdx = hz.y * w + hz.x;
+        if (visible && !visible[hIdx]) continue;
+        const hex = String(hz.color_hex || "#ff6b2b").replace("#", "");
+        const cr = parseInt(hex.slice(0, 2), 16) || 255;
+        const cg = parseInt(hex.slice(2, 4), 16) || 115;
+        const cb = parseInt(hex.slice(4, 6), 16) || 42;
+        collectedLights.push({
+          x: hz.x + 0.5,
+          y: 0.45,
+          z: hz.y + 0.5,
+          radius: hz.light_radius,
+          rgb: [cr, cg, cb],
+          flicker: 0.16,
+          pulse_hz: 6.5,
+          phase: hz.x * 1.13 + hz.y * 0.77,
+        });
+      }
+    }
+    if (Array.isArray(state.actors)) {
+      for (const a of state.actors) {
+        if (!a || !a.alive || !a.channeling) continue;
+        const hex = String(a.channeling_color || "#ffae42").replace("#", "");
+        const cr = parseInt(hex.slice(0, 2), 16) || 255;
+        const cg = parseInt(hex.slice(2, 4), 16) || 170;
+        const cb = parseInt(hex.slice(4, 6), 16) || 66;
+        const tier = Math.max(1, a.channeling_tier || 1);
+        collectedLights.push({
+          x: a.x + a.w * 0.5,
+          y: 1.15,
+          z: a.y + a.h * 0.5,
+          radius: 4.5 + tier * 1.4,
+          rgb: [cr, cg, cb],
+          flicker: 0.14 + tier * 0.03,
+          pulse_hz: 5.0 + tier * 1.5,
+          phase: a.id * 0.9,
+        });
       }
     }
 
@@ -3375,6 +3418,139 @@
         const base = mat4RotateY(mat4Translate(mat4Identity(), cx, 0.045, cz), yaw);
         const tipMat = mat4RotateX(mat4Translate(base, 0, 0.015, 0.12), Math.PI * 0.5);
         mb.addCone(tipMat, 0.24, 0.035, 0.28, 4, [238, 214, 128], 0.0);
+      }
+    }
+
+    // 2b. Environmental Tile Hazards (burning flames + lingering smoke clouds)
+    if (Array.isArray(state.tile_hazards) && state.tile_hazards.length > 0) {
+      const tSec = (waveNowMs || performance.now()) * 0.001;
+      for (const hz of state.tile_hazards) {
+        if (!hz) continue;
+        const hIdx = hz.y * w + hz.x;
+        if (visible && !visible[hIdx]) continue;
+        const phase = hz.x * 1.7 + hz.y * 2.3;
+        const inten = Math.max(1, Math.min(4, hz.intensity || 1));
+        if (hz.light_radius > 0) {
+          // Glowing ember pool + flickering flame tongues
+          mb.visState = 1.0;
+          mb.surfaceClass = SURF_EMISSIVE;
+          mb.texId = TEX_DITHER_OVERLAY;
+          const flick = 0.85 + 0.15 * Math.sin(tSec * 10.0 + phase);
+          const poolCol = [
+            Math.min(255, Math.round(235 * flick)),
+            Math.min(255, Math.round((78 + inten * 18) * flick)),
+            Math.min(255, Math.round(24 * flick)),
+          ];
+          mb.addFlatRect(hz.x + 0.06, 0.022, hz.y + 0.06, hz.x + 0.94, hz.y + 0.94, poolCol);
+          mb.texId = TEX_NONE;
+          const tongues = inten >= 3 ? 3 : 2;
+          for (let ti = 0; ti < tongues; ti++) {
+            const ang = phase + ti * 2.1 + tSec * 2.4;
+            const ox = 0.5 + Math.cos(ang) * 0.18;
+            const oz = 0.5 + Math.sin(ang) * 0.18;
+            const hFlame = (0.38 + inten * 0.14) * (0.78 + 0.28 * Math.sin(tSec * 12.0 + phase + ti * 1.9));
+            const rBase = 0.13 + inten * 0.025;
+            const fCol = ti === 0 ? [255, 198, 72] : [255, 102, 34];
+            const fMat = mat4Translate(mat4Identity(), hz.x + ox, 0.04, hz.y + oz);
+            mb.addCone(fMat, rBase, 0.02, hFlame, 5, fCol, 0.0);
+          }
+        } else if (hz.blocks_sight) {
+          // Drifting choking smoke cloud billows
+          mb.visState = 1.0;
+          mb.surfaceClass = SURF_PROP;
+          mb.texId = TEX_NONE;
+          const drift = Math.sin(tSec * 1.8 + phase) * 0.08;
+          const puffCol1 = [86, 92, 106];
+          const puffCol2 = [110, 116, 130];
+          const p1 = mat4Translate(mat4Identity(), hz.x + 0.42 + drift, 0.26, hz.y + 0.48 - drift);
+          mb.addTaperedBox(p1, 0.62, 0.62, 0.48, 0.48, 0.44, 0, puffCol1, 0.0);
+          const p2 = mat4Translate(mat4Identity(), hz.x + 0.58 - drift, 0.62, hz.y + 0.52 + drift);
+          mb.addTaperedBox(p2, 0.46, 0.46, 0.30, 0.30, 0.38, 0, puffCol2, 0.0);
+        }
+      }
+    }
+
+    // 2c. Channeling Caster Aura & Spell Blast-Area / Overchannel Previews
+    mb.visState = 1.0;
+    mb.surfaceClass = SURF_EMISSIVE;
+    const chView = state.channeling || null;
+    if (Array.isArray(state.actors)) {
+      const tSec = (waveNowMs || performance.now()) * 0.001;
+      for (const a of state.actors) {
+        if (!a || !a.alive || !a.channeling) continue;
+        const isOver = Boolean(a.is_player && chView && chView.overchanneling);
+        const tier = Math.max(1, a.channeling_tier || 1);
+        const auraCol = isOver
+          ? (pulseOn ? [255, 64, 52] : [255, 168, 68])
+          : [255, 178, 72];
+        addFloorBrackets(a.x - 0.08, a.y - 0.08, a.w + 0.16, a.h + 0.16, auraCol, 0.065, 0.45, 0.036);
+        const motes = 2 + tier;
+        for (let mi = 0; mi < motes; mi++) {
+          const ang = tSec * (2.6 + tier * 0.5) + (mi * Math.PI * 2) / motes;
+          const rad = a.w * 0.52 + 0.14;
+          const mx = a.x + a.w * 0.5 + Math.cos(ang) * rad;
+          const mz = a.y + a.h * 0.5 + Math.sin(ang) * rad;
+          const my = 0.25 + ((tSec * 1.4 + mi * 0.31) % 1.15);
+          const mMat = mat4Translate(mat4Identity(), mx, my, mz);
+          mb.addCone(mMat, 0.07 + tier * 0.012, 0.015, 0.22 + tier * 0.05, 4, auraCol, 0.0);
+        }
+      }
+    }
+    if (chView && Array.isArray(chView.blast_tiles)) {
+      const blastSet = new Set(chView.blast_tiles.map(([tx, ty]) => `${tx},${ty}`));
+      const isOver = Boolean(chView.overchanneling);
+      const previewingFeed = channelHoverMode === "feed";
+      const fillCol = isOver
+        ? (pulseOn ? [228, 48, 38] : [245, 112, 44])
+        : (pulseOn ? [232, 120, 42] : [245, 164, 58]);
+      const edgeCol = isOver ? [255, 206, 128] : [255, 224, 148];
+      for (const [tx, ty] of chView.blast_tiles) {
+        if (visible && !visible[ty * w + tx]) continue;
+        mb.texId = TEX_DITHER_OVERLAY;
+        mb.addFlatRect(tx + 0.07, 0.028, ty + 0.07, tx + 0.93, ty + 0.93, fillCol);
+        mb.texId = TEX_NONE;
+        addFloorBrackets(tx + 0.04, ty + 0.04, 0.92, 0.92, edgeCol, 0.032, 0.20, 0.032);
+      }
+      // Outer expansion outline showing how much wider Feeding will grow the blast (fills brightly when hovering FEED)
+      if (Array.isArray(chView.next_tier_blast_tiles)) {
+        const nextIsOver = chView.tier + 1 > chView.safe_tier;
+        const nextCol = nextIsOver ? [255, 86, 68] : [255, 214, 118];
+        const nextFill = nextIsOver ? [216, 48, 38] : [236, 148, 52];
+        for (const [tx, ty] of chView.next_tier_blast_tiles) {
+          if (blastSet.has(`${tx},${ty}`)) continue;
+          if (visible && !visible[ty * w + tx]) continue;
+          if (previewingFeed) {
+            mb.texId = TEX_DITHER_OVERLAY;
+            mb.addFlatRect(tx + 0.09, 0.026, ty + 0.09, tx + 0.91, ty + 0.91, nextFill);
+            mb.texId = TEX_NONE;
+            addFloorBrackets(tx + 0.04, ty + 0.04, 0.92, 0.92, nextCol, 0.036, 0.22, 0.033);
+          } else {
+            addFloorBrackets(tx + 0.09, ty + 0.09, 0.82, 0.82, nextCol, 0.024, 0.16, 0.028);
+          }
+        }
+      }
+      // If feeding risks an Interrupt Detonation, highlight the self-detonation zone in pulsing crimson
+      if (state.feed_preview && state.feed_preview.spell_detonated && Array.isArray(state.feed_preview.spell_tiles)) {
+        const detCol = pulseOn ? [255, 36, 36] : [255, 140, 48];
+        for (const [tx, ty] of state.feed_preview.spell_tiles) {
+          if (visible && !visible[ty * w + tx]) continue;
+          if (previewingFeed) {
+            mb.texId = TEX_DITHER_OVERLAY;
+            mb.addFlatRect(tx + 0.06, 0.034, ty + 0.06, tx + 0.94, ty + 0.94, [210, 32, 32]);
+            mb.texId = TEX_NONE;
+          }
+          addFloorBrackets(tx + 0.03, ty + 0.03, 0.94, 0.94, detCol, 0.048, 0.28, 0.04);
+        }
+      }
+    } else if (Array.isArray(spellPreviewTiles) && spellPreviewTiles.length > 0) {
+      const aimFill = spellPreviewOverchannel ? [224, 52, 42] : [232, 126, 46];
+      const aimEdge = spellPreviewOverchannel ? [255, 196, 112] : [255, 224, 148];
+      for (const [tx, ty] of spellPreviewTiles) {
+        if (visible && !visible[ty * w + tx]) continue;
+        mb.texId = TEX_DITHER_OVERLAY;
+        mb.addFlatRect(tx + 0.08, 0.028, ty + 0.08, tx + 0.92, ty + 0.92, aimFill);
+        mb.texId = TEX_NONE;
+        addFloorBrackets(tx + 0.04, ty + 0.04, 0.92, 0.92, aimEdge, 0.032, 0.20, 0.032);
       }
     }
 
@@ -5275,7 +5451,10 @@
         opts.showVisionCones,
         opts.activeNoiseWaves,
         opts.nowMs,
-        opts.activeProjectiles
+        opts.activeProjectiles,
+        opts.spellPreviewTiles,
+        opts.spellPreviewOverchannel,
+        opts.channelHoverMode
       );
 
       const p = state.actors.find((a) => a.is_player);

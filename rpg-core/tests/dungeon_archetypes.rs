@@ -1052,8 +1052,9 @@ fn test_boss_parley_challenge_window_both_entrances_and_murder_hobo_fails_parley
 fn test_hermit_dialogue_is_stateful_and_skipping_corvus_fails_parley() {
     let reg = load_reg();
 
-    // 1. Smoothed Charisma DC: C=6 (66) skips Corvus -> fails Sentry unleveraged (75) -> Hostile
-    let mut skip = GameState::new_dungeon(42, Some("alloc_2_6_2"), &reg).unwrap();
+    // 1. Level 1 / low-Persuasion character skipping Corvus fails Sentry unleveraged (DC 40) -> Hostile
+    let mut skip = GameState::new_dungeon_level1(42, &[], &reg).unwrap();
+    skip.actors[0].set_skill_level(rpg_core::SkillKind::Persuasion, 25);
     let sentry_id = skip.actors.iter().find(|a| a.role == "dungeon_sentry").unwrap().id;
     skip.actors[0].footprint = Footprint::new(28, 41, 2, 2);
     step_action(&mut skip, &reg, PlayerAction::TalkTo { target_id: sentry_id });
@@ -1072,8 +1073,9 @@ fn test_hermit_dialogue_is_stateful_and_skipping_corvus_fails_parley() {
         Disposition::Hostile
     );
 
-    // 1b. With watchword leverage, C=6 (66) passes Sentry (75 - 20 = 55)
-    let mut with_clue = GameState::new_dungeon(42, Some("alloc_2_6_2"), &reg).unwrap();
+    // 1b. With watchword leverage, Persuasion 25 passes Sentry (DC 22)
+    let mut with_clue = GameState::new_dungeon_level1(42, &[], &reg).unwrap();
+    with_clue.actors[0].set_skill_level(rpg_core::SkillKind::Persuasion, 25);
     with_clue.world_flags.insert("learned_watchword".into());
     let s_id2 = with_clue.actors.iter().find(|a| a.role == "dungeon_sentry").unwrap().id;
     with_clue.actors[0].footprint = Footprint::new(28, 41, 2, 2);
@@ -1081,8 +1083,9 @@ fn test_hermit_dialogue_is_stateful_and_skipping_corvus_fails_parley() {
     step_action(&mut with_clue, &reg, PlayerAction::DialogueReply { choice_id: "sentry_persuade_watchword".into() });
     assert_eq!(with_clue.active_dialogue.as_ref().unwrap().node_id, "sentry_pacified");
 
-    // 2. Skipping Corvus & Hark hides leverage choices on Varek and bluff fails (102/120)
-    let mut varek_run = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+    // 2. Skipping Corvus & Hark hides leverage choices on Varek and unleveraged bluff fails (42/68)
+    let mut varek_run = GameState::new_dungeon_level1(42, &[], &reg).unwrap();
+    varek_run.actors[0].set_skill_level(rpg_core::SkillKind::Persuasion, 42);
     let varek_id = varek_run.actors.iter().find(|a| a.role == "dungeon_warlord").unwrap().id;
     varek_run.actors[0].footprint = Footprint::new(28, 17, 2, 2);
     step_action(&mut varek_run, &reg, PlayerAction::TalkTo { target_id: varek_id });

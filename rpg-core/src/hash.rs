@@ -162,6 +162,7 @@ fn mix_actors(h: &mut u64, actors: &[Actor]) {
                 ActorActionKind::Equip => 6,
                 ActorActionKind::Interact => 7,
                 ActorActionKind::Wait => 8,
+                ActorActionKind::Channel => 9,
             }],
         );
         mix_u64(h, a.action_start_tick);
@@ -173,6 +174,14 @@ fn mix_actors(h: &mut u64, actors: &[Actor]) {
         mix_u64(h, a.might_skill as u64);
         mix_u64(h, a.stealth_skill as u64);
         mix_u64(h, a.persuasion_skill as u64);
+        mix_u64(h, a.character_level as u64);
+        mix_u64(h, a.skill_ups_toward_level as u64);
+        mix_u64(h, a.skills.len() as u64);
+        for (sk, sp) in &a.skills {
+            mix_u64(h, *sk as u64);
+            mix_u64(h, sp.level as u64);
+            mix_u64(h, sp.xp as u64);
+        }
         mix_u64(h, a.perception_skill as u64);
         mix_u64(h, a.raw_strength as u64);
         mix_u64(h, a.gold as u64);
@@ -251,6 +260,23 @@ fn mix_actors(h: &mut u64, actors: &[Actor]) {
             mix_f32(h, di.impact_force);
             mix_str(h, di.hit_zone.label());
             mix_u64(h, di.attacker_id.unwrap_or(u64::MAX));
+        } else {
+            mix_bytes(h, &[0]);
+        }
+        mix_u64(h, a.known_spells.len() as u64);
+        for sp in &a.known_spells {
+            mix_str(h, sp);
+        }
+        if let Some(ch) = &a.channeling {
+            mix_bytes(h, &[1]);
+            mix_str(h, &ch.spell_id);
+            mix_bytes(h, &[ch.tier, ch.overchannel_steps]);
+            mix_i32(h, ch.target_x);
+            mix_i32(h, ch.target_y);
+            mix_i32(h, ch.aim_dir.0);
+            mix_i32(h, ch.aim_dir.1);
+            mix_u64(h, ch.opened_at_tick);
+            mix_u64(h, ch.last_fed_tick);
         } else {
             mix_bytes(h, &[0]);
         }
@@ -494,6 +520,29 @@ pub fn state_hash(state: &GameState) -> u64 {
 
     mix_actors(&mut h, &state.actors);
     mix_ground_and_props(&mut h, &state.ground_items, &state.props, &state.decals);
+    mix_u64(&mut h, state.last_hazard_tick);
+    mix_u64(&mut h, state.tile_hazards.len() as u64);
+    for (&(hx, hy), list) in &state.tile_hazards {
+        mix_i32(&mut h, hx);
+        mix_i32(&mut h, hy);
+        mix_u64(&mut h, list.len() as u64);
+        for hz in list {
+            mix_str(&mut h, &hz.hazard_id);
+            mix_bytes(&mut h, &[hz.intensity, u8::from(hz.is_player_sourced)]);
+            mix_u64(&mut h, hz.remaining_ticks);
+            mix_u64(&mut h, hz.last_pulse_tick);
+            mix_u64(&mut h, hz.source_actor_id.unwrap_or(u64::MAX));
+        }
+    }
+    mix_u64(&mut h, state.prop_hp.len() as u64);
+    for (&pid, &hp) in &state.prop_hp {
+        mix_u64(&mut h, pid as u64);
+        mix_i32(&mut h, hp);
+    }
+    mix_u64(&mut h, state.burned_obstacle_ids.len() as u64);
+    for key in &state.burned_obstacle_ids {
+        mix_str(&mut h, key);
+    }
 
     mix_u64(&mut h, state.cached_zones.len() as u64);
     for (&zid, snap) in &state.cached_zones {

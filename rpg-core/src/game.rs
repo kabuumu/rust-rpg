@@ -32,6 +32,10 @@ use crate::items::{
     compute_buy_price, compute_sell_price, AiArchetype, ContentRegistry, HitZone, ItemInstance,
     ItemKind, RegionMeta, SkillKind,
 };
+use crate::magic::{
+    compute_backlash, compute_detonation_tiles, compute_spell_damage, compute_spell_tiles,
+    ActiveTileHazard, ChannelingState, SpellShape,
+};
 
 pub const VILLAGE_HEALER_BASE_COST: u32 = 20;
 
@@ -145,6 +149,14 @@ pub enum PlayerAction {
         x: i32,
         y: i32,
     },
+    OpenSpell {
+        spell_id: String,
+        target_x: i32,
+        target_y: i32,
+    },
+    FeedSpell,
+    ReleaseSpell,
+    CancelSpell,
     Rest,
     Wait,
 }
@@ -282,6 +294,17 @@ pub enum GameEvent {
         player_value: u32,
         dc: u32,
         succeeded: bool,
+    },
+    SkillIncreased {
+        tick: u64,
+        skill: SkillKind,
+        new_level: u32,
+    },
+    LevelUp {
+        tick: u64,
+        new_level: u32,
+        max_hp: i32,
+        max_stamina: i32,
     },
     ItemPickedUp {
         tick: u64,
@@ -423,6 +446,71 @@ pub enum GameEvent {
         tick: u64,
         message: String,
     },
+    SpellOpened {
+        tick: u64,
+        actor_id: u64,
+        spell_id: String,
+        spell_name: String,
+        tier: u8,
+        target_x: i32,
+        target_y: i32,
+        overchanneling: bool,
+    },
+    SpellFed {
+        tick: u64,
+        actor_id: u64,
+        spell_id: String,
+        spell_name: String,
+        tier: u8,
+        overchanneling: bool,
+        backlash_damage: i32,
+        backlash_stamina: i32,
+    },
+    SpellReleased {
+        tick: u64,
+        actor_id: u64,
+        spell_id: String,
+        spell_name: String,
+        tier: u8,
+        target_x: i32,
+        target_y: i32,
+        affected_tiles: Vec<(i32, i32)>,
+        hits: usize,
+        total_damage: i32,
+    },
+    SpellCanceled {
+        tick: u64,
+        actor_id: u64,
+        spell_id: String,
+        spell_name: String,
+        tier: u8,
+    },
+    SpellDetonated {
+        tick: u64,
+        actor_id: u64,
+        spell_id: String,
+        spell_name: String,
+        tier: u8,
+        reason: String,
+        affected_tiles: Vec<(i32, i32)>,
+        self_damage: i32,
+        hits: usize,
+    },
+    HazardBurnTick {
+        tick: u64,
+        actor_id: u64,
+        actor_name: String,
+        hazard_id: String,
+        damage: i32,
+    },
+    PropBurned {
+        tick: u64,
+        prop_id: u32,
+        x: i32,
+        y: i32,
+        tile_model_id: String,
+        destroyed: bool,
+    },
     Error {
         tick: u64,
         message: String,
@@ -456,6 +544,9 @@ pub struct ZoneSnapshot {
     pub ground_items: Vec<GroundItem>,
     pub props: Vec<DungeonPropPlacement>,
     pub decals: BTreeMap<(i32, i32), DecalKind>,
+    pub tile_hazards: BTreeMap<(i32, i32), Vec<ActiveTileHazard>>,
+    pub prop_hp: BTreeMap<u32, i32>,
+    pub last_hazard_tick: u64,
     pub doors: BTreeMap<u32, DoorState>,
     pub portals: Vec<ZonePortal>,
     pub sub_regions: Vec<SubRegionBox>,
@@ -510,8 +601,12 @@ pub struct GameState {
     pub ground_items: Vec<GroundItem>,
     pub props: Vec<DungeonPropPlacement>,
     pub decals: BTreeMap<(i32, i32), DecalKind>,
+    pub tile_hazards: BTreeMap<(i32, i32), Vec<ActiveTileHazard>>,
+    pub prop_hp: BTreeMap<u32, i32>,
+    pub last_hazard_tick: u64,
     pub doors: BTreeMap<u32, DoorState>,
     pub world_flags: BTreeSet<String>,
+    pub burned_obstacle_ids: BTreeSet<String>,
     pub village_bounty_gold: u32,
     pub village_stolen_item_ids: Vec<u64>,
     pub village_stolen_item_origins: BTreeMap<u64, (i32, i32)>,
@@ -598,8 +693,12 @@ impl GameState {
             ground_items: slice.ground_items,
             props: slice.props,
             decals: BTreeMap::new(),
+            tile_hazards: BTreeMap::new(),
+            prop_hp: BTreeMap::new(),
+            last_hazard_tick: 0,
             doors: BTreeMap::new(),
             world_flags: BTreeSet::new(),
+            burned_obstacle_ids: BTreeSet::new(),
             telemetry: PlaythroughTelemetry::default(),
             victory: None,
             portals: Self::keep_return_portals((0, 0)),
@@ -622,10 +721,18 @@ impl GameState {
         Ok(state)
     }
 
+    /// Starts a new Campaign Village with a Level 1 blank-canvas character (all 6 skills at baseline).
     pub fn new_village(seed: u64, reg: &ContentRegistry) -> Result<Self, String> {
-        let c = &reg.dungeon.ability_allocation;
-        let alloc = AbilityAllocation::new(c.default_strength, c.default_charisma, c.default_stealth);
-        Self::new_village_with_loadout(seed, alloc, &[], reg)
+        Self::new_village_level1(seed, &[], reg)
+    }
+
+    /// Starts a new Campaign Village with a Level 1 blank-canvas character and optional 1-2 starter weapons.
+    pub fn new_village_level1(
+        seed: u64,
+        starting_weapons: &[String],
+        reg: &ContentRegistry,
+    ) -> Result<Self, String> {
+        Self::new_village_inner(seed, None, starting_weapons, reg)
     }
 
     pub fn new_village_with_allocation(
@@ -641,6 +748,17 @@ impl GameState {
         archetype: Option<&str>,
         reg: &ContentRegistry,
     ) -> Result<Self, String> {
+        if archetype.is_none() || archetype == Some("level_1") || archetype == Some("blank_canvas") {
+            return Self::new_village_level1(seed, &[], reg);
+        }
+        if let Some(arch_id) = archetype {
+            if reg.magic.starting_archetype(arch_id).is_some() {
+                let mut state = Self::new_village_level1(seed, &[], reg)?;
+                state.apply_starting_archetype_if_known(arch_id, reg)?;
+                state.recompute_fov();
+                return Ok(state);
+            }
+        }
         let alloc = Self::parse_alloc_key(archetype, reg)?;
         Self::new_village_with_loadout(seed, alloc, &[], reg)
     }
@@ -648,6 +766,15 @@ impl GameState {
     pub fn new_village_with_loadout(
         seed: u64,
         alloc: AbilityAllocation,
+        starting_weapons: &[String],
+        reg: &ContentRegistry,
+    ) -> Result<Self, String> {
+        Self::new_village_inner(seed, Some(alloc), starting_weapons, reg)
+    }
+
+    fn new_village_inner(
+        seed: u64,
+        alloc: Option<AbilityAllocation>,
         starting_weapons: &[String],
         reg: &ContentRegistry,
     ) -> Result<Self, String> {
@@ -676,7 +803,7 @@ impl GameState {
             zone_id: ZoneId::Village,
             run_origin: ZoneId::Village,
             archetype_id: village.archetype_id,
-            ability_allocation: Some(village.ability_allocation),
+            ability_allocation: village.ability_allocation,
             starting_weapons: village.starting_weapons,
             region: RegionMeta {
                 region_id: reg.village_gen.region_id.clone(),
@@ -692,8 +819,12 @@ impl GameState {
             ground_items: village.slice.ground_items,
             props: village.slice.props,
             decals: BTreeMap::new(),
+            tile_hazards: BTreeMap::new(),
+            prop_hp: BTreeMap::new(),
+            last_hazard_tick: 0,
             doors: village.doors,
             world_flags: BTreeSet::new(),
+            burned_obstacle_ids: BTreeSet::new(),
             telemetry: PlaythroughTelemetry::default(),
             victory: None,
             portals: village.portals,
@@ -750,8 +881,12 @@ impl GameState {
             ground_items: slice.ground_items,
             props: slice.props,
             decals: BTreeMap::new(),
+            tile_hazards: BTreeMap::new(),
+            prop_hp: BTreeMap::new(),
+            last_hazard_tick: 0,
             doors: BTreeMap::new(),
             world_flags: BTreeSet::new(),
+            burned_obstacle_ids: BTreeSet::new(),
             telemetry: PlaythroughTelemetry::default(),
             victory: None,
             portals: Vec::new(),
@@ -848,8 +983,12 @@ impl GameState {
             ground_items: chunk.slice.ground_items,
             props: chunk.slice.props,
             decals: BTreeMap::new(),
+            tile_hazards: BTreeMap::new(),
+            prop_hp: BTreeMap::new(),
+            last_hazard_tick: 0,
             doors: BTreeMap::new(),
             world_flags: BTreeSet::new(),
+            burned_obstacle_ids: BTreeSet::new(),
             telemetry: PlaythroughTelemetry::default(),
             victory: None,
             portals: chunk.portals,
@@ -873,6 +1012,15 @@ impl GameState {
         Ok(state)
     }
 
+    /// Starts a standalone Ironcrown Keep dungeon with a Level 1 blank-canvas character.
+    pub fn new_dungeon_level1(
+        seed: u64,
+        starting_weapons: &[String],
+        reg: &ContentRegistry,
+    ) -> Result<Self, String> {
+        Self::new_dungeon_inner(seed, None, starting_weapons, reg)
+    }
+
     pub fn new_dungeon_with_allocation(
         seed: u64,
         alloc: AbilityAllocation,
@@ -884,6 +1032,15 @@ impl GameState {
     pub fn new_dungeon_with_loadout(
         seed: u64,
         alloc: AbilityAllocation,
+        starting_weapons: &[String],
+        reg: &ContentRegistry,
+    ) -> Result<Self, String> {
+        Self::new_dungeon_inner(seed, Some(alloc), starting_weapons, reg)
+    }
+
+    fn new_dungeon_inner(
+        seed: u64,
+        alloc: Option<AbilityAllocation>,
         starting_weapons: &[String],
         reg: &ContentRegistry,
     ) -> Result<Self, String> {
@@ -911,7 +1068,7 @@ impl GameState {
             zone_id: ZoneId::Dungeon,
             run_origin: ZoneId::Dungeon,
             archetype_id: dungeon.archetype_id,
-            ability_allocation: Some(dungeon.ability_allocation),
+            ability_allocation: dungeon.ability_allocation,
             starting_weapons: dungeon.starting_weapons,
             region: RegionMeta {
                 region_id: reg.dungeon.id.clone(),
@@ -927,8 +1084,12 @@ impl GameState {
             ground_items: dungeon.slice.ground_items,
             props: dungeon.slice.props,
             decals: BTreeMap::new(),
+            tile_hazards: BTreeMap::new(),
+            prop_hp: BTreeMap::new(),
+            last_hazard_tick: 0,
             doors: dungeon.doors,
             world_flags: BTreeSet::new(),
+            burned_obstacle_ids: BTreeSet::new(),
             telemetry: PlaythroughTelemetry::default(),
             victory: None,
             portals: Self::dungeon_return_portals((0, 0), &reg.village_gen.return_portal_label),
@@ -977,12 +1138,48 @@ impl GameState {
         }
     }
 
-    /// Creates a dungeon state using the configured default ability allocation (or parses `"alloc_S_C_T"`).
+    /// Applies a data-driven `StartingArchetypeDef` from `data/magic.toml` if `arch_id` matches.
+    pub fn apply_starting_archetype_if_known(
+        &mut self,
+        arch_id: &str,
+        reg: &ContentRegistry,
+    ) -> Result<bool, String> {
+        let Some(arch) = reg.magic.starting_archetype(arch_id) else {
+            return Ok(false);
+        };
+        let Some(p_idx) = self.player_idx() else {
+            return Err("No player actor in state".to_string());
+        };
+        let mut next_item_id = self.next_item_id;
+        self.actors[p_idx].apply_starting_archetype(arch, &mut next_item_id, reg)?;
+        self.next_item_id = next_item_id;
+        self.archetype_id = arch.id.clone();
+        self.ability_allocation = None;
+        if !arch.allow_starter_weapons {
+            self.starting_weapons.clear();
+        }
+        Ok(true)
+    }
+
+    /// Creates a dungeon state. Passing `None` or `Some("level_1")` starts a blank-canvas Level 1
+    /// character; passing a data-driven starting archetype ID (e.g. `"arcane_pyromancer"`) applies
+    /// that archetype; passing `Some("alloc_S_C_T")` applies that explicit ability allocation.
     pub fn new_dungeon(
         seed: u64,
         archetype: Option<&str>,
         reg: &ContentRegistry,
     ) -> Result<Self, String> {
+        if archetype.is_none() || archetype == Some("level_1") || archetype == Some("blank_canvas") {
+            return Self::new_dungeon_level1(seed, &[], reg);
+        }
+        if let Some(arch_id) = archetype {
+            if reg.magic.starting_archetype(arch_id).is_some() {
+                let mut state = Self::new_dungeon_level1(seed, &[], reg)?;
+                state.apply_starting_archetype_if_known(arch_id, reg)?;
+                state.recompute_fov();
+                return Ok(state);
+            }
+        }
         let alloc = Self::parse_alloc_key(archetype, reg)?;
         Self::new_dungeon_with_allocation(seed, alloc, reg)
     }
@@ -1479,6 +1676,9 @@ impl GameState {
                         ground_items: slice.ground_items,
                         props: slice.props,
                         decals: BTreeMap::new(),
+                        tile_hazards: BTreeMap::new(),
+                        prop_hp: BTreeMap::new(),
+                        last_hazard_tick: 0,
                         doors: BTreeMap::new(),
                         portals: Self::keep_return_portals(self.known_village_return_spawn()),
                         sub_regions: Vec::new(),
@@ -1487,18 +1687,10 @@ impl GameState {
                     }
                 }
                 ZoneId::Village => {
-                    let alloc = self.ability_allocation.unwrap_or_else(|| {
-                        let c = &reg.dungeon.ability_allocation;
-                        AbilityAllocation::new(
-                            c.default_strength,
-                            c.default_charisma,
-                            c.default_stealth,
-                        )
-                    });
                     let village = crate::village_gen::generate_campaign_village(
                         self.seed,
                         reg,
-                        alloc,
+                        self.ability_allocation,
                         &[],
                         &mut self.next_actor_id,
                         &mut self.next_item_id,
@@ -1524,6 +1716,9 @@ impl GameState {
                         ground_items: village.slice.ground_items,
                         props: village.slice.props,
                         decals: BTreeMap::new(),
+                        tile_hazards: BTreeMap::new(),
+                        prop_hp: BTreeMap::new(),
+                        last_hazard_tick: 0,
                         doors: village.doors,
                         portals: village.portals,
                         sub_regions: village.sub_regions,
@@ -1552,6 +1747,9 @@ impl GameState {
                         ground_items: slice.ground_items,
                         props: slice.props,
                         decals: BTreeMap::new(),
+                        tile_hazards: BTreeMap::new(),
+                        prop_hp: BTreeMap::new(),
+                        last_hazard_tick: 0,
                         doors: BTreeMap::new(),
                         portals: Vec::new(),
                         sub_regions: Vec::new(),
@@ -1563,17 +1761,9 @@ impl GameState {
                     return Err("Use transition_to_macro_cell for World navigation".to_string());
                 }
                 ZoneId::Dungeon => {
-                    let alloc = self.ability_allocation.unwrap_or_else(|| {
-                        let c = &reg.dungeon.ability_allocation;
-                        AbilityAllocation::new(
-                            c.default_strength,
-                            c.default_charisma,
-                            c.default_stealth,
-                        )
-                    });
                     let dungeon = generate_dungeon_from_config(
                         reg,
-                        alloc,
+                        self.ability_allocation,
                         &[],
                         &mut self.next_actor_id,
                         &mut self.next_item_id,
@@ -1599,6 +1789,9 @@ impl GameState {
                         ground_items: dungeon.slice.ground_items,
                         props: dungeon.slice.props,
                         decals: BTreeMap::new(),
+                        tile_hazards: BTreeMap::new(),
+                        prop_hp: BTreeMap::new(),
+                        last_hazard_tick: 0,
                         doors: dungeon.doors,
                         portals: Self::dungeon_return_portals(
                             self.known_village_return_spawn(),
@@ -1649,6 +1842,9 @@ impl GameState {
             ground_items: std::mem::take(&mut self.ground_items),
             props: std::mem::take(&mut self.props),
             decals: std::mem::take(&mut self.decals),
+            tile_hazards: std::mem::take(&mut self.tile_hazards),
+            prop_hp: std::mem::take(&mut self.prop_hp),
+            last_hazard_tick: self.last_hazard_tick,
             doors: std::mem::take(&mut self.doors),
             portals: std::mem::take(&mut self.portals),
             sub_regions: std::mem::take(&mut self.sub_regions),
@@ -1749,6 +1945,9 @@ impl GameState {
         self.ground_items = incoming.ground_items;
         self.props = incoming.props;
         self.decals = incoming.decals;
+        self.tile_hazards = incoming.tile_hazards;
+        self.prop_hp = incoming.prop_hp;
+        self.last_hazard_tick = incoming.last_hazard_tick.max(self.world_tick);
         self.doors = incoming.doors;
         self.portals = incoming.portals;
         self.sub_regions = incoming.sub_regions;
@@ -1823,6 +2022,9 @@ impl GameState {
                 ground_items: chunk.slice.ground_items,
                 props: chunk.slice.props,
                 decals: BTreeMap::new(),
+                tile_hazards: BTreeMap::new(),
+                prop_hp: BTreeMap::new(),
+                last_hazard_tick: 0,
                 doors: BTreeMap::new(),
                 portals: chunk.portals,
                 sub_regions: chunk.sub_regions,
@@ -1845,6 +2047,9 @@ impl GameState {
             ground_items: std::mem::take(&mut self.ground_items),
             props: std::mem::take(&mut self.props),
             decals: std::mem::take(&mut self.decals),
+            tile_hazards: std::mem::take(&mut self.tile_hazards),
+            prop_hp: std::mem::take(&mut self.prop_hp),
+            last_hazard_tick: self.last_hazard_tick,
             doors: std::mem::take(&mut self.doors),
             portals: std::mem::take(&mut self.portals),
             sub_regions: std::mem::take(&mut self.sub_regions),
@@ -1868,6 +2073,9 @@ impl GameState {
         self.ground_items = incoming.ground_items;
         self.props = incoming.props;
         self.decals = incoming.decals;
+        self.tile_hazards = incoming.tile_hazards;
+        self.prop_hp = incoming.prop_hp;
+        self.last_hazard_tick = incoming.last_hazard_tick.max(self.world_tick);
         self.doors = incoming.doors;
         self.portals = incoming.portals;
         self.sub_regions = incoming.sub_regions;
@@ -2180,6 +2388,23 @@ pub fn step_action(
         events.push(GameEvent::Info {
             tick: now,
             message: "Finish or close the conversation first.".into(),
+        });
+        return events;
+    }
+
+    // While actively holding an open magical rift, lock stance to channeling actions.
+    if state.actors[p_idx].channeling.is_some()
+        && !matches!(
+            action,
+            PlayerAction::FeedSpell
+                | PlayerAction::ReleaseSpell
+                | PlayerAction::CancelSpell
+                | PlayerAction::CloseDialogue
+        )
+    {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "You are channeling an open rift — Feed, Release, or Cancel it first.".into(),
         });
         return events;
     }
@@ -2528,6 +2753,30 @@ pub fn step_action(
                 });
             }
             if delta_t > 0 {
+                // Bethesda-style Stealth XP: sneaking near an unaware/suspicious hostile (anti-cheese throttled)
+                if state.actors[p_idx].stealth_active
+                    && now >= state.actors[p_idx].last_stealth_xp_tick.saturating_add(60)
+                {
+                    let cur_fp = state.actors[p_idx].footprint;
+                    let near_hostile = state.actors.iter().any(|a| {
+                        !a.is_player
+                            && a.is_alive()
+                            && a.disposition == Disposition::Hostile
+                            && a.alert_state != AlertState::Alerted
+                            && a.footprint.edge_distance(cur_fp) <= 12
+                    });
+                    if near_hostile {
+                        state.actors[p_idx].last_stealth_xp_tick = now;
+                        award_player_skill_xp(
+                            state,
+                            reg,
+                            SkillKind::Stealth,
+                            reg.progression.xp_stealth_near_hostile_step,
+                            now,
+                            &mut events,
+                        );
+                    }
+                }
                 state.active_dialogue = None;
                 state.update_frontier_region_name();
                 let cur_fp = state.actors[p_idx].footprint;
@@ -2886,12 +3135,7 @@ pub fn step_action(
         PlayerAction::EquipItem { instance_id, slot } => {
             if let Some(placed) = state.actors[p_idx].inventory.get_item(instance_id).cloned() {
                 let item = placed.item;
-                if let Err(msg) = check_min_strength(&state.actors[p_idx], &item, reg) {
-                    events.push(GameEvent::Info {
-                        tick: now,
-                        message: msg,
-                    });
-                } else if let Err(msg) = Equipment::validate_for_anatomy(
+                if let Err(msg) = Equipment::validate_for_anatomy(
                     &item,
                     None,
                     &state.actors[p_idx].available_zones,
@@ -3124,12 +3368,7 @@ pub fn step_action(
                 .or_else(|| ground_pos.map(|pos| state.ground_items[pos].item.clone()));
 
             if let Some(mut item) = candidate {
-                if let Err(msg) = check_min_strength(&state.actors[p_idx], &item, reg) {
-                    events.push(GameEvent::Info {
-                        tick: now,
-                        message: msg,
-                    });
-                } else if let Err(msg) = Equipment::validate_for_anatomy(
+                if let Err(msg) = Equipment::validate_for_anatomy(
                     &item,
                     target_slot,
                     &state.actors[p_idx].available_zones,
@@ -3536,6 +3775,30 @@ pub fn step_action(
                 }
             }
         }
+        PlayerAction::OpenSpell {
+            spell_id,
+            target_x,
+            target_y,
+        } => {
+            delta_t = execute_open_spell(
+                state,
+                reg,
+                p_idx,
+                &spell_id,
+                target_x,
+                target_y,
+                &mut events,
+            );
+        }
+        PlayerAction::FeedSpell => {
+            delta_t = execute_feed_spell(state, reg, p_idx, &mut events);
+        }
+        PlayerAction::ReleaseSpell => {
+            delta_t = execute_release_spell(state, reg, p_idx, &mut events);
+        }
+        PlayerAction::CancelSpell => {
+            delta_t = execute_cancel_spell(state, reg, p_idx, &mut events);
+        }
         PlayerAction::Rest => {
             if !state.can_player_rest() {
                 events.push(GameEvent::Info {
@@ -3615,8 +3878,9 @@ pub fn step_action(
                 state.world_tick = ev_tick;
             }
 
-            // Advance continuous status effects up to state.world_tick
+            // Advance continuous status effects & tile hazards up to state.world_tick
             advance_actor_statuses(state, reg, act_idx, state.world_tick, &mut events);
+            advance_tile_hazards(state, reg, state.world_tick, &mut events);
             let Some(cur_p_idx) = state.player_idx() else {
                 break;
             };
@@ -3747,6 +4011,7 @@ pub fn step_action(
                     }
                 }
             }
+            advance_tile_hazards(state, reg, state.world_tick, &mut events);
             let mut ids: Vec<u64> = state
                 .actors
                 .iter()
@@ -4123,21 +4388,47 @@ pub fn merchant_catalog_items<'a>(
     out
 }
 
-fn check_min_strength(
-    actor: &Actor,
-    item: &ItemInstance,
+/// Awards Bethesda-style use-based XP to the player's skill and emits `SkillIncreased` / `LevelUp` events.
+fn award_player_skill_xp(
+    state: &mut GameState,
     reg: &ContentRegistry,
-) -> Result<(), String> {
-    let req = item.min_strength(reg);
-    if req > 0 && actor.raw_strength < req {
-        return Err(format!(
-            "{} requires Strength {} (you have {}).",
-            item.display_name(reg),
-            req,
-            actor.raw_strength
-        ));
+    skill: SkillKind,
+    amount: u32,
+    tick: u64,
+    events: &mut Vec<GameEvent>,
+) {
+    let Some(p_idx) = state.player_idx() else {
+        return;
+    };
+    let (skill_ups, level_ups) = state.actors[p_idx].award_skill_xp(skill, amount, reg);
+    for new_lvl in skill_ups {
+        events.push(GameEvent::SkillIncreased {
+            tick,
+            skill,
+            new_level: new_lvl,
+        });
+        events.push(GameEvent::Info {
+            tick,
+            message: format!("{} increased to {}!", skill.label(), new_lvl),
+        });
     }
-    Ok(())
+    for new_char_lvl in level_ups {
+        let max_hp = state.actors[p_idx].max_hp;
+        let max_stm = state.actors[p_idx].max_stamina;
+        events.push(GameEvent::LevelUp {
+            tick,
+            new_level: new_char_lvl,
+            max_hp,
+            max_stamina: max_stm,
+        });
+        events.push(GameEvent::Info {
+            tick,
+            message: format!(
+                "Level Up! Reached Level {} (Max HP {}, Max Stamina {}).",
+                new_char_lvl, max_hp, max_stm
+            ),
+        });
+    }
 }
 
 /// Checks if any visual witness (the owner or a property-watching guard) spots the player
@@ -4378,6 +4669,16 @@ fn execute_buy_item(
         tick: now,
         message: format!("Bought {item_name} for {price}g ({gold_remaining}g left)."),
     });
+    if state.actors[p_idx].trade_xp_items.insert(item_id) {
+        award_player_skill_xp(
+            state,
+            reg,
+            SkillKind::Persuasion,
+            reg.progression.xp_persuasion_trade,
+            now,
+            events,
+        );
+    }
 }
 
 fn execute_sell_item(
@@ -4461,6 +4762,16 @@ fn execute_sell_item(
         price,
         gold_remaining,
     });
+    if state.actors[p_idx].trade_xp_items.insert(item_id) {
+        award_player_skill_xp(
+            state,
+            reg,
+            SkillKind::Persuasion,
+            reg.progression.xp_persuasion_trade,
+            now,
+            events,
+        );
+    }
     events.push(GameEvent::Info {
         tick: now,
         message: format!("Sold {item_name} for {price}g ({gold_remaining}g total)."),
@@ -4638,7 +4949,10 @@ fn execute_shoot_prop(
     let stance = state.actors[p_idx].stance_def(reg).cloned();
     let stam_cost = ((weapon.stamina_cost as f32)
         * stance.as_ref().map(|s| s.stamina_mult).unwrap_or(1.0)
-        + state.actors[p_idx].equipment.stamina_penalty(reg) as f32)
+        + state.actors[p_idx].equipment.stamina_penalty_with_skill(
+            state.actors[p_idx].skill_value(SkillKind::BlockArmour, reg),
+            reg,
+        ) as f32)
         .round() as i32;
     if state.actors[p_idx].stamina < stam_cost {
         events.push(GameEvent::Info {
@@ -4688,6 +5002,14 @@ fn execute_shoot_prop(
     } else {
         false
     };
+    let (eff_noise_radius, eff_volume) = if newly_extinguished {
+        (
+            reg.progression.brazier_extinguish_noise_radius,
+            reg.progression.brazier_extinguish_noise_volume,
+        )
+    } else {
+        (noise_radius, volume)
+    };
 
     events.push(GameEvent::Info {
         tick: now,
@@ -4705,11 +5027,30 @@ fn execute_shoot_prop(
         tile_model_id,
         label,
         extinguished: newly_extinguished,
-        noise_radius,
-        volume,
+        noise_radius: eff_noise_radius,
+        volume: eff_volume,
     });
 
-    emit_distraction_noise(state, prop_fp, noise_radius, volume, events);
+    if newly_extinguished {
+        let near_hostile = state.actors.iter().any(|a| {
+            !a.is_player
+                && a.is_alive()
+                && a.disposition == Disposition::Hostile
+                && a.footprint.edge_distance(prop_fp) <= 14
+        });
+        if near_hostile {
+            award_player_skill_xp(
+                state,
+                reg,
+                SkillKind::Stealth,
+                reg.progression.xp_stealth_extinguish_near_hostile,
+                now,
+                events,
+            );
+        }
+    }
+
+    emit_distraction_noise(state, prop_fp, eff_noise_radius, eff_volume, events);
 
     let shot_ticks = state.actors[p_idx].scale_ticks(weapon.attack_ticks, 1.0, reg);
     record_actor_action(
@@ -4796,6 +5137,14 @@ fn execute_pick_lock(
         tick: now,
         door_id: id,
     });
+    award_player_skill_xp(
+        state,
+        reg,
+        SkillKind::Stealth,
+        reg.progression.xp_stealth_lockpick,
+        now,
+        events,
+    );
     let fps = state.living_footprints();
     if let Ok(open) = state.grid.toggle_linked_door(id, &fps) {
         events.push(GameEvent::DoorToggled {
@@ -5092,7 +5441,10 @@ fn execute_player_attack(
     let stance = state.actors[p_idx].stance_def(reg).cloned();
     let stam_cost = ((weapon.stamina_cost as f32)
         * stance.as_ref().map(|s| s.stamina_mult).unwrap_or(1.0)
-        + state.actors[p_idx].equipment.stamina_penalty(reg) as f32)
+        + state.actors[p_idx].equipment.stamina_penalty_with_skill(
+            state.actors[p_idx].skill_value(SkillKind::BlockArmour, reg),
+            reg,
+        ) as f32)
         .round() as i32;
 
     if state.actors[p_idx].stamina < stam_cost {
@@ -5732,6 +6084,18 @@ fn resolve_pending_attack(
             }
         }
 
+        let xp_was_backstab = outcome.backstab;
+        let xp_was_interrupted = outcome.interrupted;
+        let xp_was_parried = outcome.parried;
+        let xp_was_blocked = outcome.blocked;
+        let xp_armour_absorb = outcome.armour.as_ref().map(|a| {
+            let abs = a.absorbed_slash + a.absorbed_pierce + a.absorbed_blunt;
+            (abs, a.armour_class)
+        });
+        let xp_def_is_player = state.actors[def_idx].is_player;
+        let xp_def_killed = !state.actors[def_idx].is_alive();
+        let xp_total_dmg = outcome.total_damage;
+
         if attacker_snapshot.is_player {
             state.telemetry.damage_dealt += outcome.total_damage;
         }
@@ -5747,6 +6111,79 @@ fn resolve_pending_attack(
             outcome,
             is_ranged: weapon.is_ranged,
         });
+
+        // Bethesda-style combat XP awards
+        if attacker_snapshot.is_player && !xp_def_is_player && xp_total_dmg > 0 {
+            let (skill, mut amt) = if weapon.is_ranged {
+                (SkillKind::Ranged, reg.progression.xp_ranged_hit)
+            } else {
+                (SkillKind::Melee, reg.progression.xp_melee_hit)
+            };
+            if xp_def_killed {
+                amt += if weapon.is_ranged {
+                    reg.progression.xp_ranged_kill_bonus
+                } else {
+                    reg.progression.xp_melee_kill_bonus
+                };
+            }
+            if xp_was_interrupted {
+                amt += if weapon.is_ranged {
+                    reg.progression.xp_ranged_interrupt_bonus
+                } else {
+                    reg.progression.xp_melee_interrupt_bonus
+                };
+            }
+            award_player_skill_xp(state, reg, skill, amt, now, events);
+            if xp_was_backstab {
+                award_player_skill_xp(
+                    state,
+                    reg,
+                    SkillKind::Stealth,
+                    reg.progression.xp_stealth_backstab,
+                    now,
+                    events,
+                );
+            }
+        }
+        if xp_def_is_player && !attacker_snapshot.is_player {
+            if xp_was_parried {
+                award_player_skill_xp(
+                    state,
+                    reg,
+                    SkillKind::BlockArmour,
+                    reg.progression.xp_parry_hit,
+                    now,
+                    events,
+                );
+                award_player_skill_xp(
+                    state,
+                    reg,
+                    SkillKind::Melee,
+                    reg.progression.xp_melee_hit / 2,
+                    now,
+                    events,
+                );
+            } else if xp_was_blocked {
+                award_player_skill_xp(
+                    state,
+                    reg,
+                    SkillKind::BlockArmour,
+                    reg.progression.xp_block_hit,
+                    now,
+                    events,
+                );
+            }
+            if let Some((abs, cls)) = xp_armour_absorb {
+                if abs > 0.5 {
+                    let amt = if matches!(cls, crate::items::ArmourClass::Mail | crate::items::ArmourClass::Plate) {
+                        reg.progression.xp_armour_absorb_heavy
+                    } else {
+                        reg.progression.xp_armour_absorb_light
+                    };
+                    award_player_skill_xp(state, reg, SkillKind::BlockArmour, amt, now, events);
+                }
+            }
+        }
         if let Some(open_ticks) = parry_open_ticks {
             events.push(GameEvent::Info {
                 tick: now,
@@ -5759,6 +6196,10 @@ fn resolve_pending_attack(
         if let Some(msg) = interrupted_msg {
             // Avoid duplicating AttackResolved in the combat log; keep message only if useful for tests/telemetry
             let _ = msg;
+        }
+
+        if xp_total_dmg > 0 && state.actors[def_idx].is_alive() {
+            check_overchannel_interrupt_detonation(state, reg, def_idx, xp_total_dmg, now, events);
         }
 
         if !state.actors[def_idx].is_alive() {
@@ -6803,6 +7244,15 @@ fn run_single_ai_step(
 
                 let impact_force = outcome.impact_force;
                 let hit_zone = outcome.hit_zone;
+                let tel_def_is_player = state.actors[def_idx].is_player;
+                let tel_was_parried = outcome.parried;
+                let tel_was_blocked = outcome.blocked;
+                let tel_was_grazed = outcome.grazed;
+                let tel_armour_absorb = outcome.armour.as_ref().map(|a| {
+                    let abs = a.absorbed_slash + a.absorbed_pierce + a.absorbed_blunt;
+                    (abs, a.armour_class)
+                });
+                let tel_total_dmg = outcome.total_damage;
                 events.push(GameEvent::AttackResolved {
                     tick: now,
                     attacker_id,
@@ -6815,6 +7265,67 @@ fn run_single_ai_step(
                     outcome,
                     is_ranged: false,
                 });
+                if tel_total_dmg > 0 && state.actors[def_idx].is_alive() {
+                    check_overchannel_interrupt_detonation(
+                        state,
+                        reg,
+                        def_idx,
+                        tel_total_dmg,
+                        now,
+                        events,
+                    );
+                }
+                if tel_def_is_player {
+                    if tel_was_parried {
+                        award_player_skill_xp(
+                            state,
+                            reg,
+                            SkillKind::BlockArmour,
+                            reg.progression.xp_parry_hit,
+                            now,
+                            events,
+                        );
+                    } else if tel_was_blocked {
+                        award_player_skill_xp(
+                            state,
+                            reg,
+                            SkillKind::BlockArmour,
+                            reg.progression.xp_block_hit,
+                            now,
+                            events,
+                        );
+                    }
+                    if tel_was_grazed {
+                        award_player_skill_xp(
+                            state,
+                            reg,
+                            SkillKind::Dodge,
+                            reg.progression.xp_dodge_telegraph_graze,
+                            now,
+                            events,
+                        );
+                    }
+                    if let Some((abs, cls)) = tel_armour_absorb {
+                        if abs > 0.5 {
+                            let amt = if matches!(
+                                cls,
+                                crate::items::ArmourClass::Mail | crate::items::ArmourClass::Plate
+                            ) {
+                                reg.progression.xp_armour_absorb_heavy
+                            } else {
+                                reg.progression.xp_armour_absorb_light
+                            };
+                            award_player_skill_xp(
+                                state,
+                                reg,
+                                SkillKind::BlockArmour,
+                                amt,
+                                now,
+                                events,
+                            );
+                        }
+                    }
+                }
 
                 if !state.actors[def_idx].is_alive() && state.actors[def_idx].death_info.is_none() {
                     let cur_fp = state.actors[def_idx].footprint;
@@ -6834,6 +7345,29 @@ fn run_single_ai_step(
         if tel.shape == "slam" || tel.shape.is_empty() {
             for &(tx, ty) in &tel.target_tiles {
                 state.decals.insert((tx, ty), DecalKind::Scorch);
+            }
+        }
+        // Bethesda-style Dodge XP: player actively sidestepped cleanly out of a nearby telegraphed strike
+        if let Some(cur_p) = state.player() {
+            if cur_p.is_alive() {
+                let pfp = cur_p.footprint;
+                let overlapped_tel = tel.target_tiles.iter().any(|&(tx, ty)| pfp.contains(tx, ty));
+                if !overlapped_tel {
+                    let near_tel = tel
+                        .target_tiles
+                        .iter()
+                        .any(|&(tx, ty)| pfp.edge_distance(Footprint::new(tx, ty, 1, 1)) <= 3);
+                    if near_tel {
+                        award_player_skill_xp(
+                            state,
+                            reg,
+                            SkillKind::Dodge,
+                            reg.progression.xp_dodge_telegraph_full,
+                            now,
+                            events,
+                        );
+                    }
+                }
             }
         }
         events.push(GameEvent::TelegraphExecuted {
@@ -7995,6 +8529,9 @@ pub fn is_tile_in_shadow_with_props(
     x: i32,
     y: i32,
 ) -> bool {
+    if grid.is_dynamically_lit(x, y) {
+        return false;
+    }
     if grid.is_shadow(x, y) {
         return true;
     }
@@ -8051,6 +8588,20 @@ pub fn can_enemy_see_player_with_props(
     if !has_line_of_sight(grid, enemy.footprint, player.footprint) {
         return false;
     }
+    // Smoke / opaque hazard covering the player obscures vision at range > 1.
+    if dist > 1
+        && player
+            .footprint
+            .tiles()
+            .into_iter()
+            .all(|(tx, ty)| grid.is_opaque_hazard(tx, ty))
+    {
+        return false;
+    }
+    // Channeling an open bright rift immediately exposes the caster in dark rooms.
+    if player.channeling.is_some() && player.channeling_light_radius(reg) > 0.0 {
+        return is_in_vision_cone(grid, enemy, player.footprint, enemy.vision_radius) || dist <= 4;
+    }
     if !player.stealth_active {
         return is_in_vision_cone(grid, enemy, player.footprint, enemy.vision_radius) || dist <= 4;
     }
@@ -8064,8 +8615,14 @@ pub fn can_enemy_see_player_with_props(
         is_footprint_in_shadow_with_props(grid, props, player.footprint)
     };
     let eff_stealth = player.effective_stealth(in_shadow, reg);
-    let spot_dist = (enemy.vision_radius as i32
-        - (eff_stealth - enemy.perception_skill as i32).max(0) / 8)
+    let shadow_cut = if in_shadow {
+        reg.progression.shadow_base_vision_reduction
+    } else {
+        0
+    };
+    let skill_cut = (eff_stealth - enemy.perception_skill as i32).max(0)
+        / reg.progression.stealth_spot_divisor.max(1);
+    let spot_dist = (enemy.vision_radius as i32 - shadow_cut - skill_cut)
         .clamp(2, enemy.vision_radius as i32) as u32;
     is_in_vision_cone(grid, enemy, player.footprint, spot_dist)
 }
@@ -8104,9 +8661,11 @@ pub fn compute_enemy_vision_cone_with_props(
             } else {
                 is_tile_in_shadow_with_props(grid, props, x, y)
             };
-            let eff = (player_eff_stealth_lit + if in_shadow { 20 } else { 0 }).max(0);
+            let eff = (player_eff_stealth_lit + if in_shadow { 25 } else { 0 }).max(0);
             let max_d = if player_sneaking {
-                (enemy.vision_radius as i32 - (eff - enemy.perception_skill as i32).max(0) / 8)
+                let shadow_cut = if in_shadow { 2 } else { 0 };
+                let skill_cut = (eff - enemy.perception_skill as i32).max(0) / 5;
+                (enemy.vision_radius as i32 - shadow_cut - skill_cut)
                     .clamp(2, enemy.vision_radius as i32) as u32
             } else {
                 enemy.vision_radius
@@ -8954,6 +9513,18 @@ fn handle_dialogue_reply(
             dc: eff_dc,
             succeeded,
         });
+        let xp_key = format!("{}:{}:{}", active.dialogue_id, active.node_id, choice_id);
+        if state.actors[p_idx]
+            .awarded_dialogue_xp_nodes
+            .insert(xp_key)
+        {
+            let amt = if succeeded {
+                reg.progression.xp_persuasion_check_pass
+            } else {
+                reg.progression.xp_persuasion_check_attempt
+            };
+            award_player_skill_xp(state, reg, check.skill, amt, now, events);
+        }
         if succeeded {
             if check.skill == SkillKind::Persuasion {
                 state.telemetry.persuasions_succeeded += 1;
@@ -8974,6 +9545,20 @@ fn handle_dialogue_reply(
             })
         ) {
             state.telemetry.persuasions_succeeded += 1;
+            let xp_key = format!("{}:{}:{}", active.dialogue_id, active.node_id, choice_id);
+            if state.actors[p_idx]
+                .awarded_dialogue_xp_nodes
+                .insert(xp_key)
+            {
+                award_player_skill_xp(
+                    state,
+                    reg,
+                    SkillKind::Persuasion,
+                    reg.progression.xp_persuasion_bounty,
+                    now,
+                    events,
+                );
+            }
         }
         (choice.next_node, choice.effect)
     };
@@ -9068,5 +9653,1325 @@ fn notify_if_quest_item_acquired(
                 message: q.summary_ready.clone(),
             });
         }
+    }
+}
+
+// =============================================================================
+// Generic Channeled Magic & Systemic Environmental Hazards (Fire / Smoke / etc.)
+// =============================================================================
+
+fn sync_hazard_grid_caches(state: &mut GameState, reg: &ContentRegistry) {
+    let total = (state.grid.width * state.grid.height) as usize;
+    state.grid.opaque_hazard_tiles.clear();
+    state.grid.opaque_hazard_tiles.resize(total, false);
+    state.grid.dynamic_lit_tiles.clear();
+    state.grid.dynamic_lit_tiles.resize(total, false);
+
+    let mut light_sources: Vec<(i32, i32, f32)> = Vec::new();
+    for (&(x, y), list) in &state.tile_hazards {
+        let mut max_light = 0.0f32;
+        let mut opaque = false;
+        for hz in list {
+            if let Some(def) = reg.magic.hazard(&hz.hazard_id) {
+                if def.blocks_sight {
+                    opaque = true;
+                }
+                if def.light_radius > max_light {
+                    max_light = def.light_radius;
+                }
+            }
+        }
+        if opaque {
+            if let Some(idx) = state.grid.idx(x, y) {
+                state.grid.opaque_hazard_tiles[idx] = true;
+            }
+        }
+        if max_light > 0.0 {
+            light_sources.push((x, y, max_light));
+        }
+    }
+
+    // Active channeling casts a bright dynamic light pool around the caster.
+    for a in &state.actors {
+        if a.is_alive() && a.channeling.is_some() {
+            let r = a.channeling_light_radius(reg);
+            if r > 0.0 {
+                let (cx, cy) = a.footprint.center_f32();
+                light_sources.push((cx.floor() as i32, cy.floor() as i32, r));
+            }
+        }
+    }
+
+    for (lx, ly, r) in light_sources {
+        let ri = r.ceil() as i32;
+        let r_sq = r * r;
+        let min_x = (lx - ri).max(0);
+        let max_x = (lx + ri).min(state.grid.width as i32 - 1);
+        let min_y = (ly - ri).max(0);
+        let max_y = (ly + ri).min(state.grid.height as i32 - 1);
+        let src_fp = Footprint::new(lx, ly, 1, 1);
+        for ty in min_y..=max_y {
+            for tx in min_x..=max_x {
+                let dx = (tx - lx) as f32;
+                let dy = (ty - ly) as f32;
+                if dx * dx + dy * dy <= r_sq {
+                    if let Some(idx) = state.grid.idx(tx, ty) {
+                        if !state.grid.dynamic_lit_tiles[idx]
+                            && has_line_of_sight(&state.grid, src_fp, Footprint::new(tx, ty, 1, 1))
+                        {
+                            state.grid.dynamic_lit_tiles[idx] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn trigger_village_fire_hostility(
+    state: &mut GameState,
+    now: u64,
+    reason: &str,
+    unforgivable: bool,
+    events: &mut Vec<GameEvent>,
+) {
+    if state.zone_id != ZoneId::Village {
+        return;
+    }
+    let already_active = state.world_flags.contains("village_crime_active");
+    state.world_flags.insert("village_crime_active".to_string());
+    state.world_flags.insert("village_arson_crime".to_string());
+    if unforgivable {
+        state
+            .world_flags
+            .insert("village_crime_unforgivable".to_string());
+    }
+    state.village_bounty_gold = state
+        .village_bounty_gold
+        .saturating_add(if unforgivable { 80 } else { 40 })
+        .max(40);
+    if let Some(pi) = state.player_idx() {
+        state.actors[pi].stealth_active = false;
+    }
+    for a in &mut state.actors {
+        if a.is_alive() && !a.is_player && (a.watches_property || a.is_merchant || a.role == "npc_watchman")
+        {
+            a.disposition = Disposition::Hostile;
+            a.alert_state = AlertState::Alerted;
+            a.suspicious_target = None;
+            a.suspicious_wait_until_tick = 0;
+            a.challenge_until_tick = 0;
+            if a.is_merchant {
+                a.service_revoked = true;
+            }
+        }
+    }
+    if !already_active || unforgivable {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!("ALARM! {reason} Oakhaven's guards turn hostile!"),
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ignite_tile_hazard(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    x: i32,
+    y: i32,
+    hazard_id: &str,
+    base_duration: u64,
+    intensity: u8,
+    source_actor_id: Option<u64>,
+    is_player_sourced: bool,
+    now: u64,
+    events: &mut Vec<GameEvent>,
+) {
+    let Some(tk) = state.grid.get(x, y) else {
+        return;
+    };
+    if matches!(tk, TileKind::Wall | TileKind::Pillar) {
+        return;
+    }
+    let Some(hdef) = reg.magic.hazard(hazard_id) else {
+        return;
+    };
+    let mut dur = base_duration.max(100);
+    if hdef.spreads {
+        let surf_rule = reg.magic.flammability.surface_rule(state.grid.get_surface(x, y));
+        dur = ((dur as f32) * surf_rule.burn_duration_mult.max(0.25)).round() as u64;
+        dur = dur.max(100);
+        for p in &state.props {
+            if p.x == x && p.y == y {
+                if let Some(pr) = reg.magic.flammability.prop_rule(&p.tile_model_id) {
+                    dur = dur.saturating_add(pr.burn_bonus_ticks);
+                }
+            }
+        }
+    }
+
+    let entry = state.tile_hazards.entry((x, y)).or_default();
+    if let Some(existing) = entry.iter_mut().find(|h| h.hazard_id == hazard_id) {
+        existing.intensity = existing.intensity.max(intensity);
+        existing.remaining_ticks = existing.remaining_ticks.max(dur);
+        if is_player_sourced {
+            existing.is_player_sourced = true;
+            existing.source_actor_id = source_actor_id;
+        }
+    } else {
+        entry.push(ActiveTileHazard {
+            hazard_id: hazard_id.to_string(),
+            intensity,
+            remaining_ticks: dur,
+            last_pulse_tick: now,
+            last_spread_tick: now,
+            source_actor_id,
+            is_player_sourced,
+        });
+    }
+
+    if hdef.leaves_decal.as_deref() == Some("Scorch") {
+        state.decals.insert((x, y), DecalKind::Scorch);
+    }
+
+    // Recklessly igniting village buildings, doors, or flammable town props alarms the watch.
+    if is_player_sourced && hdef.is_hostile_property_damage && state.zone_id == ZoneId::Village {
+        let in_building = state.grid.get_building_id(x, y).is_some();
+        let on_door = matches!(tk, TileKind::LinkedDoor { .. });
+        let on_flammable_prop = state.props.iter().any(|p| {
+            p.x == x
+                && p.y == y
+                && reg.magic.flammability.prop_rule(&p.tile_model_id).is_some()
+        });
+        if in_building || on_door || on_flammable_prop {
+            trigger_village_fire_hostility(
+                state,
+                now,
+                "You set Oakhaven property ablaze!",
+                false,
+                events,
+            );
+        }
+    }
+}
+
+fn ignite_caster_feet_backlash(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    actor_idx: usize,
+    now: u64,
+    events: &mut Vec<GameEvent>,
+) {
+    let cfg = &reg.magic.containment;
+    if !cfg.backlash_ignite_caster_feet {
+        return;
+    }
+    let Some(hid) = cfg.backlash_hazard_id.as_deref() else {
+        return;
+    };
+    let fp = state.actors[actor_idx].footprint;
+    let aid = state.actors[actor_idx].id;
+    let is_player = state.actors[actor_idx].is_player;
+    let dur = cfg.backlash_hazard_duration_ticks.max(100);
+    let inten = cfg.backlash_hazard_intensity.max(1);
+    for (tx, ty) in fp.tiles() {
+        ignite_tile_hazard(
+            state,
+            reg,
+            tx,
+            ty,
+            hid,
+            dur,
+            inten,
+            Some(aid),
+            is_player,
+            now,
+            events,
+        );
+    }
+}
+
+fn execute_open_spell(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    p_idx: usize,
+    spell_id: &str,
+    target_x: i32,
+    target_y: i32,
+    events: &mut Vec<GameEvent>,
+) -> u64 {
+    let now = state.world_tick;
+    let Some(spell) = reg.magic.spell(spell_id) else {
+        events.push(GameEvent::Error {
+            tick: now,
+            message: format!("Unknown spell '{spell_id}'."),
+        });
+        return 0;
+    };
+    if !state.actors[p_idx].known_spells.iter().any(|s| s == spell_id) {
+        events.push(GameEvent::Error {
+            tick: now,
+            message: format!("You do not know {}.", spell.name),
+        });
+        return 0;
+    }
+    if state.actors[p_idx].channeling.is_some() {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "A rift is already open — Feed, Release, or Cancel it first.".into(),
+        });
+        return 0;
+    }
+    if !state.grid.in_bounds(target_x, target_y) {
+        events.push(GameEvent::Error {
+            tick: now,
+            message: "Target is out of bounds.".into(),
+        });
+        return 0;
+    }
+    let Some(tier1) = spell.tier_def(1) else {
+        return 0;
+    };
+    let p_fp = state.actors[p_idx].footprint;
+    if matches!(spell.shape, SpellShape::Burst) {
+        let max_range = spell.tiers.iter().map(|t| t.range).max().unwrap_or(tier1.range);
+        let dist = p_fp.edge_distance(Footprint::new(target_x, target_y, 1, 1));
+        if dist > max_range {
+            events.push(GameEvent::Info {
+                tick: now,
+                message: format!(
+                    "{} target is out of range ({dist} > {max_range} tiles).",
+                    spell.name
+                ),
+            });
+            return 0;
+        }
+        if state
+            .grid
+            .get(target_x, target_y)
+            .is_none_or(|t| matches!(t, TileKind::Wall | TileKind::Pillar))
+        {
+            events.push(GameEvent::Info {
+                tick: now,
+                message: "Cannot open a rift inside solid stone.".into(),
+            });
+            return 0;
+        }
+        if spell.requires_los
+            && !has_line_of_sight(&state.grid, p_fp, Footprint::new(target_x, target_y, 1, 1))
+        {
+            events.push(GameEvent::Info {
+                tick: now,
+                message: "No line of sight to target location.".into(),
+            });
+            return 0;
+        }
+    }
+
+    if state.actors[p_idx].stamina < spell.open_stamina {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!(
+                "Not enough stamina to open {} (need {}).",
+                spell.name, spell.open_stamina
+            ),
+        });
+        return 0;
+    }
+
+    let (cx, cy) = p_fp.center_f32();
+    let aim_dx = ((target_x as f32 + 0.5) - cx).signum() as i32;
+    let aim_dy = ((target_y as f32 + 0.5) - cy).signum() as i32;
+    let aim_dir = if aim_dx == 0 && aim_dy == 0 {
+        state.actors[p_idx].facing
+    } else {
+        (aim_dx, aim_dy)
+    };
+
+    let safe_tier = state.actors[p_idx].safe_containment_tier(reg);
+    let overchanneling = 1 > safe_tier;
+    let (backlash_dmg, backlash_stm) = compute_backlash(1, safe_tier, &reg.magic.containment);
+
+    state.actors[p_idx].stamina =
+        (state.actors[p_idx].stamina - spell.open_stamina - backlash_stm).max(0);
+    state.actors[p_idx].facing = aim_dir;
+    state.actors[p_idx].stealth_active = false;
+    state.actors[p_idx].channeling = Some(ChannelingState {
+        spell_id: spell.id.clone(),
+        tier: 1,
+        target_x,
+        target_y,
+        aim_dir,
+        opened_at_tick: now,
+        last_fed_tick: now,
+        overchannel_steps: u8::from(overchanneling),
+    });
+
+    let delta_t = state.actors[p_idx].scale_ticks(spell.open_ticks, 1.0, reg);
+    record_actor_action(
+        &mut state.actors[p_idx],
+        ActorActionKind::Channel,
+        now,
+        delta_t,
+        None,
+        Some((target_x as f32 + 0.5, target_y as f32 + 0.5)),
+    );
+
+    if backlash_dmg > 0 {
+        state.actors[p_idx].hp = (state.actors[p_idx].hp - backlash_dmg).max(0);
+        ignite_caster_feet_backlash(state, reg, p_idx, now, events);
+    }
+
+    let p_id = state.actors[p_idx].id;
+    events.push(GameEvent::SpellOpened {
+        tick: now,
+        actor_id: p_id,
+        spell_id: spell.id.clone(),
+        spell_name: spell.name.clone(),
+        tier: 1,
+        target_x,
+        target_y,
+        overchanneling,
+    });
+
+    if let Some(school) = reg.magic.school(&spell.school_id) {
+        if school.channel_noise_radius > 0 {
+            emit_noise_with_volume(
+                state,
+                p_fp,
+                school.channel_noise_radius,
+                school.channel_noise_volume,
+                events,
+            );
+        }
+    }
+
+    sync_hazard_grid_caches(state, reg);
+    if !state.actors[p_idx].is_alive() {
+        handle_actor_death(
+            state,
+            reg,
+            p_idx,
+            DeathInfo {
+                death_tick: now,
+                impact_tick: now,
+                impulse_dir: [0.0, 0.0],
+                impact_force: 0.0,
+                hit_zone: HitZone::Torso,
+                attacker_id: Some(p_id),
+                weapon_name: Some(spell.name.clone()),
+            },
+            events,
+        );
+    }
+    delta_t
+}
+
+fn execute_feed_spell(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    p_idx: usize,
+    events: &mut Vec<GameEvent>,
+) -> u64 {
+    let now = state.world_tick;
+    let Some(ch) = state.actors[p_idx].channeling.clone() else {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "No open rift to feed.".into(),
+        });
+        return 0;
+    };
+    let Some(spell) = reg.magic.spell(&ch.spell_id) else {
+        state.actors[p_idx].channeling = None;
+        return 0;
+    };
+    let max_t = spell.max_tier().min(reg.magic.containment.max_tier);
+    let next_tier = ch.tier.saturating_add(1);
+    if next_tier > max_t {
+        // Pushed past hard rupture limit -> immediate rupture detonation centered on caster!
+        let self_mult = reg.magic.containment.rupture_detonation_self_mult;
+        trigger_spell_detonation(state, reg, p_idx, "rupture", self_mult, now, events);
+        return state.actors[p_idx].scale_ticks(spell.release_ticks, 1.0, reg);
+    }
+    if state.actors[p_idx].stamina < spell.feed_stamina {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!(
+                "Not enough stamina to feed {} (need {}). Release or Cancel instead.",
+                spell.name, spell.feed_stamina
+            ),
+        });
+        return 0;
+    }
+
+    let safe_tier = state.actors[p_idx].safe_containment_tier(reg);
+    let overchanneling = next_tier > safe_tier;
+    let (backlash_dmg, backlash_stm) = compute_backlash(next_tier, safe_tier, &reg.magic.containment);
+
+    state.actors[p_idx].stamina =
+        (state.actors[p_idx].stamina - spell.feed_stamina - backlash_stm).max(0);
+    if let Some(c) = state.actors[p_idx].channeling.as_mut() {
+        c.tier = next_tier;
+        c.last_fed_tick = now;
+        if overchanneling {
+            c.overchannel_steps = c.overchannel_steps.saturating_add(1);
+        }
+    }
+
+    let delta_t = state.actors[p_idx].scale_ticks(spell.feed_ticks, 1.0, reg);
+    record_actor_action(
+        &mut state.actors[p_idx],
+        ActorActionKind::Channel,
+        now,
+        delta_t,
+        None,
+        Some((ch.target_x as f32 + 0.5, ch.target_y as f32 + 0.5)),
+    );
+
+    if backlash_dmg > 0 {
+        state.actors[p_idx].hp = (state.actors[p_idx].hp - backlash_dmg).max(0);
+        ignite_caster_feet_backlash(state, reg, p_idx, now, events);
+    }
+
+    let p_id = state.actors[p_idx].id;
+    let p_fp = state.actors[p_idx].footprint;
+    events.push(GameEvent::SpellFed {
+        tick: now,
+        actor_id: p_id,
+        spell_id: spell.id.clone(),
+        spell_name: spell.name.clone(),
+        tier: next_tier,
+        overchanneling,
+        backlash_damage: backlash_dmg,
+        backlash_stamina: backlash_stm,
+    });
+
+    if let Some(school) = reg.magic.school(&spell.school_id) {
+        if school.channel_noise_radius > 0 {
+            emit_noise_with_volume(
+                state,
+                p_fp,
+                school.channel_noise_radius + (next_tier as u32) * 2,
+                school.channel_noise_volume + (next_tier as u32) * 8,
+                events,
+            );
+        }
+    }
+
+    sync_hazard_grid_caches(state, reg);
+    if !state.actors[p_idx].is_alive() {
+        state.actors[p_idx].channeling = None;
+        sync_hazard_grid_caches(state, reg);
+        handle_actor_death(
+            state,
+            reg,
+            p_idx,
+            DeathInfo {
+                death_tick: now,
+                impact_tick: now,
+                impulse_dir: [0.0, 0.0],
+                impact_force: 0.0,
+                hit_zone: HitZone::Torso,
+                attacker_id: Some(p_id),
+                weapon_name: Some(spell.name.clone()),
+            },
+            events,
+        );
+    }
+    delta_t
+}
+
+fn execute_release_spell(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    p_idx: usize,
+    events: &mut Vec<GameEvent>,
+) -> u64 {
+    let now = state.world_tick;
+    let Some(ch) = state.actors[p_idx].channeling.take() else {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "No open rift to release.".into(),
+        });
+        return 0;
+    };
+    let Some(spell) = reg.magic.spell(&ch.spell_id) else {
+        sync_hazard_grid_caches(state, reg);
+        return 0;
+    };
+    let Some(tier_def) = spell.tier_def(ch.tier) else {
+        sync_hazard_grid_caches(state, reg);
+        return 0;
+    };
+
+    let p_id = state.actors[p_idx].id;
+    let p_fp = state.actors[p_idx].footprint;
+    let eff_skill = state.actors[p_idx].effective_arcane_skill(reg);
+    let spell_dmg = compute_spell_damage(tier_def, eff_skill);
+    let was_overchanneling = ch.overchannel_steps > 0;
+
+    state.actors[p_idx].stamina = (state.actors[p_idx].stamina - spell.release_stamina).max(0);
+    let delta_t = state.actors[p_idx].scale_ticks(spell.release_ticks, 1.0, reg);
+    record_actor_action(
+        &mut state.actors[p_idx],
+        ActorActionKind::Attack,
+        now,
+        delta_t,
+        None,
+        Some((ch.target_x as f32 + 0.5, ch.target_y as f32 + 0.5)),
+    );
+
+    let affected_tiles = compute_spell_tiles(
+        &state.grid,
+        p_fp,
+        spell,
+        tier_def,
+        ch.target_x,
+        ch.target_y,
+        ch.aim_dir,
+    );
+
+    let mut hits = 0usize;
+    let mut hostile_hits = 0usize;
+    let mut hostile_kills = 0usize;
+    let mut total_damage = 0i32;
+
+    let actor_ids: Vec<u64> = state
+        .actors
+        .iter()
+        .filter(|a| a.is_alive())
+        .map(|a| a.id)
+        .collect();
+
+    for aid in actor_ids {
+        let Some(t_idx) = state.actors.iter().position(|a| a.id == aid) else {
+            continue;
+        };
+        if !state.actors[t_idx].is_alive() {
+            continue;
+        }
+        let t_fp = state.actors[t_idx].footprint;
+        if !affected_tiles.iter().any(|&(tx, ty)| t_fp.contains(tx, ty)) {
+            continue;
+        }
+        let is_self = t_idx == p_idx;
+        let is_hostile_before = !is_self && state.actors[t_idx].is_hostile_to(&state.actors[p_idx]);
+        let was_friendly_npc = !is_self && state.actors[t_idx].disposition != Disposition::Hostile;
+
+        state.actors[t_idx].hp = (state.actors[t_idx].hp - spell_dmg).max(0);
+        hits += 1;
+        total_damage += spell_dmg;
+        if is_hostile_before {
+            hostile_hits += 1;
+            state.telemetry.damage_dealt += spell_dmg;
+        }
+
+        if tier_def.stagger_power > 0 && state.actors[t_idx].is_alive() {
+            let def_poise = crate::combat::defender_poise(&state.actors[t_idx], reg);
+            if tier_def.stagger_power >= def_poise {
+                let stag = now + 70;
+                state.actors[t_idx].telegraph = None;
+                state.actors[t_idx].stagger_until_tick =
+                    state.actors[t_idx].stagger_until_tick.max(stag);
+                state.actors[t_idx].next_act_tick = state.actors[t_idx].next_act_tick.max(stag);
+            }
+        }
+
+        if was_friendly_npc {
+            state.actors[t_idx].disposition = Disposition::Hostile;
+            state.actors[t_idx].alert_state = AlertState::Alerted;
+            if state.zone_id == ZoneId::Village {
+                trigger_village_fire_hostility(
+                    state,
+                    now,
+                    &format!("Your {} scorched {}!", spell.name, state.actors[t_idx].name),
+                    true,
+                    events,
+                );
+            } else if state.zone_id == ZoneId::Dungeon {
+                state.world_flags.insert("bloodstained".to_string());
+            }
+        }
+
+        if !state.actors[t_idx].is_alive() {
+            if is_hostile_before {
+                hostile_kills += 1;
+            }
+            let impulse = compute_impulse_dir(p_fp, t_fp);
+            handle_actor_death(
+                state,
+                reg,
+                t_idx,
+                DeathInfo {
+                    death_tick: now,
+                    impact_tick: now,
+                    impulse_dir: impulse,
+                    impact_force: 10.0 + (ch.tier as f32) * 4.0,
+                    hit_zone: HitZone::Torso,
+                    attacker_id: Some(p_id),
+                    weapon_name: Some(spell.name.clone()),
+                },
+                events,
+            );
+        }
+    }
+
+    // Ignite affected tiles with the spell's environmental hazard.
+    if let Some(hid) = spell.hazard_id.as_deref() {
+        for &(tx, ty) in &affected_tiles {
+            ignite_tile_hazard(
+                state,
+                reg,
+                tx,
+                ty,
+                hid,
+                tier_def.hazard_duration_ticks,
+                tier_def.hazard_intensity.max(1),
+                Some(p_id),
+                true,
+                now,
+                events,
+            );
+        }
+    }
+
+    events.push(GameEvent::SpellReleased {
+        tick: now,
+        actor_id: p_id,
+        spell_id: spell.id.clone(),
+        spell_name: spell.name.clone(),
+        tier: ch.tier,
+        target_x: ch.target_x,
+        target_y: ch.target_y,
+        affected_tiles,
+        hits,
+        total_damage,
+    });
+
+    if tier_def.noise_radius > 0 {
+        let noise_fp = if matches!(spell.shape, SpellShape::Burst) {
+            Footprint::new(ch.target_x, ch.target_y, 1, 1)
+        } else {
+            p_fp
+        };
+        emit_noise_with_volume(state, noise_fp, tier_def.noise_radius, tier_def.noise_volume, events);
+    }
+
+    // Anti-cheese Arcane XP: only granted when hitting living hostiles (empty-room casts give 0 XP).
+    if hostile_hits > 0 {
+        let xp_cfg = &reg.magic.xp;
+        let mut xp = (hostile_hits as u32) * xp_cfg.xp_spell_hostile_hit
+            + (hostile_kills as u32) * xp_cfg.xp_spell_hostile_kill_bonus;
+        if ch.tier >= 2 {
+            xp += xp_cfg.xp_high_tier_cast_bonus;
+        }
+        if was_overchanneling && state.actors[p_idx].is_alive() {
+            xp += xp_cfg.xp_overchannel_survive_bonus;
+        }
+        award_player_skill_xp(state, reg, SkillKind::Arcane, xp, now, events);
+    }
+
+    sync_hazard_grid_caches(state, reg);
+    delta_t
+}
+
+fn execute_cancel_spell(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    p_idx: usize,
+    events: &mut Vec<GameEvent>,
+) -> u64 {
+    let now = state.world_tick;
+    let Some(ch) = state.actors[p_idx].channeling.take() else {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "No open rift to cancel.".into(),
+        });
+        return 0;
+    };
+    let (spell_name, cancel_ticks) = reg
+        .magic
+        .spell(&ch.spell_id)
+        .map(|s| (s.name.clone(), s.cancel_ticks))
+        .unwrap_or_else(|| (ch.spell_id.clone(), 20));
+    let delta_t = state.actors[p_idx].scale_ticks(cancel_ticks, 1.0, reg);
+    record_actor_action(
+        &mut state.actors[p_idx],
+        ActorActionKind::Idle,
+        now,
+        delta_t,
+        None,
+        None,
+    );
+    events.push(GameEvent::SpellCanceled {
+        tick: now,
+        actor_id: state.actors[p_idx].id,
+        spell_id: ch.spell_id,
+        spell_name,
+        tier: ch.tier,
+    });
+    sync_hazard_grid_caches(state, reg);
+    delta_t
+}
+
+fn check_overchannel_interrupt_detonation(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    actor_idx: usize,
+    damage_taken: i32,
+    now: u64,
+    events: &mut Vec<GameEvent>,
+) {
+    if damage_taken <= 0 || !reg.magic.containment.interrupt_detonate_on_overchannel {
+        return;
+    }
+    let Some(ch) = &state.actors[actor_idx].channeling else {
+        return;
+    };
+    let safe_tier = state.actors[actor_idx].safe_containment_tier(reg);
+    if ch.tier <= safe_tier {
+        return;
+    }
+    let self_mult = reg.magic.containment.interrupt_detonation_self_mult;
+    trigger_spell_detonation(state, reg, actor_idx, "interrupt", self_mult, now, events);
+}
+
+fn trigger_spell_detonation(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    actor_idx: usize,
+    reason: &str,
+    self_mult: f32,
+    now: u64,
+    events: &mut Vec<GameEvent>,
+) {
+    let Some(ch) = state.actors[actor_idx].channeling.take() else {
+        return;
+    };
+    let Some(spell) = reg.magic.spell(&ch.spell_id) else {
+        sync_hazard_grid_caches(state, reg);
+        return;
+    };
+    let Some(tier_def) = spell.tier_def(ch.tier) else {
+        sync_hazard_grid_caches(state, reg);
+        return;
+    };
+
+    let caster_id = state.actors[actor_idx].id;
+    let caster_is_player = state.actors[actor_idx].is_player;
+    let caster_fp = state.actors[actor_idx].footprint;
+    let eff_skill = state.actors[actor_idx].effective_arcane_skill(reg);
+    let base_dmg = compute_spell_damage(tier_def, eff_skill);
+    let self_dmg = ((base_dmg as f32) * self_mult).round().max(1.0) as i32;
+    let affected_tiles = compute_detonation_tiles(&state.grid, caster_fp, tier_def);
+
+    let mut hits = 0usize;
+    let actor_ids: Vec<u64> = state
+        .actors
+        .iter()
+        .filter(|a| a.is_alive())
+        .map(|a| a.id)
+        .collect();
+
+    for aid in actor_ids {
+        let Some(t_idx) = state.actors.iter().position(|a| a.id == aid) else {
+            continue;
+        };
+        if !state.actors[t_idx].is_alive() {
+            continue;
+        }
+        let t_fp = state.actors[t_idx].footprint;
+        if !affected_tiles.iter().any(|&(tx, ty)| t_fp.contains(tx, ty)) {
+            continue;
+        }
+        let is_self = aid == caster_id;
+        let dmg = if is_self { self_dmg } else { base_dmg };
+        state.actors[t_idx].hp = (state.actors[t_idx].hp - dmg).max(0);
+        if !is_self {
+            hits += 1;
+            if caster_is_player && state.actors[t_idx].disposition != Disposition::Hostile {
+                state.actors[t_idx].disposition = Disposition::Hostile;
+                state.actors[t_idx].alert_state = AlertState::Alerted;
+                if state.zone_id == ZoneId::Village {
+                    trigger_village_fire_hostility(
+                        state,
+                        now,
+                        &format!("Your ruptured {} scorched {}!", spell.name, state.actors[t_idx].name),
+                        true,
+                        events,
+                    );
+                }
+            }
+        }
+        if !state.actors[t_idx].is_alive() {
+            let impulse = if is_self {
+                [0.0, 0.0]
+            } else {
+                compute_impulse_dir(caster_fp, t_fp)
+            };
+            handle_actor_death(
+                state,
+                reg,
+                t_idx,
+                DeathInfo {
+                    death_tick: now,
+                    impact_tick: now,
+                    impulse_dir: impulse,
+                    impact_force: 14.0 + (ch.tier as f32) * 4.0,
+                    hit_zone: HitZone::Torso,
+                    attacker_id: Some(caster_id),
+                    weapon_name: Some(format!("{} Detonation", spell.name)),
+                },
+                events,
+            );
+        }
+    }
+
+    if let Some(hid) = spell.hazard_id.as_deref() {
+        for &(tx, ty) in &affected_tiles {
+            ignite_tile_hazard(
+                state,
+                reg,
+                tx,
+                ty,
+                hid,
+                tier_def.hazard_duration_ticks,
+                tier_def.hazard_intensity.max(1),
+                Some(caster_id),
+                caster_is_player,
+                now,
+                events,
+            );
+        }
+    }
+
+    events.push(GameEvent::SpellDetonated {
+        tick: now,
+        actor_id: caster_id,
+        spell_id: spell.id.clone(),
+        spell_name: spell.name.clone(),
+        tier: ch.tier,
+        reason: reason.to_string(),
+        affected_tiles,
+        self_damage: self_dmg,
+        hits,
+    });
+    events.push(GameEvent::Info {
+        tick: now,
+        message: format!(
+            "RIFT DETONATION ({reason})! {} T{} collapses on you for {} damage ({} nearby hit)!",
+            spell.name, ch.tier, self_dmg, hits
+        ),
+    });
+
+    if tier_def.noise_radius > 0 {
+        emit_noise_with_volume(
+            state,
+            caster_fp,
+            tier_def.noise_radius + 4,
+            tier_def.noise_volume + 15,
+            events,
+        );
+    }
+    sync_hazard_grid_caches(state, reg);
+}
+
+/// Evaluates systemic environmental tile hazards (fire burn, spread, prop/door burning, smoke decay)
+/// deterministically on the 100-tick cadence.
+fn advance_tile_hazards(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    target_tick: u64,
+    events: &mut Vec<GameEvent>,
+) {
+    if state.tile_hazards.is_empty() {
+        state.last_hazard_tick = target_tick;
+        return;
+    }
+
+    let mut changed = false;
+    while target_tick.saturating_sub(state.last_hazard_tick) >= 100 {
+        state.last_hazard_tick += 100;
+        let tick = state.last_hazard_tick;
+        changed = true;
+
+        // 1. Actor burn ticks (at most one burn pulse per actor per 100 ticks, using max overlapping hazard damage)
+        let mut actor_burn: BTreeMap<u64, (i32, String, bool)> = BTreeMap::new();
+        for a in &state.actors {
+            if !a.is_alive() {
+                continue;
+            }
+            let mut best_dmg = 0i32;
+            let mut best_hid = String::new();
+            let mut player_src = false;
+            for (tx, ty) in a.footprint.tiles() {
+                if let Some(list) = state.tile_hazards.get(&(tx, ty)) {
+                    for hz in list {
+                        if let Some(def) = reg.magic.hazard(&hz.hazard_id) {
+                            if def.damage_per_pulse > 0 {
+                                let dmg = def.damage_per_pulse
+                                    + (hz.intensity.saturating_sub(1) as i32)
+                                        * def.intensity_damage_bonus;
+                                if dmg > best_dmg {
+                                    best_dmg = dmg;
+                                    best_hid = hz.hazard_id.clone();
+                                    player_src = hz.is_player_sourced;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if best_dmg > 0 {
+                actor_burn.insert(a.id, (best_dmg, best_hid, player_src));
+            }
+        }
+
+        for (aid, (dmg, hid, player_src)) in actor_burn {
+            let Some(idx) = state.actors.iter().position(|a| a.id == aid) else {
+                continue;
+            };
+            if !state.actors[idx].is_alive() {
+                continue;
+            }
+            let is_player = state.actors[idx].is_player;
+            let aname = state.actors[idx].name.clone();
+            let is_hostile_to_player = !is_player
+                && state
+                    .player()
+                    .is_some_and(|p| state.actors[idx].is_hostile_to(p));
+            let was_friendly_npc = !is_player && state.actors[idx].disposition != Disposition::Hostile;
+
+            state.actors[idx].hp = (state.actors[idx].hp - dmg).max(0);
+            events.push(GameEvent::HazardBurnTick {
+                tick,
+                actor_id: aid,
+                actor_name: aname.clone(),
+                hazard_id: hid.clone(),
+                damage: dmg,
+            });
+
+            if player_src && is_hostile_to_player {
+                state.telemetry.damage_dealt += dmg;
+                award_player_skill_xp(
+                    state,
+                    reg,
+                    SkillKind::Arcane,
+                    reg.magic.xp.xp_hazard_hostile_burn_tick,
+                    tick,
+                    events,
+                );
+            }
+            if player_src && was_friendly_npc {
+                state.actors[idx].disposition = Disposition::Hostile;
+                state.actors[idx].alert_state = AlertState::Alerted;
+                if state.zone_id == ZoneId::Village {
+                    trigger_village_fire_hostility(
+                        state,
+                        tick,
+                        &format!("Your flames burned {aname}!"),
+                        true,
+                        events,
+                    );
+                }
+            }
+
+            if state.actors[idx].is_alive() {
+                check_overchannel_interrupt_detonation(state, reg, idx, dmg, tick, events);
+            } else {
+                handle_actor_death(
+                    state,
+                    reg,
+                    idx,
+                    DeathInfo {
+                        death_tick: tick,
+                        impact_tick: tick,
+                        impulse_dir: [0.0, 0.0],
+                        impact_force: 2.0,
+                        hit_zone: HitZone::Torso,
+                        attacker_id: None,
+                        weapon_name: Some("Fire".to_string()),
+                    },
+                    events,
+                );
+            }
+        }
+
+        // 2. Door & prop burning + spread + secondary smoke + decay
+        let mut door_dmg: BTreeMap<u32, (i32, bool)> = BTreeMap::new();
+        let mut prop_dmg: BTreeMap<u32, (i32, bool)> = BTreeMap::new();
+        let mut to_spawn: Vec<(i32, i32, String, u64, u8, Option<u64>, bool)> = Vec::new();
+
+        let coords: Vec<(i32, i32)> = state.tile_hazards.keys().copied().collect();
+        for (x, y) in coords {
+            let Some(list) = state.tile_hazards.remove(&(x, y)) else {
+                continue;
+            };
+            let mut next_list: Vec<ActiveTileHazard> = Vec::new();
+            for mut hz in list {
+                let Some(def) = reg.magic.hazard(&hz.hazard_id) else {
+                    continue;
+                };
+
+                // Damage closed wooden doors on or cardinally adjacent to burning tiles.
+                if def.door_damage_per_pulse > 0 {
+                    let check_coords = [(x, y), (x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)];
+                    for (cx, cy) in check_coords {
+                        if let Some(TileKind::LinkedDoor { door_id, open: false }) =
+                            state.grid.get(cx, cy)
+                        {
+                            let entry = door_dmg.entry(door_id).or_insert((0, false));
+                            entry.0 = entry.0.max(def.door_damage_per_pulse);
+                            entry.1 |= hz.is_player_sourced;
+                        }
+                    }
+                }
+
+                // Damage flammable props sitting on this tile.
+                if def.prop_damage_per_pulse > 0 {
+                    for p in &state.props {
+                        if p.x == x
+                            && p.y == y
+                            && reg.magic.flammability.prop_rule(&p.tile_model_id).is_some()
+                        {
+                            let entry = prop_dmg.entry(p.id).or_insert((0, false));
+                            entry.0 = entry.0.max(def.prop_damage_per_pulse);
+                            entry.1 |= hz.is_player_sourced;
+                        }
+                    }
+                }
+
+                // Deterministic spread onto adjacent flammable surfaces, wooden props, or closed doors.
+                if def.spreads && hz.remaining_ticks >= 100 {
+                    for (nx, ny) in [(x, y - 1), (x + 1, y), (x, y + 1), (x - 1, y)] {
+                        let Some(ntk) = state.grid.get(nx, ny) else {
+                            continue;
+                        };
+                        if matches!(ntk, TileKind::Wall | TileKind::Pillar) {
+                            continue;
+                        }
+                        let surf_spread = reg
+                            .magic
+                            .flammability
+                            .surface_rule(state.grid.get_surface(nx, ny))
+                            .spread_eligible;
+                        let prop_spread = state.props.iter().any(|p| {
+                            p.x == nx
+                                && p.y == ny
+                                && reg
+                                    .magic
+                                    .flammability
+                                    .prop_rule(&p.tile_model_id)
+                                    .is_some_and(|r| r.spread_eligible)
+                        });
+                        let door_spread = matches!(ntk, TileKind::LinkedDoor { open: false, .. });
+                        if surf_spread || prop_spread || door_spread {
+                            let already_burning = state
+                                .tile_hazards
+                                .get(&(nx, ny))
+                                .is_some_and(|v| v.iter().any(|h| h.hazard_id == hz.hazard_id));
+                            if !already_burning {
+                                let spread_dur = hz.remaining_ticks.saturating_sub(60).max(160);
+                                let spread_int = hz.intensity.saturating_sub(1).max(1);
+                                to_spawn.push((
+                                    nx,
+                                    ny,
+                                    hz.hazard_id.clone(),
+                                    spread_dur,
+                                    spread_int,
+                                    hz.source_actor_id,
+                                    hz.is_player_sourced,
+                                ));
+                            }
+                        }
+                    }
+                }
+
+                // Emit secondary hazard (e.g., active fire generating smoke).
+                if let Some(sec_id) = &def.emit_secondary_hazard {
+                    if hz.remaining_ticks > 100 && def.emit_secondary_duration_ticks > 0 {
+                        to_spawn.push((
+                            x,
+                            y,
+                            sec_id.clone(),
+                            def.emit_secondary_duration_ticks,
+                            1,
+                            hz.source_actor_id,
+                            hz.is_player_sourced,
+                        ));
+                    }
+                }
+
+                hz.remaining_ticks = hz.remaining_ticks.saturating_sub(100);
+                hz.last_pulse_tick = tick;
+                if hz.remaining_ticks > 0 {
+                    next_list.push(hz);
+                } else if let Some(dec_id) = &def.decay_into_hazard {
+                    if def.decay_duration_ticks > 0 {
+                        to_spawn.push((
+                            x,
+                            y,
+                            dec_id.clone(),
+                            def.decay_duration_ticks,
+                            1,
+                            hz.source_actor_id,
+                            hz.is_player_sourced,
+                        ));
+                    }
+                }
+            }
+            if !next_list.is_empty() {
+                state.tile_hazards.insert((x, y), next_list);
+            }
+        }
+
+        // Apply door burn damage
+        for (door_id, (dmg, player_src)) in door_dmg {
+            let mut broke_door = false;
+            let mut rem_hp = 0i32;
+            let mut had_owner = false;
+            if let Some(ds) = state.doors.get_mut(&door_id) {
+                if !ds.broken {
+                    ds.hp = (ds.hp - dmg).max(0);
+                    rem_hp = ds.hp;
+                    had_owner = ds.owner_id.is_some();
+                    if ds.hp == 0 {
+                        ds.broken = true;
+                        ds.locked = false;
+                        broke_door = true;
+                    }
+                }
+            } else {
+                // Unregistered linked door: create a transient state so fire can still burn it down
+                let max_hp = 40;
+                let hp = (max_hp - dmg).max(0);
+                rem_hp = hp;
+                broke_door = hp == 0;
+                state.doors.insert(
+                    door_id,
+                    DoorState {
+                        door_id,
+                        locked: false,
+                        lock_dc: 0,
+                        key_tag: None,
+                        hp,
+                        max_hp,
+                        broken: broke_door,
+                        label: "Wooden Door".to_string(),
+                        owner_id: None,
+                    },
+                );
+            }
+            if broke_door {
+                let d_tiles = state.grid.door_tiles(door_id);
+                for (dx, dy) in &d_tiles {
+                    state.grid.set(
+                        *dx,
+                        *dy,
+                        TileKind::LinkedDoor {
+                            door_id,
+                            open: true,
+                        },
+                    );
+                    state.decals.insert((*dx, *dy), DecalKind::Scorch);
+                }
+                state.telemetry.doors_smashed += 1;
+                if player_src {
+                    let key = format!("door_{door_id}");
+                    if state.burned_obstacle_ids.insert(key) {
+                        award_player_skill_xp(
+                            state,
+                            reg,
+                            SkillKind::Arcane,
+                            reg.magic.xp.xp_hazard_obstacle_destroyed,
+                            tick,
+                            events,
+                        );
+                    }
+                    if state.zone_id == ZoneId::Village || had_owner {
+                        trigger_village_fire_hostility(
+                            state,
+                            tick,
+                            "You burned down a village door!",
+                            false,
+                            events,
+                        );
+                    }
+                }
+            }
+            events.push(GameEvent::DoorDamaged {
+                tick,
+                door_id,
+                damage: dmg,
+                remaining_hp: rem_hp,
+                broken: broke_door,
+            });
+        }
+
+        // Apply flammable prop burn damage
+        let mut destroyed_props: Vec<(u32, i32, i32, String, bool)> = Vec::new();
+        for (pid, (dmg, player_src)) in prop_dmg {
+            let Some(prop) = state.props.iter().find(|p| p.id == pid) else {
+                continue;
+            };
+            let Some(rule) = reg.magic.flammability.prop_rule(&prop.tile_model_id) else {
+                continue;
+            };
+            let hp = state.prop_hp.entry(pid).or_insert(rule.hp);
+            *hp = (*hp - dmg).max(0);
+            let destroyed = *hp == 0;
+            let (px, py, model) = (prop.x, prop.y, prop.tile_model_id.clone());
+            events.push(GameEvent::PropBurned {
+                tick,
+                prop_id: pid,
+                x: px,
+                y: py,
+                tile_model_id: model.clone(),
+                destroyed,
+            });
+            if destroyed {
+                destroyed_props.push((pid, px, py, model, player_src));
+            }
+        }
+        for (pid, px, py, _model, player_src) in destroyed_props {
+            state.props.retain(|p| p.id != pid);
+            state.prop_hp.remove(&pid);
+            if matches!(state.grid.get(px, py), Some(TileKind::PropSolid)) {
+                state.grid.set(px, py, TileKind::Floor);
+            }
+            state.decals.insert((px, py), DecalKind::Scorch);
+            if player_src {
+                let key = format!("prop_{pid}");
+                if state.burned_obstacle_ids.insert(key) {
+                    award_player_skill_xp(
+                        state,
+                        reg,
+                        SkillKind::Arcane,
+                        reg.magic.xp.xp_hazard_obstacle_destroyed,
+                        tick,
+                        events,
+                    );
+                }
+                if state.zone_id == ZoneId::Village {
+                    trigger_village_fire_hostility(
+                        state,
+                        tick,
+                        "Your fire destroyed village property!",
+                        false,
+                        events,
+                    );
+                }
+            }
+        }
+
+        // Spawn spread / secondary / decay hazards
+        for (sx, sy, hid, dur, inten, src, p_src) in to_spawn {
+            ignite_tile_hazard(state, reg, sx, sy, &hid, dur, inten, src, p_src, tick, events);
+        }
+    }
+
+    if changed {
+        sync_hazard_grid_caches(state, reg);
     }
 }

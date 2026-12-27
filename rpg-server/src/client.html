@@ -223,6 +223,15 @@
       let toastBanner = null; // { text, variant, color, startMs, durationMs }
       let draftZone = null; // "village" | "dungeon" | null
 
+      function getCurrentBuildSpec() {
+        if (!state) return null;
+        if (state.ability_allocation) return state.ability_allocation;
+        if (state.archetype_id && state.archetype_id !== "level_1" && state.archetype_id !== "blank_canvas") {
+          return state.archetype_id;
+        }
+        return null;
+      }
+
       function getRetryZone() {
         if (!state) return null;
         if (state.run_origin === "Village") return "village";
@@ -1066,6 +1075,10 @@
             return `VICTORY! CLAIMED ${ev.summary ? ev.summary.goal_item_name : "GOAL"}`;
           case "StealthToggled":
             return ev.active ? "CROUCHED IN SHADOWS (STEALTH ON)" : "STOOD UP (STEALTH OFF)";
+          case "SkillIncreased":
+            return `${String(ev.skill || "SKILL").toUpperCase()} INCREASED TO ${ev.new_level}!`;
+          case "LevelUp":
+            return `LEVEL UP! REACHED LEVEL ${ev.new_level} (+${ev.hp_gained || 0} HP, +${ev.stamina_gained || 0} ST)`;
           case "PlayerSpotted":
             return "";
           case "PropHit": {
@@ -1076,6 +1089,20 @@
             return "";
           case "ActorPacified":
             return `${ev.actor_name || "FOE"} STANDS DOWN PEACEFULLY.`;
+          case "SpellOpened":
+            return `OPENED ${String(ev.spell_name || "RIFT").toUpperCase()} (TIER ${ev.tier || 1})${ev.overchanneling ? " [OVERCHANNEL!]" : ""}`;
+          case "SpellFed":
+            return `FED ${String(ev.spell_name || "RIFT").toUpperCase()} -> TIER ${ev.tier || 1}${ev.backlash_damage > 0 ? ` (BACKLASH -${ev.backlash_damage} HP)` : ""}`;
+          case "SpellReleased":
+            return `UNLEASHED ${String(ev.spell_name || "RIFT").toUpperCase()} T${ev.tier || 1}: ${ev.hits || 0} HIT (${ev.total_damage || 0} DMG)`;
+          case "SpellCanceled":
+            return `CLOSED ${String(ev.spell_name || "RIFT").toUpperCase()} SAFELY.`;
+          case "SpellDetonated":
+            return `RIFT DETONATION (${String(ev.reason || "rupture").toUpperCase()})! -${ev.self_damage || 0} HP (${ev.hits || 0} NEARBY)`;
+          case "HazardBurnTick":
+            return `${String(ev.actor_name || "ACTOR").toUpperCase()} BURNS (-${ev.damage || 0} HP)`;
+          case "PropBurned":
+            return ev.destroyed ? `FLAMES DESTROYED ${String(ev.tile_model_id || "PROP").replace(/_/g, " ").toUpperCase()}!` : "";
           case "SkillCheckResolved":
             return `${String(ev.skill || "").toUpperCase()} ${ev.player_value}/${ev.dc} - ${ev.succeeded ? "PASS" : "FAIL"}`;
           case "EnemyPerceptionEvaluated":
@@ -1406,12 +1433,13 @@
               drawText(aTxt, BL_DOCK_RECT.x + 6, blStackTopY + 4, cnt > 0 ? UI_PAL.bone : "#f08276", "#07080c");
             }
 
+            syncHoveredSpellAction();
             const turnStripVisible = Boolean(
               state && Array.isArray(state.initiative_queue) && state.initiative_queue.some((e) => !e.is_player)
             );
             const hudTopSafeY = turnStripVisible ? 19 : 6;
             drawNpcMarkersAndNameplates(hudTopSafeY);
-            blStackTopY = drawCombatPreviewOverlay(p, dispHp, dispMaxHp, blStackTopY);
+            blStackTopY = drawCombatPreviewOverlay(p, dispHp, dispMaxHp, blStackTopY, hudTopSafeY);
             // Floating combat popups render above nameplates and GUARD badges, vertically stacked to avoid overlap
             if (floatingPopups.length > 0 && window.SceneRenderer && window.SceneRenderer.worldToVirtual) {
               const nowMs = performance.now();
@@ -1463,6 +1491,7 @@
             if (turnStripVisible) drawTurnOrderStrip(p);
             drawBottomLeftDock(p, blStackTopY);
             drawBottomRightDock();
+            drawSpellDock();
             if (mouseVirtual && isOverHealthGlobe(mouseVirtual.vx, mouseVirtual.vy)) {
               drawTwoTierTooltip("VITALITY", `HP ${dispHp}/${dispMaxHp} · ST ${stm}/${maxStm}`, 6, Math.min(200, blStackTopY - 3), { align: "left" });
             }
@@ -1502,7 +1531,9 @@
                   : "VAULT CONQUERED");
             drawText(heading, 214, my + 10, UI_PAL.bone, "#07080c", "center");
             const curAlloc = state.ability_allocation || null;
-            const buildTag = curAlloc ? `STR ${curAlloc.strength} CHA ${curAlloc.charisma} STL ${curAlloc.stealth}` : fitLabel(v.archetype_name || v.archetype_id || "", 20);
+            const buildTag = curAlloc
+              ? `STR ${curAlloc.strength} CHA ${curAlloc.charisma} STL ${curAlloc.stealth}`
+              : `LV ${state.player_level || 1} BLANK CANVAS`;
             const sub = `${buildTag} \u00b7 ${fitLabel(v.goal_item_name || "", 18)}`;
             drawText(sub, 214, my + 20, UI_PAL.muted, "#07080c", "center");
             drawDivider(mx + 14, my + 31, mw - 28);
@@ -1534,7 +1565,7 @@
               variant: "active",
               bg: "#2d2618",
               color: UI_PAL.bone,
-              onClick: () => resetGame(state.seed, victoryRetryZone, curAlloc, state.starting_weapons || null),
+              onClick: () => resetGame(state.seed, victoryRetryZone, getCurrentBuildSpec(), state.starting_weapons || null),
             });
             drawButton("victory-new-build", mx + mw - 126, my + 132, 106, 19, "NEW BUILD", {
               variant: "iron",
@@ -1566,7 +1597,7 @@
               variant: "alert",
               bg: "#381818",
               color: UI_PAL.bone,
-              onClick: () => resetGame(state.seed, retryZone, curAlloc, state.starting_weapons || null),
+              onClick: () => resetGame(state.seed, retryZone, getCurrentBuildSpec(), state.starting_weapons || null),
             });
             drawButton("death-new-build", dx + dw - 114, dy + 51, 98, 19, "NEW BUILD", {
               variant: "iron",
@@ -1770,6 +1801,84 @@
         ".#BBBBBBB#.",
         ".#########.",
         "...........",
+      ];
+      const GLYPH_SPELL_CONE = [
+        "......####.",
+        "....##BRR#.",
+        "..##BWWBR#.",
+        ".#BBWWRRR#.",
+        "#BWWWRRBR#.",
+        "#WWBBRRRR#.",
+        "#BWWWRRBR#.",
+        ".#BBWWRRR#.",
+        "..##BWWBR#.",
+        "....##BRR#.",
+        "......####.",
+      ];
+      const GLYPH_SPELL_BURST = [
+        "....###....",
+        "..##BRB##..",
+        ".#BRBWBRB#.",
+        ".#RBWWWRB#.",
+        "#BRWWWWWBR#",
+        "#BWWWWWWWB#",
+        "#BRWWWWWBR#",
+        ".#RBWWWRB#.",
+        ".#BRBWBRB#.",
+        "..##BRB##..",
+        "....###....",
+      ];
+      const GLYPH_SPELL_NOVA = [
+        "...#####...",
+        ".##B#R#B##.",
+        "#B#R###R#B#",
+        "#R#BWWWB#R#",
+        "#.#W###W#.#",
+        "#R#W#W#W#R#",
+        "#.#W###W#.#",
+        "#R#BWWWB#R#",
+        "#B#R###R#B#",
+        ".##B#R#B##.",
+        "...#####...",
+      ];
+      const GLYPH_SPELL_FEED = [
+        "....###....",
+        "...#BWB#...",
+        "..#BWWWB#..",
+        ".#RBWWWRB#.",
+        "#RR#BWB#RR#",
+        ".##.#W#.##.",
+        "...#BWB#...",
+        "..#BWWWB#..",
+        ".#RBWWWRB#.",
+        "#RR#####RR#",
+        ".##.....##.",
+      ];
+      const GLYPH_SPELL_RELEASE = [
+        "....#B#....",
+        ".#..#W#..#.",
+        "..#R#W#R#..",
+        "...#BWB#...",
+        "#BWW#W#WWB#",
+        ".#RRWWWRR#.",
+        "#BWW#W#WWB#",
+        "...#BWB#...",
+        "..#R#W#R#..",
+        ".#..#W#..#.",
+        "....#B#....",
+      ];
+      const GLYPH_SPELL_CANCEL = [
+        ".##.....##.",
+        "#DD#...#DD#",
+        "#DWD#.#DWD#",
+        ".#DWD#DWD#.",
+        "..#DWWWD#..",
+        "...#DWD#...",
+        "..#DWWWD#..",
+        ".#DWD#DWD#.",
+        "#DWD#.#DWD#",
+        "#DD#...#DD#",
+        ".##.....##.",
       ];
       const GLYPH_BLOCKED = [
         ".##.....##.",
@@ -2406,8 +2515,23 @@
 
         // Footer stats (y = 203..236)
         drawNineSliceFrame(4, 203, 206, 33, { variant: "recessed", bg: UI_PAL.fillWell, rivets: false, thin: true });
-        drawText(`HP ${p.hp}/${p.max_hp} · ST ${p.stamina}/${p.max_stamina} · SPD ${Math.round(p.effective_speed)}`, 8, 206, UI_PAL.bone);
-        drawText(`RCH ${p.weapon_reach} · PEN ${Math.round(p.armour_speed_penalty || 0)}`, 8, 213, UI_PAL.amber);
+        const pLvl = state.player_level || 1;
+        const pUps = state.player_skill_ups_toward_level || 0;
+        const pPer = state.player_skill_ups_per_level || 8;
+        drawText(`LV ${pLvl} (${pUps}/${pPer}) · HP ${p.hp}/${p.max_hp} · ST ${p.stamina}/${p.max_stamina}`, 8, 206, UI_PAL.bone);
+        const skList = Array.isArray(state.player_skills) ? state.player_skills : [];
+        if (skList.length > 0) {
+          const abbr = { stealth: "STL", ranged: "RNG", melee: "MEL", block_armour: "BLK", dodge: "DDG", persuasion: "PRS" };
+          const skTxt = skList.map((s) => {
+            const key = String(s.id || s.label || "").toLowerCase();
+            const tag = abbr[key] || String(s.label || s.id || "SKL").slice(0, 3).toUpperCase();
+            const val = typeof s.effective_level === "number" ? s.effective_level : (s.base_level || 0);
+            return `${tag}${val}`;
+          }).join(" ");
+          drawText(fitLabel(skTxt, 40), 8, 213, UI_PAL.amber);
+        } else {
+          drawText(`RCH ${p.weapon_reach} · SPD ${Math.round(p.effective_speed)} · PEN ${Math.round(p.armour_speed_penalty || 0)}`, 8, 213, UI_PAL.amber);
+        }
         const zs = (eqObj.zone_summaries || []).filter((z) => z.item_name);
         const avg = (k) => (zs.length ? Math.round(zs.reduce((a, z) => a + (z[k] || 0), 0) / zs.length) : 0);
         const tor = (eqObj.zone_summaries || []).find((z) => z.zone === "Torso");
@@ -2652,11 +2776,21 @@
       }
 
       const BL_DOCK_RECT = { x: 42, y: 211, w: 84, h: 22 };
+      let bcSpellDockRect = { x: 162, y: 207, w: 104, h: 26 };
       const BR_DOCK_RECT = { x: 339, y: 211, w: 81, h: 22 };
+      let spellAimId = null;
+      let hoveredSpellAction = null; // null | "feed" | "release" | "cancel"
 
       function isOverBottomDocks(vx, vy) {
         if (!state || isAnyModalOpen()) return false;
-        return vxInRect(vx, vy, BL_DOCK_RECT) || vxInRect(vx, vy, BR_DOCK_RECT);
+        const hasSpells = Boolean(
+          (Array.isArray(state.known_spells) && state.known_spells.length > 0) || state.channeling
+        );
+        return (
+          vxInRect(vx, vy, BL_DOCK_RECT) ||
+          vxInRect(vx, vy, BR_DOCK_RECT) ||
+          (hasSpells && vxInRect(vx, vy, bcSpellDockRect))
+        );
       }
 
       function isOverAnyHudElement(vx, vy) {
@@ -2672,11 +2806,36 @@
         return Boolean(state.shadow_tiles[idx]);
       }
 
-      function estimateIntentTicks(intent, p) {
-        if (!intent || !p || !state || !state.player_alive || isAnyModalOpen()) return 0;
-        if (hoverPreview && typeof hoverPreview.ticks_elapsed === "number" && hoverPreview.ticks_elapsed > 0) {
-          return hoverPreview.ticks_elapsed;
+      function getEffectiveActionPreview() {
+        if (!state || !state.player_alive || isAnyModalOpen()) return null;
+        if (state.channeling) {
+          if (hoveredSpellAction === "feed" && state.feed_preview) {
+            return state.feed_preview;
+          }
+          if (hoveredSpellAction === "cancel") {
+            const sp = (state.known_spells || []).find((s) => s.id === state.channeling.spell_id);
+            return {
+              action_kind: "spell_cancel",
+              ticks_elapsed: sp ? (sp.cancel_ticks || 20) : 20,
+              player_hp_loss: 0,
+              player_block_saved: 0,
+              targets: [],
+            };
+          }
+          if (state.release_preview) {
+            return state.release_preview;
+          }
         }
+        return hoverPreview || state.block_preview || null;
+      }
+
+      function estimateIntentTicks(intent, p) {
+        if (!p || !state || !state.player_alive || isAnyModalOpen()) return 0;
+        const activePrev = getEffectiveActionPreview();
+        if (activePrev && typeof activePrev.ticks_elapsed === "number" && activePrev.ticks_elapsed > 0) {
+          return activePrev.ticks_elapsed;
+        }
+        if (!intent) return 0;
         const act = intent.action;
         if (!act || typeof act !== "object") return 0;
         const spd = Math.max(40, p.effective_speed || p.base_speed || 100);
@@ -2692,6 +2851,25 @@
           case "SmashDoor":
           case "ShootProp":
             return p.attack_cost_ticks || scale(90);
+          case "OpenSpell": {
+            const sp = (state.known_spells || []).find((s) => s.id === act.spell_id);
+            return scale(sp ? (sp.open_ticks || 35) : 35);
+          }
+          case "FeedSpell": {
+            const ch = state.channeling;
+            const sp = ch && (state.known_spells || []).find((s) => s.id === ch.spell_id);
+            return scale(sp ? (sp.feed_ticks || 45) : 45);
+          }
+          case "ReleaseSpell": {
+            const ch = state.channeling;
+            const sp = ch && (state.known_spells || []).find((s) => s.id === ch.spell_id);
+            return scale(sp ? (sp.release_ticks || 30) : 30);
+          }
+          case "CancelSpell": {
+            const ch = state.channeling;
+            const sp = ch && (state.known_spells || []).find((s) => s.id === ch.spell_id);
+            return scale(sp ? (sp.cancel_ticks || 20) : 20);
+          }
           case "Wait":
             return p.wait_cost_ticks || 50;
           case "ToggleDoor":
@@ -3059,6 +3237,358 @@
         }
       }
 
+      function spellShapeGlyph(shape) {
+        if (shape === "Cone") return GLYPH_SPELL_CONE;
+        if (shape === "SelfNova") return GLYPH_SPELL_NOVA;
+        return GLYPH_SPELL_BURST;
+      }
+
+      function drawAbilitySlotButton(opts) {
+        const { id, x, y, w, h, glyph, palette, hotkey, active, variant, bg, onClick } = opts;
+        const isHov = Boolean(mouseVirtual && vxInRect(mouseVirtual.vx, mouseVirtual.vy, { x, y, w, h }));
+        drawNineSliceFrame(x, y, w, h, {
+          variant: active ? (variant || "active") : (isHov ? (variant || "iron") : "recessed"),
+          bg: active ? (bg || "#3a2212") : (isHov ? "#242834" : "#12141b"),
+          rivets: false,
+          thin: true,
+        });
+        drawGlyphPixels(x + Math.floor(w * 0.5) - 1, y + Math.floor(h * 0.5), glyph, palette, null);
+        // Into-the-Breach-style corner hotkey badge
+        if (hotkey) {
+          const bx = x + w - 8;
+          const by = y + h - 8;
+          hudCtx.fillStyle = active ? "#3d2712" : "#0b0d12";
+          hudCtx.fillRect(bx, by, 7, 7);
+          hudCtx.fillStyle = active ? UI_PAL.amber : "#3c4252";
+          hudCtx.fillRect(bx, by, 7, 1);
+          hudCtx.fillRect(bx, by, 1, 7);
+          drawText(String(hotkey), bx + 4, by + 1, active ? "#ffd98a" : UI_PAL.bone, "#07080c", "center");
+        }
+        hitButtons.push({ id, x, y, w, h, onClick });
+        return isHov;
+      }
+
+      function drawContainmentPips(x, y, maxTier, safeTier, curTier, highlightNext) {
+        const pipW = 5;
+        const pipH = 14;
+        const gap = 2;
+        const pulse = (Math.floor(performance.now() / 220) % 2) === 0;
+        for (let t = 1; t <= maxTier; t++) {
+          const px = x + (t - 1) * (pipW + gap);
+          const isSafe = t <= safeTier;
+          const isFilled = t <= curTier;
+          const isNext = highlightNext && t === curTier + 1;
+          hudCtx.fillStyle = "#080a0f";
+          hudCtx.fillRect(px, y, pipW, pipH);
+          let fill = isSafe ? "#282218" : "#261214";
+          if (isFilled) {
+            fill = isSafe ? "#f0a63a" : (pulse ? "#ff4a3a" : "#ff8a42");
+          } else if (isNext) {
+            fill = isSafe ? (pulse ? "#d99b3c" : "#6b4f22") : (pulse ? "#c9382e" : "#5e1c1a");
+          }
+          hudCtx.fillStyle = fill;
+          hudCtx.fillRect(px + 1, y + 1, pipW - 2, pipH - 2);
+          if (isFilled || isSafe) {
+            hudCtx.fillStyle = isFilled ? "#ffe29a" : "#6c5838";
+            hudCtx.fillRect(px + 1, y + 1, pipW - 2, 2);
+          }
+        }
+        return maxTier * pipW + Math.max(0, maxTier - 1) * gap;
+      }
+
+      function syncHoveredSpellAction() {
+        const prev = hoveredSpellAction;
+        hoveredSpellAction = null;
+        if (!state || !state.player_alive || !state.channeling || !mouseVirtual || isAnyModalOpen()) {
+          if (prev !== null) renderScene();
+          return;
+        }
+        const ch = state.channeling;
+        const maxT = Math.max(1, ch.max_tier || 4);
+        const slotW = 24, slotH = 20, slotGap = 3, dockY = 207;
+        const pipsW = maxT * 5 + Math.max(0, maxT - 1) * 2;
+        const dockW = 6 + pipsW + 6 + 3 * slotW + 2 * slotGap + 6;
+        const dockX = Math.round(VIRTUAL_W * 0.5 - dockW * 0.5);
+        const btnStartX = dockX + 5 + pipsW + 6;
+        const btnY = dockY + 3;
+        if (vxInRect(mouseVirtual.vx, mouseVirtual.vy, { x: btnStartX, y: btnY, w: slotW, h: slotH })) {
+          hoveredSpellAction = "feed";
+        } else if (vxInRect(mouseVirtual.vx, mouseVirtual.vy, { x: btnStartX + slotW + slotGap, y: btnY, w: slotW, h: slotH })) {
+          hoveredSpellAction = "release";
+        } else if (vxInRect(mouseVirtual.vx, mouseVirtual.vy, { x: btnStartX + (slotW + slotGap) * 2, y: btnY, w: slotW, h: slotH })) {
+          hoveredSpellAction = "cancel";
+        }
+        if (hoveredSpellAction !== prev) {
+          renderScene();
+        }
+      }
+
+      function drawSpellDock() {
+        const prevHover = hoveredSpellAction;
+        hoveredSpellAction = null;
+        if (!state || !state.player_alive) {
+          if (prevHover !== null) renderScene();
+          return;
+        }
+        const spells = Array.isArray(state.known_spells) ? state.known_spells : [];
+        const ch = state.channeling || null;
+        if (spells.length === 0 && !ch) {
+          if (prevHover !== null) renderScene();
+          return;
+        }
+
+        const safeTier = typeof state.safe_containment_tier === "number" ? state.safe_containment_tier : 1;
+        const slotW = 24;
+        const slotH = 20;
+        const slotGap = 3;
+        const dockY = 207;
+        const dockH = 26;
+
+        if (ch) {
+          const fPrev = state.feed_preview || null;
+          const rPrev = state.release_preview || null;
+          const detDanger = Boolean(fPrev && fPrev.spell_detonated);
+          const isOver = Boolean(ch.overchanneling);
+          const nextIsOver = ch.tier + 1 > ch.safe_tier;
+          const maxT = Math.max(1, ch.max_tier || 4);
+          const pipsW = maxT * 5 + Math.max(0, maxT - 1) * 2;
+          const dockW = 6 + pipsW + 6 + 3 * slotW + 2 * slotGap + 6;
+          const dockX = Math.round(VIRTUAL_W * 0.5 - dockW * 0.5);
+          bcSpellDockRect = { x: dockX, y: dockY, w: dockW, h: dockH };
+
+          drawNineSliceFrame(dockX, dockY, dockW, dockH, {
+            variant: detDanger || isOver ? "alert" : "active",
+            bg: "rgba(16, 18, 24, 0.96)",
+            rivets: true,
+          });
+
+          // Left: Into-the-Breach segmented charge/containment pips
+          const pipX = dockX + 5;
+          const pipY = dockY + 6;
+          drawContainmentPips(pipX, pipY, maxT, ch.safe_tier, ch.tier, true);
+          const pipHov = Boolean(mouseVirtual && vxInRect(mouseVirtual.vx, mouseVirtual.vy, { x: pipX, y: pipY, w: pipsW, h: 14 }));
+
+          const btnStartX = pipX + pipsW + 6;
+          const btnY = dockY + 3;
+          const feedPal = {
+            "#": "#07080c",
+            "W": "#fff3d6",
+            "B": detDanger || nextIsOver ? "#ff7a52" : (ch.glow_color_hex || "#ffbe55"),
+            "R": detDanger || nextIsOver ? "#e0382c" : (ch.color_hex || "#ff6b2b"),
+          };
+          const relPal = {
+            "#": "#07080c",
+            "W": "#fff8e0",
+            "B": ch.glow_color_hex || "#ffbe55",
+            "R": ch.color_hex || "#ff6b2b",
+          };
+          const cancelPal = {
+            "#": "#07080c",
+            "W": UI_PAL.bone,
+            "D": UI_PAL.muted,
+          };
+
+          const feedHov = drawAbilitySlotButton({
+            id: "spell-feed",
+            x: btnStartX,
+            y: btnY,
+            w: slotW,
+            h: slotH,
+            glyph: GLYPH_SPELL_FEED,
+            palette: feedPal,
+            hotkey: "F",
+            active: detDanger || nextIsOver,
+            variant: detDanger || nextIsOver ? "alert" : "active",
+            bg: detDanger ? "#4a1414" : (nextIsOver ? "#3c1a14" : "#2d2414"),
+            onClick: () => sendAction({ type: "FeedSpell" }),
+          });
+          const relHov = drawAbilitySlotButton({
+            id: "spell-release",
+            x: btnStartX + slotW + slotGap,
+            y: btnY,
+            w: slotW,
+            h: slotH,
+            glyph: GLYPH_SPELL_RELEASE,
+            palette: relPal,
+            hotkey: "R",
+            active: true,
+            variant: "active",
+            bg: "#3b2312",
+            onClick: () => sendAction({ type: "ReleaseSpell" }),
+          });
+          const canHov = drawAbilitySlotButton({
+            id: "spell-cancel",
+            x: btnStartX + (slotW + slotGap) * 2,
+            y: btnY,
+            w: slotW,
+            h: slotH,
+            glyph: GLYPH_SPELL_CANCEL,
+            palette: cancelPal,
+            hotkey: "X",
+            active: false,
+            variant: "iron",
+            bg: "#181b22",
+            onClick: () => sendAction({ type: "CancelSpell" }),
+          });
+
+          if (feedHov) hoveredSpellAction = "feed";
+          else if (relHov) hoveredSpellAction = "release";
+          else if (canHov) hoveredSpellAction = "cancel";
+
+          // Hover tooltips above the dock (or compact danger pill if overchanneling/detonating)
+          if (feedHov) {
+            const l1 = detDanger
+              ? "DANGER: INTERRUPT DETONATION!"
+              : (ch.next_is_rupture ? "RUPTURE RIFT!" : (nextIsOver ? `OVERCHANNEL -> T${ch.tier + 1}` : `FEED RIFT -> T${ch.tier + 1}`));
+            const l2 = detDanger
+              ? `-${fPrev.player_hp_loss || 0} HP SELF · ${(fPrev.targets || []).length} NEARBY`
+              : (ch.next_backlash_damage > 0
+                ? `-${ch.next_backlash_damage} HP · IGNITES FEET · ${fPrev ? fPrev.ticks_elapsed : 45}T`
+                : `${ch.next_tier_damage} DMG · ${fPrev ? fPrev.ticks_elapsed : 45}T`);
+            drawTwoTierTooltip(l1, l2, VIRTUAL_W * 0.5, dockY - 3, {
+              align: "center",
+              variant: detDanger || nextIsOver ? "alert" : "active",
+              line1Color: detDanger ? "#ff7a6e" : (nextIsOver ? "#ffaa66" : UI_PAL.amber),
+            });
+          } else if (relHov) {
+            const relHits = rPrev && Array.isArray(rPrev.targets) ? rPrev.targets.length : 0;
+            const relKills = rPrev && Array.isArray(rPrev.targets) ? rPrev.targets.filter((t) => t.is_kill).length : 0;
+            const hitStr = relKills > 0 ? `${relHits} HIT (${relKills} KILL)` : `${relHits} HIT`;
+            drawTwoTierTooltip(
+              `RELEASE ${String(ch.spell_name || "RIFT").toUpperCase()} T${ch.tier}`,
+              `${ch.current_damage} DMG · ${hitStr} · ${rPrev ? rPrev.ticks_elapsed : 30}T`,
+              btnStartX + slotW + slotGap + slotW * 0.5,
+              dockY - 3,
+              { align: "center", variant: "active", line1Color: "#ffd98a" }
+            );
+          } else if (canHov) {
+            drawTwoTierTooltip(
+              "CANCEL RIFT",
+              "CLOSE SAFELY WITHOUT FIRING",
+              btnStartX + (slotW + slotGap) * 2 + slotW * 0.5,
+              dockY - 3,
+              { align: "center", variant: "iron" }
+            );
+          } else if (pipHov) {
+            drawTwoTierTooltip(
+              `${String(ch.spell_name || "RIFT").toUpperCase()} · T${ch.tier}/${maxT}`,
+              `SAFE CEILING <= T${ch.safe_tier} · ARCANE ${state.effective_arcane_skill || 0}`,
+              pipX + pipsW * 0.5,
+              dockY - 3,
+              { align: "center", variant: isOver ? "alert" : "active" }
+            );
+          } else if (detDanger || isOver) {
+            const alertTxt = detDanger
+              ? `DETONATION RISK (-${fPrev.player_hp_loss || 0} HP)`
+              : `OVERCHANNEL T${ch.tier}/${maxT}`;
+            const aw = Math.max(dockW, measureText(alertTxt) + 12);
+            const ax = Math.round(VIRTUAL_W * 0.5 - aw * 0.5);
+            drawNineSliceFrame(ax, dockY - 14, aw, 12, { variant: "alert", bg: "rgba(48, 12, 12, 0.95)", rivets: false, thin: true });
+            drawText(alertTxt, VIRTUAL_W * 0.5, dockY - 11, detDanger ? "#ff7a6e" : "#ffaa66", "#07080c", "center");
+          }
+
+          if (hoveredSpellAction !== prevHover) {
+            renderScene();
+          }
+          return;
+        }
+
+        // Normal Abilities Dock: graphical spell cards with corner hotkeys + 4-pip containment gauge
+        const maxT = spells.reduce((m, s) => Math.max(m, s.max_tier || 4), 4);
+        const pipsW = maxT * 5 + Math.max(0, maxT - 1) * 2;
+        const slotsW = spells.length * slotW + Math.max(0, spells.length - 1) * slotGap;
+        const dockW = 6 + slotsW + 7 + pipsW + 5;
+        const dockX = Math.round(VIRTUAL_W * 0.5 - dockW * 0.5);
+        bcSpellDockRect = { x: dockX, y: dockY, w: dockW, h: dockH };
+
+        drawNineSliceFrame(dockX, dockY, dockW, dockH, {
+          variant: spellAimId ? "active" : "iron",
+          bg: "rgba(16, 18, 24, 0.95)",
+          rivets: true,
+        });
+
+        let hoveredSpell = null;
+        let hoveredSpellCx = 0;
+        for (let i = 0; i < spells.length; i++) {
+          const sp = spells[i];
+          const isAim = spellAimId === sp.id;
+          const bx = dockX + 5 + i * (slotW + slotGap);
+          const pal = {
+            "#": "#07080c",
+            "W": "#fff4d8",
+            "B": sp.glow_color_hex || "#ffbe55",
+            "R": sp.color_hex || "#ff6b2b",
+          };
+          const isHov = drawAbilitySlotButton({
+            id: `spell-btn-${sp.id}`,
+            x: bx,
+            y: dockY + 3,
+            w: slotW,
+            h: slotH,
+            glyph: spellShapeGlyph(sp.shape),
+            palette: pal,
+            hotkey: String(i + 1),
+            active: isAim,
+            variant: "active",
+            bg: "#3a2212",
+            onClick: () => {
+              spellAimId = spellAimId === sp.id ? null : sp.id;
+              cursorActionMode = "auto";
+              refreshMouseIntent(true);
+              renderHud();
+            },
+          });
+          if (isHov) {
+            hoveredSpell = sp;
+            hoveredSpellCx = bx + slotW * 0.5;
+          }
+        }
+
+        // Divider + 4-pip Containment Meter
+        const divX = dockX + 5 + slotsW + 3;
+        hudCtx.fillStyle = "#0b0c10";
+        hudCtx.fillRect(divX, dockY + 5, 1, 16);
+        hudCtx.fillStyle = "#3a3f4d";
+        hudCtx.fillRect(divX + 1, dockY + 5, 1, 16);
+
+        const pipX = divX + 4;
+        const pipY = dockY + 6;
+        drawContainmentPips(pipX, pipY, maxT, safeTier, 0, false);
+        const pipHov = Boolean(mouseVirtual && vxInRect(mouseVirtual.vx, mouseVirtual.vy, { x: pipX, y: pipY, w: pipsW, h: 14 }));
+
+        if (hoveredSpell) {
+          const t1 = Array.isArray(hoveredSpell.tiers) && hoveredSpell.tiers[0] ? hoveredSpell.tiers[0] : null;
+          const meta = t1
+            ? `T1 ${t1.damage} DMG · ${hoveredSpell.open_stamina} STA · ${hoveredSpell.open_ticks}T`
+            : `${hoveredSpell.open_stamina} STA · ${hoveredSpell.open_ticks}T`;
+          drawTwoTierTooltip(
+            String(hoveredSpell.name || "SPELL").toUpperCase(),
+            meta,
+            hoveredSpellCx,
+            dockY - 3,
+            { align: "center", variant: "active", line1Color: hoveredSpell.glow_color_hex || UI_PAL.amber }
+          );
+        } else if (pipHov) {
+          drawTwoTierTooltip(
+            `CONTAINMENT · SAFE <= T${safeTier}`,
+            `ARCANE ${state.effective_arcane_skill || 0} · HIGHER TIERS OVERCHANNEL`,
+            pipX + pipsW * 0.5,
+            dockY - 3,
+            { align: "center", variant: "iron", line1Color: UI_PAL.amber }
+          );
+        } else if (spellAimId) {
+          const sp = spells.find((s) => s.id === spellAimId);
+          const aimTxt = hoverPreview && hoverPreview.action_kind === "spell_open"
+            ? `${String(sp ? sp.name : "SPELL").toUpperCase()} T1 · ${hoverPreview.spell_direct_damage || 0} DMG`
+            : `AIM ${String(sp ? sp.name : "SPELL").toUpperCase()} · CLICK TILE`;
+          const aw = Math.max(dockW, measureText(aimTxt) + 12);
+          const ax = Math.round(VIRTUAL_W * 0.5 - aw * 0.5);
+          drawNineSliceFrame(ax, dockY - 14, aw, 12, { variant: "active", bg: "rgba(28, 20, 14, 0.95)", rivets: false, thin: true });
+          drawText(aimTxt, VIRTUAL_W * 0.5, dockY - 11, UI_PAL.amber, "#07080c", "center");
+        }
+        if (prevHover !== null) renderScene();
+      }
+
       function hasActiveTelegraph() {
         return Boolean(
           state && Array.isArray(state.actors) &&
@@ -3068,6 +3598,14 @@
 
       function intentToPreviewAction(intent) {
         if (!intent || !state || !state.player_alive || isAnyModalOpen()) return null;
+        if (intent.kind === "spell_aim" && intent.spellId && intent.tile) {
+          return {
+            type: "OpenSpell",
+            spell_id: intent.spellId,
+            target_x: intent.tile.x,
+            target_y: intent.tile.y,
+          };
+        }
         if (intent.kind === "attack" && intent.target) {
           return { type: "Attack", target_id: intent.target.id };
         }
@@ -3135,12 +3673,12 @@
         } catch (_) {}
       }
 
-      function drawCombatPreviewOverlay(p, hp, maxHp, blStackTopY = 202) {
+      function drawCombatPreviewOverlay(p, hp, maxHp, blStackTopY = 202, topSafeY = 6) {
         if (!p || !state) return blStackTopY;
-        const activePrev = hoverPreview || state.block_preview || null;
+        const activePrev = getEffectiveActionPreview();
         if (!activePrev) return blStackTopY;
 
-        // 1. Player incoming damage / block / dodge preview bar + compact badge
+        // 1. Player incoming damage / backlash / detonation / block / dodge preview bar + compact badge
         const showPlayerBanner =
           activePrev.player_hp_loss > 0 ||
           activePrev.player_dodged ||
@@ -3150,7 +3688,15 @@
           let label = "";
           let variant = "alert";
           let col = UI_PAL.bone;
-          if (activePrev.player_parried) {
+          if (activePrev.spell_detonated) {
+            label = `DETONATION -${activePrev.player_hp_loss}!`;
+            variant = "alert";
+            col = "#ff7266";
+          } else if (activePrev.spell_backlash_damage > 0 && activePrev.player_hp_loss <= activePrev.spell_backlash_damage) {
+            label = `BACKLASH -${activePrev.player_hp_loss}`;
+            variant = "alert";
+            col = "#ff9a5c";
+          } else if (activePrev.player_parried) {
             label = "SPACE: PARRY! 0 DMG";
             variant = "active";
             col = UI_PAL.sage;
@@ -3221,10 +3767,10 @@
           }
         }
 
-        // 2. Secondary (cleave / friendly fire) preview tags only; primary hovered enemy is merged into its unified nameplate card below
-        if (hoverPreview && Array.isArray(hoverPreview.targets) && window.SceneRenderer && window.SceneRenderer.worldToVirtual) {
+        // 2. Unified world impact cards (enemy damage, KILL badges, segmented HP delta bars) for combat AND spells
+        if (activePrev && Array.isArray(activePrev.targets) && window.SceneRenderer && window.SceneRenderer.worldToVirtual) {
           const hoveredId = mouseIntent && mouseIntent.target ? mouseIntent.target.id : null;
-          for (const t of hoverPreview.targets) {
+          for (const t of activePrev.targets) {
             if (hoveredId !== null && t.actor_id === hoveredId) continue;
             const act = (state.actors || []).find((a) => a.id === t.actor_id);
             const fw = act ? act.w : 2;
@@ -3248,7 +3794,7 @@
             const pw = Math.max(46, measureText(tag) + 10);
             const ph = 18;
             const tx = Math.max(6, Math.min(VIRTUAL_W - pw - 6, Math.round(pt.vx - pw * 0.5)));
-            const ty = Math.max(6, Math.min(VIRTUAL_H - ph - 6, Math.round(pt.vy - 20)));
+            const ty = Math.max(topSafeY, Math.min(VIRTUAL_H - ph - 6, Math.round(pt.vy - 20)));
             drawNineSliceFrame(tx, ty, pw, ph, {
               variant: t.is_kill ? "alert" : "active",
               bg: t.is_kill ? "rgba(48, 12, 12, 0.96)" : "rgba(18, 20, 28, 0.95)",
@@ -3593,6 +4139,8 @@
       let draftAlloc = null;
       let draftWeapons = [];
       let lastToggledWeaponId = null;
+      let draftCharMode = "new"; // "new" (Level 1 starting origins) | "preset" (testing presets / point allocation)
+      let draftStartArchId = "blank_canvas";
 
       function getStarterWeapons() {
         return (state && Array.isArray(state.starter_weapons)) ? state.starter_weapons : [];
@@ -3649,7 +4197,14 @@
 
       function openCharacterCreator(seedAlloc = null, seedWeapons = null) {
         const cfg = getAbilityConfig();
-        draftAlloc = cloneAlloc(seedAlloc || (state && state.ability_allocation) || cfg.defaults, cfg);
+        const activeAlloc = seedAlloc || (state && state.ability_allocation) || null;
+        draftCharMode = activeAlloc ? "preset" : "new";
+        if (state && state.archetype_id && Array.isArray(state.starting_archetypes) && state.starting_archetypes.some((a) => a.id === state.archetype_id)) {
+          draftStartArchId = state.archetype_id;
+        } else {
+          draftStartArchId = "blank_canvas";
+        }
+        draftAlloc = cloneAlloc(activeAlloc || cfg.defaults, cfg);
         draftWeapons = normalizeDraftWeapons(seedWeapons !== null ? seedWeapons : (state && state.starting_weapons));
         lastToggledWeaponId = draftWeapons.length > 0 ? draftWeapons[draftWeapons.length - 1] : null;
         if (state && (state.run_origin === "Village" || state.zone_id === "Village")) {
@@ -3725,8 +4280,8 @@
         });
         const curAlloc = state.ability_allocation || null;
         const sub = curAlloc
-          ? `STR ${curAlloc.strength} / CHA ${curAlloc.charisma} / STL ${curAlloc.stealth}`
-          : fitLabel(state.region_name || "FRONTIER", 36);
+          ? `PRESET · STR ${curAlloc.strength} / CHA ${curAlloc.charisma} / STL ${curAlloc.stealth}`
+          : `LEVEL ${state.player_level || 1} · ${fitLabel(state.region_name || "FRONTIER", 26)}`;
         drawText(sub, 214, my + 24, UI_PAL.muted, "#07080c", "center");
         drawDivider(mx + 14, my + 35, mw - 28);
 
@@ -3740,7 +4295,7 @@
         const retryZone = getRetryZone();
         drawButton("pause-retry", mx + 44, my + 72, mw - 88, 19, "RETRY", {
           variant: "iron",
-          onClick: () => resetGame(state.seed, retryZone, curAlloc, state.starting_weapons || null),
+          onClick: () => resetGame(state.seed, retryZone, getCurrentBuildSpec(), state.starting_weapons || null),
         });
         drawButton("pause-new-build", mx + 44, my + 98, mw - 88, 19, "NEW BUILD", {
           variant: "iron",
@@ -3777,18 +4332,36 @@
       function drawArchetypeModal() {
         const cfg = getAbilityConfig();
         const draft = ensureDraftAlloc();
+        const isPreset = draftCharMode === "preset";
         const spent = draft.strength + draft.charisma + draft.stealth;
         const remaining = cfg.budget - spent;
         const derived = computeDerivedStats(draft);
-        const ready = remaining === 0;
+        const ready = !isPreset || remaining === 0;
         const starterWeapons = getStarterWeapons();
         draftWeapons = normalizeDraftWeapons(draftWeapons);
-        const gearLines = summarizeStartingGear(draft, draftWeapons, starterWeapons);
+        const gearLines = isPreset
+          ? summarizeStartingGear(draft, draftWeapons, starterWeapons)
+          : (() => {
+              const lines = [];
+              if (draftWeapons.length > 0 && Array.isArray(starterWeapons)) {
+                const names = draftWeapons.map((wid) => {
+                  const w = starterWeapons.find((sw) => sw.id === wid);
+                  return w ? String(w.short_label || w.name || wid).toUpperCase() : String(wid).toUpperCase();
+                });
+                lines.push(`WEAPONS: ${names.join(" + ")}`);
+              } else {
+                lines.push("WEAPON: ARMING SWORD");
+              }
+              lines.push("LIGHT TRAVELLER KIT");
+              lines.push("HEAVY GEAR UN-GATED");
+              return lines;
+            })();
 
         const activeStartZone = draftZone || (state && state.run_origin === "Village" ? "village" : "dungeon");
         window.__CHARACTER_CREATOR = {
           open: true,
-          draft: { ...draft },
+          charMode: draftCharMode,
+          draft: isPreset ? { ...draft } : null,
           startingWeapons: [...draftWeapons],
           startZone: activeStartZone,
           budget: cfg.budget,
@@ -3802,112 +4375,215 @@
         drawText(
           activeStartZone === "village" ? "OAKHAVEN CAMPAIGN - CHARACTER CREATOR" : "IRONCROWN KEEP - CHARACTER CREATOR",
           214,
-          14,
+          13,
           UI_PAL.bone,
           "#07080c",
           "center"
         );
-        drawButton("close-archetypes", 386, 11, 16, 12, "X", {
+        drawButton("close-archetypes", 386, 10, 16, 12, "X", {
           onClick: () => { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); },
         });
-        drawDivider(28, 25, 372);
+        drawDivider(28, 24, 372);
 
-        // Budget banner
-        drawText("ALLOCATE ABILITY POINTS", 30, 30, UI_PAL.muted, "#07080c", "left");
-        const ptsTxt = ready
-          ? `READY (${spent}/${cfg.budget})`
-          : `POINTS LEFT: ${remaining} / ${cfg.budget}`;
-        drawText(ptsTxt, 398, 30, ready ? UI_PAL.sage : UI_PAL.amber, "#07080c", "right");
+        // Mode tabs: New Character (Level 1 Blank Canvas) vs Testing Presets
+        drawButton("char-mode-new", 26, 27, 184, 14, "NEW CHARACTER (LV 1)", {
+          active: !isPreset,
+          variant: !isPreset ? "active" : "iron",
+          bg: !isPreset ? "#2d2618" : "#161820",
+          color: !isPreset ? UI_PAL.bone : UI_PAL.muted,
+          onClick: () => {
+            draftCharMode = "new";
+            renderHud();
+          },
+        });
+        drawButton("char-mode-preset", 216, 27, 186, 14, "TESTING PRESETS", {
+          active: isPreset,
+          variant: isPreset ? "active" : "iron",
+          bg: isPreset ? "#2d2618" : "#161820",
+          color: isPreset ? UI_PAL.bone : UI_PAL.muted,
+          onClick: () => {
+            draftCharMode = "preset";
+            renderHud();
+          },
+        });
 
-        // Left column: ability allocators
-        drawNineSliceFrame(26, 40, 198, 104, { variant: "recessed", bg: "rgba(18, 20, 28, 0.92)", rivets: false });
-        const rows = [
-          { key: "strength", label: "STRENGTH", hint: "MELEE / DOORS", col: UI_PAL.crimson },
-          { key: "charisma", label: "CHARISMA", hint: "PARLEY / MERCY", col: UI_PAL.sage },
-          { key: "stealth", label: "STEALTH", hint: "SNEAK / LOCKS", col: UI_PAL.indigo },
-        ];
-        const pipCount = Math.max(1, cfg.max - cfg.min);
-        const pipAreaW = 118;
-        const pipGap = 2;
-        const pipW = Math.max(4, Math.floor((pipAreaW - pipGap * (pipCount - 1)) / pipCount));
-        for (let i = 0; i < rows.length; i++) {
-          const r = rows[i];
-          const ry = 46 + i * 32;
-          const val = draft[r.key];
-          drawText(r.label, 33, ry, r.col, "#07080c", "left");
-          drawText(r.hint, 217, ry, UI_PAL.dim, "#07080c", "right");
+        if (!isPreset) {
+          const startArchs = (state && Array.isArray(state.starting_archetypes) && state.starting_archetypes.length > 0)
+            ? state.starting_archetypes
+            : [{ id: "blank_canvas", name: "Traveller (Blank Canvas)", short_label: "TRAVELLER", use_level1_defaults: true, allow_starter_weapons: true, max_hp: 92, max_stamina: 85, known_spells: [], skills: {} }];
+          const selArch = startArchs.find((a) => a.id === draftStartArchId) || startArchs[0];
+          draftStartArchId = selArch.id;
 
-          const canDec = val > cfg.min;
-          const canInc = val < cfg.max && remaining > 0;
-          drawButton(`alloc-dec-${r.key}`, 32, ry + 10, 16, 13, "-", {
-            disabled: !canDec,
-            variant: "iron",
-            onClick: () => {
-              if (draft[r.key] > cfg.min) {
-                draft[r.key] -= 1;
+          // Left column: Origin selector + 7-skill overview
+          drawNineSliceFrame(26, 44, 198, 100, { variant: "recessed", bg: "rgba(18, 20, 28, 0.92)", rivets: false });
+          const archBtnW = Math.floor(188 / Math.max(1, startArchs.length)) - 2;
+          for (let i = 0; i < startArchs.length; i++) {
+            const sa = startArchs[i];
+            const isSel = sa.id === selArch.id;
+            const ax = 31 + i * (archBtnW + 3);
+            drawButton(`start-arch-${sa.id}`, ax, 47, archBtnW, 12, fitLabel(sa.short_label || sa.name, 12), {
+              active: isSel,
+              variant: isSel ? "active" : "iron",
+              bg: isSel ? "#2d2618" : "#181a22",
+              color: isSel ? UI_PAL.bone : UI_PAL.muted,
+              onClick: () => {
+                draftStartArchId = sa.id;
+                if (!sa.allow_starter_weapons) draftWeapons = [];
                 renderHud();
-              }
-            },
-          });
+              },
+            });
+          }
 
-          const pipStartX = 52;
-          const pipY = ry + 13;
-          const filled = val - cfg.min;
-          for (let pIdx = 0; pIdx < pipCount; pIdx++) {
-            const px = pipStartX + pIdx * (pipW + pipGap);
-            hudCtx.fillStyle = "#080a0f";
-            hudCtx.fillRect(px, pipY, pipW, 8);
-            hudCtx.fillStyle = pIdx < filled ? r.col : "#1f232e";
-            hudCtx.fillRect(px + 1, pipY + 1, Math.max(1, pipW - 2), 6);
-            if (pIdx < filled) {
-              hudCtx.fillStyle = "rgba(255,255,255,0.22)";
-              hudCtx.fillRect(px + 1, pipY + 1, Math.max(1, pipW - 2), 2);
+          const skMap = selArch.skills || {};
+          const lv1Skills = [
+            ["ARCANE", String(skMap.Arcane ?? 20), "#ff944d", "FIRE RIFTS"],
+            ["STEALTH", String(skMap.Stealth ?? 20), UI_PAL.indigo, "SNEAK / LOCKS"],
+            ["RANGED", String(skMap.Ranged ?? 20), UI_PAL.sage, "BOWS / ARROWS"],
+            ["MELEE", String(skMap.Melee ?? 20), UI_PAL.crimson, "SWORDS / AXES"],
+            ["BLOCK/ARM", String(skMap.BlockArmour ?? 20), UI_PAL.amber, "SHIELDS / PLATE"],
+            ["DODGE", String(skMap.Dodge ?? 20), UI_PAL.sage, "GRAZE / EVADE"],
+            ["PERSUASION", String(skMap.Persuasion ?? 20), UI_PAL.bone, "PARLEY / TRADE"],
+          ];
+          for (let i = 0; i < lv1Skills.length; i++) {
+            const [label, val, col, hint] = lv1Skills[i];
+            const sy = 62 + i * 10;
+            drawText(label, 34, sy, col, "#07080c", "left");
+            drawText(val, 114, sy, UI_PAL.bone, "#07080c", "right");
+            drawText(hint, 216, sy, UI_PAL.dim, "#07080c", "right");
+          }
+          drawText("SKILLS LEVEL BY USE · 8 UP = +1 LV", 125, 134, UI_PAL.muted, "#07080c", "center");
+
+          // Right column: Origin stats & starting kit preview
+          drawNineSliceFrame(232, 44, 170, 100, { variant: "recessed", bg: "rgba(18, 20, 28, 0.92)", rivets: false });
+          drawText(fitLabel(String(selArch.name || "LEVEL 1").toUpperCase(), 24), 317, 49, UI_PAL.amber, "#07080c", "center");
+          drawDivider(240, 58, 154);
+
+          const lv1Stats = [
+            ["LVL", "1", UI_PAL.amber, "HP", String(selArch.max_hp || 92), UI_PAL.bone],
+            ["STA", String(selArch.max_stamina || 85), UI_PAL.bone, "ARC", String(skMap.Arcane ?? 20), "#ff944d"],
+            ["SPD", "98", UI_PAL.bone, "SPELLS", String((selArch.known_spells || []).length), "#ffbe55"],
+            ["MOV", "56T", UI_PAL.muted, "KIT", selArch.allow_starter_weapons ? "MARTIAL" : "CASTER", UI_PAL.amber],
+          ];
+          for (let i = 0; i < lv1Stats.length; i++) {
+            const [l1, v1, c1, l2, v2, c2] = lv1Stats[i];
+            const sy = 62 + i * 10;
+            drawText(l1, 240, sy, UI_PAL.muted, "#07080c", "left");
+            drawText(v1, 310, sy, c1, "#07080c", "right");
+            drawText(l2, 324, sy, UI_PAL.muted, "#07080c", "left");
+            drawText(v2, 394, sy, c2, "#07080c", "right");
+          }
+
+          drawDivider(240, 104, 154);
+          drawText("STARTING KIT", 317, 109, UI_PAL.amber, "#07080c", "center");
+          const archKitLines = selArch.allow_starter_weapons
+            ? gearLines
+            : ["FLAME CONE + FIRE RIFT", "EMBER FOCUS + LIGHT ROBES", "NO HEAVY ARMOUR OR BLADE"];
+          for (let i = 0; i < Math.min(3, archKitLines.length); i++) {
+            drawText(fitLabel(archKitLines[i], 26), 317, 118 + i * 8, i === 0 ? UI_PAL.bone : UI_PAL.muted, "#07080c", "center");
+          }
+        } else {
+          // Left column: Testing preset buttons + ability allocators
+          drawNineSliceFrame(26, 44, 198, 100, { variant: "recessed", bg: "rgba(18, 20, 28, 0.92)", rivets: false });
+          const presets = [
+            { id: "fighter", label: "FIGHTER", alloc: { strength: 7, charisma: 1, stealth: 2 } },
+            { id: "diplomat", label: "DIPLOMAT", alloc: { strength: 1, charisma: 8, stealth: 1 } },
+            { id: "thief", label: "THIEF", alloc: { strength: 1, charisma: 1, stealth: 8 } },
+          ];
+          for (let i = 0; i < presets.length; i++) {
+            const pr = presets[i];
+            const px = 31 + i * 63;
+            const isMatch = draft.strength === pr.alloc.strength && draft.charisma === pr.alloc.charisma && draft.stealth === pr.alloc.stealth;
+            drawButton(`preset-${pr.id}`, px, 47, 60, 12, pr.label, {
+              active: isMatch,
+              variant: isMatch ? "active" : "iron",
+              bg: isMatch ? "#2d2618" : "#181a22",
+              color: isMatch ? UI_PAL.bone : UI_PAL.muted,
+              onClick: () => {
+                draftAlloc = cloneAlloc(pr.alloc, cfg);
+                renderHud();
+              },
+            });
+          }
+
+          const rows = [
+            { key: "strength", label: "STR", col: UI_PAL.crimson },
+            { key: "charisma", label: "CHA", col: UI_PAL.sage },
+            { key: "stealth", label: "STL", col: UI_PAL.indigo },
+          ];
+          const pipCount = Math.max(1, cfg.max - cfg.min);
+          const pipAreaW = 102;
+          const pipGap = 2;
+          const pipW = Math.max(4, Math.floor((pipAreaW - pipGap * (pipCount - 1)) / pipCount));
+          for (let i = 0; i < rows.length; i++) {
+            const r = rows[i];
+            const ry = 65 + i * 25;
+            const val = draft[r.key];
+            drawText(r.label, 31, ry + 3, r.col, "#07080c", "left");
+
+            const canDec = val > cfg.min;
+            const canInc = val < cfg.max && remaining > 0;
+            drawButton(`alloc-dec-${r.key}`, 52, ry, 14, 13, "-", {
+              disabled: !canDec,
+              variant: "iron",
+              onClick: () => {
+                if (draft[r.key] > cfg.min) {
+                  draft[r.key] -= 1;
+                  renderHud();
+                }
+              },
+            });
+
+            const pipStartX = 70;
+            const pipY = ry + 3;
+            const filled = val - cfg.min;
+            for (let pIdx = 0; pIdx < pipCount; pIdx++) {
+              const px = pipStartX + pIdx * (pipW + pipGap);
+              hudCtx.fillStyle = "#080a0f";
+              hudCtx.fillRect(px, pipY, pipW, 7);
+              hudCtx.fillStyle = pIdx < filled ? r.col : "#1f232e";
+              hudCtx.fillRect(px + 1, pipY + 1, Math.max(1, pipW - 2), 5);
             }
+
+            drawText(String(val), 186, ry + 3, UI_PAL.bone, "#07080c", "center");
+
+            drawButton(`alloc-inc-${r.key}`, 202, ry, 14, 13, "+", {
+              disabled: !canInc,
+              variant: "iron",
+              onClick: () => {
+                if (draft[r.key] < cfg.max && (cfg.budget - (draft.strength + draft.charisma + draft.stealth)) > 0) {
+                  draft[r.key] += 1;
+                  renderHud();
+                }
+              },
+            });
           }
 
-          drawText(String(val), 184, ry + 14, UI_PAL.bone, "#07080c", "center");
+          // Right column: derived stats & starting gear preview
+          drawNineSliceFrame(232, 44, 170, 100, { variant: "recessed", bg: "rgba(18, 20, 28, 0.92)", rivets: false });
+          const ptsTxt = ready ? `PRESET READY (${spent}/${cfg.budget})` : `POINTS LEFT: ${remaining}/${cfg.budget}`;
+          drawText(ptsTxt, 317, 49, ready ? UI_PAL.sage : UI_PAL.amber, "#07080c", "center");
+          drawDivider(240, 58, 154);
 
-          drawButton(`alloc-inc-${r.key}`, 200, ry + 10, 16, 13, "+", {
-            disabled: !canInc,
-            variant: "iron",
-            onClick: () => {
-              if (draft[r.key] < cfg.max && (cfg.budget - (draft.strength + draft.charisma + draft.stealth)) > 0) {
-                draft[r.key] += 1;
-                renderHud();
-              }
-            },
-          });
-
-          if (i < rows.length - 1) {
-            drawDivider(33, ry + 27, 184);
+          const statPairs = [
+            ["HP", String(derived.max_hp), UI_PAL.bone, "STA", String(derived.max_stamina), UI_PAL.bone],
+            ["MEL", String(derived.combat_skill), UI_PAL.crimson, "BLK", String(derived.might_skill), UI_PAL.amber],
+            ["STL", String(derived.stealth_skill), UI_PAL.indigo, "PRS", String(derived.persuasion_skill), UI_PAL.sage],
+            ["PER", String(derived.perception_skill), UI_PAL.bone, "SPD", String(derived.base_speed), UI_PAL.bone],
+          ];
+          for (let i = 0; i < statPairs.length; i++) {
+            const [l1, v1, c1, l2, v2, c2] = statPairs[i];
+            const sy = 62 + i * 10;
+            drawText(l1, 240, sy, UI_PAL.muted, "#07080c", "left");
+            drawText(v1, 310, sy, c1, "#07080c", "right");
+            drawText(l2, 324, sy, UI_PAL.muted, "#07080c", "left");
+            drawText(v2, 394, sy, c2, "#07080c", "right");
           }
-        }
 
-        // Right column: derived stats & starting gear preview
-        drawNineSliceFrame(232, 40, 170, 104, { variant: "recessed", bg: "rgba(18, 20, 28, 0.92)", rivets: false });
-        drawText("DERIVED STATS", 317, 45, UI_PAL.amber, "#07080c", "center");
-        drawDivider(240, 53, 154);
-
-        const statPairs = [
-          ["HP", String(derived.max_hp), UI_PAL.bone, "STA", String(derived.max_stamina), UI_PAL.bone],
-          ["CMB", String(derived.combat_skill), UI_PAL.crimson, "MGT", String(derived.might_skill), UI_PAL.crimson],
-          ["STL", String(derived.stealth_skill), UI_PAL.indigo, "PRS", String(derived.persuasion_skill), UI_PAL.sage],
-          ["PER", String(derived.perception_skill), UI_PAL.bone, "SPD", String(derived.base_speed), UI_PAL.bone],
-          ["MOV", `${derived.base_move_ticks}T`, UI_PAL.muted, "ATK", `${derived.base_attack_ticks}T`, UI_PAL.muted],
-        ];
-        for (let i = 0; i < statPairs.length; i++) {
-          const [l1, v1, c1, l2, v2, c2] = statPairs[i];
-          const sy = 57 + i * 9;
-          drawText(l1, 240, sy, UI_PAL.muted, "#07080c", "left");
-          drawText(v1, 310, sy, c1, "#07080c", "right");
-          drawText(l2, 324, sy, UI_PAL.muted, "#07080c", "left");
-          drawText(v2, 394, sy, c2, "#07080c", "right");
-        }
-
-        drawDivider(240, 103, 154);
-        drawText("STARTING GEAR", 317, 108, UI_PAL.amber, "#07080c", "center");
-        for (let i = 0; i < Math.min(3, gearLines.length); i++) {
-          drawText(fitLabel(gearLines[i], 26), 317, 117 + i * 8, i === 0 ? UI_PAL.bone : UI_PAL.muted, "#07080c", "center");
+          drawDivider(240, 104, 154);
+          drawText("STARTING GEAR", 317, 109, UI_PAL.amber, "#07080c", "center");
+          for (let i = 0; i < Math.min(3, gearLines.length); i++) {
+            drawText(fitLabel(gearLines[i], 26), 317, 118 + i * 8, i === 0 ? UI_PAL.bone : UI_PAL.muted, "#07080c", "center");
+          }
         }
 
         // Compact 1-row starting weapons toggle strip (up to 2)
@@ -3960,25 +4636,39 @@
         }
 
         // Action row
-        drawButton("alloc-reset", 26, 184, 58, 17, "DEFAULT", {
-          variant: "iron",
-          onClick: () => {
-            draftAlloc = cloneAlloc(cfg.defaults, cfg);
-            draftWeapons = [];
-            lastToggledWeaponId = null;
-            renderHud();
-          },
-        });
-        drawButton("alloc-clear", 90, 184, 52, 17, "CLEAR", {
-          variant: "iron",
-          onClick: () => {
-            draftAlloc = { strength: cfg.min, charisma: cfg.min, stealth: cfg.min };
-            draftWeapons = [];
-            lastToggledWeaponId = null;
-            renderHud();
-          },
-        });
-        drawButton("begin-run", 232, 184, 170, 17, ready ? (activeStartZone === "village" ? "BEGIN CAMPAIGN" : "BEGIN DUNGEON") : `ALLOCATE ${remaining} MORE`, {
+        if (isPreset) {
+          drawButton("alloc-reset", 26, 184, 58, 17, "DEFAULT", {
+            variant: "iron",
+            onClick: () => {
+              draftAlloc = cloneAlloc(cfg.defaults, cfg);
+              draftWeapons = [];
+              lastToggledWeaponId = null;
+              renderHud();
+            },
+          });
+          drawButton("alloc-clear", 90, 184, 52, 17, "CLEAR", {
+            variant: "iron",
+            onClick: () => {
+              draftAlloc = { strength: cfg.min, charisma: cfg.min, stealth: cfg.min };
+              draftWeapons = [];
+              lastToggledWeaponId = null;
+              renderHud();
+            },
+          });
+        } else {
+          drawButton("alloc-clear", 26, 184, 88, 17, "CLEAR WEAPONS", {
+            variant: "iron",
+            onClick: () => {
+              draftWeapons = [];
+              lastToggledWeaponId = null;
+              renderHud();
+            },
+          });
+        }
+        const beginLabel = !isPreset
+          ? (activeStartZone === "village" ? "BEGIN CAMPAIGN" : "BEGIN IRONCROWN")
+          : (ready ? (activeStartZone === "village" ? "BEGIN PRESET CAMPAIGN" : "BEGIN PRESET DUNGEON") : `ALLOCATE ${remaining} MORE`);
+        drawButton("begin-run", 232, 184, 170, 17, beginLabel, {
           disabled: !ready,
           active: ready,
           variant: ready ? "active" : "recessed",
@@ -3986,7 +4676,13 @@
           color: ready ? UI_PAL.bone : "#545966",
           onClick: () => {
             if (!ready) return;
-            resetGame(state.seed, activeStartZone, { ...draft }, draftWeapons.slice());
+            const startArchs = (state && Array.isArray(state.starting_archetypes)) ? state.starting_archetypes : [];
+            const selArch = startArchs.find((a) => a.id === draftStartArchId) || null;
+            const archArg = isPreset
+              ? { ...draft }
+              : (selArch && !selArch.use_level1_defaults ? selArch.id : null);
+            const wepsArg = (!isPreset && selArch && !selArch.allow_starter_weapons) ? [] : draftWeapons.slice();
+            resetGame(state.seed, activeStartZone, archArg, wepsArg);
           },
         });
 
@@ -5237,6 +5933,9 @@
           showVisionCones: shiftHeld || altHeld,
           activeNoiseWaves,
           activeProjectiles,
+          spellPreviewTiles: (spellAimId && hoverPreview && Array.isArray(hoverPreview.spell_tiles)) ? hoverPreview.spell_tiles : null,
+          spellPreviewOverchannel: Boolean(spellAimId && hoverPreview && hoverPreview.spell_overchanneling),
+          channelHoverMode: hoveredSpellAction,
           nowMs,
         });
         updateAnimStatus();
@@ -5316,6 +6015,21 @@
         const tx = w.tx, ty = w.ty;
         const px = p.x + p.w * 0.5;
         const pz = p.y + p.h * 0.5;
+
+        // -1. Active spell aiming mode: click any tile to open the rift at (tx, ty)
+        if (spellAimId && !state.channeling) {
+          const sp = (state.known_spells || []).find((s) => s.id === spellAimId);
+          return {
+            kind: "spell_aim",
+            spellId: spellAimId,
+            dx: 0,
+            dy: 0,
+            screenDir: "",
+            tile: { x: tx, y: ty },
+            action: { type: "OpenSpell", spell_id: spellAimId, target_x: tx, target_y: ty },
+            label: `OPEN ${String(sp ? sp.name : "SPELL").toUpperCase()}`,
+          };
+        }
 
         // 0. Unified actor check (friendly NPCs & enemies: visible footprint OR 3D torso hit-test)
         let targetActor = (state.actors || []).find(
@@ -5903,6 +6617,9 @@
 
       async function sendAction(action) {
         if (busy) return;
+        if (action && action.type === "OpenSpell") {
+          spellAimId = null;
+        }
         busy = true;
         const preSnapshot = {};
         const preActors = state ? (state.actors || []) : [];
@@ -6183,6 +6900,7 @@
             return;
           }
           state = nextState;
+          spellAimId = null;
           clearHoverPreview(true);
           mouseIntent = null;
           lastIntentKey = "";
@@ -6399,6 +7117,11 @@
         if (k === "Escape") {
           e.preventDefault();
           if (dragState) { dragState = null; renderHud(); return; }
+          if (spellAimId) { spellAimId = null; refreshMouseIntent(true); renderHud(); return; }
+          if (state && state.channeling && !modalMode) {
+            sendAction({ type: "CancelSpell" });
+            return;
+          }
           if (modalMode) { modalMode = null; shopMerchantId = null; syncCursorVisibility(); renderScene(); renderHud(); return; }
           if (state && state.player_alive && !state.victory) {
             modalMode = "pause";
@@ -6407,6 +7130,37 @@
             renderHud();
           }
           return;
+        }
+        if (!modalMode && state && state.player_alive && state.channeling) {
+          if (k === "f" || k === "F" || k === "g" || k === "G") {
+            e.preventDefault();
+            sendAction({ type: "FeedSpell" });
+            return;
+          }
+          if (k === "r" || k === "R" || k === " " || k === "Enter") {
+            e.preventDefault();
+            sendAction({ type: "ReleaseSpell" });
+            return;
+          }
+          if (k === "x" || k === "X") {
+            e.preventDefault();
+            sendAction({ type: "CancelSpell" });
+            return;
+          }
+        }
+        if (!modalMode && state && state.player_alive && !state.channeling && Array.isArray(state.known_spells) && state.known_spells.length > 0) {
+          if (e.code === "Digit1" || e.code === "Digit2" || e.code === "Digit3") {
+            const sIdx = Number(e.code.slice(5)) - 1;
+            const sp = state.known_spells[sIdx];
+            if (sp) {
+              e.preventDefault();
+              spellAimId = spellAimId === sp.id ? null : sp.id;
+              cursorActionMode = "auto";
+              refreshMouseIntent(true);
+              renderHud();
+              return;
+            }
+          }
         }
         if (k === "f" || k === "F") {
           toggleFullscreen();
@@ -6454,7 +7208,7 @@
         }
         if ((k === "r" || k === "R") && state && !state.player_alive) {
           const retryZone = getRetryZone();
-          resetGame(state.seed, retryZone, state.ability_allocation || null, state.starting_weapons || null);
+          resetGame(state.seed, retryZone, getCurrentBuildSpec(), state.starting_weapons || null);
           return;
         }
         if (modalMode) return;

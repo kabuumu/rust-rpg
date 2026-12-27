@@ -698,16 +698,40 @@ impl Equipment {
         }
     }
 
-    /// Armour speed penalty plus encumbrance penalty (accessory `speed_bonus` is applied in `Actor::effective_speed`).
-    pub fn speed_penalty(&self, reg: &ContentRegistry) -> i32 {
+    /// Counts equipped Mail and Plate pieces (`(mail_count, plate_count)`).
+    pub fn heavy_armour_counts(&self, reg: &ContentRegistry) -> (u32, u32) {
+        let mut mail = 0u32;
+        let mut plate = 0u32;
+        for inst in self.armour.values() {
+            if let Some(def) = reg.armour.get(inst.def_id()) {
+                match def.armour_class {
+                    ArmourClass::Mail => mail += 1,
+                    ArmourClass::Plate => plate += 1,
+                    _ => {}
+                }
+            }
+        }
+        (mail, plate)
+    }
+
+    /// Armour speed penalty plus encumbrance penalty, scaled for heavy armour (Mail/Plate) by
+    /// the wearer's `Block & Armour` skill (untrained users suffer steeper drag).
+    pub fn speed_penalty_with_skill(&self, block_armour_skill: u32, reg: &ContentRegistry) -> i32 {
+        let heavy_mult = reg.progression.heavy_armour_penalty_mult(block_armour_skill);
         let armour_pen: i32 = self
             .armour
             .values()
             .filter_map(|inst| reg.armour.get(inst.def_id()))
-            .map(|def| def.speed_penalty)
+            .map(|def| {
+                if matches!(def.armour_class, ArmourClass::Mail | ArmourClass::Plate) {
+                    (def.speed_penalty as f32 * heavy_mult).round() as i32
+                } else {
+                    def.speed_penalty
+                }
+            })
             .sum();
         let kg = self.total_weight_g(reg) as f32 / 1000.0;
-        let enc_pen = if kg < 8.0 {
+        let base_enc = if kg < 8.0 {
             0
         } else if kg < 18.0 {
             4
@@ -716,7 +740,18 @@ impl Equipment {
         } else {
             18
         };
+        let (mail, plate) = self.heavy_armour_counts(reg);
+        let enc_pen = if mail + plate > 0 {
+            (base_enc as f32 * heavy_mult).round() as i32
+        } else {
+            base_enc
+        };
         armour_pen + enc_pen
+    }
+
+    /// Armour speed penalty plus encumbrance penalty (using default baseline skill).
+    pub fn speed_penalty(&self, reg: &ContentRegistry) -> i32 {
+        self.speed_penalty_with_skill(reg.progression.starting_skill, reg)
     }
 
     pub fn noise_rating(&self, reg: &ContentRegistry) -> i32 {
@@ -744,12 +779,27 @@ impl Equipment {
         total.clamp(0.0, 0.95)
     }
 
-    pub fn stamina_penalty(&self, reg: &ContentRegistry) -> i32 {
+    pub fn stamina_penalty_with_skill(
+        &self,
+        block_armour_skill: u32,
+        reg: &ContentRegistry,
+    ) -> i32 {
+        let heavy_mult = reg.progression.heavy_armour_penalty_mult(block_armour_skill);
         self.armour
             .values()
             .filter_map(|inst| reg.armour.get(inst.def_id()))
-            .map(|def| def.stamina_penalty)
+            .map(|def| {
+                if matches!(def.armour_class, ArmourClass::Mail | ArmourClass::Plate) {
+                    (def.stamina_penalty as f32 * heavy_mult).round() as i32
+                } else {
+                    def.stamina_penalty
+                }
+            })
             .sum()
+    }
+
+    pub fn stamina_penalty(&self, reg: &ContentRegistry) -> i32 {
+        self.stamina_penalty_with_skill(reg.progression.starting_skill, reg)
     }
 
     pub fn allowed_slots_for_item(

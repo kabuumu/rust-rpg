@@ -9,6 +9,19 @@ use crate::items::{
     AbilityAllocationConfig, ActorMagicState, AiArchetype, ContentRegistry, CreatureDef,
     EquipSocket, HandSlot, HitZone, SkillKind, StanceDef,
 };
+use crate::magic::{
+    effective_containment_skill, safe_containment_tier, ChannelingState, StartingArchetypeDef,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SkillProgress {
+    pub level: u32,
+    pub xp: u32,
+}
+
+fn default_character_level() -> u32 {
+    1
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AbilityAllocation {
@@ -174,6 +187,7 @@ pub enum ActorActionKind {
     Equip,
     Interact,
     Wait,
+    Channel,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -267,6 +281,18 @@ pub struct Actor {
     pub persuasion_skill: u32,
     #[serde(default)]
     pub perception_skill: u32,
+    #[serde(default = "default_character_level")]
+    pub character_level: u32,
+    #[serde(default)]
+    pub skill_ups_toward_level: u32,
+    #[serde(default)]
+    pub skills: BTreeMap<SkillKind, SkillProgress>,
+    #[serde(default)]
+    pub awarded_dialogue_xp_nodes: BTreeSet<String>,
+    #[serde(default)]
+    pub last_stealth_xp_tick: u64,
+    #[serde(default)]
+    pub trade_xp_items: BTreeSet<u64>,
     #[serde(default = "default_raw_strength")]
     pub raw_strength: u8,
     #[serde(default)]
@@ -329,6 +355,10 @@ pub struct Actor {
     #[serde(default)]
     pub last_parry_tick: u64,
     pub magic_state: ActorMagicState,
+    #[serde(default)]
+    pub known_spells: Vec<String>,
+    #[serde(default)]
+    pub channeling: Option<ChannelingState>,
     pub death_info: Option<DeathInfo>,
     /// Visual snapshot `(zone, def_id, material_id)` of armour/cloak worn at death so persistent
     /// corpses retain their recognizable silhouette while dropped items live in `ground_items`.
@@ -440,6 +470,34 @@ impl Actor {
             stealth_skill: def.stealth_skill.clamp(1, 100),
             persuasion_skill: def.persuasion_skill.clamp(1, 100),
             perception_skill: def.perception_skill.clamp(1, 100),
+            character_level: reg.progression.starting_level,
+            skill_ups_toward_level: 0,
+            skills: {
+                let mut map = BTreeMap::new();
+                let melee = def.combat_skill.clamp(1, 100);
+                let ranged = def.combat_skill.clamp(1, 100);
+                let block = def.might_skill.max(def.combat_skill).clamp(1, 100);
+                let dodge = def.stealth_skill.max(def.combat_skill / 2).clamp(1, 100);
+                let stealth = def.stealth_skill.clamp(1, 100);
+                let pers = def.persuasion_skill.clamp(1, 100);
+                map.insert(SkillKind::Stealth, SkillProgress { level: stealth, xp: 0 });
+                map.insert(SkillKind::Ranged, SkillProgress { level: ranged, xp: 0 });
+                map.insert(SkillKind::Melee, SkillProgress { level: melee, xp: 0 });
+                map.insert(SkillKind::BlockArmour, SkillProgress { level: block, xp: 0 });
+                map.insert(SkillKind::Dodge, SkillProgress { level: dodge, xp: 0 });
+                map.insert(SkillKind::Persuasion, SkillProgress { level: pers, xp: 0 });
+                map.insert(
+                    SkillKind::Arcane,
+                    SkillProgress {
+                        level: reg.progression.starting_skill,
+                        xp: 0,
+                    },
+                );
+                map
+            },
+            awarded_dialogue_xp_nodes: BTreeSet::new(),
+            last_stealth_xp_tick: 0,
+            trade_xp_items: BTreeSet::new(),
             raw_strength: default_raw_strength(),
             gold: if is_player {
                 def.starting_gold
@@ -483,6 +541,8 @@ impl Actor {
             stagger_until_tick: 0,
             last_parry_tick: 0,
             magic_state: ActorMagicState::default(),
+            known_spells: Vec::new(),
+            channeling: None,
             death_info: None,
             corpse_armour_visuals: Vec::new(),
             quest_boss_site_id: None,
@@ -502,9 +562,132 @@ impl Actor {
         self.stamina = self.stamina.min(self.max_stamina);
     }
 
-    /// Torchlight radius including accessory bonuses.
+    /// Torchlight radius including accessory bonuses and active spell channeling glow.
     pub fn light_radius(&self, reg: &ContentRegistry) -> f32 {
-        (BASE_LIGHT_RADIUS + self.equipment.accessory_totals(reg).light_radius_bonus).max(1.0)
+        let base = (BASE_LIGHT_RADIUS + self.equipment.accessory_totals(reg).light_radius_bonus)
+            .max(1.0);
+        base.max(self.channeling_light_radius(reg))
+    }
+
+    /// Dynamic light radius emitted while actively holding an open magical rift.
+    pub fn channeling_light_radius(&self, reg: &ContentRegistry) -> f32 {
+        let Some(ch) = &self.channeling else {
+            return 0.0;
+        };
+        let Some(spell) = reg.magic.spell(&ch.spell_id) else {
+            return 0.0;
+        };
+        let Some(school) = reg.magic.school(&spell.school_id) else {
+            return 0.0;
+        };
+        school.channel_light_radius_base
+            + school.channel_light_radius_per_tier * (ch.tier.saturating_sub(1) as f32)
+    }
+
+    /// Effective containment skill for channeling (penalized by heavy armour `arcane_interference`).
+    pub fn effective_arcane_skill(&self, reg: &ContentRegistry) -> u32 {
+        let base = self.skill_value(SkillKind::Arcane, reg);
+        let interf = self.equipment.arcane_interference(reg);
+        effective_containment_skill(base, interf, &reg.magic.containment)
+    }
+
+    /// Highest spell charge tier this actor can hold without Overchanneling.
+    pub fn safe_containment_tier(&self, reg: &ContentRegistry) -> u8 {
+        safe_containment_tier(self.effective_arcane_skill(reg), &reg.magic.containment)
+    }
+
+    /// Configures this actor from a data-driven `StartingArchetypeDef` in `data/magic.toml`.
+    pub fn apply_starting_archetype(
+        &mut self,
+        arch: &StartingArchetypeDef,
+        next_item_id: &mut u64,
+        reg: &ContentRegistry,
+    ) -> Result<(), String> {
+        if arch.use_level1_defaults {
+            self.apply_level1_blank_canvas(reg);
+            self.known_spells = arch.known_spells.clone();
+            return Ok(());
+        }
+        let p = &reg.progression;
+        self.character_level = p.starting_level;
+        self.skill_ups_toward_level = 0;
+        self.base_max_hp = arch.max_hp.unwrap_or(p.starting_max_hp);
+        self.base_max_stamina = arch.max_stamina.unwrap_or(p.starting_max_stamina);
+        self.base_speed = arch.base_speed.unwrap_or(p.starting_base_speed);
+        self.base_move_ticks = arch.base_move_ticks.unwrap_or(p.starting_base_move_ticks);
+        self.base_attack_ticks = arch.base_attack_ticks.unwrap_or(p.starting_base_attack_ticks);
+        self.perception_skill = arch.perception.unwrap_or(p.starting_perception);
+        if let Some(g) = arch.starting_gold {
+            self.gold = g;
+        }
+        self.raw_strength = 8;
+
+        // Replace starting gear cleanly with the archetype's kit.
+        self.equipment = Equipment::default();
+        let (gw, gh) = (self.inventory.width, self.inventory.height);
+        self.inventory = InventoryGrid::new(gw, gh);
+
+        if let Some(mh_id) = &arch.main_hand {
+            let iid = *next_item_id;
+            *next_item_id += 1;
+            let inst = reg.instantiate_weapon(iid, mh_id, None)?;
+            let displaced = self.equipment.equip_item(inst, None, reg)?;
+            for d in displaced {
+                self.inventory.auto_place_item(d, reg)?;
+            }
+        }
+        if let Some(oh_id) = &arch.off_hand {
+            let iid = *next_item_id;
+            *next_item_id += 1;
+            let inst = reg.instantiate_weapon(iid, oh_id, None)?;
+            let displaced = self.equipment.equip_item(inst, None, reg)?;
+            for d in displaced {
+                self.inventory.auto_place_item(d, reg)?;
+            }
+        }
+        for arm_id in &arch.equipped_armour {
+            let iid = *next_item_id;
+            *next_item_id += 1;
+            let inst = reg.instantiate_armour(iid, arm_id, None)?;
+            let displaced = self.equipment.equip_item(inst, None, reg)?;
+            for d in displaced {
+                self.inventory.auto_place_item(d, reg)?;
+            }
+        }
+        for acc_id in &arch.equipped_accessories {
+            let iid = *next_item_id;
+            *next_item_id += 1;
+            let inst = reg.instantiate_accessory(iid, acc_id)?;
+            let displaced = self.equipment.equip_item(inst, None, reg)?;
+            for d in displaced {
+                self.inventory.auto_place_item(d, reg)?;
+            }
+        }
+        for inv_id in &arch.inventory_items {
+            let iid = *next_item_id;
+            *next_item_id += 1;
+            let inst = reg.instantiate_by_id(iid, inv_id, None)?;
+            self.inventory.auto_place_item(inst, reg)?;
+        }
+
+        self.skills.clear();
+        for skill in SkillKind::ALL {
+            let lvl = arch.skills.get(&skill).copied().unwrap_or(p.starting_skill);
+            self.skills.insert(
+                skill,
+                SkillProgress {
+                    level: lvl.clamp(1, p.max_skill),
+                    xp: 0,
+                },
+            );
+        }
+        self.known_spells = arch.known_spells.clone();
+        self.channeling = None;
+        self.sync_legacy_skill_mirrors();
+        self.refresh_derived_stats(reg);
+        self.hp = self.max_hp;
+        self.stamina = self.max_stamina;
+        Ok(())
     }
 
     pub fn low_stamina_penalty(&self) -> i32 {
@@ -518,11 +701,138 @@ impl Actor {
         }
     }
 
+    /// Configures this actor as a Level 1 blank-canvas starting character from `data/progression.toml`.
+    pub fn apply_level1_blank_canvas(&mut self, reg: &ContentRegistry) {
+        let p = &reg.progression;
+        self.character_level = p.starting_level;
+        self.skill_ups_toward_level = 0;
+        self.base_max_hp = p.starting_max_hp;
+        self.base_max_stamina = p.starting_max_stamina;
+        self.base_speed = p.starting_base_speed;
+        self.base_move_ticks = p.starting_base_move_ticks;
+        self.base_attack_ticks = p.starting_base_attack_ticks;
+        self.perception_skill = p.starting_perception;
+        self.raw_strength = 10;
+        self.skills.clear();
+        for skill in SkillKind::ALL {
+            self.skills.insert(
+                skill,
+                SkillProgress {
+                    level: p.starting_skill,
+                    xp: 0,
+                },
+            );
+        }
+        self.sync_legacy_skill_mirrors();
+        self.refresh_derived_stats(reg);
+        self.hp = self.max_hp;
+        self.stamina = self.max_stamina;
+    }
+
+    /// Synchronizes legacy convenience skill fields with the canonical 6-skill map.
+    pub fn sync_legacy_skill_mirrors(&mut self) {
+        self.combat_skill = self.base_skill_level(SkillKind::Melee).clamp(1, 100);
+        self.might_skill = self
+            .base_skill_level(SkillKind::Melee)
+            .max(self.base_skill_level(SkillKind::BlockArmour))
+            .clamp(1, 100);
+        self.stealth_skill = self.base_skill_level(SkillKind::Stealth).clamp(1, 100);
+        self.persuasion_skill = self.base_skill_level(SkillKind::Persuasion).clamp(1, 100);
+    }
+
+    /// Raw untrained/trained level of `skill` before equipment bonuses or heavy armour penalties.
+    pub fn base_skill_level(&self, skill: SkillKind) -> u32 {
+        if let Some(sp) = self.skills.get(&skill) {
+            return sp.level;
+        }
+        match skill {
+            SkillKind::Stealth => self.stealth_skill,
+            SkillKind::Ranged | SkillKind::Melee => self.combat_skill,
+            SkillKind::BlockArmour => self.might_skill.max(self.combat_skill),
+            SkillKind::Dodge => self.stealth_skill,
+            SkillKind::Persuasion => self.persuasion_skill,
+            SkillKind::Arcane => 20,
+        }
+    }
+
+    /// Sets a skill's raw level directly (used during character creation/test setup).
+    pub fn set_skill_level(&mut self, skill: SkillKind, level: u32) {
+        let clamped = level.clamp(1, 100);
+        let entry = self.skills.entry(skill).or_default();
+        entry.level = clamped;
+        entry.xp = 0;
+        self.sync_legacy_skill_mirrors();
+    }
+
+    /// Awards Bethesda-style use-based XP to `skill` (player only), advancing skill levels and
+    /// triggering Character Level-Ups every `reg.progression.skill_ups_per_level` skill increases.
+    /// Returns `(skill_level_ups: Vec<u32>, char_level_ups: Vec<u32>)`.
+    pub fn award_skill_xp(
+        &mut self,
+        skill: SkillKind,
+        amount: u32,
+        reg: &ContentRegistry,
+    ) -> (Vec<u32>, Vec<u32>) {
+        if !self.is_player || amount == 0 {
+            return (Vec::new(), Vec::new());
+        }
+        let cfg = &reg.progression;
+        let mut skill_ups = Vec::new();
+        let mut level_ups = Vec::new();
+
+        {
+            let entry = self.skills.entry(skill).or_insert(SkillProgress {
+                level: cfg.starting_skill,
+                xp: 0,
+            });
+            if entry.level >= cfg.max_skill {
+                return (skill_ups, level_ups);
+            }
+            entry.xp = entry.xp.saturating_add(amount);
+            while entry.level < cfg.max_skill {
+                let needed = cfg.xp_for_next_skill_level(entry.level);
+                if entry.xp < needed {
+                    break;
+                }
+                entry.xp -= needed;
+                entry.level += 1;
+                skill_ups.push(entry.level);
+            }
+        }
+
+        if !skill_ups.is_empty() {
+            self.skill_ups_toward_level = self
+                .skill_ups_toward_level
+                .saturating_add(skill_ups.len() as u32);
+            while self.skill_ups_toward_level >= cfg.skill_ups_per_level {
+                self.skill_ups_toward_level -= cfg.skill_ups_per_level;
+                self.character_level = self.character_level.saturating_add(1);
+                self.base_max_hp = self.base_max_hp.saturating_add(cfg.hp_per_level);
+                self.base_max_stamina = self.base_max_stamina.saturating_add(cfg.stamina_per_level);
+                self.perception_skill = self
+                    .perception_skill
+                    .saturating_add(cfg.perception_per_level)
+                    .min(100);
+                self.refresh_derived_stats(reg);
+                self.hp = (self.hp + cfg.hp_per_level).min(self.max_hp);
+                self.stamina = (self.stamina + cfg.stamina_per_level).min(self.max_stamina);
+                level_ups.push(self.character_level);
+            }
+            self.sync_legacy_skill_mirrors();
+        }
+
+        (skill_ups, level_ups)
+    }
+
     pub fn effective_speed(&self, reg: &ContentRegistry) -> u32 {
+        let block_skill = self.skill_value(SkillKind::BlockArmour, reg);
+        let eff_dodge = self.skill_value(SkillKind::Dodge, reg);
+        let dodge_speed_bonus = (eff_dodge.saturating_sub(20) / 5).min(12) as i32;
         let raw = self.base_speed as i32
-            - self.equipment.speed_penalty(reg)
+            - self.equipment.speed_penalty_with_skill(block_skill, reg)
             - self.low_stamina_penalty()
-            + self.equipment.accessory_totals(reg).speed_bonus;
+            + self.equipment.accessory_totals(reg).speed_bonus
+            + dodge_speed_bonus;
         raw.clamp(25, 250) as u32
     }
 
@@ -550,34 +860,48 @@ impl Actor {
     }
 
     pub fn attack_ticks(&self, reg: &ContentRegistry) -> u64 {
-        let base = self
-            .equipment
-            .main_weapon_def(reg)
-            .map(|w| w.attack_ticks)
-            .unwrap_or(self.base_attack_ticks);
+        let wep = self.equipment.main_weapon_def(reg);
+        let base = wep.map(|w| w.attack_ticks).unwrap_or(self.base_attack_ticks);
         let stance_mult = self
             .stance_def(reg)
             .map(|s| s.time_multiplier)
             .unwrap_or(1.0);
-        self.scale_ticks(base, stance_mult, reg)
+        let skill = if wep.is_some_and(|w| w.is_ranged) {
+            self.skill_value(SkillKind::Ranged, reg)
+        } else {
+            self.skill_value(SkillKind::Melee, reg)
+        };
+        // Smooth tempo scaling: 1.0 at skill 20 down to 0.84 at skill 100; untrained heavy weapons add +10%.
+        let skill_mult = 1.0 - (skill.saturating_sub(20).min(80) as f32 / 80.0) * 0.16;
+        let heavy_wep_mult = if wep.is_some_and(|w| w.min_strength >= 6) && skill < 30 {
+            1.10
+        } else {
+            1.0
+        };
+        self.scale_ticks(base, stance_mult * skill_mult * heavy_wep_mult, reg)
     }
 
     pub fn wait_ticks(&self) -> u64 {
         BASE_WAIT_TICKS as u64
     }
 
-    /// Data-driven martial skill loaded from `data/creatures.toml`.
+    /// Data-driven martial skill loaded from `data/creatures.toml` (or current Melee skill).
     pub fn combat_skill(&self) -> u32 {
-        self.combat_skill.clamp(1, 100)
+        self.base_skill_level(SkillKind::Melee).clamp(1, 100)
     }
 
     pub fn skill_value(&self, skill: SkillKind, reg: &ContentRegistry) -> u32 {
         let acc = self.equipment.accessory_totals(reg);
+        let base = self.base_skill_level(skill) as i32;
         let raw = match skill {
-            SkillKind::Combat => self.combat_skill as i32,
-            SkillKind::Might => self.might_skill as i32,
-            SkillKind::Stealth => self.stealth_skill as i32 + acc.stealth_bonus,
-            SkillKind::Persuasion => self.persuasion_skill as i32 + acc.persuasion_bonus,
+            SkillKind::Stealth => base + acc.stealth_bonus,
+            SkillKind::Ranged | SkillKind::Melee | SkillKind::BlockArmour | SkillKind::Arcane => base,
+            SkillKind::Dodge => {
+                let (mail, plate) = self.equipment.heavy_armour_counts(reg);
+                base - (mail as i32) * reg.progression.dodge_mail_penalty
+                    - (plate as i32) * reg.progression.dodge_plate_penalty
+            }
+            SkillKind::Persuasion => base + acc.persuasion_bonus,
         };
         raw.max(0) as u32
     }
@@ -586,11 +910,17 @@ impl Actor {
     /// match between enemy detection and rendered vision-cone previews).
     pub fn raw_stealth_lit(&self, reg: &ContentRegistry) -> i32 {
         let acc = self.equipment.accessory_totals(reg);
-        self.stealth_skill as i32 + acc.stealth_bonus - self.equipment.noise_rating(reg) * 2
+        self.base_skill_level(SkillKind::Stealth) as i32 + acc.stealth_bonus
+            - self.equipment.noise_rating(reg) * 2
     }
 
     pub fn effective_stealth(&self, in_shadow: bool, reg: &ContentRegistry) -> i32 {
-        (self.raw_stealth_lit(reg) + if in_shadow { 20 } else { 0 }).max(0)
+        let shadow_bonus = if in_shadow {
+            reg.progression.shadow_stealth_bonus
+        } else {
+            0
+        };
+        (self.raw_stealth_lit(reg) + shadow_bonus).max(0)
     }
 
     pub fn can_be_attacked_by_player(&self) -> bool {
@@ -659,6 +989,7 @@ impl Actor {
     pub fn clear_transient_combat_state(&mut self) {
         self.pending_attack = None;
         self.stagger_until_tick = 0;
+        self.channeling = None;
     }
 
     pub fn weapon_reach(&self, reg: &ContentRegistry) -> u32 {

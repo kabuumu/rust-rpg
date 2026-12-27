@@ -215,7 +215,7 @@ struct PlacedBuilding {
 pub fn generate_campaign_village(
     seed: u64,
     reg: &ContentRegistry,
-    alloc: AbilityAllocation,
+    alloc: Option<AbilityAllocation>,
     starting_weapons: &[String],
     next_actor_id: &mut u64,
     next_item_id: &mut u64,
@@ -287,7 +287,7 @@ fn build_validation_state(
         zone_id: ZoneId::Village,
         run_origin: ZoneId::Village,
         archetype_id: village.archetype_id.clone(),
-        ability_allocation: Some(village.ability_allocation),
+        ability_allocation: village.ability_allocation,
         starting_weapons: village.starting_weapons.clone(),
         region: RegionMeta {
             region_id: reg.village_gen.region_id.clone(),
@@ -303,8 +303,12 @@ fn build_validation_state(
         ground_items: village.slice.ground_items.clone(),
         props: village.slice.props.clone(),
         decals: BTreeMap::new(),
+        tile_hazards: BTreeMap::new(),
+        prop_hp: BTreeMap::new(),
+        last_hazard_tick: 0,
         doors: village.doors.clone(),
         world_flags: BTreeSet::new(),
+        burned_obstacle_ids: BTreeSet::new(),
         telemetry: PlaythroughTelemetry::default(),
         victory: None,
         portals: village.portals.clone(),
@@ -333,7 +337,7 @@ fn try_generate_village_candidate(
     attempt_num: u32,
     rng: &mut ChaCha8Rng,
     reg: &ContentRegistry,
-    alloc: AbilityAllocation,
+    alloc: Option<AbilityAllocation>,
     starting_weapons: &[String],
     next_actor_id: &mut u64,
     next_item_id: &mut u64,
@@ -1567,7 +1571,13 @@ fn try_generate_village_candidate(
         next_item_id,
         reg,
     )?;
-    apply_ability_allocation_to_actor(&mut player, alloc, next_item_id, reg)?;
+    let archetype_id = if let Some(a) = alloc {
+        apply_ability_allocation_to_actor(&mut player, a, next_item_id, reg)?;
+        a.key()
+    } else {
+        player.apply_level1_blank_canvas(reg);
+        "level_1".to_string()
+    };
     apply_starting_weapons(&mut player, starting_weapons, next_item_id, reg)?;
     player.facing = (0, -1);
     player.alert_state = AlertState::Unaware;
@@ -1790,7 +1800,7 @@ fn try_generate_village_candidate(
         doors,
         portals: vec![gate_portal],
         sub_regions,
-        archetype_id: alloc.key(),
+        archetype_id,
         ability_allocation: alloc,
         starting_weapons: starting_weapons.to_vec(),
         player_spawn,

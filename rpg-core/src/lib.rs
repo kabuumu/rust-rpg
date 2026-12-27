@@ -10,6 +10,7 @@ pub mod game;
 pub mod grid;
 pub mod hash;
 pub mod items;
+pub mod magic;
 pub mod model_schema;
 pub mod preview;
 pub mod village_gen;
@@ -17,7 +18,9 @@ pub mod village_invariants;
 pub mod world;
 pub mod world_gen;
 
-pub use actor::{AbilityAllocation, AlertState, DeathInfo, DerivedAbilityStats, Disposition};
+pub use actor::{
+    AbilityAllocation, AlertState, DeathInfo, DerivedAbilityStats, Disposition, SkillProgress,
+};
 pub use dialogue::{
     ActiveDialogue, DialogueChoiceDef, DialogueCondition, DialogueDef, DialogueEffect,
     DialogueNodeDef, DialogueSkillCheck, QuestDef, QuestObjective, QuestStatus,
@@ -37,7 +40,15 @@ pub use hash::state_hash;
 pub use items::{
     cha_buy_pct, cha_sell_pct, compute_buy_price, compute_sell_price, AbilityAllocationConfig,
     AccessoryKind, ArmourClass, AttackStyle, CampaignVillageConfig, ContentRegistry,
-    ContentSources, DungeonConfig, EquipSocket, HitZone, LoadoutTierDef, SkillKind,
+    ContentSources, DungeonConfig, EquipSocket, HitZone, LoadoutTierDef, ProgressionConfig,
+    SkillKind,
+};
+pub use magic::{
+    compute_backlash, compute_detonation_tiles, compute_spell_damage, compute_spell_tiles,
+    effective_containment_skill, safe_containment_tier, ActiveTileHazard, ChannelingState,
+    ContainmentConfig, FlammabilityConfig, MagicConfig, MagicSchoolDef, MagicXpConfig,
+    PropFlammabilityDef, SpellDef, SpellShape, SpellTierDef, StartingArchetypeDef,
+    SurfaceFlammabilityDef, TileHazardDef,
 };
 pub use preview::{preview_action, ActionPreview, TargetOutcomePreview};
 pub use dungeon_invariants::{

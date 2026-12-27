@@ -38,8 +38,8 @@ square_h_max = 6
 filler_building_min = 1
 filler_building_max = 2
 
-smithy_backroom_lock_dc_min = 38
-smithy_backroom_lock_dc_max = 48
+smithy_backroom_lock_dc_min = 34
+smithy_backroom_lock_dc_max = 40
 smithy_backroom_loot_min = 1
 smithy_backroom_loot_max = 2
 smithy_front_display_min = 3

@@ -84,7 +84,7 @@ fn cast_light(
                 }
             }
 
-            let is_opaque = grid.get(x, y).map(|t| t.blocks_sight()).unwrap_or(true);
+            let is_opaque = grid.blocks_sight_at(x, y);
             if blocked {
                 if is_opaque {
                     new_start = r_slope;
@@ -178,7 +178,7 @@ fn bresenham_clear(
             return true;
         }
         if !(x == x0 && y == y0) {
-            if grid.get(x, y).map(|t| t.blocks_sight()).unwrap_or(true) {
+            if grid.blocks_sight_at(x, y) {
                 return false;
             }
         }
@@ -197,14 +197,8 @@ fn bresenham_clear(
         }
         // Prevent diagonal steps from cutting through solid wall corners
         if step_x && step_y {
-            let side_x_blocked = grid
-                .get(prev_x + sx, prev_y)
-                .map(|t| t.blocks_sight())
-                .unwrap_or(true);
-            let side_y_blocked = grid
-                .get(prev_x, prev_y + sy)
-                .map(|t| t.blocks_sight())
-                .unwrap_or(true);
+            let side_x_blocked = grid.blocks_sight_at(prev_x + sx, prev_y);
+            let side_y_blocked = grid.blocks_sight_at(prev_x, prev_y + sy);
             if strict_corners {
                 if side_x_blocked || side_y_blocked {
                     return false;

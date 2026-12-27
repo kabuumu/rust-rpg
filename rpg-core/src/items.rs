@@ -6,14 +6,43 @@ use serde::{Deserialize, Serialize};
 
 use crate::actor::Disposition;
 use crate::dialogue::{DialogueCondition, DialogueDef, DialogueEffect, QuestDef};
+use crate::magic::MagicConfig;
 use crate::model_schema::{from_json_str, validate_blueprint, ModelBlueprint, TileThemeDef};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum SkillKind {
-    Combat,
-    Might,
     Stealth,
+    Ranged,
+    #[serde(alias = "Combat", alias = "Might")]
+    Melee,
+    BlockArmour,
+    Dodge,
     Persuasion,
+    Arcane,
+}
+
+impl SkillKind {
+    pub const ALL: [SkillKind; 7] = [
+        SkillKind::Stealth,
+        SkillKind::Ranged,
+        SkillKind::Melee,
+        SkillKind::BlockArmour,
+        SkillKind::Dodge,
+        SkillKind::Persuasion,
+        SkillKind::Arcane,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SkillKind::Stealth => "Stealth",
+            SkillKind::Ranged => "Ranged",
+            SkillKind::Melee => "Melee",
+            SkillKind::BlockArmour => "Block & Armour",
+            SkillKind::Dodge => "Dodge",
+            SkillKind::Persuasion => "Persuasion",
+            SkillKind::Arcane => "Arcane",
+        }
+    }
 }
 
 /// Phase 2 typed power-source hook for procedural magic contracts.
@@ -1140,6 +1169,86 @@ pub struct WorldgenConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProgressionConfig {
+    pub starting_level: u32,
+    pub starting_skill: u32,
+    pub max_skill: u32,
+    pub starting_max_hp: i32,
+    pub starting_max_stamina: i32,
+    pub starting_base_speed: u32,
+    pub starting_base_move_ticks: u32,
+    pub starting_base_attack_ticks: u32,
+    pub starting_perception: u32,
+    pub skill_ups_per_level: u32,
+    pub hp_per_level: i32,
+    pub stamina_per_level: i32,
+    pub perception_per_level: u32,
+    pub xp_base: u32,
+    pub xp_per_level: u32,
+    pub xp_melee_hit: u32,
+    pub xp_melee_kill_bonus: u32,
+    pub xp_melee_interrupt_bonus: u32,
+    pub xp_ranged_hit: u32,
+    pub xp_ranged_kill_bonus: u32,
+    pub xp_ranged_interrupt_bonus: u32,
+    pub xp_block_hit: u32,
+    pub xp_parry_hit: u32,
+    pub xp_armour_absorb_heavy: u32,
+    pub xp_armour_absorb_light: u32,
+    pub xp_dodge_telegraph_full: u32,
+    pub xp_dodge_telegraph_graze: u32,
+    pub xp_stealth_near_hostile_step: u32,
+    pub xp_stealth_lockpick: u32,
+    pub xp_stealth_extinguish_near_hostile: u32,
+    pub xp_stealth_backstab: u32,
+    pub xp_persuasion_check_pass: u32,
+    pub xp_persuasion_check_attempt: u32,
+    pub xp_persuasion_trade: u32,
+    pub xp_persuasion_bounty: u32,
+    pub shadow_stealth_bonus: i32,
+    pub stealth_spot_divisor: i32,
+    pub shadow_base_vision_reduction: i32,
+    pub brazier_extinguish_noise_radius: u32,
+    pub brazier_extinguish_noise_volume: u32,
+    pub heavy_penalty_mult_low: f32,
+    pub heavy_penalty_mult_high: f32,
+    pub block_mitigation_skill_bonus_max: f32,
+    pub dodge_mail_penalty: i32,
+    pub dodge_plate_penalty: i32,
+    pub graze_mult_base: f32,
+    pub graze_mult_min: f32,
+    pub graze_clean_evade_threshold: u32,
+}
+
+impl ProgressionConfig {
+    pub fn xp_for_next_skill_level(&self, current_level: u32) -> u32 {
+        self.xp_base
+            .saturating_add(current_level.saturating_sub(1).saturating_mul(self.xp_per_level))
+            .max(1)
+    }
+
+    /// Penalty multiplier for Mail/Plate speed & stamina drag as a function of `Block & Armour` skill.
+    /// Untrained characters (`skill <= 20`) suffer `heavy_penalty_mult_low` (e.g. 1.55x), scaling
+    /// smoothly down to `heavy_penalty_mult_high` (e.g. 0.55x) at skill 100.
+    pub fn heavy_armour_penalty_mult(&self, block_armour_skill: u32) -> f32 {
+        let t = (block_armour_skill.saturating_sub(20).min(80) as f32) / 80.0;
+        self.heavy_penalty_mult_low + t * (self.heavy_penalty_mult_high - self.heavy_penalty_mult_low)
+    }
+
+    /// Deterministic graze damage multiplier from effective Dodge skill (already penalized by heavy armour).
+    /// Returns `0.0` (clean evade) once effective Dodge reaches `graze_clean_evade_threshold`.
+    pub fn dodge_graze_multiplier(&self, eff_dodge: u32) -> f32 {
+        if eff_dodge >= self.graze_clean_evade_threshold {
+            return 0.0;
+        }
+        let denom = self.graze_clean_evade_threshold.max(1) as f32;
+        let t = (eff_dodge as f32 / denom).clamp(0.0, 1.0);
+        (self.graze_mult_base - t * (self.graze_mult_base - self.graze_mult_min))
+            .clamp(self.graze_mult_min, self.graze_mult_base)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CampaignVillageConfig {
     pub width: u32,
     pub height: u32,
@@ -1429,6 +1538,8 @@ pub struct ContentRegistry {
     pub worldgen: WorldgenConfig,
     pub dungeon: DungeonConfig,
     pub village_gen: CampaignVillageConfig,
+    pub progression: ProgressionConfig,
+    pub magic: MagicConfig,
 }
 
 pub struct ContentSources<'a> {
@@ -1447,6 +1558,8 @@ pub struct ContentSources<'a> {
     pub worldgen: &'a str,
     pub dungeon: &'a str,
     pub village_gen: &'a str,
+    pub progression: &'a str,
+    pub magic: &'a str,
     pub models: &'a [(&'a str, &'a str)],
 }
 
@@ -1482,6 +1595,10 @@ impl ContentRegistry {
             .map_err(|e| format!("Failed reading dungeon.toml: {e}"))?;
         let village_gen_txt = fs::read_to_string(dir.join("village_gen.toml"))
             .map_err(|e| format!("Failed reading village_gen.toml: {e}"))?;
+        let progression_txt = fs::read_to_string(dir.join("progression.toml"))
+            .map_err(|e| format!("Failed reading progression.toml: {e}"))?;
+        let magic_txt = fs::read_to_string(dir.join("magic.toml"))
+            .map_err(|e| format!("Failed reading magic.toml: {e}"))?;
 
         let models_dir = dir.join("models");
         let entries = fs::read_dir(&models_dir)
@@ -1523,6 +1640,8 @@ impl ContentRegistry {
             worldgen: &worldgen_txt,
             dungeon: &dungeon_txt,
             village_gen: &village_gen_txt,
+            progression: &progression_txt,
+            magic: &magic_txt,
             models: &model_refs,
         })
     }
@@ -1558,6 +1677,10 @@ impl ContentRegistry {
             toml::from_str(src.dungeon).map_err(|e| format!("Invalid dungeon.toml: {e}"))?;
         let village_gen: CampaignVillageConfig = toml::from_str(src.village_gen)
             .map_err(|e| format!("Invalid village_gen.toml: {e}"))?;
+        let progression: ProgressionConfig = toml::from_str(src.progression)
+            .map_err(|e| format!("Invalid progression.toml: {e}"))?;
+        let magic: MagicConfig =
+            toml::from_str(src.magic).map_err(|e| format!("Invalid magic.toml: {e}"))?;
 
         let mut model_anatomies = BTreeMap::new();
         for &(label, text) in src.models {
@@ -1638,6 +1761,8 @@ impl ContentRegistry {
             worldgen,
             dungeon,
             village_gen,
+            progression,
+            magic,
         };
         reg.validate()?;
         Ok(reg)
@@ -1670,6 +1795,7 @@ impl ContentRegistry {
                 "combat.toml: parry_stagger_ticks and interrupt_flinch_ticks must be > 0".into(),
             );
         }
+        self.validate_magic()?;
         for a in self.armour.values() {
             if !self.materials.contains_key(&a.default_material) {
                 return Err(format!(
@@ -2009,6 +2135,27 @@ impl ContentRegistry {
         }
         self.validate_dungeon()?;
         self.validate_village_gen()?;
+        self.validate_progression()?;
+        Ok(())
+    }
+
+    fn validate_progression(&self) -> Result<(), String> {
+        let p = &self.progression;
+        if p.starting_level == 0 || p.starting_skill == 0 || p.starting_skill > p.max_skill {
+            return Err("progression.toml: invalid starting_level / starting_skill / max_skill".into());
+        }
+        if p.skill_ups_per_level == 0 || p.xp_base == 0 {
+            return Err("progression.toml: skill_ups_per_level and xp_base must be >= 1".into());
+        }
+        if p.stealth_spot_divisor <= 0 {
+            return Err("progression.toml: stealth_spot_divisor must be > 0".into());
+        }
+        if p.heavy_penalty_mult_high > p.heavy_penalty_mult_low || p.heavy_penalty_mult_high <= 0.0 {
+            return Err("progression.toml: invalid heavy_penalty_mult range".into());
+        }
+        if p.graze_mult_min > p.graze_mult_base || p.graze_mult_min < 0.0 {
+            return Err("progression.toml: invalid graze_mult range".into());
+        }
         Ok(())
     }
 
@@ -2623,5 +2770,145 @@ impl ContentRegistry {
         let mut list: Vec<&StanceDef> = self.stances.values().collect();
         list.sort_by_key(|s| (s.hotkey, s.id.as_str()));
         list
+    }
+
+    fn validate_magic(&self) -> Result<(), String> {
+        use std::collections::BTreeSet;
+        let m = &self.magic;
+        if m.containment.max_tier == 0 {
+            return Err("magic.toml: containment.max_tier must be >= 1".into());
+        }
+        let mut school_ids = BTreeSet::new();
+        for s in &m.schools {
+            if !school_ids.insert(s.id.as_str()) {
+                return Err(format!("magic.toml: duplicate school id '{}'", s.id));
+            }
+        }
+        let mut hazard_ids = BTreeSet::new();
+        for h in &m.hazards {
+            if !hazard_ids.insert(h.id.as_str()) {
+                return Err(format!("magic.toml: duplicate hazard id '{}'", h.id));
+            }
+        }
+        if let Some(bh) = &m.containment.backlash_hazard_id {
+            if !hazard_ids.contains(bh.as_str()) {
+                return Err(format!(
+                    "magic.toml: containment.backlash_hazard_id '{}' is unknown",
+                    bh
+                ));
+            }
+        }
+        for h in &m.hazards {
+            if let Some(dec) = &h.decay_into_hazard {
+                if !hazard_ids.contains(dec.as_str()) {
+                    return Err(format!(
+                        "magic.toml: hazard '{}' decay_into_hazard '{}' is unknown",
+                        h.id, dec
+                    ));
+                }
+            }
+            if let Some(sec) = &h.emit_secondary_hazard {
+                if !hazard_ids.contains(sec.as_str()) {
+                    return Err(format!(
+                        "magic.toml: hazard '{}' emit_secondary_hazard '{}' is unknown",
+                        h.id, sec
+                    ));
+                }
+            }
+        }
+        let mut spell_ids = BTreeSet::new();
+        for sp in &m.spells {
+            if !spell_ids.insert(sp.id.as_str()) {
+                return Err(format!("magic.toml: duplicate spell id '{}'", sp.id));
+            }
+            if !school_ids.contains(sp.school_id.as_str()) {
+                return Err(format!(
+                    "magic.toml: spell '{}' references unknown school '{}'",
+                    sp.id, sp.school_id
+                ));
+            }
+            if let Some(hid) = &sp.hazard_id {
+                if !hazard_ids.contains(hid.as_str()) {
+                    return Err(format!(
+                        "magic.toml: spell '{}' references unknown hazard '{}'",
+                        sp.id, hid
+                    ));
+                }
+            }
+            if sp.tiers.is_empty() {
+                return Err(format!("magic.toml: spell '{}' has no tiers", sp.id));
+            }
+            for expected_tier in 1..=sp.tiers.len() {
+                if sp.tier_def(expected_tier as u8).is_none() {
+                    return Err(format!(
+                        "magic.toml: spell '{}' missing contiguous tier {}",
+                        sp.id, expected_tier
+                    ));
+                }
+            }
+        }
+        let mut arch_ids = BTreeSet::new();
+        for arch in &m.starting_archetypes {
+            if !arch_ids.insert(arch.id.as_str()) {
+                return Err(format!(
+                    "magic.toml: duplicate starting_archetype id '{}'",
+                    arch.id
+                ));
+            }
+            if let Some(mh) = &arch.main_hand {
+                if !self.weapons.contains_key(mh) {
+                    return Err(format!(
+                        "magic.toml: starting_archetype '{}' unknown main_hand '{}'",
+                        arch.id, mh
+                    ));
+                }
+            }
+            if let Some(oh) = &arch.off_hand {
+                if !self.weapons.contains_key(oh) {
+                    return Err(format!(
+                        "magic.toml: starting_archetype '{}' unknown off_hand '{}'",
+                        arch.id, oh
+                    ));
+                }
+            }
+            for arm in &arch.equipped_armour {
+                if !self.armour.contains_key(arm) {
+                    return Err(format!(
+                        "magic.toml: starting_archetype '{}' unknown armour '{}'",
+                        arch.id, arm
+                    ));
+                }
+            }
+            for acc in &arch.equipped_accessories {
+                if !self.accessories.contains_key(acc) {
+                    return Err(format!(
+                        "magic.toml: starting_archetype '{}' unknown accessory '{}'",
+                        arch.id, acc
+                    ));
+                }
+            }
+            for it in &arch.inventory_items {
+                if !self.weapons.contains_key(it)
+                    && !self.armour.contains_key(it)
+                    && !self.accessories.contains_key(it)
+                    && !self.consumables.contains_key(it)
+                    && !self.ammo.contains_key(it)
+                {
+                    return Err(format!(
+                        "magic.toml: starting_archetype '{}' unknown inventory_item '{}'",
+                        arch.id, it
+                    ));
+                }
+            }
+            for sp in &arch.known_spells {
+                if !spell_ids.contains(sp.as_str()) {
+                    return Err(format!(
+                        "magic.toml: starting_archetype '{}' unknown known_spell '{}'",
+                        arch.id, sp
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }

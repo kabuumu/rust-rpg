@@ -698,10 +698,13 @@ fn test_raw_strength_gating_both_equip_paths_and_starter_audit() {
         assert!(s_bal.player().unwrap().raw_strength >= it.min_strength(&reg));
     }
 
-    // 2. Low-STR (STR 3) player rejected on BOTH backpack EquipItem and direct ground EquipItemToSlot
-    let mut low_str =
-        GameState::new_village_with_allocation(42, AbilityAllocation::new(3, 4, 3), &reg).unwrap();
-    // Place heavy plate cuirass (min_strength = 7) in backpack and heavy broadaxe (min_strength = 7) on ground
+    // 2. Heavy gear is NOT hard-gated at Level 1: low-BlockArmour player can equip both
+    //    steel_cuirass (backpack EquipItem) and ironclad_broadaxe (ground EquipItemToSlot),
+    //    but suffers steeper speed/stamina & Dodge penalties than a skilled BlockArmour user.
+    let mut low_str = GameState::new_village_level1(42, &[], &reg).unwrap();
+    let base_speed_low = low_str.player().unwrap().effective_speed(&reg);
+    let base_dodge_low = low_str.player().unwrap().skill_value(rpg_core::SkillKind::Dodge, &reg);
+
     let cuirass_id = low_str.next_item_id;
     low_str.next_item_id += 1;
     let cuirass = reg.instantiate_armour(cuirass_id, "steel_cuirass", None).unwrap();
@@ -731,13 +734,20 @@ fn test_raw_strength_gating_both_equip_paths_and_starter_audit() {
         },
     );
     assert!(
-        evs_pack.iter().any(
-            |e| matches!(e, GameEvent::Info { message, .. } if message.contains("requires Strength 7"))
-        ),
-        "Expected Info rejection for backpack EquipItem, got {:?}",
+        evs_pack.iter().any(|e| matches!(e, GameEvent::ItemEquipped { instance_id, .. } if *instance_id == cuirass_id)),
+        "Expected ItemEquipped for backpack EquipItem, got {:?}",
         evs_pack
     );
-    assert!(low_str.player().unwrap().inventory.get_item(cuirass_id).is_some());
+    let heavy_speed_untrained = low_str.player().unwrap().effective_speed(&reg);
+    let heavy_dodge_untrained = low_str.player().unwrap().skill_value(rpg_core::SkillKind::Dodge, &reg);
+    assert!(
+        heavy_speed_untrained < base_speed_low,
+        "Plate cuirass must reduce effective speed for untrained Level 1 user"
+    );
+    assert!(
+        heavy_dodge_untrained < base_dodge_low,
+        "Plate cuirass must reduce effective Dodge"
+    );
 
     let evs_ground = step_action(
         &mut low_str,
@@ -748,13 +758,19 @@ fn test_raw_strength_gating_both_equip_paths_and_starter_audit() {
         },
     );
     assert!(
-        evs_ground.iter().any(
-            |e| matches!(e, GameEvent::Info { message, .. } if message.contains("requires Strength 7"))
-        ),
-        "Expected Info rejection for ground EquipItemToSlot, got {:?}",
+        evs_ground.iter().any(|e| matches!(e, GameEvent::ItemEquipped { instance_id, .. } if *instance_id == axe_id)),
+        "Expected ItemEquipped for ground EquipItemToSlot, got {:?}",
         evs_ground
     );
-    assert!(low_str.ground_items.iter().any(|g| g.item.instance_id == axe_id));
+    assert!(!low_str.ground_items.iter().any(|g| g.item.instance_id == axe_id));
+
+    // Training BlockArmour reduces heavy armour speed drag.
+    low_str.actors[0].set_skill_level(rpg_core::SkillKind::BlockArmour, 80);
+    let heavy_speed_trained = low_str.player().unwrap().effective_speed(&reg);
+    assert!(
+        heavy_speed_trained > heavy_speed_untrained,
+        "Trained BlockArmour ({heavy_speed_trained}) must suffer less heavy-armour drag than untrained ({heavy_speed_untrained})"
+    );
 
     // 3. High-STR (STR 7) player equips both cleanly
     let mut hi_str =
@@ -1061,10 +1077,10 @@ fn test_campaign_turn_in_all_routes_precedence_pre_contract_and_cha_bounty() {
         assert!(!choices.contains(&"accept_high_bounty".to_string()));
         assert!(!choices.contains(&"accept_max_bounty".to_string()));
     }
-    // CHA 5 (persuasion 47 >= 45): high bounty visible, max hidden
+    // Persuasion 26 (24..31): high bounty visible, max hidden
     {
-        let mut s = GameState::new_village_with_allocation(42, AbilityAllocation::new(5, 5, 0), &reg)
-            .unwrap();
+        let mut s = GameState::new_village_level1(42, &[], &reg).unwrap();
+        s.actors[0].set_skill_level(rpg_core::SkillKind::Persuasion, 26);
         let qg = s
             .actors
             .iter()

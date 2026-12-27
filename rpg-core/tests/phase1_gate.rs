@@ -2093,8 +2093,10 @@ fn test_simplified_combat_block_parry_interrupt_and_counter() {
     let att_ref = s_ref.actors[0].clone();
     let mut def_low = s_ref.actors.iter().find(|a| a.id == b_id).unwrap().clone();
     let mut def_high = def_low.clone();
-    def_low.combat_skill = 20;
-    def_high.combat_skill = 90;
+    def_low.set_skill_level(rpg_core::SkillKind::BlockArmour, 20);
+    def_low.set_skill_level(rpg_core::SkillKind::Melee, 20);
+    def_high.set_skill_level(rpg_core::SkillKind::BlockArmour, 90);
+    def_high.set_skill_level(rpg_core::SkillKind::Melee, 90);
 
     let mut rng_low = ChaCha8Rng::seed_from_u64(101);
     let mut rng_high = ChaCha8Rng::seed_from_u64(101);

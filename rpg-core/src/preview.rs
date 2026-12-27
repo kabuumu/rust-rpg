@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::game::{step_action, GameEvent, GameState, PlayerAction};
 use crate::items::{ContentRegistry, HitZone};
+use crate::magic::{compute_spell_damage, compute_spell_tiles};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TargetOutcomePreview {
@@ -49,6 +50,26 @@ pub struct ActionPreview {
     pub player_wall_slam: bool,
     pub player_hit_zone: Option<HitZone>,
     pub targets: Vec<TargetOutcomePreview>,
+    #[serde(default)]
+    pub spell_tiles: Vec<(i32, i32)>,
+    #[serde(default)]
+    pub spell_tier: u8,
+    #[serde(default)]
+    pub spell_safe_tier: u8,
+    #[serde(default)]
+    pub spell_overchanneling: bool,
+    #[serde(default)]
+    pub spell_backlash_damage: i32,
+    #[serde(default)]
+    pub spell_backlash_stamina: i32,
+    #[serde(default)]
+    pub spell_detonated: bool,
+    #[serde(default)]
+    pub spell_detonation_reason: Option<String>,
+    #[serde(default)]
+    pub spell_direct_damage: i32,
+    #[serde(default)]
+    pub spell_stamina_cost: i32,
 }
 
 /// Pure dry-run preview: clones `state`, executes `action` until the player's next turn,
@@ -62,6 +83,10 @@ pub fn preview_action(
         PlayerAction::Move { .. } => "move",
         PlayerAction::Wait => "block",
         PlayerAction::Attack { .. } => "attack",
+        PlayerAction::OpenSpell { .. } => "spell_open",
+        PlayerAction::FeedSpell => "spell_feed",
+        PlayerAction::ReleaseSpell => "spell_release",
+        PlayerAction::CancelSpell => "spell_cancel",
         _ => "other",
     }
     .to_string();
@@ -85,11 +110,23 @@ pub fn preview_action(
             player_wall_slam: false,
             player_hit_zone: None,
             targets: Vec::new(),
+            spell_tiles: Vec::new(),
+            spell_tier: 0,
+            spell_safe_tier: 0,
+            spell_overchanneling: false,
+            spell_backlash_damage: 0,
+            spell_backlash_stamina: 0,
+            spell_detonated: false,
+            spell_detonation_reason: None,
+            spell_direct_damage: 0,
+            spell_stamina_cost: 0,
         };
     };
 
     let p_id = p_before.id;
     let p_hp_before = p_before.hp;
+    let p_stamina_before = p_before.stamina;
+    let p_safe_tier = p_before.safe_containment_tier(reg);
     let p_from = (p_before.footprint.x, p_before.footprint.y);
     let tick_before = state.world_tick;
 
@@ -148,6 +185,15 @@ pub fn preview_action(
     let mut executed_threat_ids: Vec<u64> = Vec::new();
     let mut player_hit_by_threat = false;
     let mut pending_push_pos: BTreeMap<u64, (i32, i32)> = BTreeMap::new();
+    let mut spell_tiles: Vec<(i32, i32)> = Vec::new();
+    let mut spell_tier: u8 = 0;
+    let mut spell_overchanneling = false;
+    let mut spell_backlash_damage = 0i32;
+    let mut spell_backlash_stamina = 0i32;
+    let mut spell_detonated = false;
+    let mut spell_detonation_reason: Option<String> = None;
+    let mut spell_direct_damage = 0i32;
+    let mut has_spell_damage = false;
 
     // Track per-target combat details from events
     struct TargetEvAcc {
@@ -248,6 +294,55 @@ pub fn preview_action(
                     pending_push_pos.insert(*actor_id, (*x, *y));
                 }
             }
+            GameEvent::SpellOpened {
+                actor_id,
+                tier,
+                overchanneling,
+                ..
+            } if *actor_id == p_id => {
+                spell_tier = *tier;
+                spell_overchanneling = *overchanneling;
+            }
+            GameEvent::SpellFed {
+                actor_id,
+                tier,
+                overchanneling,
+                backlash_damage,
+                backlash_stamina,
+                ..
+            } if *actor_id == p_id => {
+                spell_tier = *tier;
+                spell_overchanneling = *overchanneling;
+                spell_backlash_damage += *backlash_damage;
+                spell_backlash_stamina += *backlash_stamina;
+            }
+            GameEvent::SpellReleased {
+                actor_id,
+                tier,
+                affected_tiles,
+                ..
+            } if *actor_id == p_id => {
+                spell_tier = *tier;
+                spell_tiles = affected_tiles.clone();
+                has_spell_damage = true;
+            }
+            GameEvent::SpellDetonated {
+                actor_id,
+                tier,
+                reason,
+                affected_tiles,
+                ..
+            } if *actor_id == p_id => {
+                spell_tier = *tier;
+                spell_detonated = true;
+                spell_overchanneling = true;
+                spell_detonation_reason = Some(reason.clone());
+                spell_tiles = affected_tiles.clone();
+                has_spell_damage = true;
+            }
+            GameEvent::HazardBurnTick { .. } => {
+                has_spell_damage = true;
+            }
             _ => {}
         }
     }
@@ -310,7 +405,11 @@ pub fn preview_action(
             (0, None, false, 0, false, false, false, false, None)
         };
         let push_dest = push_dest.filter(|&pd| pd != *from_pos && to_pos != *from_pos);
-        let bleed_damage = (damage - attack_damage).max(0);
+        let (attack_damage, bleed_damage) = if attack_damage == 0 && has_spell_damage {
+            (damage, 0)
+        } else {
+            (attack_damage, (damage - attack_damage).max(0))
+        };
         targets.push(TargetOutcomePreview {
             actor_id: a.id,
             actor_name: name.clone(),
@@ -334,6 +433,49 @@ pub fn preview_action(
         });
     }
 
+    // If the action opened or fed a rift without detonating, expose the resulting blast footprint and direct damage.
+    if let Some(pa) = sim.player() {
+        if let Some(ch) = &pa.channeling {
+            if let Some(sp) = reg.magic.spell(&ch.spell_id) {
+                if let Some(td) = sp.tier_def(ch.tier) {
+                    if spell_tiles.is_empty() {
+                        spell_tiles = compute_spell_tiles(
+                            &sim.grid,
+                            pa.footprint,
+                            sp,
+                            td,
+                            ch.target_x,
+                            ch.target_y,
+                            ch.aim_dir,
+                        );
+                    }
+                    spell_tier = ch.tier;
+                    spell_overchanneling = ch.tier > p_safe_tier;
+                    spell_direct_damage = compute_spell_damage(td, pa.effective_arcane_skill(reg));
+                }
+            }
+        }
+    } else if spell_direct_damage == 0 {
+        if let Some(ch) = &p_before.channeling {
+            if let Some(sp) = reg.magic.spell(&ch.spell_id) {
+                if let Some(td) = sp.tier_def(ch.tier) {
+                    spell_direct_damage = compute_spell_damage(td, p_before.effective_arcane_skill(reg));
+                }
+            }
+        }
+    }
+    if spell_direct_damage == 0 {
+        if let Some(ch) = &p_before.channeling {
+            if let Some(sp) = reg.magic.spell(&ch.spell_id) {
+                if let Some(td) = sp.tier_def(ch.tier) {
+                    spell_direct_damage = compute_spell_damage(td, p_before.effective_arcane_skill(reg));
+                }
+            }
+        }
+    }
+    let p_stamina_after = sim.player().map(|p| p.stamina).unwrap_or(0);
+    let spell_stamina_cost = (p_stamina_before - p_stamina_after).max(0);
+
     let player_push_dest = player_push_dest.filter(|&pd| pd != p_from && p_dest != p_from);
     ActionPreview {
         action_kind,
@@ -353,5 +495,15 @@ pub fn preview_action(
         player_wall_slam,
         player_hit_zone,
         targets,
+        spell_tiles,
+        spell_tier,
+        spell_safe_tier: p_safe_tier,
+        spell_overchanneling,
+        spell_backlash_damage,
+        spell_backlash_stamina,
+        spell_detonated,
+        spell_detonation_reason,
+        spell_direct_damage,
+        spell_stamina_cost,
     }
 }

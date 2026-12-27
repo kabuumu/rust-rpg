@@ -8,7 +8,7 @@ use crate::actor::{AbilityAllocation, Actor, AlertState, Disposition};
 use crate::equipment::EquipSlot;
 use crate::grid::{DoorState, TileGrid, TileKind, TileSurface, ZonePortal};
 use crate::items::{
-    AccessoryKind, AiArchetype, ContentRegistry, HandSlot, ItemInstance, LoadoutTierDef,
+    AccessoryKind, AiArchetype, ContentRegistry, HandSlot, ItemInstance, LoadoutTierDef, SkillKind,
 };
 use crate::model_schema::DungeonPropPlacement;
 use crate::world::SubRegionBox;
@@ -32,7 +32,7 @@ pub struct GeneratedDungeon {
     pub doors: BTreeMap<u32, DoorState>,
     pub sub_regions: Vec<SubRegionBox>,
     pub archetype_id: String,
-    pub ability_allocation: AbilityAllocation,
+    pub ability_allocation: Option<AbilityAllocation>,
     pub starting_weapons: Vec<String>,
 }
 
@@ -42,7 +42,7 @@ pub struct GeneratedVillage {
     pub portals: Vec<ZonePortal>,
     pub sub_regions: Vec<SubRegionBox>,
     pub archetype_id: String,
-    pub ability_allocation: AbilityAllocation,
+    pub ability_allocation: Option<AbilityAllocation>,
     pub starting_weapons: Vec<String>,
     pub player_spawn: (i32, i32),
     pub gate_return_spawn: (i32, i32),
@@ -75,13 +75,6 @@ pub fn apply_starting_weapons(
         }
         if !reg.weapons.contains_key(wid) {
             return Err(format!("Unknown weapon '{wid}'"));
-        }
-        let wdef_check = reg.weapons.get(wid).unwrap();
-        if wdef_check.min_strength > 0 && actor.raw_strength < wdef_check.min_strength {
-            return Err(format!(
-                "Starting weapon '{}' requires Strength {} (have {})",
-                wdef_check.name, wdef_check.min_strength, actor.raw_strength
-            ));
         }
         if seen.contains(&wid.as_str()) {
             return Err(format!("Duplicate starting weapon '{wid}'"));
@@ -217,12 +210,25 @@ pub fn apply_ability_allocation_to_actor(
     actor.base_speed = derived.base_speed;
     actor.base_move_ticks = derived.base_move_ticks;
     actor.base_attack_ticks = derived.base_attack_ticks;
-    actor.combat_skill = derived.combat_skill;
-    actor.might_skill = derived.might_skill;
-    actor.stealth_skill = derived.stealth_skill;
-    actor.persuasion_skill = derived.persuasion_skill;
     actor.perception_skill = derived.perception_skill;
     actor.raw_strength = alloc.strength as u8;
+    actor.set_skill_level(SkillKind::Melee, derived.combat_skill);
+    actor.set_skill_level(
+        SkillKind::BlockArmour,
+        derived.might_skill.max(derived.combat_skill),
+    );
+    actor.set_skill_level(SkillKind::Stealth, derived.stealth_skill);
+    actor.set_skill_level(
+        SkillKind::Ranged,
+        ((derived.combat_skill + derived.stealth_skill) / 2).max(derived.stealth_skill),
+    );
+    actor.set_skill_level(
+        SkillKind::Dodge,
+        derived.stealth_skill.max(derived.combat_skill / 2),
+    );
+    actor.set_skill_level(SkillKind::Persuasion, derived.persuasion_skill);
+    actor.character_level = reg.progression.starting_level;
+    actor.skill_ups_toward_level = 0;
 
     // Pick the highest matching tier for each ability, ordered by ascending points so the
     // player's primary ability gets final say on conflicting slots (weapon/stance/armour).
@@ -253,7 +259,7 @@ pub fn apply_ability_allocation_to_actor(
 /// Zero room coordinates, door IDs, lock DCs, or creature IDs are hardcoded in Rust.
 pub fn generate_dungeon_from_config(
     reg: &ContentRegistry,
-    alloc: AbilityAllocation,
+    alloc: Option<AbilityAllocation>,
     starting_weapons: &[String],
     next_actor_id: &mut u64,
     next_item_id: &mut u64,
@@ -386,11 +392,16 @@ pub fn generate_dungeon_from_config(
         next_item_id,
         reg,
     )?;
-    apply_ability_allocation_to_actor(&mut player, alloc, next_item_id, reg)?;
+    let archetype_id = if let Some(a) = alloc {
+        apply_ability_allocation_to_actor(&mut player, a, next_item_id, reg)?;
+        a.key()
+    } else {
+        player.apply_level1_blank_canvas(reg);
+        "level_1".to_string()
+    };
     apply_starting_weapons(&mut player, starting_weapons, next_item_id, reg)?;
     player.facing = (cfg.player_facing[0], cfg.player_facing[1]);
     player.alert_state = AlertState::Unaware;
-    let archetype_id = alloc.key();
     actors.push(player);
 
     for sp in &cfg.actor_spawns {

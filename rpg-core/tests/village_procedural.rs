@@ -149,8 +149,6 @@ where
 #[test]
 fn test_50_seed_generation_invariants_diversity_and_retry_histogram() {
     let reg = load_reg();
-    let alloc = AbilityAllocation::new(4, 3, 3);
-
     let mut retry_histogram: BTreeMap<u32, usize> = BTreeMap::new();
     let mut unique_fingerprints = BTreeSet::new();
     let mut unique_gates = BTreeSet::new();
@@ -164,7 +162,7 @@ fn test_50_seed_generation_invariants_diversity_and_retry_histogram() {
     for seed in 1..=50u64 {
         let mut next_a = 1u64;
         let mut next_i = 1u64;
-        let generated = generate_campaign_village(seed, &reg, alloc, &[], &mut next_a, &mut next_i)
+        let generated = generate_campaign_village(seed, &reg, None, &[], &mut next_a, &mut next_i)
             .unwrap_or_else(|e| panic!("Seed {seed} failed to generate village: {e}"));
         assert!(
             generated.attempts_used >= 1 && generated.attempts_used <= reg.village_gen.max_attempts,
@@ -286,7 +284,7 @@ fn test_procedural_village_determinism_and_clean_retry_failure() {
     let err = generate_campaign_village(
         42,
         &impossible_reg,
-        AbilityAllocation::new(4, 3, 3),
+        None,
         &[],
         &mut next_a,
         &mut next_i,

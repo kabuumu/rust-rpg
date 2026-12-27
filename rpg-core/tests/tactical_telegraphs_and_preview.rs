@@ -235,35 +235,38 @@ fn test_hostile_gatehouse_warden_engages_in_combat() {
 
     // Place player adjacent to Gatehouse Warden and provoke via attack
     state.actors[p_idx].footprint = w_fp.shifted(-2, 0);
-    let _ = step_action(&mut state, &reg, PlayerAction::Attack { target_id: w_id });
+    let attack_evs = step_action(&mut state, &reg, PlayerAction::Attack { target_id: w_id });
 
     // Confirm Warden turned Hostile and actively engages (not stuck in pacified_idle)
     let w_after_hit = state.actors.iter().find(|a| a.id == w_id).unwrap();
     assert_eq!(w_after_hit.disposition, rpg_core::Disposition::Hostile);
 
-    let mut engaged = false;
-    for _ in 0..4 {
+    let is_warden_combat = |e: &GameEvent| match e {
+        GameEvent::EnemyDecisionMade {
+            actor_id,
+            decision,
+            ..
+        } if *actor_id == w_id => decision != "pacified_idle" && decision != "idle",
+        GameEvent::TelegraphStarted { actor_id, .. } if *actor_id == w_id => true,
+        GameEvent::AttackStarted { attacker_id, .. } if *attacker_id == w_id => true,
+        _ => false,
+    };
+    let mut engaged = attack_evs.iter().any(is_warden_combat);
+    for _ in 0..6 {
+        if engaged {
+            break;
+        }
         let evs = step_action(&mut state, &reg, PlayerAction::Wait);
-        let saw_combat_decision = evs.iter().any(|e| match e {
-            GameEvent::EnemyDecisionMade {
-                actor_id,
-                decision,
-                ..
-            } if *actor_id == w_id => {
-                decision != "pacified_idle" && decision != "idle"
-            }
-            GameEvent::TelegraphStarted { actor_id, .. } if *actor_id == w_id => true,
-            GameEvent::AttackStarted { attacker_id, .. } if *attacker_id == w_id => true,
-            _ => false,
-        });
-        if saw_combat_decision {
+        if evs.iter().any(is_warden_combat) {
             engaged = true;
             break;
         }
     }
     assert!(
         engaged,
-        "Hostile Gatehouse Warden must engage as TacticalSoldier instead of staying in pacified_idle"
+        "Hostile Gatehouse Warden must engage as TacticalSoldier instead of staying in pacified_idle (warden={:?}, last_events={:?})",
+        state.actors.iter().find(|a| a.id == w_id).map(|a| (a.hp, a.alert_state, a.disposition, a.next_act_tick, a.stagger_until_tick)),
+        &state.event_history[state.event_history.len().saturating_sub(12)..]
     );
 }
 

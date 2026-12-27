@@ -1017,32 +1017,31 @@ fn handle_client(
                 .to_string();
                 return write_response(&mut stream, 400, "application/json", msg.as_bytes());
             }
-            let next_archetype = next_alloc
-                .map(|a| a.key())
-                .or_else(|| req.archetype.clone())
-                .or_else(|| guard.current_archetype.clone());
+            let explicit_archetype = req
+                .archetype
+                .clone()
+                .filter(|a| !a.is_empty() && !a.eq_ignore_ascii_case("level1"));
+            let next_archetype = next_alloc.map(|a| a.key()).or(explicit_archetype);
             let new_game_res = match target_zone {
                 ZoneId::Keep => GameState::new_watchtower(new_seed, &guard.registry),
                 ZoneId::Village => {
-                    let alloc = next_alloc.unwrap_or_else(|| {
-                        let c = &guard.registry.dungeon.ability_allocation;
-                        AbilityAllocation::new(
-                            c.default_strength,
-                            c.default_charisma,
-                            c.default_stealth,
-                        )
-                    });
-                    if next_alloc.is_some() || !req.starting_weapons.is_empty() {
+                    if let Some(alloc) = next_alloc {
                         GameState::new_village_with_loadout(
                             new_seed,
                             alloc,
                             &req.starting_weapons,
                             &guard.registry,
                         )
-                    } else {
+                    } else if let Some(arch) = next_archetype.as_deref() {
                         GameState::new_village_with_archetype(
                             new_seed,
-                            next_archetype.as_deref(),
+                            Some(arch),
+                            &guard.registry,
+                        )
+                    } else {
+                        GameState::new_village_level1(
+                            new_seed,
+                            &req.starting_weapons,
                             &guard.registry,
                         )
                     }
@@ -1050,25 +1049,19 @@ fn handle_client(
                 ZoneId::Frontier => GameState::new_frontier(new_seed, &guard.registry),
                 ZoneId::World => GameState::new_world(new_seed, &guard.registry),
                 ZoneId::Dungeon => {
-                    let alloc = next_alloc.unwrap_or_else(|| {
-                        let c = &guard.registry.dungeon.ability_allocation;
-                        AbilityAllocation::new(
-                            c.default_strength,
-                            c.default_charisma,
-                            c.default_stealth,
-                        )
-                    });
-                    if next_alloc.is_some() || !req.starting_weapons.is_empty() {
+                    if let Some(alloc) = next_alloc {
                         GameState::new_dungeon_with_loadout(
                             new_seed,
                             alloc,
                             &req.starting_weapons,
                             &guard.registry,
                         )
+                    } else if let Some(arch) = next_archetype.as_deref() {
+                        GameState::new_dungeon(new_seed, Some(arch), &guard.registry)
                     } else {
-                        GameState::new_dungeon(
+                        GameState::new_dungeon_level1(
                             new_seed,
-                            next_archetype.as_deref(),
+                            &req.starting_weapons,
                             &guard.registry,
                         )
                     }

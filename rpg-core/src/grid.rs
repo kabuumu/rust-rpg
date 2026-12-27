@@ -208,6 +208,10 @@ pub struct TileGrid {
     pub surfaces: Vec<u8>,
     #[serde(default)]
     pub shadow_tiles: Vec<bool>,
+    #[serde(default)]
+    pub opaque_hazard_tiles: Vec<bool>,
+    #[serde(default)]
+    pub dynamic_lit_tiles: Vec<bool>,
 }
 
 impl TileGrid {
@@ -220,6 +224,8 @@ impl TileGrid {
             building_ids: vec![None; count],
             surfaces: vec![TileSurface::Default as u8; count],
             shadow_tiles: vec![false; count],
+            opaque_hazard_tiles: vec![false; count],
+            dynamic_lit_tiles: vec![false; count],
         }
     }
 
@@ -279,6 +285,23 @@ impl TileGrid {
             }
             self.shadow_tiles[i] = shadow;
         }
+    }
+
+    pub fn is_opaque_hazard(&self, x: i32, y: i32) -> bool {
+        self.idx(x, y)
+            .and_then(|i| self.opaque_hazard_tiles.get(i).copied())
+            .unwrap_or(false)
+    }
+
+    pub fn is_dynamically_lit(&self, x: i32, y: i32) -> bool {
+        self.idx(x, y)
+            .and_then(|i| self.dynamic_lit_tiles.get(i).copied())
+            .unwrap_or(false)
+    }
+
+    /// True if terrain OR an opaque environmental hazard (such as smoke) blocks sight at `(x, y)`.
+    pub fn blocks_sight_at(&self, x: i32, y: i32) -> bool {
+        self.get(x, y).map(|t| t.blocks_sight()).unwrap_or(true) || self.is_opaque_hazard(x, y)
     }
 
     pub fn can_place_footprint(&self, fp: Footprint) -> bool {

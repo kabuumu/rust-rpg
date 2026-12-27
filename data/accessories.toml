@@ -271,3 +271,21 @@ equip_ticks = 50
 loot_tier = 2
 stealth_bonus = 10
 base_value = 36
+
+[[accessories]]
+id = "ember_rift_focus"
+name = "Ember Rift Focus"
+description = "Charred brass ring-cage holding a pinprick of dimensional fire; steadies channeling and sheds warm light."
+slot_kind = "Focus"
+material_id = "bronze"
+silhouette = "focus"
+icon_model_id = "focus"
+grid_w = 1
+grid_h = 1
+weight_kg = 0.22
+equip_ticks = 60
+loot_tier = 1
+max_stamina_bonus = 8
+light_radius_bonus = 1.0
+base_value = 42
+magic_hook = { power_source = "Arcane", contract_tag = "dimensional_fire", resonance_power = 1 }

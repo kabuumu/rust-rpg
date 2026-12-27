@@ -1,0 +1,66 @@
+# Level 1 blank-canvas character defaults & Bethesda-style use-based skill progression.
+
+starting_level = 1
+starting_skill = 20
+max_skill = 100
+starting_max_hp = 92
+starting_max_stamina = 85
+starting_base_speed = 98
+starting_base_move_ticks = 56
+starting_base_attack_ticks = 92
+starting_perception = 45
+
+# Leveling up: every `skill_ups_per_level` total skill increases grants +1 Character Level.
+skill_ups_per_level = 8
+hp_per_level = 12
+stamina_per_level = 8
+perception_per_level = 2
+
+# XP required to advance a skill from level L to L+1:
+#   xp_needed(L) = xp_base + (L - 1) * xp_per_level
+xp_base = 28
+xp_per_level = 2
+
+# Use-based XP awards (anti-cheese gated in simulation):
+xp_melee_hit = 14
+xp_melee_kill_bonus = 18
+xp_melee_interrupt_bonus = 12
+xp_ranged_hit = 16
+xp_ranged_kill_bonus = 18
+xp_ranged_interrupt_bonus = 14
+xp_block_hit = 22
+xp_parry_hit = 30
+xp_armour_absorb_heavy = 16
+xp_armour_absorb_light = 8
+xp_dodge_telegraph_full = 32
+xp_dodge_telegraph_graze = 18
+xp_stealth_near_hostile_step = 8
+xp_stealth_lockpick = 65
+xp_stealth_extinguish_near_hostile = 50
+xp_stealth_backstab = 60
+xp_persuasion_check_pass = 110
+xp_persuasion_check_attempt = 28
+xp_persuasion_trade = 30
+xp_persuasion_bounty = 55
+
+# Stealth detection & brazier noise tunables (Level 1 friendly):
+shadow_stealth_bonus = 25
+stealth_spot_divisor = 5
+shadow_base_vision_reduction = 2
+brazier_extinguish_noise_radius = 12
+brazier_extinguish_noise_volume = 85
+
+# Block & Armour mastery:
+# Heavy armour (Mail/Plate) can be equipped by anyone, but untrained users suffer steeper
+# speed/stamina penalties that diminish smoothly as Block & Armour improves.
+heavy_penalty_mult_low = 1.55
+heavy_penalty_mult_high = 0.55
+block_mitigation_skill_bonus_max = 0.18
+
+# Dodge mastery:
+# Reduces graze damage on partial telegraph overlap; penalized by Mail/Plate pieces.
+dodge_mail_penalty = 8
+dodge_plate_penalty = 14
+graze_mult_base = 0.50
+graze_mult_min = 0.15
+graze_clean_evade_threshold = 65

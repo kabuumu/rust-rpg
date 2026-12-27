@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::actor::{Actor, PARRY_COOLDOWN_TICKS, PARRY_STAMINA_COST};
 use crate::grid::{Footprint, TileGrid, TileKind};
-use crate::items::{ArmourClass, CombatRules, ContentRegistry, HitZone, StanceDef, WeaponDef};
+use crate::items::{
+    ArmourClass, CombatRules, ContentRegistry, HitZone, SkillKind, StanceDef, WeaponDef,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArmourResolution {
@@ -156,7 +158,10 @@ pub fn roll_defense_with_stagger_at(
         return DefenseResult::Open;
     }
     let has_parry_window = main_wep.is_some_and(|w| w.parry_window) || bdef.parry_window;
-    let parry_threshold = (defender.combat_skill() / 5) as i32;
+    let parry_skill = defender
+        .skill_value(SkillKind::Melee, reg)
+        .max(defender.skill_value(SkillKind::BlockArmour, reg));
+    let parry_threshold = (parry_skill / 5) as i32;
     let parry_ready = defender.last_parry_tick == 0
         || now_tick >= defender.last_parry_tick.saturating_add(PARRY_COOLDOWN_TICKS);
     if !is_ranged
@@ -381,11 +386,40 @@ pub fn resolve_attack_with_mult(
 ) -> AttackOutcome {
     let hit_zone = pick_hit_zone(defender, attacker_stance, reg, rng);
     let mut notes = Vec::new();
-    let dmg_mult = damage_mult.clamp(0.0, 4.0);
-    let grazed = dmg_mult <= 0.55;
-    if grazed {
-        notes.push("Graze (50%)".to_string());
-    }
+    let grazed = damage_mult <= 0.55;
+    // Dodge skill deterministically reduces graze damage (penalized by heavy armour);
+    // at high effective Dodge it cleanly evades the graze for 0 damage.
+    let dmg_mult = if grazed {
+        let eff_dodge = defender.skill_value(SkillKind::Dodge, reg);
+        let dodge_mult = reg.progression.dodge_graze_multiplier(eff_dodge);
+        if dodge_mult <= 0.0 {
+            notes.push("Dodged!".to_string());
+            return AttackOutcome {
+                hit_zone,
+                blocked: false,
+                parried: false,
+                interrupted: false,
+                backstab: false,
+                grazed: true,
+                is_cleave: false,
+                knocked_back: false,
+                wall_slam_damage: 0,
+                block_mitigated: 0,
+                total_damage: 0,
+                shock_damage: 0,
+                impact_force: 0.0,
+                stagger_applied: 0,
+                bleed_applied: 0,
+                armour: None,
+                notes,
+            };
+        }
+        let pct = (dodge_mult * 100.0).round() as u32;
+        notes.push(format!("Graze ({pct}%)"));
+        dodge_mult
+    } else {
+        damage_mult.clamp(0.0, 4.0)
+    };
 
     let slash_mult = attacker_stance.map(|s| s.slash_mult).unwrap_or(1.0);
     let pierce_mult = attacker_stance.map(|s| s.pierce_mult).unwrap_or(1.0);
@@ -399,16 +433,25 @@ pub fn resolve_attack_with_mult(
         .map(|i| i.durability_factor())
         .unwrap_or(1.0);
 
-    // Deterministic Strength (`might_skill`) melee scaling: +0% at 10 up to +25% at 90+.
-    let might_mult = if weapon.is_ranged {
-        1.0
+    // Deterministic Melee / Ranged skill damage scaling (+0% at 10 up to +30% at 100).
+    // Heavy weapons (min_strength >= 6) are equippable by anyone but slightly less effective when untrained.
+    let skill_mult = if weapon.is_ranged {
+        let r_sk = attacker.skill_value(SkillKind::Ranged, reg);
+        1.0 + (r_sk.saturating_sub(10).min(90) as f32 / 90.0) * 0.30
     } else {
-        1.0 + (attacker.might_skill.saturating_sub(10).min(80) as f32 / 80.0) * 0.25
+        let m_sk = attacker.skill_value(SkillKind::Melee, reg);
+        let base_m = 1.0 + (m_sk.saturating_sub(10).min(90) as f32 / 90.0) * 0.30;
+        let heavy_eff = if weapon.min_strength >= 6 && m_sk < 25 {
+            0.90
+        } else {
+            1.0
+        };
+        base_m * heavy_eff
     };
 
-    let mut rem_slash = weapon.slash_dmg as f32 * slash_mult * weapon_df * dmg_mult * might_mult;
-    let mut rem_pierce = weapon.pierce_dmg as f32 * pierce_mult * weapon_df * dmg_mult * might_mult;
-    let mut rem_blunt = weapon.blunt_dmg as f32 * blunt_mult * weapon_df * dmg_mult * might_mult;
+    let mut rem_slash = weapon.slash_dmg as f32 * slash_mult * weapon_df * dmg_mult * skill_mult;
+    let mut rem_pierce = weapon.pierce_dmg as f32 * pierce_mult * weapon_df * dmg_mult * skill_mult;
+    let mut rem_blunt = weapon.blunt_dmg as f32 * blunt_mult * weapon_df * dmg_mult * skill_mult;
 
     let is_backstab = backstab_mult.is_some();
     if let Some(mult) = backstab_mult {
@@ -469,10 +512,11 @@ pub fn resolve_attack_with_mult(
             } else {
                 defender.equipment.main_weapon_def(reg)
             };
-            let base_mit = bdef
-                .map(|w| w.block_mitigation)
-                .unwrap_or(0.35)
-                .clamp(0.1, 0.85);
+            let block_skill = defender.skill_value(SkillKind::BlockArmour, reg);
+            let skill_mit_bonus = (block_skill.saturating_sub(20).min(80) as f32 / 80.0)
+                * reg.progression.block_mitigation_skill_bonus_max;
+            let base_mit = (bdef.map(|w| w.block_mitigation).unwrap_or(0.35) + skill_mit_bonus)
+                .clamp(0.1, 0.90);
             // Crushing heavy brute strikes (high stagger_power) overwhelm static blocks:
             // halve block mitigation and drain extra stamina so dodging the telegraph pays off.
             let is_guard_crush = weapon.stagger_power >= 28;
@@ -500,7 +544,15 @@ pub fn resolve_attack_with_mult(
         DefenseResult::Parried => unreachable!(),
     }
 
-    let total_gap_find = (weapon.gap_find_bonus + stance_gap).max(0.0);
+    let ranged_gap_bonus = if weapon.is_ranged {
+        attacker
+            .skill_value(SkillKind::Ranged, reg)
+            .saturating_sub(20) as f32
+            * 0.002
+    } else {
+        0.0
+    };
+    let total_gap_find = (weapon.gap_find_bonus + stance_gap + ranged_gap_bonus).max(0.0);
     let mut armour_res = None;
     let mut blunt_shock = 0.0f32;
 
