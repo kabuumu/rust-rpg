@@ -15,7 +15,7 @@ rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
 
 echo "==> Exporting static API JSONs and pre-baked asset-forge GLBs..."
-cargo run -p rpg-server -- --export-web "$OUT_DIR"
+cargo run -p rpg-server --bin rpg-server -- --export-web "$OUT_DIR"
 
 echo "==> Copying WASM and client scripts..."
 cp target/wasm32-unknown-unknown/release/rpg_wasm.wasm "$OUT_DIR/rpg_wasm.wasm"

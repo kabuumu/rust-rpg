@@ -21,8 +21,7 @@ use crate::dialogue::{
     QuestObjective, QuestStatus,
 };
 use crate::dungeon::{
-    generate_dungeon_from_config, generate_frontier_slice, generate_village_slice,
-    generate_watchtower_slice, GroundItem,
+    generate_dungeon_from_config, generate_frontier_slice, generate_watchtower_slice, GroundItem,
 };
 use crate::equipment::{AccessorySlot, EquipSlot, Equipment, PaperdollSlot};
 use crate::fov::{
@@ -30,8 +29,36 @@ use crate::fov::{
 };
 use crate::grid::{DoorState, Footprint, TileGrid, TileKind, ZoneId, ZonePortal};
 use crate::items::{
-    AiArchetype, ContentRegistry, HitZone, ItemInstance, ItemKind, RegionMeta, SkillKind,
+    compute_buy_price, compute_sell_price, AiArchetype, ContentRegistry, HitZone, ItemInstance,
+    ItemKind, RegionMeta, SkillKind,
 };
+
+pub const VILLAGE_HEALER_BASE_COST: u32 = 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CampaignResolution {
+    Combat,
+    Diplomacy,
+    Stealth,
+}
+
+impl CampaignResolution {
+    pub fn label(self) -> &'static str {
+        match self {
+            CampaignResolution::Combat => "Combat — Warlord Varek Slain",
+            CampaignResolution::Diplomacy => "Diplomacy — Ironcrown Treaty",
+            CampaignResolution::Stealth => "Stealth — Ironcrown Seal",
+        }
+    }
+
+    pub fn flag(self) -> &'static str {
+        match self {
+            CampaignResolution::Combat => "campaign_resolution_combat",
+            CampaignResolution::Diplomacy => "campaign_resolution_diplomacy",
+            CampaignResolution::Stealth => "campaign_resolution_stealth",
+        }
+    }
+}
 use crate::model_schema::DungeonPropPlacement;
 use crate::world::{generate_world_quests_and_dialogues, MacroCoord, SubRegionBox, WorldMap};
 use crate::world_gen::{find_nearest_free_2x2, generate_macro_chunk};
@@ -106,6 +133,14 @@ pub enum PlayerAction {
         choice_id: String,
     },
     CloseDialogue,
+    BuyItem {
+        merchant_id: u64,
+        item_id: u64,
+    },
+    SellItem {
+        merchant_id: u64,
+        item_id: u64,
+    },
     TravelToMacroCell {
         x: i32,
         y: i32,
@@ -276,6 +311,37 @@ pub enum GameEvent {
         stamina_restored: i32,
         bleed_cured: bool,
     },
+    ItemBought {
+        tick: u64,
+        merchant_id: u64,
+        item_id: u64,
+        item_name: String,
+        price: u32,
+        gold_remaining: u32,
+    },
+    ItemSold {
+        tick: u64,
+        merchant_id: u64,
+        item_id: u64,
+        item_name: String,
+        price: u32,
+        gold_remaining: u32,
+    },
+    TheftCaught {
+        tick: u64,
+        witness_id: u64,
+        witness_name: String,
+        reason: String,
+    },
+    PaidHeal {
+        tick: u64,
+        healer_id: u64,
+        cost: u32,
+        hp_restored: i32,
+        stamina_restored: i32,
+        bleed_cured: bool,
+        gold_remaining: u32,
+    },
     Rested {
         tick: u64,
         hp_restored: i32,
@@ -432,6 +498,7 @@ pub struct GameState {
     pub next_attack_id: u64,
     pub rng: ChaCha8Rng,
     pub zone_id: ZoneId,
+    pub run_origin: ZoneId,
     pub archetype_id: String,
     pub ability_allocation: Option<AbilityAllocation>,
     pub starting_weapons: Vec<String>,
@@ -445,6 +512,9 @@ pub struct GameState {
     pub decals: BTreeMap<(i32, i32), DecalKind>,
     pub doors: BTreeMap<u32, DoorState>,
     pub world_flags: BTreeSet<String>,
+    pub village_bounty_gold: u32,
+    pub village_stolen_item_ids: Vec<u64>,
+    pub village_stolen_item_origins: BTreeMap<u64, (i32, i32)>,
     pub telemetry: PlaythroughTelemetry,
     pub victory: Option<VictorySummary>,
     pub portals: Vec<ZonePortal>,
@@ -462,17 +532,40 @@ pub struct GameState {
 }
 
 impl GameState {
-    fn keep_return_portals() -> Vec<ZonePortal> {
+    fn keep_return_portals(village_return: (i32, i32)) -> Vec<ZonePortal> {
         vec![ZonePortal {
             x: 1,
             y: 22,
             w: 2,
             h: 2,
             target_zone: ZoneId::Village,
-            target_spawn: (14, 5),
+            target_spawn: village_return,
             target_macro: None,
             label: "Village Gate".to_string(),
         }]
+    }
+
+    fn dungeon_return_portals(village_return: (i32, i32), label: &str) -> Vec<ZonePortal> {
+        vec![ZonePortal {
+            x: 28,
+            y: 73,
+            w: 2,
+            h: 1,
+            target_zone: ZoneId::Village,
+            target_spawn: village_return,
+            target_macro: None,
+            label: label.to_string(),
+        }]
+    }
+
+    fn known_village_return_spawn(&self) -> (i32, i32) {
+        if self.zone_id == ZoneId::Village {
+            self.default_spawn
+        } else if let Some(snap) = self.cached_zones.get(&ZoneId::Village) {
+            snap.default_spawn
+        } else {
+            (0, 0)
+        }
     }
 
     pub fn new_watchtower(seed: u64, reg: &ContentRegistry) -> Result<Self, String> {
@@ -493,6 +586,7 @@ impl GameState {
             next_attack_id: 1,
             rng,
             zone_id: ZoneId::Keep,
+            run_origin: ZoneId::Keep,
             archetype_id: String::new(),
             ability_allocation: None,
             starting_weapons: Vec::new(),
@@ -508,7 +602,7 @@ impl GameState {
             world_flags: BTreeSet::new(),
             telemetry: PlaythroughTelemetry::default(),
             victory: None,
-            portals: Self::keep_return_portals(),
+            portals: Self::keep_return_portals((0, 0)),
             sub_regions: Vec::new(),
             default_spawn: (0, 0),
             is_outdoor: false,
@@ -518,6 +612,9 @@ impl GameState {
             dynamic_quests: BTreeMap::new(),
             dynamic_dialogues: BTreeMap::new(),
             quests: Self::initial_quests(reg),
+            village_bounty_gold: 0,
+            village_stolen_item_ids: Vec::new(),
+            village_stolen_item_origins: BTreeMap::new(),
             active_dialogue: None,
             event_history: Vec::new(),
         };
@@ -526,12 +623,46 @@ impl GameState {
     }
 
     pub fn new_village(seed: u64, reg: &ContentRegistry) -> Result<Self, String> {
-        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let c = &reg.dungeon.ability_allocation;
+        let alloc = AbilityAllocation::new(c.default_strength, c.default_charisma, c.default_stealth);
+        Self::new_village_with_loadout(seed, alloc, &[], reg)
+    }
+
+    pub fn new_village_with_allocation(
+        seed: u64,
+        alloc: AbilityAllocation,
+        reg: &ContentRegistry,
+    ) -> Result<Self, String> {
+        Self::new_village_with_loadout(seed, alloc, &[], reg)
+    }
+
+    pub fn new_village_with_archetype(
+        seed: u64,
+        archetype: Option<&str>,
+        reg: &ContentRegistry,
+    ) -> Result<Self, String> {
+        let alloc = Self::parse_alloc_key(archetype, reg)?;
+        Self::new_village_with_loadout(seed, alloc, &[], reg)
+    }
+
+    pub fn new_village_with_loadout(
+        seed: u64,
+        alloc: AbilityAllocation,
+        starting_weapons: &[String],
+        reg: &ContentRegistry,
+    ) -> Result<Self, String> {
+        let rng = ChaCha8Rng::seed_from_u64(seed);
         let mut next_actor_id = 1u64;
         let mut next_item_id = 1u64;
-        let (slice, portals) =
-            generate_village_slice(reg, &mut rng, &mut next_actor_id, &mut next_item_id)?;
-        let total = (slice.grid.width * slice.grid.height) as usize;
+        let village = crate::village_gen::generate_campaign_village(
+            seed,
+            reg,
+            alloc,
+            starting_weapons,
+            &mut next_actor_id,
+            &mut next_item_id,
+        )?;
+        let total = (village.slice.grid.width * village.slice.grid.height) as usize;
 
         let mut state = Self {
             seed,
@@ -543,27 +674,31 @@ impl GameState {
             next_attack_id: 1,
             rng,
             zone_id: ZoneId::Village,
-            archetype_id: String::new(),
-            ability_allocation: None,
-            starting_weapons: Vec::new(),
+            run_origin: ZoneId::Village,
+            archetype_id: village.archetype_id,
+            ability_allocation: Some(village.ability_allocation),
+            starting_weapons: village.starting_weapons,
             region: RegionMeta {
-                region_name: "Oakhaven Village Square".to_string(),
-                ..RegionMeta::default()
+                region_id: reg.village_gen.region_id.clone(),
+                region_name: reg.village_gen.region_name.clone(),
+                danger_band: 1,
+                world_x: 0,
+                world_y: 0,
             },
-            grid: slice.grid,
+            grid: village.slice.grid,
             visible: vec![false; total],
             explored: vec![false; total],
-            actors: slice.actors,
-            ground_items: slice.ground_items,
-            props: slice.props,
+            actors: village.slice.actors,
+            ground_items: village.slice.ground_items,
+            props: village.slice.props,
             decals: BTreeMap::new(),
-            doors: BTreeMap::new(),
+            doors: village.doors,
             world_flags: BTreeSet::new(),
             telemetry: PlaythroughTelemetry::default(),
             victory: None,
-            portals,
-            sub_regions: Vec::new(),
-            default_spawn: (0, 0),
+            portals: village.portals,
+            sub_regions: village.sub_regions,
+            default_spawn: village.gate_return_spawn,
             is_outdoor: true,
             cached_zones: BTreeMap::new(),
             cached_chunks: BTreeMap::new(),
@@ -571,10 +706,14 @@ impl GameState {
             dynamic_quests: BTreeMap::new(),
             dynamic_dialogues: BTreeMap::new(),
             quests: Self::initial_quests(reg),
+            village_bounty_gold: 0,
+            village_stolen_item_ids: Vec::new(),
+            village_stolen_item_origins: BTreeMap::new(),
             active_dialogue: None,
             event_history: Vec::new(),
         };
         state.recompute_fov();
+        state.update_frontier_region_name();
         Ok(state)
     }
 
@@ -595,6 +734,7 @@ impl GameState {
             next_attack_id: 1,
             rng,
             zone_id: ZoneId::Frontier,
+            run_origin: ZoneId::Frontier,
             archetype_id: String::new(),
             ability_allocation: None,
             starting_weapons: Vec::new(),
@@ -624,6 +764,9 @@ impl GameState {
             dynamic_quests: BTreeMap::new(),
             dynamic_dialogues: BTreeMap::new(),
             quests: Self::initial_quests(reg),
+            village_bounty_gold: 0,
+            village_stolen_item_ids: Vec::new(),
+            village_stolen_item_origins: BTreeMap::new(),
             active_dialogue: None,
             event_history: Vec::new(),
         };
@@ -687,6 +830,7 @@ impl GameState {
             next_attack_id: 1,
             rng,
             zone_id: ZoneId::World,
+            run_origin: ZoneId::World,
             archetype_id: String::new(),
             ability_allocation: None,
             starting_weapons: Vec::new(),
@@ -718,6 +862,9 @@ impl GameState {
             dynamic_quests,
             dynamic_dialogues,
             quests,
+            village_bounty_gold: 0,
+            village_stolen_item_ids: Vec::new(),
+            village_stolen_item_origins: BTreeMap::new(),
             active_dialogue: None,
             event_history: Vec::new(),
         };
@@ -762,6 +909,7 @@ impl GameState {
             next_attack_id: 1,
             rng,
             zone_id: ZoneId::Dungeon,
+            run_origin: ZoneId::Dungeon,
             archetype_id: dungeon.archetype_id,
             ability_allocation: Some(dungeon.ability_allocation),
             starting_weapons: dungeon.starting_weapons,
@@ -783,9 +931,9 @@ impl GameState {
             world_flags: BTreeSet::new(),
             telemetry: PlaythroughTelemetry::default(),
             victory: None,
-            portals: Vec::new(),
+            portals: Self::dungeon_return_portals((0, 0), &reg.village_gen.return_portal_label),
             sub_regions: dungeon.sub_regions,
-            default_spawn: (0, 0),
+            default_spawn: (reg.dungeon.player_spawn[0], reg.dungeon.player_spawn[1]),
             is_outdoor: false,
             cached_zones: BTreeMap::new(),
             cached_chunks: BTreeMap::new(),
@@ -793,6 +941,9 @@ impl GameState {
             dynamic_quests: BTreeMap::new(),
             dynamic_dialogues: BTreeMap::new(),
             quests: BTreeMap::new(),
+            village_bounty_gold: 0,
+            village_stolen_item_ids: Vec::new(),
+            village_stolen_item_origins: BTreeMap::new(),
             active_dialogue: None,
             event_history: Vec::new(),
         };
@@ -801,31 +952,38 @@ impl GameState {
         Ok(state)
     }
 
-    /// Creates a dungeon state using the configured default ability allocation (or parses `"alloc_S_C_T"`).
-    pub fn new_dungeon(
-        seed: u64,
+    fn parse_alloc_key(
         archetype: Option<&str>,
         reg: &ContentRegistry,
-    ) -> Result<Self, String> {
+    ) -> Result<AbilityAllocation, String> {
         let cfg = &reg.dungeon.ability_allocation;
-        let alloc = match archetype.and_then(|s| s.strip_prefix("alloc_")) {
+        match archetype.and_then(|s| s.strip_prefix("alloc_")) {
             Some(rest) => {
                 let parts: Vec<u32> = rest
                     .split('_')
                     .filter_map(|p| p.parse::<u32>().ok())
                     .collect();
                 if parts.len() == 3 {
-                    AbilityAllocation::new(parts[0], parts[1], parts[2])
+                    Ok(AbilityAllocation::new(parts[0], parts[1], parts[2]))
                 } else {
-                    return Err(format!("Invalid allocation key 'alloc_{rest}'"));
+                    Err(format!("Invalid allocation key 'alloc_{rest}'"))
                 }
             }
-            None => AbilityAllocation::new(
+            None => Ok(AbilityAllocation::new(
                 cfg.default_strength,
                 cfg.default_charisma,
                 cfg.default_stealth,
-            ),
-        };
+            )),
+        }
+    }
+
+    /// Creates a dungeon state using the configured default ability allocation (or parses `"alloc_S_C_T"`).
+    pub fn new_dungeon(
+        seed: u64,
+        archetype: Option<&str>,
+        reg: &ContentRegistry,
+    ) -> Result<Self, String> {
+        let alloc = Self::parse_alloc_key(archetype, reg)?;
         Self::new_dungeon_with_allocation(seed, alloc, reg)
     }
 
@@ -862,7 +1020,7 @@ impl GameState {
     }
 
     pub fn update_frontier_region_name(&mut self) {
-        if self.zone_id == ZoneId::Dungeon {
+        if matches!(self.zone_id, ZoneId::Dungeon | ZoneId::Village) {
             let Some(p) = self.player() else {
                 return;
             };
@@ -870,10 +1028,16 @@ impl GameState {
             let cy = p.footprint.y;
             if let Some(sr) = self.sub_regions.iter().find(|r| r.contains(cx, cy)) {
                 let name = sr.name.clone();
-                self.telemetry.rooms_visited.insert(name.clone());
+                if self.zone_id == ZoneId::Dungeon {
+                    self.telemetry.rooms_visited.insert(name.clone());
+                }
                 if self.region.region_name != name {
                     self.region.region_name = name;
                 }
+            } else if self.zone_id == ZoneId::Village
+                && self.region.region_name != "Oakhaven Village Square"
+            {
+                self.region.region_name = "Oakhaven Village Square".to_string();
             }
             return;
         }
@@ -1019,6 +1183,40 @@ impl GameState {
         None
     }
 
+    /// Deterministic Ironcrown Keep campaign resolution precedence:
+    /// 1. Combat (Warlord Varek slain)
+    /// 2. Diplomacy (Warlord Varek pacified / treaty secured while Varek alive)
+    /// 3. Stealth (Player possesses Ironcrown Seal while Varek alive & unpacified)
+    pub fn ironcrown_resolution(&self, reg: &ContentRegistry) -> Option<CampaignResolution> {
+        let warlord_opt = self
+            .actors
+            .iter()
+            .find(|a| a.role == "dungeon_warlord")
+            .or_else(|| {
+                self.cached_zones
+                    .get(&ZoneId::Dungeon)
+                    .and_then(|snap| snap.actors.iter().find(|a| a.role == "dungeon_warlord"))
+            });
+        let varek_dead = self.world_flags.contains("varek_slain")
+            || warlord_opt.is_some_and(|w| !w.is_alive());
+        if varek_dead {
+            return Some(CampaignResolution::Combat);
+        }
+        let varek_pacified = self.world_flags.contains("boss_persuaded")
+            || self.world_flags.contains("varek_pacified")
+            || warlord_opt
+                .is_some_and(|w| w.is_alive() && w.disposition == Disposition::Pacified);
+        if varek_pacified {
+            return Some(CampaignResolution::Diplomacy);
+        }
+        let has_seal = self.player_has_quest_tag(&reg.dungeon.goal_tag)
+            || self.player_has_item_def(&reg.dungeon.goal_item_id);
+        if has_seal {
+            return Some(CampaignResolution::Stealth);
+        }
+        None
+    }
+
     pub fn is_quest_ready_to_turn_in(&self, quest_id: &str, reg: &ContentRegistry) -> bool {
         let Some(q) = self.get_quest_def(quest_id, reg) else {
             return false;
@@ -1026,6 +1224,9 @@ impl GameState {
         let st = self.quest_status(quest_id);
         if st == QuestStatus::Completed {
             return false;
+        }
+        if quest_id == "village_ironcrown_contract" {
+            return self.ironcrown_resolution(reg).is_some();
         }
         match &q.objective {
             Some(QuestObjective::FetchTaggedItem { quest_tag }) => {
@@ -1090,6 +1291,18 @@ impl GameState {
                     .find(|a| a.id == sid)
                     .is_some_and(|a| a.disposition == Disposition::Pacified)
             }),
+            DialogueCondition::IroncrownResolvedNotCompleted { quest_id } => {
+                self.quest_status(quest_id) != QuestStatus::Completed
+                    && self.ironcrown_resolution(reg).is_some()
+            }
+            DialogueCondition::IroncrownResolvedPreContract { quest_id } => {
+                self.quest_status(quest_id) == QuestStatus::NotStarted
+                    && self.ironcrown_resolution(reg).is_some()
+            }
+            DialogueCondition::IroncrownResolvedActive { quest_id } => {
+                self.quest_status(quest_id) == QuestStatus::Active
+                    && self.ironcrown_resolution(reg).is_some()
+            }
         }
     }
 
@@ -1103,6 +1316,44 @@ impl GameState {
         })
     }
 
+    /// True when this actor (or an active combatant in the same non-empty faction when this actor
+    /// is already aware/suspicious and not currently holding an open challenge grace window) is
+    /// actively in combat and refuses parley.
+    pub fn is_actor_in_active_combat(&self, actor: &Actor) -> bool {
+        if actor.alert_state == AlertState::Alerted
+            || actor.telegraph.is_some()
+            || actor.pending_attack.is_some()
+        {
+            return true;
+        }
+        if actor.alert_state == AlertState::Unaware
+            || actor.faction.is_empty()
+            || actor.challenge_until_tick > self.world_tick
+        {
+            return false;
+        }
+        self.actors.iter().any(|other| {
+            other.id != actor.id
+                && !other.is_player
+                && other.is_alive()
+                && other.disposition == Disposition::Hostile
+                && other.faction == actor.faction
+                && ((other.alert_state == AlertState::Alerted
+                    && other.challenge_until_tick <= self.world_tick)
+                    || other.telegraph.is_some()
+                    || other.pending_attack.is_some())
+        })
+    }
+
+    /// Single-source-of-truth shadow check for the player: true only when not SPOTTED and the
+    /// player's entire footprint lies in shadow (accounting for live torch/brazier props).
+    pub fn is_player_in_shadow(&self) -> bool {
+        !self.is_player_spotted()
+            && self
+                .player()
+                .is_some_and(|p| self.is_footprint_in_shadow(p.footprint))
+    }
+
     fn dialogue_effect_is_unconsumed(&self, eff: &DialogueEffect) -> bool {
         match eff {
             DialogueEffect::UnlockDoor { door_id } => {
@@ -1112,10 +1363,17 @@ impl GameState {
             DialogueEffect::AcceptQuest { quest_id } => {
                 self.quest_status(quest_id) == QuestStatus::NotStarted
             }
-            DialogueEffect::CompleteQuest { quest_id } => {
+            DialogueEffect::CompleteQuest { quest_id }
+            | DialogueEffect::CompleteIroncrownContract { quest_id, .. } => {
                 self.quest_status(quest_id) != QuestStatus::Completed
             }
-            DialogueEffect::GiveItem { .. } | DialogueEffect::HealPlayer => true,
+            DialogueEffect::SettleVillageCrime { .. } => {
+                self.world_flags.contains("village_crime_active")
+            }
+            DialogueEffect::GiveItem { .. }
+            | DialogueEffect::GiveGold { .. }
+            | DialogueEffect::HealPlayer
+            | DialogueEffect::PaidHeal { .. } => true,
             DialogueEffect::Multiple { effects } => effects
                 .iter()
                 .any(|sub| self.dialogue_effect_is_unconsumed(sub)),
@@ -1199,6 +1457,7 @@ impl GameState {
         };
 
         // Prepare target snapshot BEFORE mutating self so errors never corrupt GameState.
+        let from_cache = self.cached_zones.contains_key(&target);
         let mut incoming = if let Some(snap) = self.cached_zones.remove(&target) {
             snap
         } else {
@@ -1221,36 +1480,54 @@ impl GameState {
                         props: slice.props,
                         decals: BTreeMap::new(),
                         doors: BTreeMap::new(),
-                        portals: Self::keep_return_portals(),
+                        portals: Self::keep_return_portals(self.known_village_return_spawn()),
                         sub_regions: Vec::new(),
                         default_spawn: spawn,
                         is_outdoor: false,
                     }
                 }
                 ZoneId::Village => {
-                    let (slice, portals) = generate_village_slice(
+                    let alloc = self.ability_allocation.unwrap_or_else(|| {
+                        let c = &reg.dungeon.ability_allocation;
+                        AbilityAllocation::new(
+                            c.default_strength,
+                            c.default_charisma,
+                            c.default_stealth,
+                        )
+                    });
+                    let village = crate::village_gen::generate_campaign_village(
+                        self.seed,
                         reg,
-                        &mut self.rng,
+                        alloc,
+                        &[],
                         &mut self.next_actor_id,
                         &mut self.next_item_id,
                     )?;
-                    let total = (slice.grid.width * slice.grid.height) as usize;
+                    let total = (village.slice.grid.width * village.slice.grid.height) as usize;
                     ZoneSnapshot {
                         region: RegionMeta {
-                            region_name: "Oakhaven Village Square".to_string(),
-                            ..RegionMeta::default()
+                            region_id: reg.village_gen.region_id.clone(),
+                            region_name: reg.village_gen.region_name.clone(),
+                            danger_band: 1,
+                            world_x: 0,
+                            world_y: 0,
                         },
-                        grid: slice.grid,
+                        grid: village.slice.grid,
                         visible: vec![false; total],
                         explored: vec![false; total],
-                        actors: slice.actors.into_iter().filter(|a| !a.is_player).collect(),
-                        ground_items: slice.ground_items,
-                        props: slice.props,
+                        actors: village
+                            .slice
+                            .actors
+                            .into_iter()
+                            .filter(|a| !a.is_player)
+                            .collect(),
+                        ground_items: village.slice.ground_items,
+                        props: village.slice.props,
                         decals: BTreeMap::new(),
-                        doors: BTreeMap::new(),
-                        portals,
-                        sub_regions: Vec::new(),
-                        default_spawn: spawn,
+                        doors: village.doors,
+                        portals: village.portals,
+                        sub_regions: village.sub_regions,
+                        default_spawn: village.gate_return_spawn,
                         is_outdoor: true,
                     }
                 }
@@ -1286,14 +1563,79 @@ impl GameState {
                     return Err("Use transition_to_macro_cell for World navigation".to_string());
                 }
                 ZoneId::Dungeon => {
-                    return Err("Use GameState::new_dungeon to enter the dungeon".to_string());
+                    let alloc = self.ability_allocation.unwrap_or_else(|| {
+                        let c = &reg.dungeon.ability_allocation;
+                        AbilityAllocation::new(
+                            c.default_strength,
+                            c.default_charisma,
+                            c.default_stealth,
+                        )
+                    });
+                    let dungeon = generate_dungeon_from_config(
+                        reg,
+                        alloc,
+                        &[],
+                        &mut self.next_actor_id,
+                        &mut self.next_item_id,
+                    )?;
+                    let total = (dungeon.slice.grid.width * dungeon.slice.grid.height) as usize;
+                    ZoneSnapshot {
+                        region: RegionMeta {
+                            region_id: reg.dungeon.id.clone(),
+                            region_name: reg.dungeon.name.clone(),
+                            danger_band: 2,
+                            world_x: 0,
+                            world_y: 0,
+                        },
+                        grid: dungeon.slice.grid,
+                        visible: vec![false; total],
+                        explored: vec![false; total],
+                        actors: dungeon
+                            .slice
+                            .actors
+                            .into_iter()
+                            .filter(|a| !a.is_player)
+                            .collect(),
+                        ground_items: dungeon.slice.ground_items,
+                        props: dungeon.slice.props,
+                        decals: BTreeMap::new(),
+                        doors: dungeon.doors,
+                        portals: Self::dungeon_return_portals(
+                            self.known_village_return_spawn(),
+                            &reg.village_gen.return_portal_label,
+                        ),
+                        sub_regions: dungeon.sub_regions,
+                        default_spawn: (reg.dungeon.player_spawn[0], reg.dungeon.player_spawn[1]),
+                        is_outdoor: false,
+                    }
                 }
             }
         };
 
+        let effective_spawn = if target == ZoneId::Village {
+            let cand = Footprint::new(spawn.0, spawn.1, 2, 2);
+            let requested_safe = spawn != (0, 0)
+                && incoming.grid.can_place_footprint(cand)
+                && cand
+                    .tiles()
+                    .into_iter()
+                    .all(|(tx, ty)| incoming.grid.get_building_id(tx, ty).is_none())
+                && !incoming
+                    .portals
+                    .iter()
+                    .any(|p| cand.overlaps(p.footprint()));
+            if requested_safe {
+                spawn
+            } else {
+                incoming.default_spawn
+            }
+        } else {
+            spawn
+        };
+
         let mut player = self.actors.remove(p_pos);
-        player.footprint.x = spawn.0;
-        player.footprint.y = spawn.1;
+        player.footprint.x = effective_spawn.0;
+        player.footprint.y = effective_spawn.1;
         player.action_from = None;
         player.action_target = None;
         player.action_kind = ActorActionKind::Idle;
@@ -1315,11 +1657,88 @@ impl GameState {
         };
         self.cached_zones.insert(self.zone_id, departing);
 
+        let spawn_fp = Footprint::new(
+            effective_spawn.0,
+            effective_spawn.1,
+            player.footprint.w,
+            player.footprint.h,
+        );
         for a in &mut incoming.actors {
             a.clear_transient_combat_state();
             a.telegraph = None;
             a.next_act_tick = a.next_act_tick.max(self.world_tick);
             a.last_status_tick = self.world_tick;
+            if from_cache
+                && a.is_alive()
+                && a.disposition == Disposition::Hostile
+                && a.alert_state != AlertState::Unaware
+            {
+                reset_actor_to_patrol(a);
+                a.challenged_player = false;
+                a.challenge_until_tick = 0;
+            }
+        }
+        if from_cache {
+            let actor_count = incoming.actors.len();
+            for i in 0..actor_count {
+                if !incoming.actors[i].is_alive() {
+                    continue;
+                }
+                let fp = incoming.actors[i].footprint;
+                let is_hostile = incoming.actors[i].disposition == Disposition::Hostile;
+                let needs_relocate =
+                    fp.overlaps(spawn_fp) || (is_hostile && fp.edge_distance(spawn_fp) <= 6);
+                if !needs_relocate {
+                    continue;
+                }
+                let w = fp.w;
+                let h = fp.h;
+                let is_clear = |cand: Footprint, actors: &[Actor]| -> bool {
+                    !cand.overlaps(spawn_fp)
+                        && incoming.grid.can_place_footprint(cand)
+                        && actors
+                            .iter()
+                            .enumerate()
+                            .all(|(j, o)| j == i || !o.is_alive() || !o.footprint.overlaps(cand))
+                };
+                let mut chosen: Option<Footprint> = None;
+                for &(wx, wy) in &incoming.actors[i].patrol_waypoints {
+                    let cand = Footprint::new(wx, wy, w, h);
+                    if is_clear(cand, &incoming.actors)
+                        && (!is_hostile || cand.edge_distance(spawn_fp) > 6)
+                    {
+                        chosen = Some(cand);
+                        break;
+                    }
+                }
+                if chosen.is_none() {
+                    'outer: for r in 1..=12i32 {
+                        for dy in -r..=r {
+                            for dx in -r..=r {
+                                if dx.abs().max(dy.abs()) != r {
+                                    continue;
+                                }
+                                let cand = Footprint::new(fp.x + dx, fp.y + dy, w, h);
+                                if is_clear(cand, &incoming.actors)
+                                    && (!is_hostile || cand.edge_distance(spawn_fp) > 6)
+                                {
+                                    chosen = Some(cand);
+                                    break 'outer;
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(new_fp) = chosen {
+                    incoming.actors[i].footprint = new_fp;
+                    if !incoming.actors[i].patrol_waypoints.is_empty() {
+                        incoming.actors[i].patrol_index = nearest_patrol_waypoint_index(
+                            new_fp,
+                            &incoming.actors[i].patrol_waypoints,
+                        );
+                    }
+                }
+            }
         }
         self.zone_id = target;
         self.region = incoming.region;
@@ -1340,7 +1759,9 @@ impl GameState {
         player.next_act_tick = self.world_tick;
         player.last_status_tick = self.world_tick;
         self.actors.insert(0, player);
+        self.active_dialogue = None;
         self.recompute_fov();
+        self.update_frontier_region_name();
         Ok(())
     }
 
@@ -1502,19 +1923,62 @@ impl GameState {
     }
 
     /// Environmental shadow check decoupled from the player's personal ambient light radius.
-    /// In dungeons, tiles are in shadow if marked in `shadow_tiles` or not lit by any light-emitting prop.
+    /// In dungeons and the fixed village, tiles are in shadow if marked in `shadow_tiles` or not lit by any light-emitting prop.
     pub fn is_tile_in_shadow(&self, x: i32, y: i32) -> bool {
-        if self.zone_id != ZoneId::Dungeon {
+        if !matches!(self.zone_id, ZoneId::Dungeon | ZoneId::Village) {
             return self.grid.is_shadow(x, y);
         }
         is_tile_in_shadow_with_props(&self.grid, &self.props, x, y)
     }
 
     pub fn is_footprint_in_shadow(&self, fp: Footprint) -> bool {
-        if self.zone_id != ZoneId::Dungeon {
+        if !matches!(self.zone_id, ZoneId::Dungeon | ZoneId::Village) {
             return fp.tiles().into_iter().all(|(x, y)| self.grid.is_shadow(x, y));
         }
         is_footprint_in_shadow_with_props(&self.grid, &self.props, fp)
+    }
+
+    /// Computes the live per-tile environmental shadow map matching `is_tile_in_shadow(x, y)`.
+    /// Incorporates both static `grid.shadow_tiles` and live light-emitting props (including
+    /// extinguished braziers) so presentation and stealth logic share a single source of truth.
+    pub fn effective_shadow_tiles(&self) -> Vec<bool> {
+        let w = self.grid.width as i32;
+        let h = self.grid.height as i32;
+        if !matches!(self.zone_id, ZoneId::Dungeon | ZoneId::Village) {
+            return self.grid.shadow_tiles.clone();
+        }
+        let lit_props: Vec<(i32, i32, f32)> = self
+            .props
+            .iter()
+            .filter_map(|p| {
+                let r = p.effective_light_radius();
+                (r > 0.0).then_some((p.x, p.y, r * r))
+            })
+            .collect();
+        let mut out = vec![true; (self.grid.width * self.grid.height) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = (y * w + x) as usize;
+                if self.grid.is_shadow(x, y) {
+                    out[idx] = true;
+                    continue;
+                }
+                let tile_fp = Footprint::new(x, y, 1, 1);
+                let mut lit = false;
+                for &(px, py, r_sq) in &lit_props {
+                    let dx = (x - px) as f32;
+                    let dy = (y - py) as f32;
+                    if dx * dx + dy * dy <= r_sq
+                        && has_line_of_sight(&self.grid, Footprint::new(px, py, 1, 1), tile_fp)
+                    {
+                        lit = true;
+                        break;
+                    }
+                }
+                out[idx] = !lit;
+            }
+        }
+        out
     }
 
     pub fn recompute_fov(&mut self) {
@@ -1570,7 +2034,7 @@ impl GameState {
     ) -> Vec<InitiativeEntry> {
         let mut raw: Vec<(u64, bool, bool, u64, InitiativeEntry)> = Vec::new();
         for a in &self.actors {
-            if !a.is_alive() || a.is_friendly_npc() {
+            if !a.is_alive() || (!a.is_player && a.disposition != Disposition::Hostile) {
                 continue;
             }
             if !a.is_player && !self.is_footprint_visible(a.footprint) {
@@ -1701,7 +2165,7 @@ pub fn step_action(
     }
 
     // Freeze world ticks and non-dialogue world actions while a conversation modal is open
-    // (Attack still explicitly breaks dialogue; Move/Wait/Rest/etc. require closing dialogue first).
+    // (Attack still explicitly breaks dialogue; Buy/Sell allowed during merchant trade).
     if state.active_dialogue.is_some()
         && !matches!(
             action,
@@ -1709,6 +2173,8 @@ pub fn step_action(
                 | PlayerAction::CloseDialogue
                 | PlayerAction::Attack { .. }
                 | PlayerAction::TalkTo { .. }
+                | PlayerAction::BuyItem { .. }
+                | PlayerAction::SellItem { .. }
         )
     {
         events.push(GameEvent::Info {
@@ -1721,6 +2187,7 @@ pub fn step_action(
     let mut delta_t: u64 = 0;
     let mut is_resting = false;
     let mut rest_interrupted = false;
+    let mut transitioned_zone = false;
 
     match action {
         PlayerAction::Move { dx, dy } => {
@@ -1741,8 +2208,19 @@ pub fn step_action(
                     && a.is_hostile_to(&state.actors[p_idx])
                     && a.footprint.overlaps(dest)
             }) {
-                let target_id = state.actors[target_idx].id;
-                delta_t = execute_player_attack(state, reg, p_idx, target_id, &mut events);
+                let holding_ranged = state.actors[p_idx]
+                    .equipment
+                    .main_weapon_def(reg)
+                    .is_some_and(|w| w.is_ranged);
+                if holding_ranged {
+                    events.push(GameEvent::Info {
+                        tick: now,
+                        message: "Path blocked — ranged weapon equipped (use Attack to shoot or switch to melee).".into(),
+                    });
+                } else {
+                    let target_id = state.actors[target_idx].id;
+                    delta_t = execute_player_attack(state, reg, p_idx, target_id, &mut events);
+                }
             } else if let Some(npc_idx) = state.actors.iter().position(|a| {
                 a.is_alive()
                     && a.id != p_id
@@ -1828,7 +2306,7 @@ pub fn step_action(
                         None,
                     );
                     let (noise_r, noise_vol) = move_noise_profile(&state.actors[p_idx], reg);
-                    emit_noise_with_volume(state, player_dest, noise_r, noise_vol, &mut events);
+                    emit_footstep_noise(state, player_dest, noise_r, noise_vol, &mut events);
                     events.push(GameEvent::Moved {
                         tick: now,
                         actor_id: p_id,
@@ -1906,7 +2384,7 @@ pub fn step_action(
                     None,
                 );
                 let (noise_r, noise_vol) = move_noise_profile(&state.actors[p_idx], reg);
-                emit_noise_with_volume(state, dest, noise_r, noise_vol, &mut events);
+                emit_footstep_noise(state, dest, noise_r, noise_vol, &mut events);
                 events.push(GameEvent::Moved {
                     tick: now,
                     actor_id: p_id,
@@ -1937,7 +2415,102 @@ pub fn step_action(
                     None,
                 );
                 let (noise_r, noise_vol) = move_noise_profile(&state.actors[p_idx], reg);
-                emit_noise_with_volume(state, nudged, noise_r, noise_vol, &mut events);
+                emit_footstep_noise(state, nudged, noise_r, noise_vol, &mut events);
+                events.push(GameEvent::Moved {
+                    tick: now,
+                    actor_id: p_id,
+                    from_x: p_fp.x,
+                    from_y: p_fp.y,
+                    x: nudged.x,
+                    y: nudged.y,
+                    duration_ticks: delta_t,
+                    nudged: true,
+                });
+            } else if let Some((nudged, npc_idx, npc_dest)) = state
+                .grid
+                .try_auto_nudge(p_fp, dx, dy, |fp| {
+                    let blockers: Vec<usize> = state
+                        .actors
+                        .iter()
+                        .enumerate()
+                        .filter(|&(_, a)| a.is_alive() && a.id != p_id && a.footprint.overlaps(fp))
+                        .map(|(i, _)| i)
+                        .collect();
+                    blockers.len() == 1 && !state.actors[blockers[0]].is_hostile_to(&state.actors[p_idx])
+                })
+                .and_then(|nudged| {
+                    let npc_idx = state.actors.iter().position(|a| {
+                        a.is_alive()
+                            && a.id != p_id
+                            && !a.is_hostile_to(&state.actors[p_idx])
+                            && a.footprint.overlaps(nudged)
+                    })?;
+                    let npc_id = state.actors[npc_idx].id;
+                    let npc_fp = state.actors[npc_idx].footprint;
+                    let npc_dest = find_yield_footprint(state, p_id, npc_id, npc_fp, nudged, dx, dy)
+                        .or_else(|| {
+                            let cand = Footprint::new(p_fp.x, p_fp.y, npc_fp.w, npc_fp.h);
+                            if !cand.overlaps(nudged)
+                                && state.grid.can_place_footprint(cand)
+                                && state.actors.iter().all(|a| {
+                                    !a.is_alive()
+                                        || a.id == p_id
+                                        || a.id == npc_id
+                                        || !a.footprint.overlaps(cand)
+                                })
+                            {
+                                Some(cand)
+                            } else {
+                                None
+                            }
+                        })?;
+                    Some((nudged, npc_idx, npc_dest))
+                })
+            {
+                let npc_id = state.actors[npc_idx].id;
+                let npc_fp = state.actors[npc_idx].footprint;
+                let n_dx = (npc_dest.x - npc_fp.x).clamp(-1, 1);
+                let n_dy = (npc_dest.y - npc_fp.y).clamp(-1, 1);
+                state.actors[npc_idx].footprint = npc_dest;
+                if n_dx != 0 || n_dy != 0 {
+                    state.actors[npc_idx].facing = (n_dx, n_dy);
+                }
+                let npc_mv = state.actors[npc_idx].move_ticks(n_dx, n_dy, true, reg);
+                record_actor_action(
+                    &mut state.actors[npc_idx],
+                    ActorActionKind::Move,
+                    now,
+                    npc_mv,
+                    Some((npc_fp.x, npc_fp.y)),
+                    None,
+                );
+                events.push(GameEvent::Moved {
+                    tick: now,
+                    actor_id: npc_id,
+                    from_x: npc_fp.x,
+                    from_y: npc_fp.y,
+                    x: npc_dest.x,
+                    y: npc_dest.y,
+                    duration_ticks: npc_mv,
+                    nudged: true,
+                });
+                state.actors[p_idx].footprint = nudged;
+                let base_mv = state.actors[p_idx].move_ticks(dx, dy, true, reg);
+                delta_t = if state.actors[p_idx].stealth_active {
+                    ((base_mv as f32) * 1.20).round() as u64
+                } else {
+                    base_mv
+                };
+                record_actor_action(
+                    &mut state.actors[p_idx],
+                    ActorActionKind::Move,
+                    now,
+                    delta_t,
+                    Some((p_fp.x, p_fp.y)),
+                    None,
+                );
+                let (noise_r, noise_vol) = move_noise_profile(&state.actors[p_idx], reg);
+                emit_footstep_noise(state, nudged, noise_r, noise_vol, &mut events);
                 events.push(GameEvent::Moved {
                     tick: now,
                     actor_id: p_id,
@@ -1973,6 +2546,7 @@ pub fn step_action(
                             )
                             .is_ok()
                         {
+                            transitioned_zone = true;
                             events.push(GameEvent::Info {
                                 tick: now,
                                 message: format!("Entered {}.", state.region.region_name),
@@ -1982,6 +2556,7 @@ pub fn step_action(
                         .transition_to_zone(portal.target_zone, portal.target_spawn, reg)
                         .is_ok()
                     {
+                        transitioned_zone = true;
                         events.push(GameEvent::Info {
                             tick: now,
                             message: format!("Entered {}.", state.region.region_name),
@@ -2144,7 +2719,9 @@ pub fn step_action(
                     }
                 }
                 if can_stack || state.actors[p_idx].inventory.find_first_fit(w, h).is_some() {
-                    let g = state.ground_items.remove(pos);
+                    let mut g = state.ground_items.remove(pos);
+                    let owner_id = g.item.owner_id.take();
+                    let stolen_base_val = g.item.base_value(reg);
                     let picked_def_id = g.item.def_id().to_string();
                     let name = g.item.display_name(reg);
                     let _ = state.actors[p_idx]
@@ -2155,6 +2732,23 @@ pub fn step_action(
                         instance_id,
                         item_name: name,
                     });
+                    if let Some(oid) = owner_id {
+                        record_village_stolen_item(
+                            state,
+                            Some(instance_id),
+                            stolen_base_val,
+                            Some((g.x, g.y)),
+                        );
+                        check_theft_witnessed(
+                            state,
+                            reg,
+                            p_idx,
+                            Some(oid),
+                            "stealing shop goods",
+                            now,
+                            &mut events,
+                        );
+                    }
                     notify_if_quest_item_acquired(state, reg, &picked_def_id, now, &mut events);
                     delta_t = state.actors[p_idx].scale_ticks(BASE_PICKUP_TICKS, 1.0, reg);
                     record_actor_action(
@@ -2171,6 +2765,17 @@ pub fn step_action(
                         message: "Backpack grid is full.".into(),
                     });
                 }
+            } else if state.actors[p_idx].inventory.get_item(instance_id).is_some()
+                || state.actors[p_idx]
+                    .equipment
+                    .all_items()
+                    .into_iter()
+                    .any(|it| it.instance_id == instance_id)
+            {
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: "Item is already in your possession.".into(),
+                });
             } else {
                 events.push(GameEvent::Info {
                     tick: now,
@@ -2181,10 +2786,16 @@ pub fn step_action(
         PlayerAction::PickupNearby => {
             let p_fp = state.actors[p_idx].footprint;
             let mut picked = 0usize;
+            let mut skipped_owned = 0usize;
             let mut idx = 0usize;
             while idx < state.ground_items.len() {
                 let g = &state.ground_items[idx];
                 if Footprint::new(g.x, g.y, 1, 1).edge_distance(p_fp) <= 1 {
+                    if g.item.owner_id.is_some() {
+                        skipped_owned += 1;
+                        idx += 1;
+                        continue;
+                    }
                     let can_stack = if let ItemKind::Ammo(ref aid) = g.item.kind {
                         reg.ammo.get(aid).is_some_and(|def| {
                             state.actors[p_idx].inventory.placements.iter().any(|p| {
@@ -2260,6 +2871,11 @@ pub fn step_action(
                     None,
                     None,
                 );
+            } else if skipped_owned > 0 {
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: "Nearby shop goods belong to the merchant — buy via trade or pick up an individual item to steal.".into(),
+                });
             } else {
                 events.push(GameEvent::Info {
                     tick: now,
@@ -2270,7 +2886,12 @@ pub fn step_action(
         PlayerAction::EquipItem { instance_id, slot } => {
             if let Some(placed) = state.actors[p_idx].inventory.get_item(instance_id).cloned() {
                 let item = placed.item;
-                if let Err(msg) = Equipment::validate_for_anatomy(
+                if let Err(msg) = check_min_strength(&state.actors[p_idx], &item, reg) {
+                    events.push(GameEvent::Info {
+                        tick: now,
+                        message: msg,
+                    });
+                } else if let Err(msg) = Equipment::validate_for_anatomy(
                     &item,
                     None,
                     &state.actors[p_idx].available_zones,
@@ -2502,8 +3123,13 @@ pub fn step_action(
                 .clone()
                 .or_else(|| ground_pos.map(|pos| state.ground_items[pos].item.clone()));
 
-            if let Some(item) = candidate {
-                if let Err(msg) = Equipment::validate_for_anatomy(
+            if let Some(mut item) = candidate {
+                if let Err(msg) = check_min_strength(&state.actors[p_idx], &item, reg) {
+                    events.push(GameEvent::Info {
+                        tick: now,
+                        message: msg,
+                    });
+                } else if let Err(msg) = Equipment::validate_for_anatomy(
                     &item,
                     target_slot,
                     &state.actors[p_idx].available_zones,
@@ -2520,22 +3146,74 @@ pub fn step_action(
                     if from_pack.is_some() {
                         state.actors[p_idx].inventory.remove_item(item_id);
                     }
+                    let stolen_owner_id = if ground_pos.is_some() {
+                        item.owner_id.take()
+                    } else {
+                        None
+                    };
+                    let stolen_base_val = if stolen_owner_id.is_some() {
+                        item.base_value(reg)
+                    } else {
+                        0
+                    };
                     let name = item.display_name(reg);
                     let equipped_def_id = item.def_id().to_string();
                     let base_equip = item.equip_ticks(reg);
                     let pref_slot = target_slot.map(|s| s.to_equip_slot());
+                    let is_priority_ground = ground_pos.is_some()
+                        && (item.quest_tag.is_some()
+                            || item.def_id() == reg.dungeon.goal_item_id);
                     match state.actors[p_idx]
                         .equipment
                         .equip_item(item, pref_slot, reg)
                     {
                         Ok(displaced) => {
-                            if state.actors[p_idx]
+                            let placed_displaced = state.actors[p_idx]
                                 .inventory
-                                .auto_place_all_atomic(displaced, reg)
-                                .is_ok()
-                            {
+                                .auto_place_all_atomic(displaced.clone(), reg)
+                                .is_ok();
+                            if placed_displaced || is_priority_ground {
+                                if !placed_displaced {
+                                    for disp in displaced {
+                                        let dname = disp.display_name(reg);
+                                        let did = disp.instance_id;
+                                        state.ground_items.push(GroundItem {
+                                            x: p_fp.x,
+                                            y: p_fp.y,
+                                            item: disp,
+                                        });
+                                        events.push(GameEvent::ItemDropped {
+                                            tick: now,
+                                            instance_id: did,
+                                            item_name: dname.clone(),
+                                        });
+                                        events.push(GameEvent::Info {
+                                            tick: now,
+                                            message: format!(
+                                                "Dropped {dname} to equip key item."
+                                            ),
+                                        });
+                                    }
+                                }
                                 if let Some(gpos) = ground_pos {
-                                    state.ground_items.remove(gpos);
+                                    let removed_g = state.ground_items.remove(gpos);
+                                    if let Some(oid) = stolen_owner_id {
+                                        record_village_stolen_item(
+                                            state,
+                                            Some(item_id),
+                                            stolen_base_val,
+                                            Some((removed_g.x, removed_g.y)),
+                                        );
+                                        check_theft_witnessed(
+                                            state,
+                                            reg,
+                                            p_idx,
+                                            Some(oid),
+                                            "stealing shop goods",
+                                            now,
+                                            &mut events,
+                                        );
+                                    }
                                     notify_if_quest_item_acquired(
                                         state,
                                         reg,
@@ -2642,21 +3320,76 @@ pub fn step_action(
                     && Footprint::new(g.x, g.y, 1, 1).edge_distance(p_fp) <= 1
             }) {
                 let (w, h) = state.ground_items[pos].item.grid_size(reg);
-                if state.actors[p_idx]
+                let is_priority = state.ground_items[pos].item.quest_tag.is_some()
+                    || state.ground_items[pos].item.def_id() == reg.dungeon.goal_item_id;
+                let exact_fit = state.actors[p_idx]
                     .inventory
-                    .can_place(to_x, to_y, w, h, None)
-                {
-                    let g = state.ground_items.remove(pos);
+                    .can_place(to_x, to_y, w, h, None);
+                if !exact_fit && is_priority {
+                    let evicted = state.actors[p_idx].inventory.make_room_for_priority_item(
+                        w,
+                        h,
+                        &reg.dungeon.goal_item_id,
+                        reg,
+                    );
+                    for ev in evicted {
+                        let ev_name = ev.display_name(reg);
+                        let ev_id = ev.instance_id;
+                        state.ground_items.push(GroundItem {
+                            x: p_fp.x,
+                            y: p_fp.y,
+                            item: ev,
+                        });
+                        events.push(GameEvent::ItemDropped {
+                            tick: now,
+                            instance_id: ev_id,
+                            item_name: ev_name.clone(),
+                        });
+                        events.push(GameEvent::Info {
+                            tick: now,
+                            message: format!("Dropped {ev_name} to make room for a key item."),
+                        });
+                    }
+                }
+                let can_fallback_auto =
+                    is_priority && state.actors[p_idx].inventory.find_first_fit(w, h).is_some();
+                if exact_fit || can_fallback_auto {
+                    let mut g = state.ground_items.remove(pos);
+                    let owner_id = g.item.owner_id.take();
+                    let stolen_base_val = g.item.base_value(reg);
                     let picked_def_id = g.item.def_id().to_string();
                     let name = g.item.display_name(reg);
-                    let _ = state.actors[p_idx]
-                        .inventory
-                        .place_item(g.item, to_x, to_y, reg);
+                    if exact_fit {
+                        let _ = state.actors[p_idx]
+                            .inventory
+                            .place_item(g.item, to_x, to_y, reg);
+                    } else {
+                        let _ = state.actors[p_idx]
+                            .inventory
+                            .auto_place_or_stack_item(g.item, reg);
+                    }
                     events.push(GameEvent::ItemPickedUp {
                         tick: now,
                         instance_id: item_id,
                         item_name: name,
                     });
+                    if let Some(oid) = owner_id {
+                        record_village_stolen_item(
+                            state,
+                            Some(item_id),
+                            stolen_base_val,
+                            Some((g.x, g.y)),
+                        );
+                        check_theft_witnessed(
+                            state,
+                            reg,
+                            p_idx,
+                            Some(oid),
+                            "stealing shop goods",
+                            now,
+                            &mut events,
+                        );
+                    }
                     notify_if_quest_item_acquired(state, reg, &picked_def_id, now, &mut events);
                     delta_t = state.actors[p_idx].scale_ticks(BASE_PICKUP_TICKS, 1.0, reg);
                     record_actor_action(
@@ -2673,6 +3406,17 @@ pub fn step_action(
                         message: "Target backpack cells are occupied or out of bounds.".into(),
                     });
                 }
+            } else if state.actors[p_idx].inventory.get_item(item_id).is_some()
+                || state.actors[p_idx]
+                    .equipment
+                    .all_items()
+                    .into_iter()
+                    .any(|it| it.instance_id == item_id)
+            {
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: "Item is already in your possession.".into(),
+                });
             } else {
                 events.push(GameEvent::Info {
                     tick: now,
@@ -2727,6 +3471,18 @@ pub fn step_action(
                     npc_id: prev.npc_id,
                 });
             }
+        }
+        PlayerAction::BuyItem {
+            merchant_id,
+            item_id,
+        } => {
+            execute_buy_item(state, reg, p_idx, merchant_id, item_id, &mut events);
+        }
+        PlayerAction::SellItem {
+            merchant_id,
+            item_id,
+        } => {
+            execute_sell_item(state, reg, p_idx, merchant_id, item_id, &mut events);
         }
         PlayerAction::TravelToMacroCell { x, y } => {
             if state.zone_id != ZoneId::World || state.world.is_none() {
@@ -2806,8 +3562,17 @@ pub fn step_action(
         let mut player_next = now + delta_t;
         state.actors[p_idx].next_act_tick = player_next;
 
-        // Discrete-event chronological timeline loop
-        loop {
+        // Discrete-event chronological timeline loop (skip enemy AI ticks during a portal
+        // transition step so newly entered zone actors start cleanly at arrival time).
+        if transitioned_zone {
+            for a in &mut state.actors {
+                if !a.is_player {
+                    a.next_act_tick = a.next_act_tick.max(player_next);
+                    a.last_status_tick = player_next;
+                }
+            }
+        }
+        while !transitioned_zone {
             let Some(p_cur) = state.player() else {
                 break;
             };
@@ -2951,9 +3716,23 @@ pub fn step_action(
                     });
                     if hp_restored == 0 && !rest_interrupted {
                         let msg = if cur_hp >= max_hp {
-                            format!(
-                                "You rest for {elapsed}t (already at full HP {cur_hp}/{max_hp}; stamina restored)."
-                            )
+                            if stamina_restored > 0 && bleed_cured {
+                                format!(
+                                    "You rest for {elapsed}t (already at full HP {cur_hp}/{max_hp}; stamina restored and bleed cured)."
+                                )
+                            } else if stamina_restored > 0 {
+                                format!(
+                                    "You rest for {elapsed}t (already at full HP {cur_hp}/{max_hp}; stamina restored)."
+                                )
+                            } else if bleed_cured {
+                                format!(
+                                    "You rest for {elapsed}t (already at full HP {cur_hp}/{max_hp}; bleed cured)."
+                                )
+                            } else {
+                                format!(
+                                    "You rest for {elapsed}t (already at full HP {cur_hp}/{max_hp} and full stamina)."
+                                )
+                            }
                         } else if cur_hp >= rest_cap {
                             format!(
                                 "You rest for {elapsed}t (0 HP restored: already at or above the 75% rest cap {rest_cap}/{max_hp} — use a tonic to heal higher)."
@@ -3283,7 +4062,7 @@ pub fn emit_distraction_noise(
     volume: u32,
     events: &mut Vec<GameEvent>,
 ) {
-    emit_noise_inner(state, origin_fp, radius, volume, true, events);
+    emit_noise_inner(state, origin_fp, radius, volume, NoiseKind::Distraction, events);
 }
 
 /// Emits a circular sound wave with explicit `volume` (0..=100). Attenuates volume by
@@ -3296,7 +4075,403 @@ pub fn emit_noise_with_volume(
     volume: u32,
     events: &mut Vec<GameEvent>,
 ) {
-    emit_noise_inner(state, origin_fp, radius, volume, false, events);
+    emit_noise_inner(state, origin_fp, radius, volume, NoiseKind::Disturbance, events);
+}
+
+fn emit_footstep_noise(
+    state: &mut GameState,
+    origin_fp: Footprint,
+    radius: u32,
+    volume: u32,
+    events: &mut Vec<GameEvent>,
+) {
+    emit_noise_inner(state, origin_fp, radius, volume, NoiseKind::Footstep, events);
+}
+
+/// Aggregates a merchant's single-authority catalog:
+/// non-displayed `shop_stock` + all world `ground_items` owned by `merchant_id`.
+/// Returns `(item, is_physical_ground_item)` in deterministic order.
+pub fn merchant_catalog_items<'a>(
+    state: &'a GameState,
+    merchant_id: u64,
+) -> Vec<(&'a ItemInstance, bool)> {
+    let mut out = Vec::new();
+    if let Some(m) = state
+        .actors
+        .iter()
+        .find(|a| a.id == merchant_id && a.is_alive() && a.is_merchant && !a.service_revoked)
+    {
+        if m.disposition == Disposition::Hostile {
+            return out;
+        }
+        let mut stock: Vec<&ItemInstance> = m.shop_stock.iter().collect();
+        stock.sort_by_key(|i| i.instance_id);
+        for it in stock {
+            out.push((it, false));
+        }
+        let mut physical: Vec<&ItemInstance> = state
+            .ground_items
+            .iter()
+            .filter(|g| g.item.owner_id == Some(merchant_id))
+            .map(|g| &g.item)
+            .collect();
+        physical.sort_by_key(|i| i.instance_id);
+        for it in physical {
+            out.push((it, true));
+        }
+    }
+    out
+}
+
+fn check_min_strength(
+    actor: &Actor,
+    item: &ItemInstance,
+    reg: &ContentRegistry,
+) -> Result<(), String> {
+    let req = item.min_strength(reg);
+    if req > 0 && actor.raw_strength < req {
+        return Err(format!(
+            "{} requires Strength {} (you have {}).",
+            item.display_name(reg),
+            req,
+            actor.raw_strength
+        ));
+    }
+    Ok(())
+}
+
+/// Checks if any visual witness (the owner or a property-watching guard) spots the player
+/// committing theft or picking an owned lock. Hearing alone never catches theft.
+fn record_village_stolen_item(
+    state: &mut GameState,
+    item_id: Option<u64>,
+    base_value: u32,
+    origin: Option<(i32, i32)>,
+) {
+    if state.zone_id != ZoneId::Village {
+        return;
+    }
+    if let Some(iid) = item_id {
+        if !state.village_stolen_item_ids.contains(&iid) {
+            state.village_stolen_item_ids.push(iid);
+        }
+        if let Some(pos) = origin {
+            state.village_stolen_item_origins.entry(iid).or_insert(pos);
+        }
+    }
+    let add_fine = base_value.saturating_mul(2).max(25);
+    state.village_bounty_gold = state.village_bounty_gold.saturating_add(add_fine);
+}
+
+fn check_theft_witnessed(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    p_idx: usize,
+    owner_id: Option<u64>,
+    reason: &str,
+    now: u64,
+    events: &mut Vec<GameEvent>,
+) -> bool {
+    let p_snap = state.actors[p_idx].clone();
+    let grid_ref = &state.grid;
+    let props_ref = &state.props;
+
+    let witness = state
+        .actors
+        .iter()
+        .find(|w| {
+            !w.is_player
+                && w.is_alive()
+                && w.disposition != Disposition::Pacified
+                && (w.watches_property || Some(w.id) == owner_id)
+                && has_strict_line_of_sight(grid_ref, w.footprint, p_snap.footprint)
+                && can_enemy_see_player_with_props(grid_ref, props_ref, w, &p_snap, reg)
+        })
+        .map(|w| (w.id, w.name.clone(), w.role.clone()));
+
+    let Some((witness_id, witness_name, witness_role)) = witness else {
+        return false;
+    };
+
+    state.world_flags.insert("village_theft_caught".to_string());
+    state.world_flags.insert("village_crime_active".to_string());
+    state.village_bounty_gold = state.village_bounty_gold.max(25);
+    state.actors[p_idx].stealth_active = false;
+    state.telemetry.times_spotted += 1;
+
+    let can_confront = !state.world_flags.contains("village_crime_unforgivable");
+    for a in &mut state.actors {
+        if a.is_alive()
+            && !a.is_player
+            && (a.watches_property || a.is_merchant || Some(a.id) == owner_id)
+        {
+            a.disposition = Disposition::Hostile;
+            a.alert_state = AlertState::Alerted;
+            a.suspicious_target = None;
+            a.suspicious_wait_until_tick = 0;
+            if a.role == "npc_watchman" && witness_role == "npc_watchman" && can_confront {
+                a.challenged_player = true;
+                a.challenge_until_tick = now + CHALLENGE_GRACE_TICKS;
+            } else {
+                a.challenge_until_tick = 0;
+            }
+            if a.is_merchant {
+                a.service_revoked = true;
+            }
+        }
+    }
+
+    if state.active_dialogue.as_ref().is_some_and(|d| {
+        state
+            .actors
+            .iter()
+            .find(|a| a.id == d.npc_id)
+            .is_some_and(|a| a.disposition == Disposition::Hostile)
+    }) {
+        state.active_dialogue = None;
+    }
+
+    events.push(GameEvent::TheftCaught {
+        tick: now,
+        witness_id,
+        witness_name: witness_name.clone(),
+        reason: reason.to_string(),
+    });
+    let msg = if witness_role == "npc_watchman" && can_confront {
+        format!(
+            "{witness_name} catches you {reason}! Talk to {witness_name} [T] to pay the fine, return goods, or bluff — or fight/flee!"
+        )
+    } else {
+        format!(
+            "{witness_name} catches you {reason}! Shop service is revoked and the watch attacks! (Speak to Watchman Bram [T] to settle the charge.)"
+        )
+    };
+    events.push(GameEvent::Info {
+        tick: now,
+        message: msg,
+    });
+    true
+}
+
+fn execute_buy_item(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    p_idx: usize,
+    merchant_id: u64,
+    item_id: u64,
+    events: &mut Vec<GameEvent>,
+) {
+    let now = state.world_tick;
+    let Some(m_idx) = state
+        .actors
+        .iter()
+        .position(|a| a.id == merchant_id && a.is_alive())
+    else {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "Merchant is not available.".into(),
+        });
+        return;
+    };
+    if !state.actors[m_idx].is_merchant {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!("{} is not a merchant.", state.actors[m_idx].name),
+        });
+        return;
+    }
+    if state.actors[m_idx].service_revoked
+        || state.actors[m_idx].disposition == Disposition::Hostile
+    {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!("{} refuses to trade with you.", state.actors[m_idx].name),
+        });
+        return;
+    }
+    let p_fp = state.actors[p_idx].footprint;
+    let m_fp = state.actors[m_idx].footprint;
+    if p_fp.edge_distance(m_fp) > 4 {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!("Move closer to {} to trade.", state.actors[m_idx].name),
+        });
+        return;
+    }
+
+    let stock_pos = state.actors[m_idx]
+        .shop_stock
+        .iter()
+        .position(|i| i.instance_id == item_id);
+    let ground_pos = if stock_pos.is_none() {
+        state
+            .ground_items
+            .iter()
+            .position(|g| g.item.instance_id == item_id && g.item.owner_id == Some(merchant_id))
+    } else {
+        None
+    };
+
+    let item_preview = match (stock_pos, ground_pos) {
+        (Some(sp), _) => state.actors[m_idx].shop_stock[sp].clone(),
+        (None, Some(gp)) => state.ground_items[gp].item.clone(),
+        (None, None) => {
+            events.push(GameEvent::Info {
+                tick: now,
+                message: "That item is no longer for sale.".into(),
+            });
+            return;
+        }
+    };
+
+    let persuasion = state.actors[p_idx].skill_value(SkillKind::Persuasion, reg);
+    let base_val = item_preview.base_value(reg);
+    let price = compute_buy_price(base_val, persuasion);
+    if state.actors[p_idx].gold < price {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!(
+                "Not enough gold for {} (need {price}g, have {}g).",
+                item_preview.display_name(reg),
+                state.actors[p_idx].gold
+            ),
+        });
+        return;
+    }
+
+    // Verify backpack capacity before mutating gold or stock
+    let mut trial_inv = state.actors[p_idx].inventory.clone();
+    let mut item_for_trial = item_preview.clone();
+    item_for_trial.owner_id = None;
+    if trial_inv.auto_place_or_stack_item(item_for_trial, reg).is_err() {
+        events.push(GameEvent::Error {
+            tick: now,
+            message: "Backpack grid is full.".into(),
+        });
+        return;
+    }
+
+    // Commit single-authority transfer atomically
+    let mut item = if let Some(sp) = stock_pos {
+        state.actors[m_idx].shop_stock.remove(sp)
+    } else {
+        state.ground_items.remove(ground_pos.unwrap()).item
+    };
+    item.owner_id = None;
+    let item_name = item.display_name(reg);
+    state.actors[p_idx].gold -= price;
+    state.actors[m_idx].gold = state.actors[m_idx].gold.saturating_add(price);
+    let gold_remaining = state.actors[p_idx].gold;
+    let _ = state.actors[p_idx]
+        .inventory
+        .auto_place_or_stack_item(item, reg);
+
+    events.push(GameEvent::ItemBought {
+        tick: now,
+        merchant_id,
+        item_id,
+        item_name: item_name.clone(),
+        price,
+        gold_remaining,
+    });
+    events.push(GameEvent::Info {
+        tick: now,
+        message: format!("Bought {item_name} for {price}g ({gold_remaining}g left)."),
+    });
+}
+
+fn execute_sell_item(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    p_idx: usize,
+    merchant_id: u64,
+    item_id: u64,
+    events: &mut Vec<GameEvent>,
+) {
+    let now = state.world_tick;
+    let Some(m_idx) = state
+        .actors
+        .iter()
+        .position(|a| a.id == merchant_id && a.is_alive())
+    else {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "Merchant is not available.".into(),
+        });
+        return;
+    };
+    if !state.actors[m_idx].is_merchant {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!("{} is not a merchant.", state.actors[m_idx].name),
+        });
+        return;
+    }
+    if state.actors[m_idx].service_revoked
+        || state.actors[m_idx].disposition == Disposition::Hostile
+    {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!("{} refuses to trade with you.", state.actors[m_idx].name),
+        });
+        return;
+    }
+    let p_fp = state.actors[p_idx].footprint;
+    let m_fp = state.actors[m_idx].footprint;
+    if p_fp.edge_distance(m_fp) > 4 {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!("Move closer to {} to trade.", state.actors[m_idx].name),
+        });
+        return;
+    }
+
+    let Some(placed) = state.actors[p_idx].inventory.get_item(item_id).cloned() else {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "Item not found in backpack (unequip items before selling).".into(),
+        });
+        return;
+    };
+    let base_val = placed.item.base_value(reg);
+    if base_val == 0 || placed.item.quest_tag.is_some() {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "The merchant will not buy that item.".into(),
+        });
+        return;
+    }
+
+    let persuasion = state.actors[p_idx].skill_value(SkillKind::Persuasion, reg);
+    let price = compute_sell_price(base_val, persuasion);
+    let Some(mut item) = state.actors[p_idx].inventory.remove_item(item_id) else {
+        return;
+    };
+    let item_name = item.display_name(reg);
+    item.owner_id = Some(merchant_id);
+    state.actors[m_idx].shop_stock.push(item);
+    state.actors[p_idx].gold = state.actors[p_idx].gold.saturating_add(price);
+    let gold_remaining = state.actors[p_idx].gold;
+
+    events.push(GameEvent::ItemSold {
+        tick: now,
+        merchant_id,
+        item_id,
+        item_name: item_name.clone(),
+        price,
+        gold_remaining,
+    });
+    events.push(GameEvent::Info {
+        tick: now,
+        message: format!("Sold {item_name} for {price}g ({gold_remaining}g total)."),
+    });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NoiseKind {
+    Footstep,
+    Disturbance,
+    Distraction,
 }
 
 fn emit_noise_inner(
@@ -3304,19 +4479,30 @@ fn emit_noise_inner(
     origin_fp: Footprint,
     radius: u32,
     volume: u32,
-    is_distraction: bool,
+    kind: NoiseKind,
     events: &mut Vec<GameEvent>,
 ) {
-    if state.zone_id != ZoneId::Dungeon || radius == 0 || volume == 0 {
+    if !matches!(state.zone_id, ZoneId::Dungeon | ZoneId::Village) || radius == 0 || volume == 0 {
         return;
     }
+    let is_distraction = kind == NoiseKind::Distraction;
     let grid = state.grid.clone();
     let tiles = compute_noise_tiles(&grid, origin_fp, radius);
     let (ox, oy) = origin_fp.center_f32();
     let mut heard_by = Vec::new();
     let mut reactions = Vec::new();
+    let zone_id = state.zone_id;
+    let village_crime_active = state.world_flags.contains("village_crime_active");
     for a in &mut state.actors {
-        if a.is_player || !a.is_alive() || a.disposition != Disposition::Hostile {
+        // Friendly/neutral village property-watchers ignore normal ambient footsteps (e.g. a lawful
+        // customer walking around in heavy plate) unless a village crime is active, while still
+        // reacting to disturbances (door smashing, lockpicking, combat) and distractions.
+        let village_watch_listens = zone_id == ZoneId::Village
+            && a.watches_property
+            && a.disposition != Disposition::Pacified
+            && (kind != NoiseKind::Footstep || village_crime_active);
+        let can_hear = a.disposition == Disposition::Hostile || village_watch_listens;
+        if a.is_player || !a.is_alive() || !can_hear {
             continue;
         }
         if a.alert_state == AlertState::Alerted
@@ -3566,10 +4752,10 @@ fn execute_pick_lock(
         });
         return 0;
     }
-    let Some((locked, broken, lock_dc, label)) = state
+    let Some((locked, broken, lock_dc, label, door_owner)) = state
         .doors
         .get(&id)
-        .map(|d| (d.locked, d.broken, d.lock_dc, d.label.clone()))
+        .map(|d| (d.locked, d.broken, d.lock_dc, d.label.clone(), d.owner_id))
     else {
         events.push(GameEvent::Info {
             tick: now,
@@ -3591,7 +4777,7 @@ fn execute_pick_lock(
         });
         return 0;
     }
-    let in_shadow = !state.is_player_spotted() && state.is_footprint_in_shadow(p_fp);
+    let in_shadow = state.is_player_in_shadow();
     let eff = state.actors[p_idx].effective_stealth(in_shadow, reg);
     if eff < lock_dc as i32 {
         events.push(GameEvent::Info {
@@ -3620,8 +4806,22 @@ fn execute_pick_lock(
     }
     events.push(GameEvent::Info {
         tick: now,
-        message: format!("Silently picked {label} (Stealth {eff}/{lock_dc})."),
+        message: format!("Quietly picked {label} (Stealth {eff}/{lock_dc})."),
     });
+    let door_pos = coords[0];
+    emit_noise_with_volume(state, Footprint::new(door_pos.0, door_pos.1, 1, 1), 3, 40, events);
+    if let Some(oid) = door_owner {
+        record_village_stolen_item(state, None, 15, None);
+        check_theft_witnessed(
+            state,
+            reg,
+            p_idx,
+            Some(oid),
+            "picking the shop's locked backroom door",
+            now,
+            events,
+        );
+    }
     let dt = state.actors[p_idx].scale_ticks(BASE_DOOR_TICKS, 1.0, reg);
     record_actor_action(
         &mut state.actors[p_idx],
@@ -3703,6 +4903,7 @@ fn execute_smash_door(
         .max(4);
     let door_pos = coords[0];
     let was_locked = state.doors.get(&id).is_some_and(|d| d.locked);
+    let door_owner = state.doors.get(&id).and_then(|d| d.owner_id);
     // Smashing a door breaks stealth, costs stamina, and turns the player toward the door.
     state.actors[p_idx].stealth_active = false;
     state.actors[p_idx].stamina = (state.actors[p_idx].stamina - 4).max(0);
@@ -3732,6 +4933,7 @@ fn execute_smash_door(
                 max_hp: 40,
                 broken: true,
                 label: format!("Door #{id}"),
+                owner_id: None,
             },
         );
         (0, true, format!("Door #{id}"))
@@ -3759,6 +4961,18 @@ fn execute_smash_door(
         });
     }
     emit_noise(state, Footprint::new(door_pos.0, door_pos.1, 1, 1), 14, events);
+    if let Some(oid) = door_owner {
+        record_village_stolen_item(state, None, 15, None);
+        check_theft_witnessed(
+            state,
+            reg,
+            p_idx,
+            Some(oid),
+            "breaking into the shop",
+            now,
+            events,
+        );
+    }
     // Smashing a locked gate in plain sight of a neutral guard (e.g. Gatehouse Warden) provokes them!
     // Require strict LOS to the player (never through a closed door to a friendly NPC on the other side).
     if was_locked {
@@ -3921,17 +5135,38 @@ fn execute_player_attack(
         state.active_dialogue = None;
     }
 
-    // Provoking a non-hostile killable NPC flips them hostile, sets bloodstained, and alerts nearby ears
+    // Attacking Watchman Bram or Greta during a Village crime cancels surrender/confrontation
+    if state.zone_id == ZoneId::Village
+        && (state.actors[t_idx].role == "npc_watchman"
+            || state.actors[t_idx].role == "npc_shopkeeper")
+        && state.world_flags.contains("village_crime_active")
+    {
+        state
+            .world_flags
+            .insert("village_crime_unforgivable".to_string());
+    }
+
+    // Provoking a non-hostile killable NPC flips them hostile, sets zone-scoped crime/bloodstained flag, and alerts nearby ears
     if state.actors[t_idx].disposition != Disposition::Hostile {
         let t_name = state.actors[t_idx].name.clone();
         let t_fp = state.actors[t_idx].footprint;
         state.actors[t_idx].disposition = Disposition::Hostile;
         state.actors[t_idx].alert_state = AlertState::Alerted;
-        state.world_flags.insert("bloodstained".to_string());
-        events.push(GameEvent::Info {
-            tick: now,
-            message: format!("You attacked {t_name}! The vault will remember this bloodshed."),
-        });
+        if state.zone_id == ZoneId::Dungeon {
+            state.world_flags.insert("bloodstained".to_string());
+            events.push(GameEvent::Info {
+                tick: now,
+                message: format!("You attacked {t_name}! The vault will remember this bloodshed."),
+            });
+        } else {
+            state
+                .world_flags
+                .insert("village_crime_unforgivable".to_string());
+            events.push(GameEvent::Info {
+                tick: now,
+                message: format!("You attacked {t_name}!"),
+            });
+        }
         emit_noise_with_volume(state, t_fp, 10, 90, events);
     }
 
@@ -3953,7 +5188,7 @@ fn execute_player_attack(
 
     let (is_backstab, backstab_mult) =
         if can_backstab_target(&state.actors[p_idx], &state.actors[t_idx], reg) {
-            let in_shadow = state.is_footprint_in_shadow(p_fp);
+            let in_shadow = state.is_player_in_shadow();
             let eff_stealth = state.actors[p_idx].effective_stealth(in_shadow, reg);
             let mult = 1.5 + (eff_stealth as f32 / 35.0) + weapon.backstab_bonus_mult;
             (true, mult)
@@ -4547,8 +5782,10 @@ fn resolve_pending_attack(
                 );
             }
             if !def_is_player {
-                // Witness check on dungeon kill (unwitnessed backstab keeps thief hidden!)
-                if state.zone_id == ZoneId::Dungeon && attacker_snapshot.is_player {
+                // Witness check on dungeon/village kill (unwitnessed backstab keeps thief hidden!)
+                if matches!(state.zone_id, ZoneId::Dungeon | ZoneId::Village)
+                    && attacker_snapshot.is_player
+                {
                     let victim_id = defender_id;
                     let victim_fp = dfp;
                     let p_idx_opt = state.player_idx();
@@ -4561,7 +5798,9 @@ fn resolve_pending_attack(
                             if w.is_player
                                 || !w.is_alive()
                                 || w.id == victim_id
+                                || pending.target_ids.contains(&w.id)
                                 || w.disposition != Disposition::Hostile
+                                || w.alert_state == AlertState::Alerted
                             {
                                 continue;
                             }
@@ -4577,11 +5816,13 @@ fn resolve_pending_attack(
                                 grid_ref,
                                 w.footprint,
                                 p_snap.footprint,
-                            ) && if state.zone_id == ZoneId::Dungeon {
-                                can_enemy_see_player_with_props(grid_ref, props_ref, w, &p_snap, reg)
-                            } else {
-                                can_enemy_see_player(grid_ref, w, &p_snap, reg)
-                            };
+                            ) && can_enemy_see_player_with_props(
+                                grid_ref,
+                                props_ref,
+                                w,
+                                &p_snap,
+                                reg,
+                            );
                             let sees_victim =
                                 has_strict_line_of_sight(grid_ref, w.footprint, victim_fp)
                                     && is_in_vision_cone(
@@ -4614,7 +5855,9 @@ fn resolve_pending_attack(
                     }
                 }
             }
-        } else if state.zone_id == ZoneId::Dungeon && attacker_snapshot.is_player {
+        } else if matches!(state.zone_id, ZoneId::Dungeon | ZoneId::Village)
+            && attacker_snapshot.is_player
+        {
             // Surviving target immediately alerts and exposes the attacker
             if state.actors[def_idx].disposition == Disposition::Hostile
                 && state.actors[def_idx].alert_state != AlertState::Alerted
@@ -4702,8 +5945,16 @@ fn handle_actor_death(
 
     let actor_id = actor.id;
     let actor_name = actor.name.clone();
+    let actor_role = actor.role.clone();
     let is_dead_player = actor.is_player;
     let was_friendly_npc = actor.ai_archetype == AiArchetype::FriendlyNpc;
+    let gold_drop = if !is_dead_player {
+        let g = actor.gold;
+        actor.gold = 0;
+        g
+    } else {
+        0
+    };
     let drop_x = actor.footprint.x;
     let drop_y = actor.footprint.y;
     let boss_site_id = actor.quest_boss_site_id;
@@ -4743,9 +5994,29 @@ fn handle_actor_death(
         });
     }
 
+    if gold_drop > 0 {
+        if let Some(p_idx) = state.player_idx() {
+            state.actors[p_idx].gold = state.actors[p_idx].gold.saturating_add(gold_drop);
+            events.push(GameEvent::Info {
+                tick: death_info.death_tick,
+                message: format!("Looted {gold_drop} gold from {actor_name}."),
+            });
+        }
+    }
+
+    if actor_role == "dungeon_warlord" {
+        state.world_flags.insert("varek_slain".to_string());
+    }
+
     if was_friendly_npc {
         state.telemetry.npcs_killed += 1;
-        state.world_flags.insert("bloodstained".to_string());
+        if state.zone_id == ZoneId::Dungeon {
+            state.world_flags.insert("bloodstained".to_string());
+        } else if state.zone_id == ZoneId::Village {
+            state
+                .world_flags
+                .insert("village_crime_unforgivable".to_string());
+        }
     } else if !is_dead_player {
         state.telemetry.enemies_killed += 1;
     }
@@ -4827,6 +6098,8 @@ fn reset_actor_to_patrol(actor: &mut Actor) {
     actor.suspicious_target = None;
     actor.suspicious_wait_until_tick = 0;
     actor.alert_state = AlertState::Unaware;
+    actor.challenged_player = false;
+    actor.challenge_until_tick = 0;
     actor.noise_awareness = 0;
     actor.patrol_wait_until_tick = 0;
     actor.patrol_scan_step = 0;
@@ -4849,7 +6122,7 @@ fn push_enemy_perception(
 ) {
     let a = &state.actors[a_idx];
     let p = &state.actors[p_idx];
-    let in_shadow = is_footprint_in_shadow_with_props(&state.grid, &state.props, p.footprint);
+    let in_shadow = state.is_player_in_shadow();
     let eff_stealth = p.effective_stealth(in_shadow, reg);
     let dist = a.footprint.edge_distance(p.footprint) as i32;
     let heard_noise = a.noise_awareness > 0
@@ -4894,7 +6167,7 @@ fn classify_no_see_reason(
         return "no_los";
     }
     if p.stealth_active {
-        let in_shadow = is_footprint_in_shadow_with_props(&state.grid, &state.props, p.footprint);
+        let in_shadow = state.is_player_in_shadow();
         let eff_stealth = p.effective_stealth(in_shadow, reg);
         if eff_stealth >= a.perception_skill as i32 {
             return "stealth_hidden";
@@ -4934,6 +6207,361 @@ fn push_enemy_decision(
     });
 }
 
+fn run_neutral_patrol_or_investigate_step(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    a_idx: usize,
+    now: u64,
+    events: &mut Vec<GameEvent>,
+) -> u64 {
+    let a_fp = state.actors[a_idx].footprint;
+    let aid = state.actors[a_idx].id;
+
+    // 1. Suspicious investigation (triggered by hearing noise; never flips to Hostile on sight alone)
+    if state.actors[a_idx].alert_state == AlertState::Suspicious {
+        if let Some((tx, ty)) = state.actors[a_idx].suspicious_target {
+            let goal_fp = Footprint::new(tx, ty, 1, 1);
+            let stay_at_post =
+                state.actors[a_idx].is_merchant && state.actors[a_idx].patrol_waypoints.len() <= 1;
+            if stay_at_post || a_fp.edge_distance(goal_fp) <= 1 {
+                let wait_until = state.actors[a_idx].suspicious_wait_until_tick;
+                if wait_until == 0 {
+                    state.actors[a_idx].suspicious_wait_until_tick =
+                        now + PATROL_DWELL_STEP_TICKS * 3;
+                    state.actors[a_idx].facing = left_perp_facing(state.actors[a_idx].facing);
+                    let hold_ticks = PATROL_DWELL_STEP_TICKS;
+                    record_actor_action(
+                        &mut state.actors[a_idx],
+                        ActorActionKind::Wait,
+                        now,
+                        hold_ticks,
+                        None,
+                        None,
+                    );
+                    push_enemy_decision(
+                        events,
+                        state,
+                        a_idx,
+                        "investigate_scan",
+                        Some((tx, ty)),
+                        None,
+                        "neutral_investigate_noise",
+                    );
+                    return hold_ticks;
+                } else if now < wait_until {
+                    let cur_f = state.actors[a_idx].facing;
+                    let opp = (-cur_f.0.signum(), -cur_f.1.signum());
+                    if opp != (0, 0) {
+                        state.actors[a_idx].facing = opp;
+                    }
+                    let hold_ticks = PATROL_DWELL_STEP_TICKS;
+                    record_actor_action(
+                        &mut state.actors[a_idx],
+                        ActorActionKind::Wait,
+                        now,
+                        hold_ticks,
+                        None,
+                        None,
+                    );
+                    push_enemy_decision(
+                        events,
+                        state,
+                        a_idx,
+                        "investigate_scan",
+                        Some((tx, ty)),
+                        None,
+                        "neutral_investigate_noise",
+                    );
+                    return hold_ticks;
+                } else {
+                    reset_actor_to_patrol(&mut state.actors[a_idx]);
+                }
+            } else if let Some((dx, dy)) =
+                next_footprint_step(&state.grid, aid, a_fp, goal_fp, &state.actors)
+            {
+                let nfp = a_fp.shifted(dx, dy);
+                if state.grid.can_place_footprint(nfp) && state.is_footprint_free(nfp, Some(aid)) {
+                    state.actors[a_idx].footprint = nfp;
+                    state.actors[a_idx].facing = (dx, dy);
+                    let mv_ticks = state.actors[a_idx].move_ticks(dx, dy, false, reg);
+                    record_actor_action(
+                        &mut state.actors[a_idx],
+                        ActorActionKind::Move,
+                        now,
+                        mv_ticks,
+                        Some((a_fp.x, a_fp.y)),
+                        None,
+                    );
+                    events.push(GameEvent::Moved {
+                        tick: now,
+                        actor_id: aid,
+                        from_x: a_fp.x,
+                        from_y: a_fp.y,
+                        x: nfp.x,
+                        y: nfp.y,
+                        duration_ticks: mv_ticks,
+                        nudged: false,
+                    });
+                    push_enemy_decision(
+                        events,
+                        state,
+                        a_idx,
+                        "investigate_noise",
+                        Some((tx, ty)),
+                        None,
+                        "neutral_moving_to_noise",
+                    );
+                    return mv_ticks;
+                }
+                reset_actor_to_patrol(&mut state.actors[a_idx]);
+            } else {
+                // Blocked by wall/door: turn and briefly dwell before returning to patrol
+                let wait_until = state.actors[a_idx].suspicious_wait_until_tick;
+                if wait_until == 0 {
+                    state.actors[a_idx].suspicious_wait_until_tick =
+                        now + PATROL_DWELL_STEP_TICKS * 2;
+                    let hold_ticks = PATROL_DWELL_STEP_TICKS;
+                    record_actor_action(
+                        &mut state.actors[a_idx],
+                        ActorActionKind::Wait,
+                        now,
+                        hold_ticks,
+                        None,
+                        None,
+                    );
+                    push_enemy_decision(
+                        events,
+                        state,
+                        a_idx,
+                        "investigate_scan",
+                        Some((tx, ty)),
+                        None,
+                        "neutral_noise_blocked",
+                    );
+                    return hold_ticks;
+                } else if now < wait_until {
+                    let hold_ticks = PATROL_DWELL_STEP_TICKS;
+                    record_actor_action(
+                        &mut state.actors[a_idx],
+                        ActorActionKind::Wait,
+                        now,
+                        hold_ticks,
+                        None,
+                        None,
+                    );
+                    return hold_ticks;
+                } else {
+                    reset_actor_to_patrol(&mut state.actors[a_idx]);
+                }
+            }
+        } else {
+            reset_actor_to_patrol(&mut state.actors[a_idx]);
+        }
+    }
+
+    // 2. Neutral ping-pong waypoint patrol with dwell-scan
+    if !state.actors[a_idx].patrol_waypoints.is_empty() {
+        let wp_len = state.actors[a_idx].patrol_waypoints.len();
+        let mut wp_idx = state.actors[a_idx].patrol_index % wp_len;
+        let (mut wx, mut wy) = state.actors[a_idx].patrol_waypoints[wp_idx];
+
+        if a_fp.x == wx && a_fp.y == wy {
+            if wp_len == 1 {
+                if state.actors[a_idx].is_merchant {
+                    let (ax, ay) = a_fp.center_f32();
+                    let mut sum_x = 0.0f32;
+                    let mut sum_y = 0.0f32;
+                    let mut count = 0u32;
+                    for g in &state.ground_items {
+                        if g.item.owner_id == Some(aid)
+                            && has_line_of_sight(&state.grid, a_fp, Footprint::new(g.x, g.y, 1, 1))
+                        {
+                            sum_x += (g.x as f32 + 0.5) - ax;
+                            sum_y += (g.y as f32 + 0.5) - ay;
+                            count += 1;
+                        }
+                    }
+                    if count > 0 {
+                        if sum_x.abs() >= sum_y.abs() && sum_x != 0.0 {
+                            state.actors[a_idx].facing = (if sum_x > 0.0 { 1 } else { -1 }, 0);
+                        } else if sum_y != 0.0 {
+                            state.actors[a_idx].facing = (0, if sum_y > 0.0 { 1 } else { -1 });
+                        }
+                    }
+                }
+                let hold_ticks = PATROL_DWELL_STEP_TICKS;
+                record_actor_action(
+                    &mut state.actors[a_idx],
+                    ActorActionKind::Idle,
+                    now,
+                    hold_ticks,
+                    None,
+                    None,
+                );
+                push_enemy_decision(
+                    events,
+                    state,
+                    a_idx,
+                    "neutral_post_idle",
+                    Some((wx, wy)),
+                    None,
+                    "at_home_post",
+                );
+                return hold_ticks;
+            }
+            let scan_step = state.actors[a_idx].patrol_scan_step;
+            let wait_until = state.actors[a_idx].patrol_wait_until_tick;
+            if scan_step == 0 {
+                state.actors[a_idx].patrol_wait_until_tick =
+                    now + PATROL_DWELL_STEP_TICKS * PATROL_DWELL_STEPS;
+                state.actors[a_idx].patrol_scan_step = 1;
+                state.actors[a_idx].facing = left_perp_facing(state.actors[a_idx].facing);
+                let hold_ticks = PATROL_DWELL_STEP_TICKS;
+                record_actor_action(
+                    &mut state.actors[a_idx],
+                    ActorActionKind::Wait,
+                    now,
+                    hold_ticks,
+                    None,
+                    None,
+                );
+                push_enemy_decision(
+                    events,
+                    state,
+                    a_idx,
+                    "patrol_dwell_scan",
+                    Some((wx, wy)),
+                    None,
+                    "neutral_scanning_at_waypoint",
+                );
+                return hold_ticks;
+            } else if now < wait_until {
+                if scan_step == 1 {
+                    let cur_f = state.actors[a_idx].facing;
+                    let opp = (-cur_f.0.signum(), -cur_f.1.signum());
+                    if opp != (0, 0) {
+                        state.actors[a_idx].facing = opp;
+                    }
+                    state.actors[a_idx].patrol_scan_step = 2;
+                } else if scan_step == 2 {
+                    let (next_idx, _) =
+                        advance_ping_pong_index(wp_len, wp_idx, state.actors[a_idx].patrol_dir);
+                    let next_wp = state.actors[a_idx].patrol_waypoints[next_idx];
+                    if let Some(dir) = cardinal_or_diag_dir((wx, wy), next_wp) {
+                        state.actors[a_idx].facing = dir;
+                    }
+                    state.actors[a_idx].patrol_scan_step = 3;
+                }
+                let hold_ticks = PATROL_DWELL_STEP_TICKS;
+                record_actor_action(
+                    &mut state.actors[a_idx],
+                    ActorActionKind::Wait,
+                    now,
+                    hold_ticks,
+                    None,
+                    None,
+                );
+                push_enemy_decision(
+                    events,
+                    state,
+                    a_idx,
+                    "patrol_dwell_scan",
+                    Some((wx, wy)),
+                    None,
+                    "neutral_scanning_at_waypoint",
+                );
+                return hold_ticks;
+            } else {
+                state.actors[a_idx].patrol_wait_until_tick = 0;
+                state.actors[a_idx].patrol_scan_step = 0;
+                let (next_idx, next_dir) =
+                    advance_ping_pong_index(wp_len, wp_idx, state.actors[a_idx].patrol_dir);
+                state.actors[a_idx].patrol_index = next_idx;
+                state.actors[a_idx].patrol_dir = next_dir;
+                wp_idx = next_idx;
+                let next_wp = state.actors[a_idx].patrol_waypoints[wp_idx];
+                wx = next_wp.0;
+                wy = next_wp.1;
+            }
+        }
+
+        let goal_fp = Footprint::new(wx, wy, a_fp.w, a_fp.h);
+        if let Some((dx, dy)) =
+            next_footprint_step_exact(&state.grid, aid, a_fp, goal_fp, &state.actors)
+        {
+            let nfp = a_fp.shifted(dx, dy);
+            if state.grid.can_place_footprint(nfp) && state.is_footprint_free(nfp, Some(aid)) {
+                state.actors[a_idx].footprint = nfp;
+                state.actors[a_idx].facing = (dx, dy);
+                state.actors[a_idx].patrol_wait_until_tick = 0;
+                state.actors[a_idx].patrol_scan_step = 0;
+                let mv_ticks = state.actors[a_idx].move_ticks(dx, dy, false, reg);
+                record_actor_action(
+                    &mut state.actors[a_idx],
+                    ActorActionKind::Move,
+                    now,
+                    mv_ticks,
+                    Some((a_fp.x, a_fp.y)),
+                    None,
+                );
+                events.push(GameEvent::Moved {
+                    tick: now,
+                    actor_id: aid,
+                    from_x: a_fp.x,
+                    from_y: a_fp.y,
+                    x: nfp.x,
+                    y: nfp.y,
+                    duration_ticks: mv_ticks,
+                    nudged: false,
+                });
+                push_enemy_decision(
+                    events,
+                    state,
+                    a_idx,
+                    "patrol_step",
+                    Some((wx, wy)),
+                    None,
+                    "neutral_waypoint_patrol",
+                );
+                return mv_ticks;
+            }
+        } else if wp_len >= 2 {
+            let new_dir = -normalized_patrol_dir(state.actors[a_idx].patrol_dir);
+            let (rev_idx, clamped_dir) = advance_ping_pong_index(wp_len, wp_idx, new_dir);
+            state.actors[a_idx].patrol_index = rev_idx;
+            state.actors[a_idx].patrol_dir = clamped_dir;
+        }
+        let hold_ticks = PATROL_DWELL_STEP_TICKS;
+        record_actor_action(
+            &mut state.actors[a_idx],
+            ActorActionKind::Wait,
+            now,
+            hold_ticks,
+            None,
+            None,
+        );
+        return hold_ticks;
+    }
+
+    if state.actors[a_idx].alert_state == AlertState::Unaware
+        && state.actors[a_idx].noise_awareness > 0
+        && now.saturating_sub(state.actors[a_idx].last_noise_heard_tick) >= 150
+    {
+        state.actors[a_idx].noise_awareness =
+            state.actors[a_idx].noise_awareness.saturating_sub(1);
+    }
+    let idle_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
+    record_actor_action(
+        &mut state.actors[a_idx],
+        ActorActionKind::Idle,
+        now,
+        idle_ticks,
+        None,
+        None,
+    );
+    idle_ticks
+}
+
 fn run_single_ai_step(
     state: &mut GameState,
     reg: &ContentRegistry,
@@ -4944,10 +6572,7 @@ fn run_single_ai_step(
 ) -> u64 {
     let now = state.world_tick;
     let raw_ai_type = state.actors[a_idx].ai_archetype;
-    if state.actors[a_idx].disposition == Disposition::Pacified
-        || (raw_ai_type == AiArchetype::FriendlyNpc
-            && state.actors[a_idx].disposition != Disposition::Hostile)
-    {
+    if state.actors[a_idx].disposition == Disposition::Pacified {
         let idle_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
         record_actor_action(
             &mut state.actors[a_idx],
@@ -4957,13 +6582,37 @@ fn run_single_ai_step(
             None,
             None,
         );
-        let reason = if state.actors[a_idx].disposition == Disposition::Pacified {
-            "pacified"
-        } else {
-            "friendly_npc"
-        };
-        push_enemy_decision(events, state, a_idx, "pacified_idle", None, None, reason);
+        push_enemy_decision(events, state, a_idx, "pacified_idle", None, None, "pacified");
         return idle_ticks;
+    }
+    if (raw_ai_type == AiArchetype::FriendlyNpc
+        && state.actors[a_idx].disposition != Disposition::Hostile)
+        || state.actors[a_idx].disposition == Disposition::Neutral
+    {
+        let has_patrol = !state.actors[a_idx].patrol_waypoints.is_empty();
+        let watches = state.actors[a_idx].watches_property;
+        if !has_patrol && !watches {
+            let idle_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
+            record_actor_action(
+                &mut state.actors[a_idx],
+                ActorActionKind::Idle,
+                now,
+                idle_ticks,
+                None,
+                None,
+            );
+            push_enemy_decision(
+                events,
+                state,
+                a_idx,
+                "pacified_idle",
+                None,
+                None,
+                "friendly_npc",
+            );
+            return idle_ticks;
+        }
+        return run_neutral_patrol_or_investigate_step(state, reg, a_idx, now, events);
     }
     // Hostile FriendlyNpc (e.g. attacked or failed-parley Gatehouse Warden) fights as TacticalSoldier.
     let ai_type = if raw_ai_type == AiArchetype::FriendlyNpc {
@@ -5306,11 +6955,107 @@ fn run_single_ai_step(
         return hold_ticks;
     }
 
-    // Active Envoy challenge grace window: hold post facing player without escalating or patrolling
-    if state.zone_id == ZoneId::Dungeon && state.actors[a_idx].challenge_until_tick > 0 {
-        let bloodstained = state.world_flags.contains("bloodstained");
+    // Non-parleyable squadmates (e.g. Garrison Skirmisher) defer to a living, non-alerted parleyable
+    // leader in the same faction instead of charging in and spoiling an unstealthed envoy's hail.
+    if state.zone_id == ZoneId::Dungeon
+        && state.actors[a_idx].dialogue_id.is_none()
+        && !state.actors[a_idx].faction.is_empty()
+        && state.actors[a_idx].disposition == Disposition::Hostile
+        && state.actors[a_idx].alert_state != AlertState::Alerted
+        && !state.actors[a_idx].challenged_player
+        && !state.world_flags.contains("bloodstained")
+        && !state.actors[p_idx].stealth_active
+        && dist <= vision
+        && can_enemy_see_player_with_props(
+            &state.grid,
+            &state.props,
+            &state.actors[a_idx],
+            &state.actors[p_idx],
+            reg,
+        )
+    {
+        let my_faction = state.actors[a_idx].faction.clone();
+        let leader_info = state
+            .actors
+            .iter()
+            .find(|o| {
+                o.id != state.actors[a_idx].id
+                    && !o.is_player
+                    && o.is_alive()
+                    && o.faction == my_faction
+                    && o.dialogue_id.is_some()
+                    && o.disposition == Disposition::Hostile
+                    && o.alert_state != AlertState::Alerted
+            })
+            .map(|o| (o.name.clone(), o.challenge_until_tick));
+        if let Some((leader_name, leader_until)) = leader_info {
+            let (acx, acy) = a_fp.center_f32();
+            let (pcx, pcy) = p_fp.center_f32();
+            let fdx = (pcx - acx).round() as i32;
+            let fdy = (pcy - acy).round() as i32;
+            if fdx != 0 || fdy != 0 {
+                state.actors[a_idx].facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
+            }
+            let aname = state.actors[a_idx].name.clone();
+            let extra_approach_ticks = (dist.saturating_sub(6) as u64) * 75;
+            let until = leader_until.max(now + CHALLENGE_GRACE_TICKS + extra_approach_ticks);
+            state.actors[a_idx].challenged_player = true;
+            state.actors[a_idx].challenge_until_tick = until;
+            state.actors[a_idx].alert_state = AlertState::Suspicious;
+            state.actors[a_idx].suspicious_target = Some((p_fp.x, p_fp.y));
+            state.actors[a_idx].suspicious_wait_until_tick = 0;
+            state.actors[a_idx].patrol_wait_until_tick = 0;
+            state.actors[a_idx].patrol_scan_step = 0;
+            events.push(GameEvent::Info {
+                tick: now,
+                message: format!(
+                    "{aname} holds steel, motioning you to speak with {leader_name}."
+                ),
+            });
+            let hold_ticks = PATROL_DWELL_STEP_TICKS;
+            record_actor_action(
+                &mut state.actors[a_idx],
+                ActorActionKind::Wait,
+                now,
+                hold_ticks,
+                None,
+                None,
+            );
+            push_enemy_perception(
+                events,
+                state,
+                reg,
+                a_idx,
+                p_idx,
+                AlertState::Unaware,
+                true,
+                None,
+                "challenge_grace",
+            );
+            push_enemy_decision(
+                events,
+                state,
+                a_idx,
+                "challenge_wait",
+                Some((p_fp.x, p_fp.y)),
+                Some(state.actors[p_idx].id),
+                "squad_defers_to_leader",
+            );
+            return hold_ticks;
+        }
+    }
+
+    // Active Envoy / Village Watch confrontation grace window: hold post facing player without escalating
+    if matches!(state.zone_id, ZoneId::Dungeon | ZoneId::Village)
+        && state.actors[a_idx].challenge_until_tick > 0
+    {
+        let grace_broken = if state.zone_id == ZoneId::Dungeon {
+            state.world_flags.contains("bloodstained")
+        } else {
+            state.world_flags.contains("village_crime_unforgivable")
+        };
         let hostile = state.actors[a_idx].disposition == Disposition::Hostile;
-        if bloodstained || !hostile {
+        if grace_broken || !hostile {
             state.actors[a_idx].challenge_until_tick = 0;
         } else if now < state.actors[a_idx].challenge_until_tick {
             if dist > vision {
@@ -5366,12 +7111,12 @@ fn run_single_ai_step(
         }
     }
 
-    // Perception check (Dungeon uses vision cones, stealth, patrols & corpse discovery)
-    if state.zone_id == ZoneId::Dungeon
+    // Perception check (Dungeon and Village use vision cones, stealth, patrols & corpse discovery)
+    if matches!(state.zone_id, ZoneId::Dungeon | ZoneId::Village)
         || state.actors[a_idx].alert_state != AlertState::Alerted
     {
         let alert_before = state.actors[a_idx].alert_state;
-        let sees_player = if state.zone_id == ZoneId::Dungeon {
+        let sees_player = if matches!(state.zone_id, ZoneId::Dungeon | ZoneId::Village) {
             can_enemy_see_player_with_props(
                 &state.grid,
                 &state.props,
@@ -5409,6 +7154,9 @@ fn run_single_ai_step(
             push_enemy_perception(events, state, reg, a_idx, p_idx, alert_before, true, None, perc_reason);
         } else if state.actors[a_idx].alert_state == AlertState::Alerted
             && !has_line_of_sight(&state.grid, a_fp, p_fp)
+            && !(state.zone_id == ZoneId::Village
+                && state.actors[a_idx].watches_property
+                && state.world_flags.contains("village_theft_caught"))
         {
             // Lost sight: search the last place the player could be seen instead of tracking forever
             state.actors[a_idx].alert_state = AlertState::Suspicious;
@@ -5854,6 +7602,11 @@ fn run_single_ai_step(
             let (pcx, pcy) = p_fp.center_f32();
             let pdx = pcx - acx;
             let pdy = pcy - acy;
+            let fdx = pdx.round() as i32;
+            let fdy = pdy.round() as i32;
+            if fdx != 0 || fdy != 0 {
+                state.actors[a_idx].facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
+            }
             let push_dir = if pdx.abs() >= pdy.abs() {
                 (if pdx >= 0.0 { 1 } else { -1 }, 0)
             } else {
@@ -6437,12 +8190,13 @@ fn open_npc_dialogue(
         return;
     }
 
-    if state.actors[n_idx].disposition == Disposition::Hostile {
-        if state.actors[n_idx].alert_state == AlertState::Alerted
-            || state.actors[n_idx].telegraph.is_some()
-            || state.actors[n_idx].pending_attack.is_some()
-            || state.is_player_spotted()
-        {
+    let is_village_watch_confrontation = state.zone_id == ZoneId::Village
+        && state.actors[n_idx].role == "npc_watchman"
+        && state.world_flags.contains("village_crime_active")
+        && !state.world_flags.contains("village_crime_unforgivable");
+
+    if state.actors[n_idx].disposition == Disposition::Hostile && !is_village_watch_confrontation {
+        if state.is_actor_in_active_combat(&state.actors[n_idx]) {
             events.push(GameEvent::Info {
                 tick: now,
                 message: format!(
@@ -6550,6 +8304,8 @@ fn open_npc_dialogue(
     });
 }
 
+/// Applies a dialogue effect. Returns `Some(override_next_node)` if a gated effect (such as
+/// `PaidHeal` with insufficient gold) redirects the conversation to an alternate node.
 fn apply_dialogue_effect(
     state: &mut GameState,
     reg: &ContentRegistry,
@@ -6558,7 +8314,7 @@ fn apply_dialogue_effect(
     eff: DialogueEffect,
     now: u64,
     events: &mut Vec<GameEvent>,
-) {
+) -> Option<String> {
     match eff {
         DialogueEffect::AcceptQuest { quest_id } => {
             if let Some(qdef) = state.get_quest_def(&quest_id, reg).cloned() {
@@ -6576,6 +8332,7 @@ fn apply_dialogue_effect(
                     });
                 }
             }
+            None
         }
         DialogueEffect::CompleteQuest { quest_id } => {
             if let Some(qdef) = state.get_quest_def(&quest_id, reg).cloned() {
@@ -6645,6 +8402,7 @@ fn apply_dialogue_effect(
                     }
                 }
             }
+            None
         }
         DialogueEffect::HealPlayer => {
             let p = &mut state.actors[p_idx];
@@ -6654,24 +8412,287 @@ fn apply_dialogue_effect(
             p.hp = p.max_hp;
             p.stamina = p.max_stamina;
             p.bleed_turns = 0;
+            let hp_restored = (p.hp - prev_hp).max(0);
+            let stamina_restored = (p.stamina - prev_stm).max(0);
             events.push(GameEvent::Rested {
                 tick: now,
-                hp_restored: (p.hp - prev_hp).max(0),
-                stamina_restored: (p.stamina - prev_stm).max(0),
+                hp_restored,
+                stamina_restored,
                 bleed_cured,
                 duration_ticks: 0,
             });
+            let heal_msg = if hp_restored > 0 || stamina_restored > 0 || bleed_cured {
+                format!(
+                    "Wounds tended (+{hp_restored} HP, +{stamina_restored} stamina{}).",
+                    if bleed_cured { ", bleed cured" } else { "" }
+                )
+            } else {
+                "Your wounds are tended — already at full health.".to_string()
+            };
+            events.push(GameEvent::Info {
+                tick: now,
+                message: heal_msg,
+            });
+            None
+        }
+        DialogueEffect::PaidHeal {
+            base_cost,
+            fail_node,
+        } => {
+            let persuasion = state.actors[p_idx].skill_value(SkillKind::Persuasion, reg);
+            let cost = compute_buy_price(base_cost, persuasion);
+            if state.actors[p_idx].gold < cost {
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: format!(
+                        "Cannot afford treatment (need {cost} gold, have {} gold).",
+                        state.actors[p_idx].gold
+                    ),
+                });
+                return fail_node;
+            }
+            state.actors[p_idx].gold -= cost;
+            if let Some(healer) = state.actors.iter_mut().find(|a| a.id == speaker_id) {
+                healer.gold = healer.gold.saturating_add(cost);
+            }
+            let p = &mut state.actors[p_idx];
+            let prev_hp = p.hp;
+            let prev_stm = p.stamina;
+            let bleed_cured = p.bleed_turns > 0;
+            p.hp = p.max_hp;
+            p.stamina = p.max_stamina;
+            p.bleed_turns = 0;
+            let hp_restored = (p.hp - prev_hp).max(0);
+            let stamina_restored = (p.stamina - prev_stm).max(0);
+            let gold_remaining = p.gold;
+            events.push(GameEvent::PaidHeal {
+                tick: now,
+                healer_id: speaker_id,
+                cost,
+                hp_restored,
+                stamina_restored,
+                bleed_cured,
+                gold_remaining,
+            });
+            events.push(GameEvent::Rested {
+                tick: now,
+                hp_restored,
+                stamina_restored,
+                bleed_cured,
+                duration_ticks: 0,
+            });
+            events.push(GameEvent::Info {
+                tick: now,
+                message: format!(
+                    "Paid {cost} gold for full treatment ({gold_remaining}g remaining)."
+                ),
+            });
+            None
+        }
+        DialogueEffect::GiveGold { amount } => {
+            state.actors[p_idx].gold = state.actors[p_idx].gold.saturating_add(amount);
+            let total = state.actors[p_idx].gold;
+            events.push(GameEvent::Info {
+                tick: now,
+                message: format!("Received {amount} gold ({total}g total)."),
+            });
+            None
+        }
+        DialogueEffect::CompleteIroncrownContract {
+            quest_id,
+            base_bounty,
+        } => {
+            let Some(resolution) = state.ironcrown_resolution(reg) else {
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: "Ironcrown Keep is not yet resolved.".into(),
+                });
+                return None;
+            };
+            if state.quest_status(&quest_id) == QuestStatus::Completed {
+                return None;
+            }
+            let bounty = if state.world_flags.contains("contract_bounty_max") {
+                base_bounty.saturating_add(75)
+            } else if state.world_flags.contains("contract_bounty_high") {
+                base_bounty.saturating_add(40)
+            } else {
+                base_bounty
+            };
+            state.world_flags.insert(resolution.flag().to_string());
+            state
+                .quests
+                .insert(quest_id.clone(), QuestStatus::Completed);
+            state.actors[p_idx].gold = state.actors[p_idx].gold.saturating_add(bounty);
+            let total_gold = state.actors[p_idx].gold;
+            let title = state
+                .get_quest_def(&quest_id, reg)
+                .map(|q| q.title.clone())
+                .unwrap_or_else(|| "The Ironcrown Contract".to_string());
+            events.push(GameEvent::QuestUpdated {
+                tick: now,
+                quest_id: quest_id.clone(),
+                title: title.clone(),
+                status: QuestStatus::Completed,
+            });
+            events.push(GameEvent::Info {
+                tick: now,
+                message: format!(
+                    "Contract completed via {}! Paid {bounty} gold ({total_gold}g total).",
+                    resolution.label()
+                ),
+            });
+            if state.victory.is_none() {
+                let archetype_name = state
+                    .ability_allocation
+                    .map(|a| a.display_label())
+                    .or_else(|| state.player().map(|p| p.name.clone()))
+                    .unwrap_or_else(|| state.archetype_id.clone());
+                let goal_item_name = format!("Ironcrown Contract ({})", resolution.label());
+                let summary = VictorySummary {
+                    archetype_id: state.archetype_id.clone(),
+                    archetype_name,
+                    goal_item_name,
+                    world_tick: now,
+                    telemetry: state.telemetry.clone(),
+                    world_flags: state.world_flags.iter().cloned().collect(),
+                };
+                state.victory = Some(summary.clone());
+                events.push(GameEvent::DungeonCompleted { tick: now, summary });
+            }
+            None
+        }
+        DialogueEffect::SettleVillageCrime {
+            return_goods,
+            min_fine,
+            restore_shop,
+            fail_node,
+        } => {
+            let fine = if return_goods {
+                min_fine
+            } else if min_fine > 0 {
+                state.village_bounty_gold.max(min_fine)
+            } else {
+                0
+            };
+            if fine > 0 && state.actors[p_idx].gold < fine {
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: format!(
+                        "Cannot afford the {fine} gold fine (have {} gold).",
+                        state.actors[p_idx].gold
+                    ),
+                });
+                return fail_node;
+            }
+            if fine > 0 {
+                state.actors[p_idx].gold -= fine;
+                if let Some(sp) = state.actors.iter_mut().find(|a| a.id == speaker_id) {
+                    sp.gold = sp.gold.saturating_add(fine);
+                }
+            }
+            let mut returned_count = 0usize;
+            if return_goods && !state.village_stolen_item_ids.is_empty() {
+                let shop_id = state
+                    .actors
+                    .iter()
+                    .find(|a| a.role == "npc_shopkeeper")
+                    .map(|a| a.id);
+                let stolen_ids = std::mem::take(&mut state.village_stolen_item_ids);
+                let mut returned_items = Vec::new();
+                for sid in stolen_ids {
+                    if let Some(it) = state.actors[p_idx].inventory.remove_item(sid) {
+                        returned_items.push(it);
+                    } else if let Some(it) = state.actors[p_idx].equipment.unequip_by_id(sid) {
+                        returned_items.push(it);
+                    }
+                }
+                returned_count = returned_items.len();
+                if let Some(sk_id) = shop_id {
+                    let mut to_stock = Vec::new();
+                    for mut it in returned_items {
+                        it.owner_id = Some(sk_id);
+                        if let Some((ox, oy)) =
+                            state.village_stolen_item_origins.remove(&it.instance_id)
+                        {
+                            state.ground_items.push(GroundItem {
+                                x: ox,
+                                y: oy,
+                                item: it,
+                            });
+                        } else {
+                            to_stock.push(it);
+                        }
+                    }
+                    if !to_stock.is_empty() {
+                        if let Some(sk) = state.actors.iter_mut().find(|a| a.id == sk_id) {
+                            sk.shop_stock.extend(to_stock);
+                        }
+                    }
+                }
+                state.village_stolen_item_origins.clear();
+                state.actors[p_idx].refresh_derived_stats(reg);
+            } else {
+                state.village_stolen_item_ids.clear();
+                state.village_stolen_item_origins.clear();
+            }
+
+            state.village_bounty_gold = 0;
+            state.world_flags.remove("village_crime_active");
+            state.world_flags.remove("village_crime_unforgivable");
+            if restore_shop {
+                state.world_flags.remove("village_theft_caught");
+            }
+            for a in &mut state.actors {
+                if a.is_alive()
+                    && !a.is_player
+                    && (a.faction == "village_watch" || a.watches_property || a.is_merchant)
+                {
+                    a.disposition = Disposition::Friendly;
+                    a.alert_state = AlertState::Unaware;
+                    a.suspicious_target = None;
+                    a.suspicious_wait_until_tick = 0;
+                    a.challenged_player = false;
+                    a.challenge_until_tick = 0;
+                    a.telegraph = None;
+                    a.pending_attack = None;
+                    if a.is_merchant && restore_shop {
+                        a.service_revoked = false;
+                    }
+                }
+            }
+            let gold_left = state.actors[p_idx].gold;
+            let summary_msg = if return_goods {
+                format!(
+                    "Returned {returned_count} stolen item(s) and paid {fine}g fine ({gold_left}g remaining). Oakhaven watch stands down."
+                )
+            } else if fine > 0 {
+                format!(
+                    "Paid {fine}g bounty fine ({gold_left}g remaining). Oakhaven watch stands down."
+                )
+            } else {
+                "Talked your way past Watchman Bram. The watch stands down, though Greta remains wary."
+                    .to_string()
+            };
+            events.push(GameEvent::Info {
+                tick: now,
+                message: summary_msg,
+            });
+            None
         }
         DialogueEffect::PacifySpeaker => {
+            let mut pacified_warlord = false;
             if let Some(sp) = state.actors.iter_mut().find(|a| a.id == speaker_id) {
                 let sname = sp.name.clone();
+                if sp.role == "dungeon_warlord" {
+                    pacified_warlord = true;
+                }
                 sp.disposition = Disposition::Pacified;
                 sp.alert_state = AlertState::Unaware;
                 sp.suspicious_target = None;
                 sp.challenge_until_tick = 0;
                 sp.telegraph = None;
                 sp.pending_attack = None;
-                state.telemetry.persuasions_succeeded += 1;
                 events.push(GameEvent::ActorPacified {
                     tick: now,
                     actor_id: speaker_id,
@@ -6682,6 +8703,10 @@ fn apply_dialogue_effect(
                     message: format!("{sname} stands down peacefully."),
                 });
             }
+            if pacified_warlord {
+                state.world_flags.insert("varek_pacified".to_string());
+            }
+            None
         }
         DialogueEffect::ProvokeSpeaker => {
             if let Some(sp) = state.actors.iter_mut().find(|a| a.id == speaker_id) {
@@ -6694,6 +8719,7 @@ fn apply_dialogue_effect(
                     message: format!("{sname} turns hostile!"),
                 });
             }
+            None
         }
         DialogueEffect::PacifySpeakerFaction => {
             let speaker_info = state
@@ -6701,6 +8727,7 @@ fn apply_dialogue_effect(
                 .iter()
                 .find(|a| a.id == speaker_id)
                 .map(|a| (a.name.clone(), a.faction.clone()));
+            let mut pacified_warlord = false;
             if let Some((sname, faction)) = speaker_info {
                 let mut count = 0usize;
                 for a in &mut state.actors {
@@ -6709,6 +8736,9 @@ fn apply_dialogue_effect(
                         && (a.id == speaker_id || (!faction.is_empty() && a.faction == faction))
                         && a.disposition != Disposition::Pacified
                     {
+                        if a.role == "dungeon_warlord" {
+                            pacified_warlord = true;
+                        }
                         a.disposition = Disposition::Pacified;
                         a.alert_state = AlertState::Unaware;
                         a.suspicious_target = None;
@@ -6723,7 +8753,6 @@ fn apply_dialogue_effect(
                         count += 1;
                     }
                 }
-                state.telemetry.persuasions_succeeded += 1;
                 let message = if count > 1 {
                     format!("{sname} orders the others to stand down peacefully.")
                 } else {
@@ -6731,6 +8760,10 @@ fn apply_dialogue_effect(
                 };
                 events.push(GameEvent::Info { tick: now, message });
             }
+            if pacified_warlord {
+                state.world_flags.insert("varek_pacified".to_string());
+            }
+            None
         }
         DialogueEffect::ProvokeSpeakerFaction => {
             let speaker_info = state
@@ -6758,6 +8791,7 @@ fn apply_dialogue_effect(
                 };
                 events.push(GameEvent::Info { tick: now, message });
             }
+            None
         }
         DialogueEffect::UnlockDoor { door_id } => {
             let label = if let Some(d) = state.doors.get_mut(&door_id) {
@@ -6790,9 +8824,11 @@ fn apply_dialogue_effect(
                 message: format!("{label} has been unlocked."),
             });
             state.recompute_fov();
+            None
         }
         DialogueEffect::SetFlag { flag } => {
             state.world_flags.insert(flag);
+            None
         }
         DialogueEffect::GiveItem { item_id } => {
             let iid = state.next_item_id;
@@ -6816,11 +8852,18 @@ fn apply_dialogue_effect(
                     message: format!("Received {name}."),
                 });
             }
+            None
         }
         DialogueEffect::Multiple { effects } => {
+            let mut override_node = None;
             for sub in effects {
-                apply_dialogue_effect(state, reg, p_idx, speaker_id, sub, now, events);
+                if let Some(ov) =
+                    apply_dialogue_effect(state, reg, p_idx, speaker_id, sub, now, events)
+                {
+                    override_node = Some(ov);
+                }
             }
+            override_node
         }
     }
 }
@@ -6912,6 +8955,9 @@ fn handle_dialogue_reply(
             succeeded,
         });
         if succeeded {
+            if check.skill == SkillKind::Persuasion {
+                state.telemetry.persuasions_succeeded += 1;
+            }
             (choice.next_node, choice.effect)
         } else {
             (
@@ -6920,14 +8966,28 @@ fn handle_dialogue_reply(
             )
         }
     } else {
+        if matches!(
+            choice.condition,
+            Some(DialogueCondition::SkillAtLeast {
+                skill: SkillKind::Persuasion,
+                ..
+            })
+        ) {
+            state.telemetry.persuasions_succeeded += 1;
+        }
         (choice.next_node, choice.effect)
     };
 
+    let mut resolved_next_node = next_node;
     if let Some(eff) = chosen_effect {
-        apply_dialogue_effect(state, reg, p_idx, active.npc_id, eff, now, events);
+        if let Some(override_node) =
+            apply_dialogue_effect(state, reg, p_idx, active.npc_id, eff, now, events)
+        {
+            resolved_next_node = Some(override_node);
+        }
     }
 
-    if let Some(nid) = next_node {
+    if let Some(nid) = resolved_next_node {
         state.active_dialogue = Some(ActiveDialogue {
             npc_id: active.npc_id,
             dialogue_id: active.dialogue_id,
@@ -6953,30 +9013,45 @@ fn notify_if_quest_item_acquired(
         && state.victory.is_none()
         && state.player_has_quest_tag(&reg.dungeon.goal_tag)
     {
-        let archetype_name = state
-            .ability_allocation
-            .map(|a| a.display_label())
-            .or_else(|| state.player().map(|p| p.name.clone()))
-            .unwrap_or_else(|| state.archetype_id.clone());
         let goal_item_name = reg
             .accessories
             .get(&reg.dungeon.goal_item_id)
             .map(|a| a.name.clone())
             .unwrap_or_else(|| reg.dungeon.goal_item_id.clone());
-        let summary = VictorySummary {
-            archetype_id: state.archetype_id.clone(),
-            archetype_name,
-            goal_item_name: goal_item_name.clone(),
-            world_tick: tick,
-            telemetry: state.telemetry.clone(),
-            world_flags: state.world_flags.iter().cloned().collect(),
-        };
-        state.victory = Some(summary.clone());
-        events.push(GameEvent::DungeonCompleted { tick, summary });
-        events.push(GameEvent::Info {
-            tick,
-            message: format!("Claimed {goal_item_name}! You have conquered {}.", reg.dungeon.name),
-        });
+        if state.run_origin == ZoneId::Dungeon {
+            let archetype_name = state
+                .ability_allocation
+                .map(|a| a.display_label())
+                .or_else(|| state.player().map(|p| p.name.clone()))
+                .unwrap_or_else(|| state.archetype_id.clone());
+            let summary = VictorySummary {
+                archetype_id: state.archetype_id.clone(),
+                archetype_name,
+                goal_item_name: goal_item_name.clone(),
+                world_tick: tick,
+                telemetry: state.telemetry.clone(),
+                world_flags: state.world_flags.iter().cloned().collect(),
+            };
+            state.victory = Some(summary.clone());
+            events.push(GameEvent::DungeonCompleted { tick, summary });
+            events.push(GameEvent::Info {
+                tick,
+                message: format!(
+                    "Claimed {goal_item_name}! You have conquered {}.",
+                    reg.dungeon.name
+                ),
+            });
+        } else {
+            state
+                .world_flags
+                .insert("ironcrown_seal_acquired".to_string());
+            events.push(GameEvent::Info {
+                tick,
+                message: format!(
+                    "Claimed {goal_item_name}! Return to Reeve Aldric in Oakhaven Village to turn in the contract."
+                ),
+            });
+        }
     }
     for q in state.all_quest_defs(reg) {
         let matched = match &q.objective {

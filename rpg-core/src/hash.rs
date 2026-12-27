@@ -3,7 +3,7 @@ use crate::dialogue::QuestStatus;
 use crate::dungeon::GroundItem;
 use crate::equipment::AccessorySlot;
 use crate::game::{DecalKind, GameState, ZoneSnapshot};
-use crate::grid::{DoorState, TileGrid, TileKind, ZoneId};
+use crate::grid::{DoorState, TileGrid, TileKind, ZoneId, ZonePortal};
 use crate::items::ItemInstance;
 use crate::model_schema::DungeonPropPlacement;
 
@@ -59,6 +59,12 @@ fn mix_item(h: &mut u64, it: &ItemInstance) {
     mix_u64(h, it.quantity as u64);
     mix_opt_str(h, it.custom_name.as_deref());
     mix_opt_str(h, it.quest_tag.as_deref());
+    if let Some(oid) = it.owner_id {
+        mix_bytes(h, &[1]);
+        mix_u64(h, oid);
+    } else {
+        mix_bytes(h, &[0]);
+    }
 }
 
 fn mix_grid_and_doors(
@@ -83,6 +89,20 @@ fn mix_grid_and_doors(
             TileKind::PropSolid => mix_bytes(h, &[6]),
         }
     }
+    mix_u64(h, grid.surfaces.len() as u64);
+    for &s in &grid.surfaces {
+        mix_bytes(h, &[s as u8]);
+    }
+    mix_u64(h, grid.building_ids.len() as u64);
+    for bid in &grid.building_ids {
+        match *bid {
+            Some(id) => {
+                mix_bytes(h, &[1]);
+                mix_u64(h, id as u64);
+            }
+            None => mix_bytes(h, &[0]),
+        }
+    }
     mix_u64(h, grid.shadow_tiles.len() as u64);
     for &s in &grid.shadow_tiles {
         mix_bytes(h, &[u8::from(s)]);
@@ -99,6 +119,12 @@ fn mix_grid_and_doors(
         mix_i32(h, ds.hp);
         mix_i32(h, ds.max_hp);
         mix_opt_str(h, ds.key_tag.as_deref());
+        if let Some(oid) = ds.owner_id {
+            mix_bytes(h, &[1]);
+            mix_u64(h, oid);
+        } else {
+            mix_bytes(h, &[0]);
+        }
     }
 }
 
@@ -148,6 +174,22 @@ fn mix_actors(h: &mut u64, actors: &[Actor]) {
         mix_u64(h, a.stealth_skill as u64);
         mix_u64(h, a.persuasion_skill as u64);
         mix_u64(h, a.perception_skill as u64);
+        mix_u64(h, a.raw_strength as u64);
+        mix_u64(h, a.gold as u64);
+        mix_bytes(
+            h,
+            &[
+                u8::from(a.is_merchant),
+                u8::from(a.service_revoked),
+                u8::from(a.watches_property),
+            ],
+        );
+        let mut stock_items: Vec<_> = a.shop_stock.iter().collect();
+        stock_items.sort_by_key(|it| it.instance_id);
+        mix_u64(h, stock_items.len() as u64);
+        for it in stock_items {
+            mix_item(h, it);
+        }
         mix_bytes(
             h,
             &[
@@ -333,10 +375,41 @@ fn mix_ground_and_props(
     }
 }
 
+fn mix_portals(h: &mut u64, portals: &[ZonePortal]) {
+    mix_u64(h, portals.len() as u64);
+    for pt in portals {
+        mix_i32(h, pt.x);
+        mix_i32(h, pt.y);
+        mix_u64(h, pt.w as u64);
+        mix_u64(h, pt.h as u64);
+        mix_bytes(
+            h,
+            &[match pt.target_zone {
+                ZoneId::Keep => 0,
+                ZoneId::Village => 1,
+                ZoneId::Frontier => 2,
+                ZoneId::World => 3,
+                ZoneId::Dungeon => 4,
+            }],
+        );
+        mix_i32(h, pt.target_spawn.0);
+        mix_i32(h, pt.target_spawn.1);
+        if let Some((mx, my)) = pt.target_macro {
+            mix_bytes(h, &[1]);
+            mix_i32(h, mx);
+            mix_i32(h, my);
+        } else {
+            mix_bytes(h, &[0]);
+        }
+        mix_str(h, &pt.label);
+    }
+}
+
 fn mix_zone_snapshot(h: &mut u64, snap: &ZoneSnapshot) {
     mix_grid_and_doors(h, &snap.grid, &snap.explored, &snap.doors);
     mix_actors(h, &snap.actors);
     mix_ground_and_props(h, &snap.ground_items, &snap.props, &snap.decals);
+    mix_portals(h, &snap.portals);
     mix_i32(h, snap.default_spawn.0);
     mix_i32(h, snap.default_spawn.1);
 }
@@ -355,13 +428,22 @@ pub fn state_hash(state: &GameState) -> u64 {
     mix_u64(&mut h, state.rng.get_word_pos() as u64);
     mix_bytes(
         &mut h,
-        &[match state.zone_id {
-            ZoneId::Keep => 0,
-            ZoneId::Village => 1,
-            ZoneId::Frontier => 2,
-            ZoneId::World => 3,
-            ZoneId::Dungeon => 4,
-        }],
+        &[
+            match state.zone_id {
+                ZoneId::Keep => 0,
+                ZoneId::Village => 1,
+                ZoneId::Frontier => 2,
+                ZoneId::World => 3,
+                ZoneId::Dungeon => 4,
+            },
+            match state.run_origin {
+                ZoneId::Keep => 0,
+                ZoneId::Village => 1,
+                ZoneId::Frontier => 2,
+                ZoneId::World => 3,
+                ZoneId::Dungeon => 4,
+            },
+        ],
     );
     mix_str(&mut h, &state.archetype_id);
     if let Some(alloc) = state.ability_allocation {
@@ -378,6 +460,9 @@ pub fn state_hash(state: &GameState) -> u64 {
     }
 
     mix_grid_and_doors(&mut h, &state.grid, &state.explored, &state.doors);
+    mix_portals(&mut h, &state.portals);
+    mix_i32(&mut h, state.default_spawn.0);
+    mix_i32(&mut h, state.default_spawn.1);
 
     mix_u64(&mut h, state.world_flags.len() as u64);
     for fl in &state.world_flags {
@@ -436,6 +521,18 @@ pub fn state_hash(state: &GameState) -> u64 {
                 QuestStatus::Completed => 2,
             }],
         );
+    }
+
+    mix_u64(&mut h, state.village_bounty_gold as u64);
+    mix_u64(&mut h, state.village_stolen_item_ids.len() as u64);
+    for &iid in &state.village_stolen_item_ids {
+        mix_u64(&mut h, iid);
+    }
+    mix_u64(&mut h, state.village_stolen_item_origins.len() as u64);
+    for (&iid, &(ox, oy)) in &state.village_stolen_item_origins {
+        mix_u64(&mut h, iid);
+        mix_i32(&mut h, ox);
+        mix_i32(&mut h, oy);
     }
 
     if let Some(dlg) = &state.active_dialogue {

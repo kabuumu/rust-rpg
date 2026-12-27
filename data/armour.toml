@@ -24,6 +24,7 @@ stamina_penalty = 0
 equip_ticks = 100
 speed_penalty = 0
 loot_tier = 1
+base_value = 12
 
 [[armour]]
 id = "linen_gambeson"
@@ -47,6 +48,7 @@ stamina_penalty = 1
 equip_ticks = 140
 speed_penalty = 1
 loot_tier = 1
+base_value = 18
 
 [[armour]]
 id = "padded_gloves"
@@ -71,6 +73,7 @@ stamina_penalty = 0
 equip_ticks = 100
 speed_penalty = 0
 loot_tier = 1
+base_value = 12
 
 [[armour]]
 id = "padded_chausses"
@@ -95,6 +98,7 @@ stamina_penalty = 1
 equip_ticks = 130
 speed_penalty = 1
 loot_tier = 1
+base_value = 15
 
 [[armour]]
 id = "leather_boots"
@@ -118,6 +122,7 @@ stamina_penalty = 0
 equip_ticks = 120
 speed_penalty = 0
 loot_tier = 1
+base_value = 14
 
 # Mail Layer
 
@@ -144,6 +149,8 @@ stamina_penalty = 1
 equip_ticks = 220
 speed_penalty = 2
 loot_tier = 2
+base_value = 34
+min_strength = 6
 
 [[armour]]
 id = "mail_hauberk"
@@ -167,6 +174,8 @@ stamina_penalty = 2
 equip_ticks = 260
 speed_penalty = 7
 loot_tier = 2
+base_value = 55
+min_strength = 6
 
 [[armour]]
 id = "mail_mittens"
@@ -191,6 +200,8 @@ stamina_penalty = 0
 equip_ticks = 200
 speed_penalty = 1
 loot_tier = 2
+base_value = 26
+min_strength = 6
 
 [[armour]]
 id = "mail_chausses"
@@ -215,6 +226,8 @@ stamina_penalty = 1
 equip_ticks = 230
 speed_penalty = 4
 loot_tier = 2
+base_value = 42
+min_strength = 6
 
 # Plate Layer
 
@@ -240,6 +253,8 @@ stamina_penalty = 1
 equip_ticks = 240
 speed_penalty = 3
 loot_tier = 2
+base_value = 48
+min_strength = 6
 
 [[armour]]
 id = "steel_cuirass"
@@ -263,6 +278,8 @@ stamina_penalty = 2
 equip_ticks = 320
 speed_penalty = 8
 loot_tier = 3
+base_value = 90
+min_strength = 7
 
 [[armour]]
 id = "plate_gauntlets"
@@ -286,6 +303,8 @@ stamina_penalty = 0
 equip_ticks = 240
 speed_penalty = 2
 loot_tier = 3
+base_value = 45
+min_strength = 7
 
 [[armour]]
 id = "steel_greaves"
@@ -310,6 +329,8 @@ stamina_penalty = 1
 equip_ticks = 280
 speed_penalty = 5
 loot_tier = 3
+base_value = 65
+min_strength = 7
 
 [[armour]]
 id = "sabatons"
@@ -333,6 +354,8 @@ stamina_penalty = 0
 equip_ticks = 260
 speed_penalty = 2
 loot_tier = 3
+base_value = 42
+min_strength = 7
 
 # Outer Layer
 
@@ -358,5 +381,6 @@ stamina_penalty = 0
 equip_ticks = 100
 speed_penalty = 0
 loot_tier = 1
+base_value = 12
 
 # Accessories & Phase-2 Focus Slots

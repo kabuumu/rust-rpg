@@ -216,7 +216,72 @@
         shakeUntilMs = Math.max(shakeUntilMs, nowMs + durationMs);
         shakeMag = Math.max(shakeMag, magnitude);
       }
-      let modalMode = null; // null | "pause" | "paperdoll" | "log" | "journal" | "map" | "archetypes"
+      let modalMode = null; // null | "pause" | "paperdoll" | "log" | "journal" | "map" | "archetypes" | "shop"
+      let shopMerchantId = null;
+      let shopStockPage = 0;
+      let shopPackPage = 0;
+      let toastBanner = null; // { text, variant, color, startMs, durationMs }
+      let draftZone = null; // "village" | "dungeon" | null
+
+      function getRetryZone() {
+        if (!state) return null;
+        if (state.run_origin === "Village") return "village";
+        if (state.run_origin === "Dungeon" || state.zone_id === "Dungeon") return "dungeon";
+        if (state.zone_id === "Keep") return "keep";
+        return null;
+      }
+
+      function showToast(text, variant = "alert", color = UI_PAL.bone, durationMs = 2600) {
+        if (!text) return;
+        toastBanner = {
+          text: fitLabel(String(text).toUpperCase(), 54),
+          variant,
+          color,
+          startMs: performance.now(),
+          durationMs,
+        };
+      }
+
+      function drawToastBanner() {
+        if (!toastBanner) return;
+        const nowMs = performance.now();
+        const elapsed = nowMs - toastBanner.startMs;
+        if (elapsed < 0 || elapsed >= toastBanner.durationMs) {
+          toastBanner = null;
+          return;
+        }
+        let alpha = 1.0;
+        if (elapsed < 120) alpha = elapsed / 120;
+        else if (elapsed > toastBanner.durationMs - 360) alpha = Math.max(0, (toastBanner.durationMs - elapsed) / 360);
+        if (alpha <= 0.02) return;
+        const tw = measureText(toastBanner.text);
+        const bw = Math.min(VIRTUAL_W - 16, Math.max(88, tw + 18));
+        const bx = Math.round(VIRTUAL_W * 0.5 - bw * 0.5);
+        const by = (modalMode === "shop" || modalMode === "paperdoll") ? (VIRTUAL_H - 19) : 18;
+        hudCtx.save();
+        hudCtx.globalAlpha = alpha;
+        const bg = toastBanner.variant === "alert"
+          ? "rgba(44, 14, 14, 0.96)"
+          : toastBanner.variant === "sage"
+            ? "rgba(16, 36, 22, 0.96)"
+            : "rgba(32, 24, 14, 0.96)";
+        drawNineSliceFrame(bx, by, bw, 13, { variant: toastBanner.variant || "active", bg, rivets: false, thin: true });
+        drawText(toastBanner.text, Math.round(VIRTUAL_W * 0.5), by + 4, toastBanner.color || UI_PAL.bone, "#07080c", "center");
+        hudCtx.restore();
+      }
+
+      function openShopModal(merchantId) {
+        shopMerchantId = merchantId;
+        shopStockPage = 0;
+        shopPackPage = 0;
+        modalMode = "shop";
+        if (state && state.active_dialogue) {
+          sendAction({ type: "CloseDialogue" });
+        }
+        syncCursorVisibility();
+        renderScene();
+        renderHud();
+      }
       let cursorActionMode = "auto"; // "auto" | "attack" | "talk" | "thievery"
       let shiftHeld = false;
       let altHeld = false;
@@ -951,6 +1016,19 @@
             return `REMOVED ${ev.item_name || "ITEM"}`;
           case "ItemDropped":
             return `DROPPED ${ev.item_name || "ITEM"}`;
+          case "ItemBought":
+            return `BOUGHT ${ev.item_name || "ITEM"} (-${ev.price || 0}G)`;
+          case "ItemSold":
+            return `SOLD ${ev.item_name || "ITEM"} (+${ev.price || 0}G)`;
+          case "PaidHeal": {
+            const parts = [];
+            if (ev.hp_restored > 0) parts.push(`+${ev.hp_restored}HP`);
+            if (ev.stamina_restored > 0) parts.push(`+${ev.stamina_restored}ST`);
+            if (ev.bleed_cured) parts.push("BLEED CURED");
+            return `HEALED (-${ev.cost || 0}G${parts.length ? " · " + parts.join(" ") : ""})`;
+          }
+          case "TheftCaught":
+            return `THEFT CAUGHT BY ${fitLabel(ev.witness_name || "WITNESS", 20)}!`;
           case "ItemUsed": {
             const parts = [];
             if (ev.hp_restored > 0) parts.push(`+${ev.hp_restored}HP`);
@@ -1149,7 +1227,56 @@
             }
             continue;
           }
+          if (ev && ev.type === "TheftCaught") {
+            const wName = fitLabel(ev.witness_name || "WITNESS", 18);
+            showToast(`THEFT CAUGHT BY ${wName}!`, "alert", "#ff8878", 3400);
+            const pCur = getPlayer();
+            if (pCur && pCur.alive) {
+              floatingPopups.push({
+                wx: pCur.x + pCur.w * 0.5,
+                wy: 2.55,
+                wz: pCur.y + pCur.h * 0.5,
+                text: "CAUGHT STEALING!",
+                color: "#ff6e60",
+                variant: "alert",
+                startMs: nowMs,
+                durationMs: 1800,
+              });
+            }
+          }
+          if (ev && ev.type === "ItemBought") {
+            showToast(`BOUGHT ${fitLabel(ev.item_name || "ITEM", 22)} (-${ev.price || 0}G)`, "active", UI_PAL.amber, 1900);
+          }
+          if (ev && ev.type === "ItemSold") {
+            showToast(`SOLD ${fitLabel(ev.item_name || "ITEM", 22)} (+${ev.price || 0}G)`, "sage", UI_PAL.sage, 1900);
+          }
+          if (ev && ev.type === "PaidHeal") {
+            showToast(`TREATED BY HEALER (-${ev.cost || 0}G)`, "sage", UI_PAL.sage, 2200);
+          }
           if (ev && ev.type === "Info" && typeof ev.message === "string") {
+            const lowerMsg = ev.message.toLowerCase();
+            if (
+              lowerMsg.includes("requires strength")
+              || lowerMsg.includes("not enough gold")
+              || lowerMsg.includes("cannot afford")
+              || lowerMsg.includes("refuses to trade")
+              || lowerMsg.includes("too weak")
+            ) {
+              showToast(ev.message, "alert", "#ff8878", 2800);
+              const pCur = getPlayer();
+              if (pCur && pCur.alive && !modalMode) {
+                floatingPopups.push({
+                  wx: pCur.x + pCur.w * 0.5,
+                  wy: 2.35,
+                  wz: pCur.y + pCur.h * 0.5,
+                  text: fitLabel(ev.message.toUpperCase(), 26),
+                  color: "#ff8878",
+                  variant: "alert",
+                  startMs: nowMs,
+                  durationMs: 1450,
+                });
+              }
+            }
             if (ev.message.indexOf("Too exhausted") >= 0) {
               staminaFlashUntilMs = nowMs + 750;
               const pCur = getPlayer();
@@ -1279,7 +1406,11 @@
               drawText(aTxt, BL_DOCK_RECT.x + 6, blStackTopY + 4, cnt > 0 ? UI_PAL.bone : "#f08276", "#07080c");
             }
 
-            drawNpcMarkersAndNameplates();
+            const turnStripVisible = Boolean(
+              state && Array.isArray(state.initiative_queue) && state.initiative_queue.some((e) => !e.is_player)
+            );
+            const hudTopSafeY = turnStripVisible ? 19 : 6;
+            drawNpcMarkersAndNameplates(hudTopSafeY);
             blStackTopY = drawCombatPreviewOverlay(p, dispHp, dispMaxHp, blStackTopY);
             // Floating combat popups render above nameplates and GUARD badges, vertically stacked to avoid overlap
             if (floatingPopups.length > 0 && window.SceneRenderer && window.SceneRenderer.worldToVirtual) {
@@ -1328,7 +1459,8 @@
                 }
               }
             }
-            drawAutoFadingRoomBanner();
+            if (!turnStripVisible) drawAutoFadingRoomBanner(4);
+            if (turnStripVisible) drawTurnOrderStrip(p);
             drawBottomLeftDock(p, blStackTopY);
             drawBottomRightDock();
             if (mouseVirtual && isOverHealthGlobe(mouseVirtual.vx, mouseVirtual.vy)) {
@@ -1346,6 +1478,8 @@
               drawWorldMapModal();
             } else if (modalMode === "archetypes") {
               drawArchetypeModal();
+            } else if (modalMode === "shop") {
+              drawShopModal(p);
             } else if (state.active_dialogue) {
               drawDialogueBox(state.active_dialogue);
             }
@@ -1358,11 +1492,14 @@
             const mx = 84, my = 26, mw = 260, mh = 186;
             drawNineSliceFrame(mx, my, mw, mh, { variant: "active", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
             const totalKills = (t.enemies_killed || 0) + (t.npcs_killed || 0);
-            const heading = totalKills === 0 && (t.persuasions_succeeded || 0) > 0
-              ? "SEAL CLAIMED BY PARLEY"
-              : totalKills === 0 && (t.times_spotted || 0) === 0
-                ? "SEAL CLAIMED UNSEEN"
-                : "VAULT CONQUERED";
+            const isCampaign = state.run_origin === "Village";
+            const heading = isCampaign
+              ? "IRONCROWN CONTRACT SETTLED"
+              : (totalKills === 0 && (t.persuasions_succeeded || 0) > 0
+                ? "SEAL CLAIMED BY PARLEY"
+                : totalKills === 0 && (t.times_spotted || 0) === 0
+                  ? "SEAL CLAIMED UNSEEN"
+                  : "VAULT CONQUERED");
             drawText(heading, 214, my + 10, UI_PAL.bone, "#07080c", "center");
             const curAlloc = state.ability_allocation || null;
             const buildTag = curAlloc ? `STR ${curAlloc.strength} CHA ${curAlloc.charisma} STL ${curAlloc.stealth}` : fitLabel(v.archetype_name || v.archetype_id || "", 20);
@@ -1391,12 +1528,13 @@
             }
 
             drawDivider(mx + 14, my + 120, mw - 28);
+            const victoryRetryZone = getRetryZone() || "dungeon";
             drawButton("victory-retry", mx + 20, my + 132, 106, 19, "RETRY", {
               active: true,
               variant: "active",
               bg: "#2d2618",
               color: UI_PAL.bone,
-              onClick: () => resetGame(state.seed, "dungeon", curAlloc, state.starting_weapons || null),
+              onClick: () => resetGame(state.seed, victoryRetryZone, curAlloc, state.starting_weapons || null),
             });
             drawButton("victory-new-build", mx + mw - 126, my + 132, 106, 19, "NEW BUILD", {
               variant: "iron",
@@ -1422,7 +1560,7 @@
             drawText(cause, 214, dy + 26, UI_PAL.muted, "#07080c", "center");
             drawDivider(dx + 16, dy + 41, dw - 32);
             const curAlloc = state.ability_allocation || null;
-            const retryZone = state.zone_id === "Dungeon" ? "dungeon" : null;
+            const retryZone = getRetryZone();
             drawButton("restart", dx + 16, dy + 51, 98, 19, "RETRY", {
               active: true,
               variant: "alert",
@@ -1438,15 +1576,29 @@
 
         }
 
+        drawToastBanner();
+
         const dlgKey = state.active_dialogue
           ? `${state.active_dialogue.npc_id}:${state.active_dialogue.node_id}:${(state.active_dialogue.choices || []).length}`
           : "nodlg";
-        const key = `${modalMode || "none"}|${cursorActionMode}|${dlgKey}|${scaleMode}|${hitButtons.map((b) => `${b.id}@${b.x},${b.y},${b.w},${b.h}:${b.className || ""}:${b.disabled ? "d" : "e"}`).join("|")}`;
+        const shopKey = modalMode === "shop" ? `shop:${shopMerchantId}:${shopStockPage}:${shopPackPage}:${state.player_gold || 0}` : "noshop";
+        const key = `${modalMode || "none"}|${cursorActionMode}|${dlgKey}|${shopKey}|${scaleMode}|${hitButtons.map((b) => `${b.id}@${b.x},${b.y},${b.w},${b.h}:${b.className || ""}:${b.disabled ? "d" : "e"}`).join("|")}`;
         syncHitLayer(key);
 
+        const shopMerchant = shopMerchantId != null ? (state.actors || []).find((a) => a.id === shopMerchantId) : null;
+        window.__SHOP_STATUS = {
+          open: modalMode === "shop",
+          merchantId: shopMerchantId,
+          playerGold: state.player_gold || 0,
+          buyPct: state.player_buy_pct ?? 100,
+          sellPct: state.player_sell_pct ?? 40,
+          stockCount: shopMerchant && Array.isArray(shopMerchant.shop_items) ? shopMerchant.shop_items.length : 0,
+          serviceRevoked: Boolean(shopMerchant && shopMerchant.service_revoked),
+        };
         const primaryQuest = Array.isArray(state.quests) && state.quests.length > 0 ? state.quests[0] : null;
         window.__QUEST_STATUS = {
           zoneId: state.zone_id || "",
+          runOrigin: state.run_origin || "",
           regionName: state.region_name || "",
           dialogueOpen: Boolean(state.active_dialogue),
           dialogueNode: state.active_dialogue ? state.active_dialogue.node_id : null,
@@ -1455,6 +1607,7 @@
         window.__WORLD_STATUS = {
           seed: state.seed,
           zoneId: state.zone_id || "",
+          runOrigin: state.run_origin || "",
           currentCell: state.world_map ? { x: state.world_map.current_x, y: state.world_map.current_y } : null,
           globalPos: state.world_map ? { x: state.world_map.global_x, y: state.world_map.global_y } : null,
           regionName: state.region_name || "",
@@ -2127,11 +2280,36 @@
           lines.push({ text: `SHOCK:${Math.round((it.blunt_transmission || 0) * 100)}%`, col: UI_PAL.crimson });
           lines.push({ text: `DUR:${it.durability}/${it.max_durability} EQP:${it.equip_ticks || 0}T`, col: UI_PAL.muted });
         }
-        lines.push({ text: "DRAG MOVE/EQ · R-CLICK QUICK", col: UI_PAL.dim });
+        const minStr = it.min_strength || 0;
+        if (minStr > 0) {
+          const pStr = p && typeof p.raw_strength === "number" ? p.raw_strength : 0;
+          const strMet = pStr >= minStr;
+          lines.push({
+            text: `REQ STR ${minStr} (YOU: ${pStr})${strMet ? "" : " - TOO LOW"}`,
+            col: strMet ? UI_PAL.bone : UI_PAL.crimson,
+          });
+        }
+        if (hoveredHit.shopPrice != null) {
+          const sideLbl = hoveredHit.shopSide === "buy" ? "BUY" : "SELL";
+          lines.push({ text: `${sideLbl}: ${hoveredHit.shopPrice}G · BASE ${it.base_value || 0}G`, col: UI_PAL.amber });
+        } else if ((it.base_value || 0) > 0) {
+          const sellStr = (it.sell_price || 0) > 0 ? ` · SELL ${it.sell_price}G` : "";
+          lines.push({ text: `VALUE: ${it.base_value}G${sellStr}`, col: UI_PAL.amber });
+        }
+        if (it.owner_id != null && hoveredHit.kind !== "shop_buy" && hoveredHit.kind !== "shop_sell") {
+          lines.push({ text: "OWNED · STEALING IS A CRIME", col: UI_PAL.crimson });
+        }
+        if (hoveredHit.kind !== "shop_buy" && hoveredHit.kind !== "shop_sell") {
+          lines.push({ text: "DRAG MOVE/EQ · R-CLICK QUICK", col: UI_PAL.dim });
+        }
 
         const tw = 192;
         const th = 22 + lines.length * 9;
-        const onRight = !mouseVirtual || mouseVirtual.vx < 214;
+        const onRight = hoveredHit.kind === "shop_buy"
+          ? true
+          : hoveredHit.kind === "shop_sell"
+            ? false
+            : (!mouseVirtual || mouseVirtual.vx < 214);
         const tx = onRight ? 224 : 12;
         const anchorY = mouseVirtual ? Math.round(mouseVirtual.vy - th * 0.5) : 40;
         const ty = Math.max(18, Math.min(VIRTUAL_H - th - 4, anchorY));
@@ -2160,6 +2338,7 @@
         const encShort = rawEnc === "OVERBURDENED" ? "OVER" : rawEnc;
         const arcPct = Math.round(eqObj.arcane_interference || 0);
         drawText(`SPD ${Math.round(p.effective_speed)} · ENC ${encShort} · ARC ${arcPct}%`, 104, 5, UI_PAL.muted, "#07080c");
+        drawText(`GOLD ${state.player_gold || 0}G`, 354, 5, UI_PAL.amber, "#07080c", "right");
 
         drawButton("scale-mode-gear", 360, 2, 24, 11, scaleMode, {
           variant: "iron",
@@ -2493,7 +2672,139 @@
         return Boolean(state.shadow_tiles[idx]);
       }
 
-      function drawAutoFadingRoomBanner() {
+      function estimateIntentTicks(intent, p) {
+        if (!intent || !p || !state || !state.player_alive || isAnyModalOpen()) return 0;
+        if (hoverPreview && typeof hoverPreview.ticks_elapsed === "number" && hoverPreview.ticks_elapsed > 0) {
+          return hoverPreview.ticks_elapsed;
+        }
+        const act = intent.action;
+        if (!act || typeof act !== "object") return 0;
+        const spd = Math.max(40, p.effective_speed || p.base_speed || 100);
+        const scale = (base) => Math.max(10, Math.round((base * 100) / spd));
+        switch (act.type) {
+          case "Move": {
+            const baseMove = p.move_cost_ticks || scale(55);
+            const isDiag = act.dx !== 0 && act.dy !== 0;
+            const stealthMult = p.stealth_active ? 1.25 : 1.0;
+            return Math.max(10, Math.round(baseMove * (isDiag ? 1.4 : 1.0) * stealthMult));
+          }
+          case "Attack":
+          case "SmashDoor":
+          case "ShootProp":
+            return p.attack_cost_ticks || scale(90);
+          case "Wait":
+            return p.wait_cost_ticks || 50;
+          case "ToggleDoor":
+          case "PickLock":
+            return scale(60);
+          case "PickupItem":
+            return scale(50);
+          default:
+            return 0;
+        }
+      }
+
+      function shortTurnLabel(entry) {
+        if (entry.is_player) return "YOU";
+        const actor = (state && Array.isArray(state.actors))
+          ? state.actors.find((a) => a.id === entry.actor_id)
+          : null;
+        const raw = String((actor && actor.name) || entry.label || "FOE").trim();
+        const words = raw.split(/\s+/).filter(Boolean);
+        const tail = (words.length > 0 ? words[words.length - 1] : raw).toUpperCase();
+        const shortName = fitLabel(tail, 8);
+        return entry.is_telegraph ? `! ${shortName}` : shortName;
+      }
+
+      function drawTurnOrderStrip(p) {
+        const queue = (state && Array.isArray(state.initiative_queue)) ? state.initiative_queue : [];
+        if (!queue.some((e) => !e.is_player)) return false;
+
+        const entries = queue.slice(0, 5);
+        const mouseOverStripBand = Boolean(mouseVirtual && mouseVirtual.vy <= 18);
+        const hoverTicks = mouseOverStripBand ? 0 : estimateIntentTicks(mouseIntent, p);
+        const gap = 3;
+        const pillH = 12;
+        const pills = entries.map((e) => {
+          let text;
+          if (e.is_player) {
+            text = (e.ticks_until === 0 && hoverTicks > 0)
+              ? `YOU +${hoverTicks}T`
+              : (e.ticks_until > 0 ? `YOU ${e.ticks_until}T` : "YOU");
+          } else {
+            const nm = shortTurnLabel(e);
+            text = e.ticks_until > 0 ? `${nm} ${e.ticks_until}T` : `${nm} NOW`;
+          }
+          const actsBeforePlayer = !e.is_player && hoverTicks > 0 && e.ticks_until <= hoverTicks;
+          const w = Math.max(24, measureText(text) + 8);
+          return { entry: e, text, w, actsBeforePlayer };
+        });
+
+        // Trim rightmost pills if total width would crowd the 428px viewport
+        while (pills.length > 2) {
+          const totalW = pills.reduce((acc, pl) => acc + pl.w, 0) + gap * (pills.length - 1);
+          if (totalW <= VIRTUAL_W - 24) break;
+          pills.pop();
+        }
+        const totalW = pills.reduce((acc, pl) => acc + pl.w, 0) + gap * (pills.length - 1);
+        let curX = Math.round(VIRTUAL_W * 0.5 - totalW * 0.5);
+        const y = 4;
+        let hoveredPill = null;
+
+        for (const pl of pills) {
+          const e = pl.entry;
+          let variant = "iron";
+          let bg = "rgba(14, 16, 22, 0.88)";
+          let col = UI_PAL.muted;
+          if (e.is_player) {
+            variant = "stealth";
+            bg = "rgba(16, 24, 34, 0.94)";
+            col = "#86d0ff";
+          } else if (e.is_telegraph) {
+            variant = "alert";
+            bg = "rgba(44, 14, 14, 0.95)";
+            col = "#ff8a7a";
+          } else if (pl.actsBeforePlayer) {
+            variant = "active";
+            bg = "rgba(30, 24, 14, 0.94)";
+            col = UI_PAL.amber;
+          }
+          drawNineSliceFrame(curX, y, pl.w, pillH, { variant, bg, rivets: false, thin: true });
+          drawText(pl.text, curX + Math.floor(pl.w * 0.5), y + 3, col, "#07080c", "center");
+          if (
+            mouseVirtual
+            && mouseVirtual.vx >= curX && mouseVirtual.vx <= curX + pl.w
+            && mouseVirtual.vy >= y && mouseVirtual.vy <= y + pillH
+          ) {
+            hoveredPill = { pl, cx: curX + Math.floor(pl.w * 0.5) };
+          }
+          curX += pl.w + gap;
+        }
+
+        if (hoveredPill) {
+          const e = hoveredPill.pl.entry;
+          const actor = (state.actors || []).find((a) => a.id === e.actor_id);
+          const line1 = e.is_player
+            ? "YOUR TURN"
+            : String((actor && actor.name) || e.label || "HOSTILE").toUpperCase();
+          let line2;
+          if (e.is_player) {
+            line2 = hoverTicks > 0 ? `HOVERED ACTION · ${hoverTicks}T` : "READY TO ACT";
+          } else if (e.is_telegraph) {
+            line2 = `${String(e.label || "ATTACK").toUpperCase()} · IN ${e.ticks_until}T`;
+          } else {
+            const hpTag = actor ? `HP ${actor.hp}/${actor.max_hp} · ` : "";
+            line2 = `${hpTag}ACTS IN ${e.ticks_until}T`;
+          }
+          drawTwoTierTooltip(line1, line2, hoveredPill.cx, y + pillH + 27, {
+            align: "center",
+            variant: e.is_telegraph ? "alert" : (hoveredPill.pl.actsBeforePlayer ? "active" : "iron"),
+          });
+        }
+        return true;
+      }
+
+      function drawAutoFadingRoomBanner(topY = 4) {
         const regName = String(state && state.region_name ? state.region_name : "").trim();
         if (!regName) return;
         const nowMs = performance.now();
@@ -2516,7 +2827,7 @@
         const tw = measureText(label);
         const bw = tw + 18;
         const bx = Math.round(214 - bw * 0.5);
-        const by = 4;
+        const by = topY;
 
         hudCtx.save();
         hudCtx.globalAlpha = alpha;
@@ -2985,7 +3296,7 @@
         return false;
       }
 
-      function drawNpcMarkersAndNameplates() {
+      function drawNpcMarkersAndNameplates(topSafeY = 6) {
         if (!window.SceneRenderer || !window.SceneRenderer.worldToVirtual) return;
         const w = state.width;
         const vis = state.visible || [];
@@ -3004,7 +3315,7 @@
             const pt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, 2.25, a.y + a.h * 0.5);
             if (pt) {
               const bx = Math.max(6, Math.min(VIRTUAL_W - 12 - 6, Math.round(pt.vx) - 6));
-              const by = Math.max(6, Math.min(VIRTUAL_H - 12 - 6, Math.round(pt.vy) - 6));
+              const by = Math.max(topSafeY, Math.min(VIRTUAL_H - 12 - 6, Math.round(pt.vy) - 6));
               const sym = a.quest_marker === "available" ? "!" : "?";
               const col = a.quest_marker === "active" ? UI_PAL.muted : UI_PAL.amber;
               const variant = a.quest_marker === "active" ? "iron" : "active";
@@ -3012,11 +3323,13 @@
               drawText(sym, bx + 6, by + 3, col, "#07080c", "center");
             }
           }
-          if (!a.is_player && (!a.is_friendly_npc || a.disposition === "Hostile") && !isHovered && !state.active_dialogue) {
+          const isAlertZone = state.zone_id === "Dungeon" || state.zone_id === "Village";
+          if (!a.is_player && !isHovered && !state.active_dialogue) {
             const isChallenging = Boolean(
-              a.can_parley && (a.challenged_player || a.disposition === "Pacified")
+              (!a.is_friendly_npc || a.disposition === "Hostile")
+              && a.can_parley && (a.challenged_player || a.disposition === "Pacified")
             );
-            const showAlertBadge = isChallenging || (state.zone_id === "Dungeon" && (a.alert_state === "Suspicious" || a.alert_state === "Alerted"));
+            const showAlertBadge = isChallenging || (isAlertZone && (a.alert_state === "Suspicious" || a.alert_state === "Alerted"));
             if (showAlertBadge) {
               const badgeY = actorSize >= 3 ? 2.95 : 2.25;
               const pt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, badgeY, a.y + a.h * 0.5);
@@ -3027,17 +3340,17 @@
                   const lbl = "[T]";
                   const bw = Math.max(18, measureText(lbl) + 6);
                   const bx = Math.max(6, Math.min(VIRTUAL_W - bw - 6, mx - Math.floor(bw * 0.5)));
-                  const by = Math.max(6, Math.min(VIRTUAL_H - 12 - 6, my - 6));
+                  const by = Math.max(topSafeY, Math.min(VIRTUAL_H - 12 - 6, my - 6));
                   drawNineSliceFrame(bx, by, bw, 12, { variant: "active", bg: "rgba(28, 22, 12, 0.94)", rivets: false, thin: true });
                   drawText(lbl, bx + Math.floor(bw * 0.5), by + 3, UI_PAL.amber, "#07080c", "center");
                 } else if (a.alert_state === "Suspicious") {
                   const bx = Math.max(6, Math.min(VIRTUAL_W - 12 - 6, mx - 6));
-                  const by = Math.max(6, Math.min(VIRTUAL_H - 12 - 6, my - 6));
+                  const by = Math.max(topSafeY, Math.min(VIRTUAL_H - 12 - 6, my - 6));
                   drawNineSliceFrame(bx, by, 12, 12, { variant: "active", bg: "rgba(18, 20, 26, 0.92)", rivets: false, thin: true });
                   drawText("?", bx + 6, by + 3, UI_PAL.amber, "#07080c", "center");
                 } else {
                   const bx = Math.max(6, Math.min(VIRTUAL_W - 12 - 6, mx - 6));
-                  const by = Math.max(6, Math.min(VIRTUAL_H - 12 - 6, my - 6));
+                  const by = Math.max(topSafeY, Math.min(VIRTUAL_H - 12 - 6, my - 6));
                   drawNineSliceFrame(bx, by, 12, 12, { variant: "alert", bg: "rgba(28, 12, 12, 0.94)", rivets: false, thin: true });
                   drawText("!", bx + 6, by + 3, UI_PAL.crimson, "#07080c", "center");
                 }
@@ -3048,7 +3361,7 @@
             guardBadges.push({ a, actorSize });
           }
           if (!a.is_player && isHovered && !state.active_dialogue) {
-            const labelY = actorSize >= 3 ? 2.85 : 2.05;
+            const labelY = actorSize >= 3 ? 3.15 : 2.45;
             const pt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, labelY, a.y + a.h * 0.5);
             if (pt) {
               let line1 = String(a.name || "ACTOR");
@@ -3058,6 +3371,9 @@
                 if (cursorActionMode === "attack" && a.attackable_by_player) {
                   line2 = `ATTACK \u00b7 HP ${a.hp}/${a.max_hp}`;
                   variant = "alert";
+                } else if (a.is_merchant && !a.service_revoked) {
+                  line2 = `TALK / TRADE \u00b7 HP ${a.hp}/${a.max_hp}`;
+                  variant = "active";
                 } else {
                   line2 = `TALK \u00b7 HP ${a.hp}/${a.max_hp}`;
                   variant = "active";
@@ -3077,7 +3393,7 @@
                 } else if (a.alert_state === "Suspicious") {
                   parts.push("SUSPICIOUS");
                   variant = "active";
-                } else if (state.zone_id === "Dungeon") {
+                } else if (state.zone_id === "Dungeon" || state.zone_id === "Village") {
                   parts.push("ALERT");
                   variant = "alert";
                 }
@@ -3098,7 +3414,7 @@
                 mouseIntent && mouseIntent.kind === "attack" && mouseIntent.target && mouseIntent.target.id === a.id
               );
               if (prevTgt && (!a.is_friendly_npc || a.disposition === "Hostile" || isAttackIntent)) {
-                const zoneTag = prevTgt.hit_zone ? ` >${String(prevTgt.hit_zone).toUpperCase().slice(0, 3)}` : "";
+                const zoneTag = prevTgt.hit_zone ? ` ${String(prevTgt.hit_zone).toUpperCase()}` : "";
                 const hitDmg = (typeof prevTgt.attack_damage === "number" && prevTgt.attack_damage > 0)
                   ? prevTgt.attack_damage
                   : prevTgt.damage;
@@ -3112,8 +3428,8 @@
                 const ch = 29;
                 const cx = Math.max(6, Math.min(VIRTUAL_W - cw - 6, Math.round(pt.vx - cw * 0.5)));
                 let cy = Math.round(pt.vy - ch - 2);
-                if (cy < 6) cy = Math.round(pt.vy + 16);
-                cy = Math.max(6, Math.min(VIRTUAL_H - ch - 6, cy));
+                if (cy < topSafeY) cy = Math.round(pt.vy + 16);
+                cy = Math.max(topSafeY, Math.min(VIRTUAL_H - ch - 6, cy));
                 drawNineSliceFrame(cx, cy, cw, ch, {
                   variant: prevTgt.is_kill ? "alert" : variant,
                   bg: prevTgt.is_kill ? "rgba(44, 12, 12, 0.96)" : "rgba(14, 16, 22, 0.95)",
@@ -3185,21 +3501,54 @@
           const dSeen = Boolean((state.visible && state.visible[dIdx]) || (state.explored && state.explored[dIdx]));
           const pt = dSeen ? window.SceneRenderer.worldToVirtual(mouseIntent.tile.x + 0.5, 1.5, mouseIntent.tile.y + 0.5) : null;
           if (pt) {
-            const line1 = String(di.label || "DOOR");
+            const isOwnedDoor = di.owner_id != null;
+            const line1 = isOwnedDoor ? `${String(di.label || "DOOR")} · OWNED` : String(di.label || "DOOR");
             const isSpottedPick = Boolean(di.locked && mouseIntent.kind === "pick" && state.stealth_status === "SPOTTED");
+            const stealSuffix = isOwnedDoor && di.locked ? " · STEAL" : "";
             const line2 = isSpottedPick
               ? "SPOTTED \u00b7 CANNOT PICK IN COMBAT"
               : (di.locked
-                ? `LOCKED \u00b7 DC ${di.lock_dc} \u00b7 ${di.hp}/${di.max_hp} HP`
+                ? `LOCKED \u00b7 DC ${di.lock_dc} \u00b7 ${di.hp}/${di.max_hp} HP${stealSuffix}`
                 : (mouseIntent.open ? `OPEN \u00b7 ${di.hp}/${di.max_hp} HP` : `UNLOCKED \u00b7 ${di.hp}/${di.max_hp} HP`));
-            let variant = "iron";
-            if (isSpottedPick) {
+            let variant = isOwnedDoor && di.locked ? "active" : "iron";
+            if (isSpottedPick || (isOwnedDoor && di.locked && (mouseIntent.kind === "pick" || mouseIntent.kind === "attack"))) {
               variant = "alert";
             } else if (di.locked && mouseIntent.kind === "pick") {
               const odds = getLockpickOdds(di);
               variant = odds.tier === "unlikely" ? "alert" : (odds.tier === "risky" ? "active" : "iron");
             }
             drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 4, { align: "center", variant });
+          }
+        }
+        // Hover tooltip for visible/explored ground items (highlights OWNED / STEAL goods)
+        const hoveredGItem = mouseIntent && !state.active_dialogue
+          ? (mouseIntent.kind === "pickup" ? mouseIntent.item : mouseIntent.hoveredGroundItem)
+          : null;
+        if (hoveredGItem && hoveredGItem.item) {
+          const gIdx = hoveredGItem.y * state.width + hoveredGItem.x;
+          const gSeen = Boolean((state.visible && state.visible[gIdx]) || (state.explored && state.explored[gIdx]));
+          const pt = gSeen ? window.SceneRenderer.worldToVirtual(hoveredGItem.x + 0.5, 0.95, hoveredGItem.y + 0.5) : null;
+          if (pt) {
+            const gi = hoveredGItem.item;
+            const isOwned = gi.owner_id != null;
+            const isAdjPickup = mouseIntent.kind === "pickup";
+            const line1 = fitLabel(gi.name || "ITEM", 28);
+            const priceTag = (gi.buy_price || gi.base_value || 0) > 0 ? ` · ${gi.buy_price || gi.base_value}G` : "";
+            const line2 = isOwned
+              ? `OWNED · STEAL${priceTag}${isAdjPickup ? " · CLICK TO TAKE" : ""}`
+              : `${isAdjPickup ? "CLICK TO TAKE" : "GROUND ITEM"}${priceTag}`;
+            const variant = isOwned ? (isAdjPickup ? "alert" : "active") : "iron";
+            drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 8, { align: "center", variant });
+          }
+        }
+        // Hover tooltip for visible/explored travel portals (Keep Road Gate & Approach Camp Return Exit)
+        if (mouseIntent && mouseIntent.hoveredPortal && !state.active_dialogue) {
+          const hp = mouseIntent.hoveredPortal;
+          const pt = window.SceneRenderer.worldToVirtual(hp.x + hp.w * 0.5, 1.55, hp.y + hp.h * 0.5);
+          if (pt) {
+            const line1 = fitLabel(hp.label || "TRAVEL EXIT", 28);
+            const line2 = "STEP ONTO GATE TO TRAVEL";
+            drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 6, { align: "center", variant: "active" });
           }
         }
         // Draw GUARD badges after enemy nameplates so active defense stays readable
@@ -3215,14 +3564,23 @@
             drawText(label, tx + Math.floor(tw * 0.5), ty + 3, UI_PAL.indigo, "#07080c", "center");
           }
         }
-        // Draw compact signpost labels above visible road exit portals
-        if (state.zone_id === "World" && Array.isArray(state.portals) && !state.active_dialogue) {
+        // Draw compact signpost labels above visible road / zone exit portals (strictly FOW-gated)
+        if ((state.zone_id === "World" || state.zone_id === "Village" || state.zone_id === "Dungeon") && Array.isArray(state.portals) && !state.active_dialogue) {
           for (const ptInfo of state.portals) {
-            const isVis = vis[ptInfo.y * w + ptInfo.x] || vis[(ptInfo.y + ptInfo.h - 1) * w + (ptInfo.x + ptInfo.w - 1)];
+            if (mouseIntent && mouseIntent.hoveredPortal === ptInfo) continue;
+            let isVis = false;
+            for (let py = ptInfo.y; py < ptInfo.y + ptInfo.h && !isVis; py++) {
+              for (let px = ptInfo.x; px < ptInfo.x + ptInfo.w; px++) {
+                if (px >= 0 && py >= 0 && px < w && py < state.height && vis[py * w + px]) {
+                  isVis = true;
+                  break;
+                }
+              }
+            }
             if (!isVis) continue;
             const pt = window.SceneRenderer.worldToVirtual(ptInfo.x + ptInfo.w * 0.5, 1.35, ptInfo.y + ptInfo.h * 0.5);
             if (!pt) continue;
-            const lbl = fitLabel(ptInfo.label || "ROAD EXIT", 20);
+            const lbl = fitLabel(ptInfo.label || "ROAD EXIT", 22);
             const tw = measureText(lbl) + 10;
             const tx = Math.max(4, Math.min(VIRTUAL_W - tw - 4, Math.round(pt.vx - tw * 0.5)));
             const ty = Math.max(24, Math.min(VIRTUAL_H - 18, Math.round(pt.vy - 6)));
@@ -3294,6 +3652,13 @@
         draftAlloc = cloneAlloc(seedAlloc || (state && state.ability_allocation) || cfg.defaults, cfg);
         draftWeapons = normalizeDraftWeapons(seedWeapons !== null ? seedWeapons : (state && state.starting_weapons));
         lastToggledWeaponId = draftWeapons.length > 0 ? draftWeapons[draftWeapons.length - 1] : null;
+        if (state && (state.run_origin === "Village" || state.zone_id === "Village")) {
+          draftZone = "village";
+        } else if (state && (state.run_origin === "Dungeon" || state.zone_id === "Dungeon")) {
+          draftZone = "dungeon";
+        } else {
+          draftZone = "village";
+        }
         modalMode = "archetypes";
         syncCursorVisibility();
         renderScene();
@@ -3372,7 +3737,7 @@
           color: UI_PAL.bone,
           onClick: () => { modalMode = null; syncCursorVisibility(); renderHud(); },
         });
-        const retryZone = state.zone_id === "Dungeon" ? "dungeon" : null;
+        const retryZone = getRetryZone();
         drawButton("pause-retry", mx + 44, my + 72, mw - 88, 19, "RETRY", {
           variant: "iron",
           onClick: () => resetGame(state.seed, retryZone, curAlloc, state.starting_weapons || null),
@@ -3420,10 +3785,12 @@
         draftWeapons = normalizeDraftWeapons(draftWeapons);
         const gearLines = summarizeStartingGear(draft, draftWeapons, starterWeapons);
 
+        const activeStartZone = draftZone || (state && state.run_origin === "Village" ? "village" : "dungeon");
         window.__CHARACTER_CREATOR = {
           open: true,
           draft: { ...draft },
           startingWeapons: [...draftWeapons],
+          startZone: activeStartZone,
           budget: cfg.budget,
           spent,
           remaining,
@@ -3432,7 +3799,14 @@
         };
 
         drawNineSliceFrame(18, 6, 392, 228, { variant: "iron", bg: "rgba(14, 16, 22, 0.98)", rivets: true });
-        drawText("IRONCROWN KEEP - CHARACTER CREATOR", 214, 14, UI_PAL.bone, "#07080c", "center");
+        drawText(
+          activeStartZone === "village" ? "OAKHAVEN CAMPAIGN - CHARACTER CREATOR" : "IRONCROWN KEEP - CHARACTER CREATOR",
+          214,
+          14,
+          UI_PAL.bone,
+          "#07080c",
+          "center"
+        );
         drawButton("close-archetypes", 386, 11, 16, 12, "X", {
           onClick: () => { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); },
         });
@@ -3604,7 +3978,7 @@
             renderHud();
           },
         });
-        drawButton("begin-run", 232, 184, 170, 17, ready ? "BEGIN RUN" : `ALLOCATE ${remaining} MORE`, {
+        drawButton("begin-run", 232, 184, 170, 17, ready ? (activeStartZone === "village" ? "BEGIN CAMPAIGN" : "BEGIN DUNGEON") : `ALLOCATE ${remaining} MORE`, {
           disabled: !ready,
           active: ready,
           variant: ready ? "active" : "recessed",
@@ -3612,16 +3986,36 @@
           color: ready ? UI_PAL.bone : "#545966",
           onClick: () => {
             if (!ready) return;
-            resetGame(state.seed, "dungeon", { ...draft }, draftWeapons.slice());
+            resetGame(state.seed, activeStartZone, { ...draft }, draftWeapons.slice());
           },
         });
 
-        // Frontier shortcut (secondary CTA so BEGIN RUN remains the single primary CTA)
-        drawButton("launch-frontier", 136, 205, 156, 15, "EXPLORE THE FRONTIER", {
+        // Start Mode Selector (Village Campaign vs Ironcrown Keep Dungeon Only + Frontier)
+        drawButton("start-mode-village", 26, 205, 130, 15, "VILLAGE CAMPAIGN", {
+          active: activeStartZone === "village",
+          variant: activeStartZone === "village" ? "active" : "iron",
+          bg: activeStartZone === "village" ? "#2d2618" : "#181a22",
+          color: activeStartZone === "village" ? UI_PAL.bone : UI_PAL.muted,
+          onClick: () => {
+            draftZone = "village";
+            renderHud();
+          },
+        });
+        drawButton("start-mode-dungeon", 162, 205, 134, 15, "IRONCROWN KEEP", {
+          active: activeStartZone === "dungeon",
+          variant: activeStartZone === "dungeon" ? "active" : "iron",
+          bg: activeStartZone === "dungeon" ? "#2d2618" : "#181a22",
+          color: activeStartZone === "dungeon" ? UI_PAL.bone : UI_PAL.muted,
+          onClick: () => {
+            draftZone = "dungeon";
+            renderHud();
+          },
+        });
+        drawButton("launch-frontier", 302, 205, 100, 15, "FRONTIER", {
           variant: "iron",
           color: UI_PAL.muted,
           onClick: () => {
-            if (state.zone_id !== "Dungeon") {
+            if (state.zone_id === "Frontier" || state.zone_id === "World") {
               modalMode = null;
               syncCursorVisibility();
               renderScene();
@@ -3639,17 +4033,21 @@
         const bw = 376;
         const tx = bx + 68;
         const tw = bw - 76;
+        const npc = (state.actors || []).find((a) => a.id === dlg.npc_id);
+        const canTradeNpc = Boolean(npc && npc.is_merchant && !npc.service_revoked && npc.disposition !== "Hostile");
         const choices = (Array.isArray(dlg.choices) ? dlg.choices : []).slice(0, 4);
         const proseLines = wrapText(dlg.text || "", 55).slice(0, 5);
         const wrappedChoices = choices.map((ch, i) => {
+          const goldPrefix = (ch.gold_cost && ch.gold_cost > 0) ? `[${ch.gold_cost}G] ` : "";
           const badge = ch.skill_check_label
             ? `[${ch.skill_check_label}${ch.fail_consequence && !ch.will_succeed ? " -> " + ch.fail_consequence : ""}] `
             : "";
-          const fullText = `[${i + 1}] ${badge}${ch.label}`;
+          const fullText = `[${i + 1}] ${goldPrefix}${badge}${ch.label}`;
           const lines = wrapText(fullText, 57).slice(0, 3);
           return { ch, lines, height: Math.max(14, lines.length * 8 + 6) };
         });
-        const totalChoicesH = wrappedChoices.reduce((sum, item) => sum + item.height + 2, 0);
+        const tradeRowH = canTradeNpc ? 16 : 0;
+        const totalChoicesH = tradeRowH + wrappedChoices.reduce((sum, item) => sum + item.height + 2, 0);
         const proseBottom = 21 + proseLines.length * 8 + 4;
         const minDivY = Math.max(50, proseBottom);
         const neededBh = Math.max(114, minDivY + 5 + totalChoicesH + 7);
@@ -3663,7 +4061,6 @@
         const pw = 54;
         const ph = 64;
         drawNineSliceFrame(px, py, pw, ph, { variant: "recessed", bg: UI_PAL.fillWell, rivets: false });
-        const npc = (state.actors || []).find((a) => a.id === dlg.npc_id);
         if (npc && window.SpriteBaker) {
           try {
             const spr = window.SpriteBaker.bake(npc, 0, {
@@ -3681,12 +4078,21 @@
         const shortName = nameParts.length > 1 ? nameParts[nameParts.length - 1] : nameParts[0];
         drawText(fitLabel(shortName, 11), px + Math.floor(pw * 0.5), py + ph + 4, UI_PAL.amber, "#07080c", "center");
 
-        // Header, divider & close button
-        drawText(fitLabel(dlg.speaker_title || dlg.speaker_name || "", 46), tx, by + 8, UI_PAL.amber, "#07080c");
+        // Header, divider & close/trade buttons
+        drawText(fitLabel(dlg.speaker_title || dlg.speaker_name || "", canTradeNpc ? 36 : 46), tx, by + 8, UI_PAL.amber, "#07080c");
+        if (canTradeNpc) {
+          drawButton("dlg-open-trade", bx + bw - 68, by + 6, 42, 12, "TRADE", {
+            active: true,
+            variant: "active",
+            bg: "#2d2618",
+            color: UI_PAL.amber,
+            onClick: () => openShopModal(npc.id),
+          });
+        }
         drawButton("close-dlg", bx + bw - 23, by + 6, 16, 12, "X", {
           onClick: () => sendAction({ type: "CloseDialogue" }),
         });
-        drawDivider(tx, by + 17, tw - 20);
+        drawDivider(tx, by + 17, tw - (canTradeNpc ? 66 : 20));
 
         // NPC dialogue prose (word wrapped)
         for (let i = 0; i < proseLines.length; i++) {
@@ -3697,23 +4103,49 @@
         const divY = by + minDivY;
         drawDivider(tx, divY, tw);
 
-        // Numbered dialogue choices in matching 9-slice frames with semantic left accent bars
+        // Optional merchant trade action row
         let cy = divY + 5;
+        if (canTradeNpc) {
+          const th = 14;
+          const isHovT = mouseVirtual && mouseVirtual.vx >= tx && mouseVirtual.vx < tx + tw && mouseVirtual.vy >= cy && mouseVirtual.vy < cy + th;
+          drawNineSliceFrame(tx, cy, tw, th, {
+            variant: "active",
+            bg: isHovT ? "#322818" : "#221c12",
+            rivets: false,
+            thin: true,
+          });
+          hudCtx.fillStyle = UI_PAL.amber;
+          hudCtx.fillRect(tx + 1, cy + 1, 2, th - 2);
+          drawText(`[T] BROWSE WARES & TRADE (${state.player_gold || 0}G)`, tx + 6, cy + 3, isHovT ? UI_PAL.bone : UI_PAL.amber, "#07080c");
+          hitButtons.push({
+            id: "dlg-choice-trade",
+            x: tx,
+            y: cy,
+            w: tw,
+            h: th,
+            onClick: () => openShopModal(npc.id),
+          });
+          cy += th + 2;
+        }
+
+        // Numbered dialogue choices in matching 9-slice frames with semantic left accent bars
         for (let i = 0; i < wrappedChoices.length; i++) {
           const { ch, lines, height } = wrappedChoices[i];
           const isHov = mouseVirtual && mouseVirtual.vx >= tx && mouseVirtual.vx < tx + tw && mouseVirtual.vy >= cy && mouseVirtual.vy < cy + height;
+          const hasCost = Boolean(ch.gold_cost && ch.gold_cost > 0);
+          const canAfford = !hasCost || (state.player_gold || 0) >= ch.gold_cost;
           const rowVariant = isHov
-            ? (ch.skill_check_label ? (ch.will_succeed ? "sage" : "alert") : "active")
+            ? (ch.skill_check_label ? (ch.will_succeed ? "sage" : "alert") : (!canAfford ? "alert" : "active"))
             : "recessed";
           const rowBg = isHov
-            ? (ch.skill_check_label ? (ch.will_succeed ? "#17291e" : "#2c1414") : "#282116")
+            ? (ch.skill_check_label ? (ch.will_succeed ? "#17291e" : "#2c1414") : (!canAfford ? "#2c1414" : "#282116"))
             : "#13151c";
           const accentCol = ch.skill_check_label
             ? (ch.will_succeed ? UI_PAL.sage : UI_PAL.crimson)
-            : (isHov ? UI_PAL.amber : UI_PAL.brassLo);
+            : (hasCost ? (canAfford ? UI_PAL.amber : UI_PAL.crimson) : (isHov ? UI_PAL.amber : UI_PAL.brassLo));
           const txtCol = ch.skill_check_label
             ? (ch.will_succeed ? (isHov ? "#b5e8c2" : UI_PAL.sage) : (isHov ? "#f2aba4" : "#e07b71"))
-            : (isHov ? UI_PAL.bone : UI_PAL.muted);
+            : (hasCost && !canAfford ? (isHov ? "#f2aba4" : "#e07b71") : (isHov ? UI_PAL.bone : UI_PAL.muted));
           drawNineSliceFrame(tx, cy, tw, height, { variant: rowVariant, bg: rowBg, rivets: false, thin: true });
           hudCtx.fillStyle = accentCol;
           hudCtx.fillRect(tx + 1, cy + 1, 2, height - 2);
@@ -3732,27 +4164,233 @@
         }
       }
 
+      function drawShopModal(p) {
+        const mx = 10, my = 8, mw = 408, mh = 224;
+        drawNineSliceFrame(mx, my, mw, mh, { variant: "iron", bg: "rgba(14, 16, 22, 0.98)", rivets: true });
+
+        const merchant = (state.actors || []).find((a) => a.id === shopMerchantId && a.alive);
+        const closeShop = () => {
+          modalMode = null;
+          shopMerchantId = null;
+          syncCursorVisibility();
+          renderScene();
+          renderHud();
+        };
+
+        if (!merchant || merchant.service_revoked || merchant.disposition === "Hostile") {
+          drawText("MERCHANT SHOP", mx + 10, my + 8, UI_PAL.bone);
+          drawButton("close-shop", mx + mw - 23, my + 6, 16, 12, "X", { onClick: closeShop });
+          drawDivider(mx + 8, my + 21, mw - 16);
+          drawText("THIS MERCHANT REFUSES TO TRADE WITH YOU.", 214, 108, UI_PAL.crimson, "#07080c", "center");
+          drawButton("shop-leave", 166, 128, 96, 18, "CLOSE", { variant: "iron", onClick: closeShop });
+          return;
+        }
+
+        const pGold = state.player_gold || 0;
+        const buyPct = state.player_buy_pct ?? 100;
+        const sellPct = state.player_sell_pct ?? 40;
+        const pStr = p && typeof p.raw_strength === "number" ? p.raw_strength : 0;
+
+        // Top Header Strip
+        drawText(`${fitLabel(merchant.name || "MERCHANT", 18).toUpperCase()} · SHOP`, mx + 10, my + 8, UI_PAL.bone);
+        drawText(`GOLD: ${pGold}G`, mx + 178, my + 8, UI_PAL.amber);
+        drawText(`CHA BUY ${buyPct}% · SELL ${sellPct}%`, mx + mw - 30, my + 8, UI_PAL.sage, "#07080c", "right");
+        drawButton("close-shop", mx + mw - 23, my + 6, 16, 12, "X", { onClick: closeShop });
+        drawDivider(mx + 8, my + 21, mw - 16);
+
+        const stock = Array.isArray(merchant.shop_items) ? merchant.shop_items : [];
+        const packSellables = (p && Array.isArray(p.inventory) ? p.inventory : []).filter(
+          (it) => (it.base_value || 0) > 0 && !it.is_quest_item
+        );
+
+        const PER_PAGE = 6;
+        const stockPages = Math.max(1, Math.ceil(stock.length / PER_PAGE));
+        const packPages = Math.max(1, Math.ceil(packSellables.length / PER_PAGE));
+        shopStockPage = Math.max(0, Math.min(stockPages - 1, shopStockPage));
+        shopPackPage = Math.max(0, Math.min(packPages - 1, shopPackPage));
+
+        const colY = my + 25;
+        const colH = 180;
+        const leftX = mx + 6;
+        const rightX = mx + 208;
+        const colW = 194;
+        let shopHover = null;
+
+        // Left Column: MERCHANT STOCK
+        drawNineSliceFrame(leftX, colY, colW, colH, { variant: "recessed", bg: "rgba(12, 14, 20, 0.94)", rivets: false, thin: true });
+        drawText(`MERCHANT STOCK (${stock.length})`, leftX + 6, colY + 4, UI_PAL.amber);
+        if (stockPages > 1) {
+          drawText(`${shopStockPage + 1}/${stockPages}`, leftX + colW - 44, colY + 4, UI_PAL.muted, "#07080c", "right");
+          drawButton("shop-stock-prev", leftX + colW - 40, colY + 2, 16, 10, "<", {
+            disabled: shopStockPage <= 0,
+            onClick: () => { shopStockPage = Math.max(0, shopStockPage - 1); renderHud(); },
+          });
+          drawButton("shop-stock-next", leftX + colW - 21, colY + 2, 16, 10, ">", {
+            disabled: shopStockPage >= stockPages - 1,
+            onClick: () => { shopStockPage = Math.min(stockPages - 1, shopStockPage + 1); renderHud(); },
+          });
+        }
+        drawDivider(leftX + 4, colY + 14, colW - 8);
+
+        const stockSlice = stock.slice(shopStockPage * PER_PAGE, (shopStockPage + 1) * PER_PAGE);
+        if (stockSlice.length === 0) {
+          drawText("STOCK DEPLETED", leftX + Math.floor(colW * 0.5), colY + 84, UI_PAL.dim, "#07080c", "center");
+        } else {
+          for (let i = 0; i < stockSlice.length; i++) {
+            const si = stockSlice[i];
+            const it = si.item;
+            const ry = colY + 18 + i * 26;
+            const rh = 24;
+            const isHov = mouseVirtual && mouseVirtual.vx >= leftX + 3 && mouseVirtual.vx < leftX + colW - 3 && mouseVirtual.vy >= ry && mouseVirtual.vy < ry + rh;
+            if (isHov) {
+              shopHover = { kind: "shop_buy", item: it, shopSide: "buy", shopPrice: si.buy_price };
+            }
+            drawNineSliceFrame(leftX + 3, ry, colW - 6, rh, {
+              variant: isHov ? "active" : "iron",
+              bg: isHov ? "#221e16" : getCategoryTint(it),
+              rivets: false,
+              thin: true,
+            });
+            drawItemIconInBox(it, leftX + 6, ry + 3, 18, 18);
+            drawText(fitLabel(it.name, 16), leftX + 27, ry + 4, UI_PAL.bone);
+            const strReq = si.min_strength || it.min_strength || 0;
+            if (strReq > 0) {
+              const strMet = pStr >= strReq;
+              drawText(`STR ${strReq}`, leftX + 27, ry + 13, strMet ? UI_PAL.bone : UI_PAL.crimson);
+              const tagTxt = si.is_physical ? "DISP" : "BACK";
+              drawText(tagTxt, leftX + 66, ry + 13, UI_PAL.dim);
+            } else {
+              const qtyTxt = (it.quantity || 1) > 1 ? `X${it.quantity} · ` : "";
+              drawText(`${qtyTxt}${si.is_physical ? "DISPLAY" : "STOCK"}`, leftX + 27, ry + 13, UI_PAL.muted);
+            }
+            const canAfford = pGold >= si.buy_price;
+            drawButton(`shop-buy-${it.instance_id}`, leftX + colW - 54, ry + 4, 48, 16, `BUY ${si.buy_price}G`, {
+              active: canAfford,
+              variant: canAfford ? "active" : "alert",
+              bg: canAfford ? "#2d2618" : "#2c1414",
+              color: canAfford ? UI_PAL.amber : "#f08276",
+              onClick: () => sendAction({ type: "BuyItem", merchant_id: merchant.id, item_id: it.instance_id }),
+            });
+          }
+        }
+
+        // Right Column: YOUR PACK
+        drawNineSliceFrame(rightX, colY, colW, colH, { variant: "recessed", bg: "rgba(12, 14, 20, 0.94)", rivets: false, thin: true });
+        drawText(`YOUR PACK (${packSellables.length})`, rightX + 6, colY + 4, UI_PAL.sage);
+        if (packPages > 1) {
+          drawText(`${shopPackPage + 1}/${packPages}`, rightX + colW - 44, colY + 4, UI_PAL.muted, "#07080c", "right");
+          drawButton("shop-pack-prev", rightX + colW - 40, colY + 2, 16, 10, "<", {
+            disabled: shopPackPage <= 0,
+            onClick: () => { shopPackPage = Math.max(0, shopPackPage - 1); renderHud(); },
+          });
+          drawButton("shop-pack-next", rightX + colW - 21, colY + 2, 16, 10, ">", {
+            disabled: shopPackPage >= packPages - 1,
+            onClick: () => { shopPackPage = Math.min(packPages - 1, shopPackPage + 1); renderHud(); },
+          });
+        }
+        drawDivider(rightX + 4, colY + 14, colW - 8);
+
+        const packSlice = packSellables.slice(shopPackPage * PER_PAGE, (shopPackPage + 1) * PER_PAGE);
+        if (packSlice.length === 0) {
+          drawText("NO SELLABLE GEAR IN PACK", rightX + Math.floor(colW * 0.5), colY + 84, UI_PAL.dim, "#07080c", "center");
+        } else {
+          for (let i = 0; i < packSlice.length; i++) {
+            const it = packSlice[i];
+            const ry = colY + 18 + i * 26;
+            const rh = 24;
+            const isHov = mouseVirtual && mouseVirtual.vx >= rightX + 3 && mouseVirtual.vx < rightX + colW - 3 && mouseVirtual.vy >= ry && mouseVirtual.vy < ry + rh;
+            if (isHov) {
+              shopHover = { kind: "shop_sell", item: it, shopSide: "sell", shopPrice: it.sell_price || 1 };
+            }
+            drawNineSliceFrame(rightX + 3, ry, colW - 6, rh, {
+              variant: isHov ? "active" : "iron",
+              bg: isHov ? "#1a221c" : getCategoryTint(it),
+              rivets: false,
+              thin: true,
+            });
+            drawItemIconInBox(it, rightX + 6, ry + 3, 18, 18);
+            drawText(fitLabel(it.name, 16), rightX + 27, ry + 4, UI_PAL.bone);
+            const strReq = it.min_strength || 0;
+            if (strReq > 0) {
+              const strMet = pStr >= strReq;
+              drawText(`STR ${strReq}`, rightX + 27, ry + 13, strMet ? UI_PAL.bone : UI_PAL.crimson);
+            } else {
+              const qtyTxt = (it.quantity || 1) > 1 ? `X${it.quantity} · ` : "";
+              drawText(`${qtyTxt}${String(it.kind || "").toUpperCase()}`, rightX + 27, ry + 13, UI_PAL.muted);
+            }
+            const sp = it.sell_price || 1;
+            drawButton(`shop-sell-${it.instance_id}`, rightX + colW - 56, ry + 4, 50, 16, `SELL ${sp}G`, {
+              variant: "sage",
+              bg: "#17261c",
+              color: UI_PAL.sage,
+              onClick: () => sendAction({ type: "SellItem", merchant_id: merchant.id, item_id: it.instance_id }),
+            });
+          }
+        }
+
+        // Footer hint
+        drawText("HOVER ITEMS FOR STATS & STR REQ · ESC TO CLOSE", 214, my + mh - 12, UI_PAL.dim, "#07080c", "center");
+
+        if (shopHover) {
+          drawFloatingTooltip(p, shopHover);
+        }
+      }
+
       function drawJournalModal() {
         drawNineSliceFrame(46, 26, 336, 184, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
-        drawText(state.zone_id === "Dungeon" ? "VAULT JOURNAL & NOTES" : "FRONTIER QUEST JOURNAL", 56, 35, UI_PAL.bone);
+        const isCampaign = state.run_origin === "Village";
+        const journalTitle = isCampaign
+          ? "OAKHAVEN CONTRACT & NOTES"
+          : (state.zone_id === "Dungeon" ? "VAULT JOURNAL & NOTES" : "FRONTIER QUEST JOURNAL");
+        drawText(journalTitle, 56, 35, UI_PAL.bone);
         drawButton("close-journal", 358, 31, 16, 12, "X", {
           onClick: () => { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); },
         });
         drawDivider(54, 47, 320);
 
         let y = 54;
-        if (state.zone_id === "Dungeon") {
-          const objDone = Boolean(state.victory);
-          drawText("CLAIM THE IRONCROWN SEAL", 56, y, UI_PAL.bone);
-          drawText(objDone ? "COMPLETED" : "ACTIVE", 372, y, objDone ? UI_PAL.sage : UI_PAL.amber, "#07080c", "right");
+        const flags = Array.isArray(state.world_flags) ? state.world_flags : [];
+        const ironcrownResolved = flags.includes("ironcrown_seal_acquired")
+          || flags.includes("varek_slain")
+          || flags.includes("boss_persuaded");
+        if (isCampaign) {
+          const quests = Array.isArray(state.quests) ? state.quests : [];
+          const q = quests[0] || null;
+          const qTitle = q ? q.title : "The Ironcrown Contract";
+          const stTxt = state.victory
+            ? "COMPLETED"
+            : (ironcrownResolved ? "RETURN TO REEVE" : (q && q.status === "Active" ? "ACTIVE" : "AVAILABLE"));
+          const stCol = state.victory || ironcrownResolved ? UI_PAL.sage : UI_PAL.amber;
+          drawText(fitLabel(qTitle, 34).toUpperCase(), 56, y, UI_PAL.bone);
+          drawText(stTxt, 372, y, stCol, "#07080c", "right");
           y += 9;
-          drawText("Reach the Sovereign Vault beyond Warlord Varek's throne room.", 60, y, UI_PAL.muted);
-          y += 12;
+          const objLine = state.victory
+            ? "Contract settled with Reeve Aldric in Oakhaven."
+            : (ironcrownResolved
+              ? "Return to Reeve Aldric in Oakhaven Village to collect your bounty."
+              : (q && q.summary ? q.summary : "Take the Keep Road Gate north to Ironcrown Keep."));
+          for (const ln of wrapText(objLine, 60).slice(0, 2)) {
+            drawText(ln, 60, y, ironcrownResolved && !state.victory ? UI_PAL.sage : UI_PAL.muted);
+            y += 8;
+          }
+          y += 4;
           drawDivider(54, y, 320);
           y += 7;
+        }
+
+        if (state.zone_id === "Dungeon") {
+          if (!isCampaign) {
+            const objDone = Boolean(state.victory);
+            drawText("CLAIM THE IRONCROWN SEAL", 56, y, UI_PAL.bone);
+            drawText(objDone ? "COMPLETED" : "ACTIVE", 372, y, objDone ? UI_PAL.sage : UI_PAL.amber, "#07080c", "right");
+            y += 9;
+            drawText("Reach the Sovereign Vault beyond Warlord Varek's throne room.", 60, y, UI_PAL.muted);
+            y += 12;
+            drawDivider(54, y, 320);
+            y += 7;
+          }
           drawText("RECORDED NOTES & LEVERAGE", 56, y, UI_PAL.amber);
           y += 11;
-          const flags = Array.isArray(state.world_flags) ? state.world_flags : [];
           const noteDefs = [
             {
               flag: "learned_watchword",
@@ -3804,7 +4442,7 @@
               if (y > 176) break;
             }
           }
-        } else {
+        } else if (!isCampaign) {
           const quests = Array.isArray(state.quests) ? state.quests : [];
           if (quests.length === 0) {
             drawText("NO QUESTS RECORDED.", 58, y, UI_PAL.muted);
@@ -3834,6 +4472,16 @@
               if (y > 176) break;
             }
           }
+        } else {
+          drawText("VILLAGE SERVICES", 56, y, UI_PAL.amber);
+          y += 10;
+          drawText("REEVE ALDRIC: CONTRACT & BOUNTY HALL (NORTHWEST)", 60, y, UI_PAL.muted);
+          y += 9;
+          drawText("GRETA'S SMITHY: GEAR, STOCK & REAR BACKROOM (EAST)", 60, y, UI_PAL.muted);
+          y += 9;
+          drawText("SISTER MAREN: PAID APOTHECARY HEALING (SOUTHEAST)", 60, y, UI_PAL.muted);
+          y += 9;
+          drawText("KEEP ROAD GATE: TRAVEL NORTH TO IRONCROWN KEEP", 60, y, UI_PAL.amber);
         }
         drawDivider(54, 187, 320);
         drawText(
@@ -3851,15 +4499,22 @@
       function drawWorldMapModal() {
         const wm = state.world_map;
         if (!wm) {
-          const mx = 76, my = 76, mw = 276, mh = 86;
+          const isVillage = state.zone_id === "Village";
+          const mx = 68, my = 72, mw = 292, mh = 94;
           drawNineSliceFrame(mx, my, mw, mh, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
-          drawText("IRONCROWN KEEP - MAP", mx + 12, my + 10, UI_PAL.bone);
+          drawText(isVillage ? "OAKHAVEN VILLAGE - MAP" : "IRONCROWN KEEP - MAP", mx + 12, my + 10, UI_PAL.bone);
           drawButton("close-map", mx + mw - 24, my + 7, 16, 12, "X", {
             onClick: () => { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); },
           });
           drawDivider(mx + 10, my + 22, mw - 20);
-          drawText("OVERWORLD MAP UNAVAILABLE INSIDE THE KEEP.", 214, my + 40, UI_PAL.muted, "#07080c", "center");
-          drawText("EXPLORE ROOMS OR CHECK [J] VAULT JOURNAL.", 214, my + 54, UI_PAL.dim, "#07080c", "center");
+          if (isVillage) {
+            drawText("NORTH: KEEP ROAD GATE -> IRONCROWN KEEP", 214, my + 36, UI_PAL.amber, "#07080c", "center");
+            drawText("NW: REEVE'S HALL · E: GRETA'S SMITHY", 214, my + 50, UI_PAL.muted, "#07080c", "center");
+            drawText("SE: SISTER MAREN'S APOTHECARY · [J] JOURNAL", 214, my + 64, UI_PAL.dim, "#07080c", "center");
+          } else {
+            drawText("OVERWORLD MAP UNAVAILABLE INSIDE THE KEEP.", 214, my + 42, UI_PAL.muted, "#07080c", "center");
+            drawText("EXPLORE ROOMS OR CHECK [J] VAULT JOURNAL.", 214, my + 58, UI_PAL.dim, "#07080c", "center");
+          }
           return;
         }
 
@@ -3944,6 +4599,8 @@
                   lastIntentKey = "";
                   sendAction({ type: "TravelToMacroCell", x: gx, y: gy });
                   modalMode = null;
+          shopMerchantId = null;
+          toastBanner = null;
           cursorActionMode = "auto";
                   renderHud();
                 },
@@ -3985,6 +4642,8 @@
                 sendAction({ type: "TravelToMacroCell", x: site.x, y: site.y });
               }
               modalMode = null;
+          shopMerchantId = null;
+          toastBanner = null;
           cursorActionMode = "auto";
               renderHud();
             },
@@ -4933,22 +5592,41 @@
           }
         }
 
-        // 3. Adjacent Ground Item
-        const gItem = (state.ground_items || []).find((g) => g.x === tx && g.y === ty);
-        if (gItem) {
-          const dxG = Math.max(0, tx - (p.x + p.w - 1), p.x - tx);
-          const dyG = Math.max(0, ty - (p.y + p.h - 1), p.y - ty);
-          if (Math.max(dxG, dyG) <= 1) {
-            return {
-              kind: "pickup",
-              tile: { x: tx, y: ty },
-              item: gItem,
-              dx: Math.sign(tx + 0.5 - px),
-              dy: Math.sign(ty + 0.5 - pz),
-              screenDir: computeScreenDir(px, pz, tx + 0.5, ty + 0.5),
-              action: { type: "PickupItem", instance_id: gItem.item.instance_id },
-              label: "TAKE",
-            };
+        // 3. Ground Item (adjacent -> pickup/steal; visible/explored distant -> hover tooltip cue)
+        let hoveredGroundItem = null;
+        if (tx >= 0 && ty >= 0 && tx < state.width && ty < state.height) {
+          const gIdx = ty * state.width + tx;
+          if (vis[gIdx] || exp[gIdx]) {
+            const gItem = (state.ground_items || []).find((g) => g.x === tx && g.y === ty);
+            if (gItem) {
+              const dxG = Math.max(0, tx - (p.x + p.w - 1), p.x - tx);
+              const dyG = Math.max(0, ty - (p.y + p.h - 1), p.y - ty);
+              if (Math.max(dxG, dyG) <= 1) {
+                const isOwned = gItem.item && gItem.item.owner_id != null;
+                return {
+                  kind: "pickup",
+                  tile: { x: tx, y: ty },
+                  item: gItem,
+                  dx: Math.sign(tx + 0.5 - px),
+                  dy: Math.sign(ty + 0.5 - pz),
+                  screenDir: computeScreenDir(px, pz, tx + 0.5, ty + 0.5),
+                  action: { type: "PickupItem", instance_id: gItem.item.instance_id },
+                  label: isOwned ? "STEAL" : "TAKE",
+                };
+              }
+              hoveredGroundItem = gItem;
+            }
+          }
+        }
+
+        // 3b. Portal hover detection (strictly gated by visibility/exploration)
+        let hoveredPortal = null;
+        if (tx >= 0 && ty >= 0 && tx < state.width && ty < state.height) {
+          const ptIdx = ty * state.width + tx;
+          if ((vis[ptIdx] || exp[ptIdx]) && Array.isArray(state.portals)) {
+            hoveredPortal = state.portals.find(
+              (pt) => tx >= pt.x && tx < pt.x + pt.w && ty >= pt.y && ty < pt.y + pt.h
+            ) || null;
           }
         }
 
@@ -5065,7 +5743,9 @@
             dest,
             screenDir,
             action: { type: "Move", dx, dy },
-            label: "MOVE",
+            label: hoveredPortal ? "TRAVEL" : "MOVE",
+            hoveredGroundItem,
+            hoveredPortal,
           };
         }
 
@@ -5084,7 +5764,9 @@
                 nudged: true,
                 screenDir,
                 action: { type: "Move", dx, dy },
-                label: "MOVE",
+                label: hoveredPortal ? "TRAVEL" : "MOVE",
+                hoveredGroundItem,
+                hoveredPortal,
               };
             }
           }
@@ -5099,6 +5781,8 @@
           screenDir,
           action: null,
           label: "BLOCKED",
+          hoveredGroundItem,
+          hoveredPortal,
         };
       }
 
@@ -5514,6 +6198,8 @@
               : `ARRIVED IN ${(state && state.region_name ? state.region_name : "THE FRONTIER").toUpperCase()}.`,
           ];
           modalMode = null;
+          shopMerchantId = null;
+          toastBanner = null;
           cursorActionMode = "auto";
           lastBannerRegion = "";
           camInit = false;
@@ -5688,6 +6374,14 @@
             return;
           }
           const choices = state.active_dialogue.choices || [];
+          if (k === "t" || k === "T") {
+            const dlgNpc = (state.actors || []).find((a) => a.id === state.active_dialogue.npc_id);
+            if (dlgNpc && dlgNpc.is_merchant && !dlgNpc.service_revoked && dlgNpc.disposition !== "Hostile") {
+              e.preventDefault();
+              openShopModal(dlgNpc.id);
+              return;
+            }
+          }
           if ((k === "Enter" || k === " ") && choices.length === 1) {
             e.preventDefault();
             sendAction({ type: "DialogueReply", choice_id: choices[0].id });
@@ -5705,7 +6399,7 @@
         if (k === "Escape") {
           e.preventDefault();
           if (dragState) { dragState = null; renderHud(); return; }
-          if (modalMode) { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); return; }
+          if (modalMode) { modalMode = null; shopMerchantId = null; syncCursorVisibility(); renderScene(); renderHud(); return; }
           if (state && state.player_alive && !state.victory) {
             modalMode = "pause";
             syncCursorVisibility();
@@ -5759,7 +6453,7 @@
           return;
         }
         if ((k === "r" || k === "R") && state && !state.player_alive) {
-          const retryZone = state.zone_id === "Dungeon" ? "dungeon" : null;
+          const retryZone = getRetryZone();
           resetGame(state.seed, retryZone, state.ability_allocation || null, state.starting_weapons || null);
           return;
         }
@@ -6011,6 +6705,9 @@
           }
         }
         if (roomBannerStartMs >= 0 && (nowMs - roomBannerStartMs) <= ROOM_BANNER_DURATION_MS + 60) {
+          needsHud = true;
+        }
+        if (toastBanner && (nowMs - toastBanner.startMs) <= toastBanner.durationMs + 80) {
           needsHud = true;
         }
 

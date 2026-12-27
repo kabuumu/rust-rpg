@@ -1919,7 +1919,7 @@ fn test_persistent_corpses_and_force_scaled_death_info() {
     // Walk over the corpse tile freely
     let h_before_transition = state_hash(&state_hammer);
     state_hammer
-        .transition_to_zone(ZoneId::Village, (14, 5), &reg)
+        .transition_to_zone(ZoneId::Village, (0, 0), &reg)
         .unwrap();
     state_hammer
         .transition_to_zone(ZoneId::Keep, (28, 23), &reg)

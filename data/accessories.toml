@@ -16,6 +16,7 @@ equip_ticks = 80
 loot_tier = 1
 slash_res = 1
 noise_delta = -3
+base_value = 22
 
 [[accessories]]
 id = "heraldic_mantle"
@@ -32,6 +33,7 @@ equip_ticks = 90
 loot_tier = 2
 pierce_res = 0
 stagger_resist_pct = 25
+base_value = 52
 
 [[accessories]]
 id = "apothecary_belt"
@@ -48,6 +50,7 @@ equip_ticks = 70
 loot_tier = 1
 max_stamina_bonus = 5
 consumable_tick_reduction = 20
+base_value = 28
 
 [[accessories]]
 id = "iron_girdle"
@@ -64,6 +67,7 @@ equip_ticks = 90
 loot_tier = 2
 speed_bonus = 3
 blunt_res = 1
+base_value = 44
 
 [[accessories]]
 id = "silver_ward_amulet"
@@ -82,6 +86,7 @@ slash_res = 1
 pierce_res = 1
 blunt_res = 1
 bleed_resist_pct = 50
+base_value = 50
 
 [[accessories]]
 id = "bone_talisman"
@@ -97,6 +102,7 @@ weight_kg = 0.1
 equip_ticks = 60
 loot_tier = 1
 max_hp_bonus = 10
+base_value = 26
 
 [[accessories]]
 id = "iron_signet_ring"
@@ -114,6 +120,7 @@ loot_tier = 1
 max_stamina_bonus = 5
 slash_res = 1
 blunt_res = 1
+base_value = 24
 
 [[accessories]]
 id = "quicksilver_band"
@@ -129,6 +136,7 @@ weight_kg = 0.03
 equip_ticks = 60
 loot_tier = 2
 speed_bonus = 6
+base_value = 58
 
 [[accessories]]
 id = "bloodstone_ring"
@@ -145,6 +153,7 @@ equip_ticks = 60
 loot_tier = 2
 max_hp_bonus = 8
 bleed_resist_pct = 25
+base_value = 46
 
 [[accessories]]
 id = "oath_reliquary"
@@ -161,6 +170,7 @@ equip_ticks = 70
 loot_tier = 3
 stagger_resist_pct = 15
 light_radius_bonus = 1.5
+base_value = 75
 magic_hook = { power_source = "Divine", contract_tag = "sun_oath", resonance_power = 1 }
 
 [[accessories]]
@@ -177,6 +187,7 @@ weight_kg = 0.15
 equip_ticks = 60
 loot_tier = 2
 light_radius_bonus = 2.5
+base_value = 38
 
 [[accessories]]
 id = "oakhaven_sun_relic"
@@ -226,6 +237,7 @@ equip_ticks = 70
 loot_tier = 0
 noise_delta = -4
 stealth_bonus = 12
+base_value = 55
 
 [[accessories]]
 id = "envoy_signet"
@@ -242,3 +254,20 @@ equip_ticks = 50
 loot_tier = 0
 persuasion_bonus = 10
 max_stamina_bonus = 5
+base_value = 48
+
+[[accessories]]
+id = "thief_lockpicks"
+name = "Master Lockpick Roll"
+description = "Leather-wrapped steel tension wrenches and picks tucked at the belt to ease complex locks."
+slot_kind = "Belt"
+material_id = "iron"
+silhouette = "belt"
+icon_model_id = "belt"
+grid_w = 2
+grid_h = 1
+weight_kg = 0.25
+equip_ticks = 50
+loot_tier = 2
+stealth_bonus = 10
+base_value = 36

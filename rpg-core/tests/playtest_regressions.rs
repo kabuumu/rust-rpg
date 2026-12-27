@@ -1,6 +1,7 @@
 use rpg_core::grid::Footprint;
 use rpg_core::{
-    step_action, AlertState, ContentRegistry, Disposition, GameEvent, GameState, PlayerAction,
+    step_action, AbilityAllocation, AlertState, ContentRegistry, Disposition, GameEvent, GameState,
+    PlayerAction, ZoneId,
 };
 use std::path::Path;
 
@@ -391,6 +392,7 @@ fn macro_chunk_doors_and_spawn_persist_independently() {
                 hp: 0,
                 max_hp: 10,
                 broken: true,
+                owner_id: None,
             },
         );
     }
@@ -452,5 +454,834 @@ fn duplicate_content_id_fails_registry_load() {
     assert!(
         res.is_err(),
         "ContentRegistry::load_from_dir should reject duplicate IDs"
+    );
+}
+
+#[test]
+fn scoped_combat_parley_lockout_and_squadmate_challenge_grace() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+    let p_idx = s.player_idx().unwrap();
+
+    // 1. Alerting an enemy in one faction (ironcrown_garrison Skirmisher) must NOT block TalkTo
+    //    on an unrelated Unaware actor (Quartermaster Hark or Warlord Varek).
+    let skirm_idx = s.actors.iter().position(|a| a.role == "skirmisher").unwrap();
+    s.actors[skirm_idx].alert_state = AlertState::Alerted;
+    let varek_idx = s
+        .actors
+        .iter()
+        .position(|a| a.role == "dungeon_warlord")
+        .unwrap();
+    let varek_id = s.actors[varek_idx].id;
+    let varek_fp = s.actors[varek_idx].footprint;
+    s.actors[p_idx].footprint = Footprint::new(varek_fp.x, varek_fp.y + 5, 2, 2);
+    s.actors[p_idx].stealth_active = false;
+    s.recompute_fov();
+
+    let evs = step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: varek_id });
+    assert_eq!(
+        s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("varek_parley"),
+        "Unaware Warlord Varek must still allow parley even when another faction is Alerted; evs={evs:?}"
+    );
+
+    // 2. Non-parleyable Garrison Skirmisher defers to Ironcrown Captain's challenge grace
+    //    when an unstealthed, non-bloodstained envoy enters Garrison Hall.
+    let mut s2 = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+    let p2 = s2.player_idx().unwrap();
+    let sk2 = s2.actors.iter().position(|a| a.role == "skirmisher").unwrap();
+    let cap2 = s2
+        .actors
+        .iter()
+        .position(|a| a.role == "dungeon_captain")
+        .unwrap();
+    let cap_id = s2.actors[cap2].id;
+    // Place player in Garrison Hall right in front of Skirmisher & within range of Captain
+    s2.actors[sk2].footprint = Footprint::new(26, 27, 2, 2);
+    s2.actors[sk2].facing = (0, 1);
+    s2.actors[cap2].footprint = Footprint::new(28, 24, 2, 2);
+    s2.actors[cap2].facing = (0, 1);
+    s2.actors[p2].footprint = Footprint::new(26, 30, 2, 2);
+    s2.actors[p2].stealth_active = false;
+    s2.recompute_fov();
+
+    let wait_evs = step_action(&mut s2, &reg, PlayerAction::Wait);
+    assert_ne!(
+        s2.actors[sk2].alert_state,
+        AlertState::Alerted,
+        "Garrison Skirmisher must hold in challenge grace instead of immediately going Alerted; evs={wait_evs:?}"
+    );
+    assert!(
+        s2.actors[sk2].challenge_until_tick > s2.world_tick,
+        "Garrison Skirmisher must enter active challenge grace deferring to Captain"
+    );
+    step_action(&mut s2, &reg, PlayerAction::TalkTo { target_id: cap_id });
+    assert_eq!(
+        s2.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("cap_parley"),
+        "Ironcrown Captain must remain parleyable while squad holds in challenge grace"
+    );
+}
+
+fn find_free_2x2_near_with_los(state: &GameState, target: Footprint, max_dist: u32) -> Footprint {
+    let p_id = state.player().map(|p| p.id);
+    let mut best: Option<(u32, Footprint)> = None;
+    let r = (max_dist + 4) as i32;
+    for y in (target.y - r).max(0)..=(target.y + target.h as i32 + r).min(state.grid.height as i32 - 2) {
+        for x in (target.x - r).max(0)..=(target.x + target.w as i32 + r).min(state.grid.width as i32 - 2) {
+            let cand = Footprint::new(x, y, 2, 2);
+            let d = cand.edge_distance(target);
+            if d >= 1
+                && d <= max_dist
+                && !cand.overlaps(target)
+                && state.grid.can_place_footprint(cand)
+                && state.is_footprint_free(cand, p_id)
+                && rpg_core::fov::has_line_of_sight(&state.grid, cand, target)
+            {
+                if best.is_none_or(|(bd, _)| d < bd) {
+                    best = Some((d, cand));
+                }
+            }
+        }
+    }
+    best.expect("walkable 2x2 footprint with LOS near target").1
+}
+
+fn find_free_2x2_for_ground_item(state: &GameState, gx: i32, gy: i32) -> Footprint {
+    let p_id = state.player().map(|p| p.id);
+    let g_fp = Footprint::new(gx, gy, 1, 1);
+    for dy in -2..=2 {
+        for dx in -2..=2 {
+            let cand = Footprint::new(gx + dx, gy + dy, 2, 2);
+            if cand.edge_distance(g_fp) <= 1
+                && state.grid.can_place_footprint(cand)
+                && state.is_footprint_free(cand, p_id)
+            {
+                return cand;
+            }
+        }
+    }
+    panic!("walkable 2x2 footprint adjacent to ground item ({gx},{gy})");
+}
+
+#[test]
+fn watchman_bram_honest_greeting_and_off_axis_doorway_npc_yield() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+    let mut s = GameState::new_village_with_allocation(42, AbilityAllocation::new(4, 3, 3), &reg)
+        .unwrap();
+    let p_idx = s.player_idx().unwrap();
+    let watch_idx = s
+        .actors
+        .iter()
+        .position(|a| a.role == "npc_watchman")
+        .unwrap();
+    let watch_id = s.actors[watch_idx].id;
+    let watch_fp = s.actors[watch_idx].footprint;
+
+    // 1. Honest player talking to Watchman Bram must get watch_intro, NOT watch_settled_honest
+    s.actors[p_idx].footprint = find_free_2x2_near_with_los(&s, watch_fp, 2);
+    step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: watch_id });
+    assert_eq!(
+        s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("watch_intro"),
+        "Honest player with zero crime must get Watchman Bram's watch_intro greeting"
+    );
+    step_action(&mut s, &reg, PlayerAction::CloseDialogue);
+
+    // 2. Semantically locate an unlocked 2-wide village doorway, open it, place player 1 tile
+    //    off-axis on a clear side and Watchman Bram blocking the nudged lane: stepping toward
+    //    the doorway must auto-nudge into the doorway and yield Bram cleanly!
+    let mut tested_nudge = false;
+    let unlocked_ids: Vec<u32> = s
+        .doors
+        .values()
+        .filter(|d| !d.locked)
+        .map(|d| d.door_id)
+        .collect();
+    for did in unlocked_ids {
+        let mut dt = s.grid.door_tiles(did);
+        dt.sort();
+        if dt.len() != 2 {
+            continue;
+        }
+        let fps = s.living_footprints();
+        let _ = s.grid.toggle_linked_door(did, &fps);
+        let (x0, y0) = dt[0];
+        let (x1, y1) = dt[1];
+        let vertical = x0 == x1 && y1 == y0 + 1;
+        let horizontal = y0 == y1 && x1 == x0 + 1;
+        if vertical {
+            // Try stepping from East (+1) or West (-1) into doorway (x0, y0..=y0+1)
+            for &(side_dx, move_dx) in &[(1, -1), (-2, 1)] {
+                let expected_x = if move_dx < 0 { x0 } else { x0 - 1 };
+                for &(p_dy, w_dy) in &[(-1, 1), (1, -1)] {
+                    let p_fp = Footprint::new(x0 + side_dx, y0 + p_dy, 2, 2);
+                    let w_fp = Footprint::new(x0 + side_dx, y0 + w_dy, 2, 2);
+                    let dest_fp = Footprint::new(expected_x, y0, 2, 2);
+                    if !p_fp.overlaps(w_fp)
+                        && s.grid.can_place_footprint(p_fp)
+                        && s.grid.can_place_footprint(w_fp)
+                        && s.grid.can_place_footprint(dest_fp)
+                        && s.is_footprint_free(p_fp, Some(s.actors[p_idx].id))
+                        && s.is_footprint_free(w_fp, Some(watch_id))
+                        && !s.grid.can_place_footprint(p_fp.shifted(move_dx, 0))
+                    {
+                        s.actors[p_idx].footprint = p_fp;
+                        s.actors[watch_idx].footprint = w_fp;
+                        let evs = step_action(&mut s, &reg, PlayerAction::Move { dx: move_dx, dy: 0 });
+                        assert_eq!(
+                            s.actors[p_idx].footprint, dest_fp,
+                            "Off-axis vertical doorway Move must auto-nudge into {:?} and yield friendly NPC; evs={evs:?}",
+                            dest_fp
+                        );
+                        assert!(
+                            !s.actors[p_idx].footprint.overlaps(s.actors[watch_idx].footprint),
+                            "Yielded Watchman Bram must not overlap player footprint"
+                        );
+                        tested_nudge = true;
+                        break;
+                    }
+                }
+                if tested_nudge {
+                    break;
+                }
+            }
+        } else if horizontal {
+            for &(side_dy, move_dy) in &[(1, -1), (-2, 1)] {
+                let expected_y = if move_dy < 0 { y0 } else { y0 - 1 };
+                for &(p_dx, w_dx) in &[(-1, 1), (1, -1)] {
+                    let p_fp = Footprint::new(x0 + p_dx, y0 + side_dy, 2, 2);
+                    let w_fp = Footprint::new(x0 + w_dx, y0 + side_dy, 2, 2);
+                    let dest_fp = Footprint::new(x0, expected_y, 2, 2);
+                    if !p_fp.overlaps(w_fp)
+                        && s.grid.can_place_footprint(p_fp)
+                        && s.grid.can_place_footprint(w_fp)
+                        && s.grid.can_place_footprint(dest_fp)
+                        && s.is_footprint_free(p_fp, Some(s.actors[p_idx].id))
+                        && s.is_footprint_free(w_fp, Some(watch_id))
+                        && !s.grid.can_place_footprint(p_fp.shifted(0, move_dy))
+                    {
+                        s.actors[p_idx].footprint = p_fp;
+                        s.actors[watch_idx].footprint = w_fp;
+                        let evs = step_action(&mut s, &reg, PlayerAction::Move { dx: 0, dy: move_dy });
+                        assert_eq!(
+                            s.actors[p_idx].footprint, dest_fp,
+                            "Off-axis horizontal doorway Move must auto-nudge into {:?} and yield friendly NPC; evs={evs:?}",
+                            dest_fp
+                        );
+                        assert!(
+                            !s.actors[p_idx].footprint.overlaps(s.actors[watch_idx].footprint),
+                            "Yielded Watchman Bram must not overlap player footprint"
+                        );
+                        tested_nudge = true;
+                        break;
+                    }
+                }
+                if tested_nudge {
+                    break;
+                }
+            }
+        }
+        if tested_nudge {
+            break;
+        }
+    }
+    assert!(
+        tested_nudge,
+        "Expected at least one unlocked village doorway supporting off-axis auto-nudge yield test"
+    );
+}
+
+#[test]
+fn zone_exit_and_reentry_deescalates_aggro_and_clears_spawn() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+    let mut s = GameState::new_village_with_allocation(42, AbilityAllocation::new(0, 0, 10), &reg)
+        .unwrap();
+    let dungeon_spawn = (reg.dungeon.player_spawn[0], reg.dungeon.player_spawn[1]);
+    s.transition_to_zone(ZoneId::Dungeon, dungeon_spawn, &reg)
+        .unwrap();
+
+    // Pull a hostile Cloister Stalker directly onto the dungeon entrance spawn area and alert it
+    let stalker_idx = s
+        .actors
+        .iter()
+        .position(|a| a.role == "dungeon_patrol" && a.faction == "ironcrown_bailey")
+        .unwrap();
+    let stalker_id = s.actors[stalker_idx].id;
+    s.actors[stalker_idx].footprint = Footprint::new(dungeon_spawn.0, dungeon_spawn.1 - 1, 2, 2);
+    s.actors[stalker_idx].alert_state = AlertState::Alerted;
+
+    // Exit to Village via dynamic return portal target_spawn, rest, and re-enter Ironcrown Keep
+    let village_return = s
+        .portals
+        .iter()
+        .find(|p| p.target_zone == ZoneId::Village)
+        .map(|p| p.target_spawn)
+        .unwrap_or((0, 0));
+    s.transition_to_zone(ZoneId::Village, village_return, &reg)
+        .unwrap();
+    step_action(&mut s, &reg, PlayerAction::Rest);
+    s.transition_to_zone(ZoneId::Dungeon, dungeon_spawn, &reg)
+        .unwrap();
+
+    let stalker = s.actors.iter().find(|a| a.id == stalker_id).unwrap();
+    let spawn_fp = Footprint::new(dungeon_spawn.0, dungeon_spawn.1, 2, 2);
+    assert_eq!(
+        stalker.alert_state,
+        AlertState::Unaware,
+        "Leaving and returning to a cached zone must de-escalate Alerted enemies"
+    );
+    assert!(
+        stalker.footprint.edge_distance(spawn_fp) > 6,
+        "Spawn-camping hostile must be relocated back to patrol post (dist={})",
+        stalker.footprint.edge_distance(spawn_fp)
+    );
+    assert!(
+        !s.is_player_spotted(),
+        "Player must not be SPOTTED on re-entry into Ironcrown Keep"
+    );
+}
+
+#[test]
+fn corvus_heal_persists_after_boss_secret_and_emits_feedback() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("alloc_4_3_3"), &reg).unwrap();
+    let p_idx = s.player_idx().unwrap();
+    let h_idx = s
+        .actors
+        .iter()
+        .position(|a| a.role == "dungeon_hermit")
+        .unwrap();
+    let h_id = s.actors[h_idx].id;
+    let h_fp = s.actors[h_idx].footprint;
+    s.actors[p_idx].footprint = Footprint::new(h_fp.x, h_fp.y + 2, 2, 2);
+    s.actors[p_idx].hp = 40;
+
+    step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: h_id });
+    step_action(
+        &mut s,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "ask_boss_secret".into(),
+        },
+    );
+    assert!(s.world_flags.contains("learned_boss_secret"));
+
+    // Heal directly from hermit_secret node
+    let evs1 = step_action(
+        &mut s,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "hermit_heal".into(),
+        },
+    );
+    assert_eq!(s.actors[p_idx].hp, s.actors[p_idx].max_hp);
+    assert!(
+        evs1.iter()
+            .any(|e| matches!(e, GameEvent::Info { message, .. } if message.contains("Wounds tended"))),
+        "HealPlayer must emit an explicit Info feedback event; evs={evs1:?}"
+    );
+    step_action(&mut s, &reg, PlayerAction::CloseDialogue);
+
+    // Take damage again, re-talk to Corvus -> hermit_intro_learned still exposes hermit_heal
+    s.actors[p_idx].hp = 55;
+    step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: h_id });
+    assert_eq!(
+        s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("hermit_intro_learned")
+    );
+    let evs2 = step_action(
+        &mut s,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "hermit_heal".into(),
+        },
+    );
+    assert_eq!(
+        s.actors[p_idx].hp, s.actors[p_idx].max_hp,
+        "hermit_heal must remain available after learning boss secret; evs={evs2:?}"
+    );
+}
+
+#[test]
+fn returned_stolen_shop_item_restored_physically_to_rack() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+    let mut s = GameState::new_village_with_allocation(42, AbilityAllocation::new(5, 2, 3), &reg)
+        .unwrap();
+    let shop_id = s
+        .actors
+        .iter()
+        .find(|a| a.role == "npc_shopkeeper")
+        .unwrap()
+        .id;
+    let watch_id = s
+        .actors
+        .iter()
+        .find(|a| a.role == "npc_watchman")
+        .unwrap()
+        .id;
+    let reachable = rpg_core::village_bfs_reachable(
+        &s,
+        s.player().unwrap().footprint,
+        &std::collections::BTreeSet::new(),
+    );
+    let (ox, oy, stolen_id) = s
+        .ground_items
+        .iter()
+        .find(|g| {
+            g.item.owner_id == Some(shop_id)
+                && reachable.iter().any(|&(rx, ry)| {
+                    Footprint::new(rx, ry, 2, 2).edge_distance(Footprint::new(g.x, g.y, 1, 1)) <= 1
+                })
+        })
+        .map(|g| (g.x, g.y, g.item.instance_id))
+        .expect("reachable front display item");
+
+    s.actors[0].gold = 60;
+    s.actors[0].footprint = find_free_2x2_for_ground_item(&s, ox, oy);
+    step_action(
+        &mut s,
+        &reg,
+        PlayerAction::PickupItem {
+            instance_id: stolen_id,
+        },
+    );
+    assert!(s.world_flags.contains("village_crime_active"));
+
+    // Calling PickupItem again on an item already in pack gives clear possession message
+    let dup_evs = step_action(
+        &mut s,
+        &reg,
+        PlayerAction::PickupItem {
+            instance_id: stolen_id,
+        },
+    );
+    assert!(
+        dup_evs.iter().any(|e| matches!(
+            e,
+            GameEvent::Info { message, .. } if message.contains("already in your possession")
+        )),
+        "PickupItem on already-owned item must say already in possession; evs={dup_evs:?}"
+    );
+
+    // Move next to Watchman Bram and settle via restitution
+    let w_fp = s.actors.iter().find(|a| a.id == watch_id).unwrap().footprint;
+    s.actors[0].footprint = find_free_2x2_near_with_los(&s, w_fp, 2);
+    step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: watch_id });
+    step_action(
+        &mut s,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "watch_return_and_fine".into(),
+        },
+    );
+
+    assert!(
+        s.ground_items.iter().any(|g| {
+            g.item.instance_id == stolen_id
+                && g.item.owner_id == Some(shop_id)
+                && g.x == ox
+                && g.y == oy
+        }),
+        "Returned stolen display item must be physically placed back on rack ({ox}, {oy})"
+    );
+}
+
+#[test]
+fn ranged_move_never_bump_attacks_and_persuasion_telemetry_and_cleave_witness() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+
+    // 1. Wielding hunting_bow and moving into an adjacent hostile must NOT bump-attack
+    let mut s = GameState::new_dungeon_with_loadout(
+        42,
+        AbilityAllocation::new(0, 0, 10),
+        &["hunting_bow".into(), "rondel_dagger".into()],
+        &reg,
+    )
+    .unwrap();
+    let p_idx = s.player_idx().unwrap();
+    let e_idx = s
+        .actors
+        .iter()
+        .position(|a| a.role == "dungeon_sentry")
+        .unwrap();
+    let e_fp = s.actors[e_idx].footprint;
+    s.actors[p_idx].footprint = Footprint::new(e_fp.x - 2, e_fp.y, 2, 2);
+    let evs = step_action(&mut s, &reg, PlayerAction::Move { dx: 1, dy: 0 });
+    assert_eq!(
+        s.telemetry.attacks_made, 0,
+        "Move while wielding a ranged weapon must never bump-attack; evs={evs:?}"
+    );
+    assert!(
+        evs.iter()
+            .any(|e| matches!(e, GameEvent::Info { message, .. } if message.contains("ranged weapon"))),
+        "Blocked ranged Move must explain why; evs={evs:?}"
+    );
+
+    // 2. accept_max_bounty & watch_bluff_crime both increment persuasions_succeeded;
+    //    reeve_keep_intel exposes intel_discuss_terms back to intro
+    let mut sv = GameState::new_village_with_allocation(42, AbilityAllocation::new(0, 10, 0), &reg)
+        .unwrap();
+    let qg_id = sv
+        .actors
+        .iter()
+        .find(|a| a.role == "npc_quest_giver")
+        .unwrap()
+        .id;
+    let qg_fp = sv.actors.iter().find(|a| a.id == qg_id).unwrap().footprint;
+    sv.actors[0].footprint = find_free_2x2_near_with_los(&sv, qg_fp, 2);
+    step_action(&mut sv, &reg, PlayerAction::TalkTo { target_id: qg_id });
+    step_action(
+        &mut sv,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "intro_ask_transit".into(),
+        },
+    );
+    assert_eq!(
+        sv.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("reeve_keep_intel")
+    );
+    step_action(
+        &mut sv,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "intel_discuss_terms".into(),
+        },
+    );
+    assert_eq!(
+        sv.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("intro")
+    );
+    step_action(
+        &mut sv,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "accept_max_bounty".into(),
+        },
+    );
+    assert_eq!(
+        sv.telemetry.persuasions_succeeded, 1,
+        "accept_max_bounty must increment persuasions_succeeded"
+    );
+    step_action(&mut sv, &reg, PlayerAction::CloseDialogue);
+
+    // Trigger theft and bluff Watchman Bram -> persuasions_succeeded == 2
+    let shop_id = sv
+        .actors
+        .iter()
+        .find(|a| a.role == "npc_shopkeeper")
+        .unwrap()
+        .id;
+    let watch_id = sv
+        .actors
+        .iter()
+        .find(|a| a.role == "npc_watchman")
+        .unwrap()
+        .id;
+    let (ox, oy, sid) = sv
+        .ground_items
+        .iter()
+        .find(|g| g.item.owner_id == Some(shop_id) && g.y >= 9)
+        .map(|g| (g.x, g.y, g.item.instance_id))
+        .unwrap();
+    sv.actors[0].footprint = Footprint::new(ox, oy, 2, 2);
+    step_action(
+        &mut sv,
+        &reg,
+        PlayerAction::PickupItem { instance_id: sid },
+    );
+    let w_fp = sv
+        .actors
+        .iter()
+        .find(|a| a.id == watch_id)
+        .unwrap()
+        .footprint;
+    sv.actors[0].footprint = Footprint::new(w_fp.x - 2, w_fp.y, 2, 2);
+    step_action(&mut sv, &reg, PlayerAction::TalkTo { target_id: watch_id });
+    step_action(
+        &mut sv,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "watch_bluff_crime".into(),
+        },
+    );
+    assert_eq!(
+        sv.telemetry.persuasions_succeeded, 2,
+        "watch_bluff_crime must increment persuasions_succeeded"
+    );
+
+    // 3. Already-Alerted enemy must NOT fire a duplicate PlayerSpotted when an adjacent foe dies in a cleave
+    let mut sc = GameState::new_dungeon_with_loadout(
+        42,
+        AbilityAllocation::new(10, 0, 0),
+        &["battle_axe".into()],
+        &reg,
+    )
+    .unwrap();
+    let sentry_idx = sc
+        .actors
+        .iter()
+        .position(|a| a.role == "dungeon_sentry")
+        .unwrap();
+    let skirm_idx = sc
+        .actors
+        .iter()
+        .position(|a| a.role == "skirmisher")
+        .unwrap();
+    sc.actors[0].footprint = Footprint::new(26, 37, 2, 2);
+    sc.actors[sentry_idx].footprint = Footprint::new(28, 37, 2, 2);
+    sc.actors[sentry_idx].hp = 1;
+    sc.actors[sentry_idx].alert_state = AlertState::Alerted;
+    sc.actors[skirm_idx].footprint = Footprint::new(28, 39, 2, 2);
+    sc.actors[skirm_idx].hp = 1;
+    sc.actors[skirm_idx].alert_state = AlertState::Alerted;
+    sc.actors[skirm_idx].facing = (-1, 0);
+    let target_id = sc.actors[sentry_idx].id;
+    let spotted_before = sc.telemetry.times_spotted;
+    let cleave_evs = step_action(&mut sc, &reg, PlayerAction::Attack { target_id });
+    assert!(
+        !cleave_evs
+            .iter()
+            .any(|e| matches!(e, GameEvent::PlayerSpotted { .. })),
+        "Already-alerted / same-cleave enemies must never trigger duplicate PlayerSpotted; evs={cleave_evs:?}"
+    );
+    assert_eq!(sc.telemetry.times_spotted, spotted_before);
+}
+
+#[test]
+fn rest_full_stamina_message_and_enemy_perception_shadow_parity() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
+    // Safe Antechamber at full HP & full stamina -> message must NOT falsely say "stamina restored"
+    s.actors[0].footprint = Footprint::new(28, 50, 2, 2);
+    s.actors[0].hp = s.actors[0].max_hp;
+    s.actors[0].stamina = s.actors[0].max_stamina;
+    let rest_evs = step_action(&mut s, &reg, PlayerAction::Rest);
+    let info_msg = rest_evs
+        .iter()
+        .find_map(|e| match e {
+            GameEvent::Info { message, .. } => Some(message.as_str()),
+            _ => None,
+        })
+        .expect("Full-HP Rest must emit Info");
+    assert!(
+        info_msg.contains("full stamina") && !info_msg.contains("stamina restored"),
+        "Full-stamina Rest should not falsely claim stamina restored; got '{info_msg}'"
+    );
+
+    // Shadow parity: when SPOTTED in a shadow tile, EnemyPerceptionEvaluated.player_in_shadow
+    // must match state.is_player_in_shadow() (false)
+    let mut sp = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
+    sp.actors[0].footprint = Footprint::new(17, 37, 2, 2);
+    let sentry_idx = sp
+        .actors
+        .iter()
+        .position(|a| a.role == "dungeon_sentry")
+        .unwrap();
+    sp.actors[sentry_idx].alert_state = AlertState::Alerted;
+    assert!(!sp.is_player_in_shadow());
+    let wait_evs = step_action(&mut sp, &reg, PlayerAction::Wait);
+    for ev in &wait_evs {
+        if let GameEvent::EnemyPerceptionEvaluated {
+            player_in_shadow, ..
+        } = ev
+        {
+            assert!(
+                !player_in_shadow,
+                "EnemyPerceptionEvaluated.player_in_shadow must match state.is_player_in_shadow() == false when SPOTTED"
+            );
+        }
+    }
+}
+
+#[test]
+fn varek_turns_to_face_rear_attacker_on_telegraph_windup() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+    let mut s = GameState::new_dungeon_with_loadout(
+        42,
+        AbilityAllocation::new(2, 0, 8),
+        &["rondel_dagger".into()],
+        &reg,
+    )
+    .unwrap();
+    let p_idx = s.player_idx().unwrap();
+    let v_idx = s
+        .actors
+        .iter()
+        .position(|a| a.role == "dungeon_warlord")
+        .unwrap();
+    let v_id = s.actors[v_idx].id;
+    let v_fp = s.actors[v_idx].footprint;
+    assert_eq!(s.actors[v_idx].facing, (0, 1), "Varek starts facing south");
+
+    // Sneak directly behind Varek (north of him) and land a rear backstab
+    s.actors[p_idx].footprint = Footprint::new(v_fp.x + 1, v_fp.y - 2, 2, 2);
+    s.actors[p_idx].stealth_active = true;
+    s.recompute_fov();
+    let atk_evs = step_action(&mut s, &reg, PlayerAction::Attack { target_id: v_id });
+    assert_eq!(s.telemetry.backstabs_landed, 1, "Initial rear dagger hit must backstab; evs={atk_evs:?}");
+
+    // Wait until Varek winds up his Greatclub Sweep — his facing must turn north toward the player
+    let mut wound_up = false;
+    for _ in 0..8 {
+        step_action(&mut s, &reg, PlayerAction::Wait);
+        let v = s.actors.iter().find(|a| a.id == v_id).unwrap();
+        if v.telegraph.is_some() {
+            assert_eq!(
+                v.facing.1, -1,
+                "Varek must turn north to face rear attacker when winding up sweep, got facing={:?}",
+                v.facing
+            );
+            wound_up = true;
+            break;
+        }
+    }
+    assert!(wound_up, "Varek should initiate his Greatclub Sweep windup");
+}
+
+#[test]
+fn unaware_captain_stays_parleyable_and_cooled_guard_reissues_challenge_grace() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+    let p_idx = s.player_idx().unwrap();
+    let sk_idx = s.actors.iter().position(|a| a.role == "skirmisher").unwrap();
+    let cap_idx = s
+        .actors
+        .iter()
+        .position(|a| a.role == "dungeon_captain")
+        .unwrap();
+    let cap_id = s.actors[cap_idx].id;
+
+    // 1. Even if Bandit Skirmisher #9 (same faction) is Alerted elsewhere, an Unaware Captain
+    //    is NOT in active combat and accepts TalkTo cleanly.
+    s.actors[sk_idx].alert_state = AlertState::Alerted;
+    s.actors[cap_idx].alert_state = AlertState::Unaware;
+    s.actors[cap_idx].challenge_until_tick = 0;
+    assert!(
+        !s.is_actor_in_active_combat(&s.actors[cap_idx]),
+        "Unaware Captain must not report active combat while squadmate is Alerted"
+    );
+    let cap_fp = s.actors[cap_idx].footprint;
+    s.actors[p_idx].footprint = Footprint::new(cap_fp.x, cap_fp.y + 3, 2, 2);
+    s.actors[p_idx].stealth_active = false;
+    s.recompute_fov();
+    step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: cap_id });
+    assert_eq!(
+        s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("cap_parley"),
+        "Unaware Captain must accept TalkTo"
+    );
+
+    // 2. When a previously-challenged guard cools down to patrol (e.g. closed door breaks LOS),
+    //    challenged_player resets so re-entering LOS grants a fresh challenge grace window.
+    let mut s2 = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+    let sen_idx = s2
+        .actors
+        .iter()
+        .position(|a| a.role == "dungeon_sentry")
+        .unwrap();
+    let sen_id = s2.actors[sen_idx].id;
+    let sen_fp = s2.actors[sen_idx].footprint;
+    // Simulate Sentry previously alerted & challenged, now Suspicious with unreachable target behind closed Door #1
+    s2.actors[sen_idx].challenged_player = true;
+    s2.actors[sen_idx].challenge_until_tick = 0;
+    s2.actors[sen_idx].alert_state = AlertState::Suspicious;
+    s2.actors[sen_idx].suspicious_target = Some((28, 50)); // behind closed Door #1
+    s2.actors[0].footprint = Footprint::new(28, 50, 2, 2);
+    s2.recompute_fov();
+    // Wait a couple turns so Sentry gives up search and calls reset_actor_to_patrol
+    for _ in 0..4 {
+        step_action(&mut s2, &reg, PlayerAction::Wait);
+    }
+    let sen_cooled = s2.actors.iter().find(|a| a.id == sen_id).unwrap();
+    assert_eq!(sen_cooled.alert_state, AlertState::Unaware);
+    assert!(
+        !sen_cooled.challenged_player,
+        "reset_actor_to_patrol must clear challenged_player on cooldown"
+    );
+
+    // Now open Door #1 and step into Sentry's LOS -> must hail with challenge grace, NOT instant Alerted
+    let fps = s2.living_footprints();
+    let _ = s2.grid.toggle_linked_door(1, &fps);
+    s2.actors[sen_idx].facing = (0, 1);
+    s2.actors[0].footprint = Footprint::new(sen_fp.x, sen_fp.y + 4, 2, 2);
+    s2.actors[0].stealth_active = false;
+    s2.recompute_fov();
+    step_action(&mut s2, &reg, PlayerAction::Wait);
+    let sen_reseen = s2.actors.iter().find(|a| a.id == sen_id).unwrap();
+    assert_eq!(
+        sen_reseen.alert_state,
+        AlertState::Suspicious,
+        "Cooled-down guard re-seeing non-bloodstained Envoy must hail (Suspicious), not instant Alerted"
+    );
+    assert!(
+        sen_reseen.challenge_until_tick > s2.world_tick,
+        "Cooled-down guard must re-open challenge grace window"
+    );
+}
+
+#[test]
+fn village_heavy_armour_footsteps_do_not_alert_friendly_npcs_and_merchant_stays_at_post() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+    let mut s = GameState::new_village_with_allocation(42, AbilityAllocation::new(8, 2, 0), &reg)
+        .unwrap();
+    let shop_idx = s.actors.iter().position(|a| a.is_merchant).unwrap();
+    let shop_id = s.actors[shop_idx].id;
+    let shop_start = (s.actors[shop_idx].footprint.x, s.actors[shop_idx].footprint.y);
+    let watch_idx = s
+        .actors
+        .iter()
+        .position(|a| a.role == "npc_watchman")
+        .unwrap();
+    let watch_id = s.actors[watch_idx].id;
+
+    // Walk inside the Smithy front room wearing heavy STR-8 armour (high footstep noise)
+    let shop_fp = s.actors[shop_idx].footprint;
+    let start_near_shop = find_free_2x2_near_with_los(&s, shop_fp, 2);
+    s.actors[0].footprint = start_near_shop;
+    s.recompute_fov();
+    let step_dir = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+        .into_iter()
+        .find(|&(dx, dy)| {
+            let next = start_near_shop.shifted(dx, dy);
+            s.grid.can_place_footprint(next) && s.is_footprint_free(next, Some(s.actors[0].id))
+        })
+        .unwrap_or((0, 0));
+    if step_dir != (0, 0) {
+        step_action(&mut s, &reg, PlayerAction::Move { dx: step_dir.0, dy: step_dir.1 });
+        step_action(&mut s, &reg, PlayerAction::Move { dx: -step_dir.0, dy: -step_dir.1 });
+        step_action(&mut s, &reg, PlayerAction::Move { dx: step_dir.0, dy: step_dir.1 });
+    }
+    let shop = s.actors.iter().find(|a| a.id == shop_id).unwrap();
+    let watch = s.actors.iter().find(|a| a.id == watch_id).unwrap();
+    assert_eq!(
+        shop.alert_state,
+        AlertState::Unaware,
+        "Lawful heavy-armour footsteps must not turn Greta the Smith Suspicious"
+    );
+    assert_eq!(
+        (shop.footprint.x, shop.footprint.y),
+        shop_start,
+        "Greta the Smith must stay behind her counter"
+    );
+    assert_eq!(
+        watch.alert_state,
+        AlertState::Unaware,
+        "Lawful heavy-armour footsteps must not turn Watchman Bram Suspicious"
+    );
+
+    // Even if a loud disturbance occurs near her shop, stationary merchant scans in place without leaving her counter
+    let mut evs = Vec::new();
+    let noise_fp = Footprint::new(shop_start.0, shop_start.1, 1, 1);
+    rpg_core::game::emit_noise_with_volume(&mut s, noise_fp, 12, 95, &mut evs);
+    for _ in 0..6 {
+        step_action(&mut s, &reg, PlayerAction::Wait);
+    }
+    let shop_after = s.actors.iter().find(|a| a.id == shop_id).unwrap();
+    assert_eq!(
+        (shop_after.footprint.x, shop_after.footprint.y),
+        shop_start,
+        "Stationary merchant must remain anchored at her shop counter even after hearing a disturbance"
     );
 }

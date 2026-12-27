@@ -22,6 +22,7 @@ fn main() {
         ("combat", "combat.toml"),
         ("worldgen", "worldgen.toml"),
         ("dungeon", "dungeon.toml"),
+        ("village_gen", "village_gen.toml"),
     ];
 
     let mut out = String::new();

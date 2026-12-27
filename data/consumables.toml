@@ -12,6 +12,7 @@ loot_tier = 1
 silhouette = "bandage"
 grid_w = 1
 grid_h = 1
+base_value = 10
 
 [[consumables]]
 id = "apothecary_tonic"
@@ -27,3 +28,4 @@ loot_tier = 2
 silhouette = "tonic"
 grid_w = 1
 grid_h = 1
+base_value = 20

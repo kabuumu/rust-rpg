@@ -8,11 +8,13 @@ use rpg_core::items::{
 };
 use rpg_core::model_schema::DungeonPropPlacement;
 use rpg_core::{
-    can_backstab_target, compute_enemy_hearing_range, compute_enemy_vision_cone_with_props,
-    preview_action, state_hash, AbilityAllocation, AccessoryKind, ActionPreview, AlertState,
-    ContentRegistry, DeathInfo, DerivedAbilityStats, Disposition, DoorState, GameEvent, GameState,
-    InitiativeEntry, PaperdollSlot, PlayerAction, PlaythroughTelemetry, QuestObjective,
-    QuestStatus, SiteKind, VictorySummary, ZoneId, ZonePortal,
+    can_backstab_target, cha_buy_pct, cha_sell_pct, compute_buy_price,
+    compute_enemy_hearing_range, compute_enemy_vision_cone_with_props, compute_sell_price,
+    merchant_catalog_items, preview_action, state_hash, AbilityAllocation, AccessoryKind,
+    ActionPreview, AlertState, ContentRegistry, DeathInfo, DerivedAbilityStats, DialogueEffect,
+    Disposition, DoorState, GameEvent, GameState, InitiativeEntry, PaperdollSlot, PlayerAction,
+    PlaythroughTelemetry, QuestObjective, QuestStatus, SiteKind, SkillKind, VictorySummary,
+    ZoneId, ZonePortal, VILLAGE_HEALER_BASE_COST,
 };
 use serde::Serialize;
 
@@ -77,6 +79,20 @@ pub struct ItemView {
     pub pierce_res: Option<f32>,
     pub blunt_res: Option<f32>,
     pub coverage: Option<u32>,
+    pub base_value: u32,
+    pub buy_price: u32,
+    pub sell_price: u32,
+    pub min_strength: u8,
+    pub owner_id: Option<u64>,
+}
+
+#[derive(Serialize)]
+pub struct ShopItemView {
+    pub item: ItemView,
+    pub base_value: u32,
+    pub buy_price: u32,
+    pub is_physical: bool,
+    pub min_strength: u8,
 }
 
 #[derive(Serialize)]
@@ -166,6 +182,11 @@ pub struct ActorView {
     pub max_hp: i32,
     pub stamina: i32,
     pub max_stamina: i32,
+    pub gold: u32,
+    pub raw_strength: u8,
+    pub is_merchant: bool,
+    pub service_revoked: bool,
+    pub shop_items: Vec<ShopItemView>,
     pub stance_id: String,
     pub stance_name: String,
     pub stance_pose: String,
@@ -277,6 +298,7 @@ pub struct DialogueChoiceView {
     pub skill_check_label: Option<String>,
     pub will_succeed: Option<bool>,
     pub fail_consequence: Option<String>,
+    pub gold_cost: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -364,6 +386,11 @@ pub struct GameView {
     pub state_hash: String,
     pub player_alive: bool,
     pub zone_id: String,
+    pub run_origin: String,
+    pub player_gold: u32,
+    pub player_buy_pct: u32,
+    pub player_sell_pct: u32,
+    pub healer_cost: u32,
     pub is_outdoor: bool,
     pub width: u32,
     pub height: u32,
@@ -406,7 +433,7 @@ pub struct GameView {
     pub block_preview: Option<ActionPreview>,
 }
 
-fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry) -> ItemView {
+fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry, player_persuasion: u32) -> ItemView {
     let mat = reg.materials.get(&inst.material_id);
     let mat_name = mat
         .map(|m| m.name.clone())
@@ -422,6 +449,11 @@ fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry) -> ItemView {
     let icon_model_id = inst.icon_model_id(reg);
     let allowed_slots =
         Equipment::allowed_slots_for_item(inst, &HitZone::ALL, &EquipSocket::ALL, reg);
+    let base_value = inst.base_value(reg);
+    let buy_price = compute_buy_price(base_value, player_persuasion);
+    let sell_price = compute_sell_price(base_value, player_persuasion);
+    let min_strength = inst.min_strength(reg);
+    let owner_id = inst.owner_id;
 
     match &inst.kind {
         ItemKind::Weapon(id) => {
@@ -471,6 +503,11 @@ fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry) -> ItemView {
                 pierce_res: None,
                 blunt_res: None,
                 coverage: None,
+                base_value,
+                buy_price,
+                sell_price,
+                min_strength,
+                owner_id,
             }
         }
         ItemKind::Armour(id) => {
@@ -527,6 +564,11 @@ fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry) -> ItemView {
                 blunt_res: def
                     .map(|d| ((d.base_blunt_res * blunt_mult * df) * 10.0).round() / 10.0),
                 coverage: def.map(|d| (d.coverage * 100.0).round() as u32),
+                base_value,
+                buy_price,
+                sell_price,
+                min_strength,
+                owner_id,
             }
         }
         ItemKind::Accessory(id) => {
@@ -576,6 +618,11 @@ fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry) -> ItemView {
                 pierce_res: None,
                 blunt_res: None,
                 coverage: None,
+                base_value,
+                buy_price,
+                sell_price,
+                min_strength,
+                owner_id,
             }
         }
         ItemKind::Consumable(id) => {
@@ -625,6 +672,11 @@ fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry) -> ItemView {
                 pierce_res: None,
                 blunt_res: None,
                 coverage: None,
+                base_value,
+                buy_price,
+                sell_price,
+                min_strength,
+                owner_id,
             }
         }
         ItemKind::Ammo(id) => {
@@ -674,6 +726,11 @@ fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry) -> ItemView {
                 pierce_res: None,
                 blunt_res: None,
                 coverage: None,
+                base_value,
+                buy_price,
+                sell_price,
+                min_strength,
+                owner_id,
             }
         }
     }
@@ -776,10 +833,16 @@ pub fn build_game_view(
 
     let player_ref = state.player();
     let player_fp = player_ref.map(|p| p.footprint);
+    let player_persuasion = player_ref
+        .map(|p| p.skill_value(SkillKind::Persuasion, reg))
+        .unwrap_or(2);
+    let player_gold = player_ref.map(|p| p.gold).unwrap_or(0);
+    let player_buy_pct = cha_buy_pct(player_persuasion);
+    let player_sell_pct = cha_sell_pct(player_persuasion);
+    let healer_cost = compute_buy_price(VILLAGE_HEALER_BASE_COST, player_persuasion);
     let player_sneaking = player_ref.is_some_and(|p| p.stealth_active);
     let any_alerted = state.is_player_spotted();
-    let player_in_shadow = !any_alerted
-        && player_ref.is_some_and(|p| state.is_footprint_in_shadow(p.footprint));
+    let player_in_shadow = state.is_player_in_shadow();
     let player_eff_stealth_lit = player_ref
         .map(|p| p.raw_stealth_lit(reg))
         .unwrap_or(0);
@@ -789,11 +852,12 @@ pub fn build_game_view(
     let any_suspicious = state.actors.iter().any(|a| {
         !a.is_player
             && a.is_alive()
-            && a.disposition == Disposition::Hostile
+            && (a.disposition == Disposition::Hostile
+                || (state.zone_id == ZoneId::Village && a.watches_property))
             && a.alert_state == AlertState::Suspicious
             && state.is_footprint_visible(a.footprint)
     });
-    let stealth_status = if state.zone_id != ZoneId::Dungeon {
+    let stealth_status = if !matches!(state.zone_id, ZoneId::Dungeon | ZoneId::Village) {
         "OFF".to_string()
     } else if any_alerted {
         "SPOTTED".to_string()
@@ -806,9 +870,23 @@ pub fn build_game_view(
     } else {
         "OFF".to_string()
     };
+    let active_dlg_npc = state.active_dialogue.as_ref().map(|d| d.npc_id);
+    let killer_id = player_ref
+        .and_then(|p| p.death_info.as_ref())
+        .and_then(|d| d.attacker_id);
     let actors = state
         .actors
         .iter()
+        .filter(|a| {
+            a.is_player
+                || Some(a.id) == active_dlg_npc
+                || Some(a.id) == killer_id
+                || if a.is_alive() {
+                    state.is_footprint_visible(a.footprint)
+                } else {
+                    state.is_footprint_explored_or_visible(a.footprint)
+                }
+        })
         .map(|a| {
             let zone_summaries = HitZone::ALL
                 .iter()
@@ -828,44 +906,52 @@ pub fn build_game_view(
                 .collect();
 
             let eq = EquipmentView {
-                main_hand: a.equipment.main_hand.as_ref().map(|i| item_to_view(i, reg)),
-                off_hand: a.equipment.off_hand.as_ref().map(|i| item_to_view(i, reg)),
+                main_hand: a
+                    .equipment
+                    .main_hand
+                    .as_ref()
+                    .map(|i| item_to_view(i, reg, player_persuasion)),
+                off_hand: a
+                    .equipment
+                    .off_hand
+                    .as_ref()
+                    .map(|i| item_to_view(i, reg, player_persuasion)),
                 armour_pieces: a
                     .equipment
                     .armour
                     .values()
-                    .map(|i| item_to_view(i, reg))
+                    .map(|i| item_to_view(i, reg, player_persuasion))
                     .collect(),
                 cloak: a
                     .equipment
                     .accessories
                     .get(&AccessorySlot::Cloak)
-                    .map(|i| item_to_view(i, reg)),
+                    .map(|i| item_to_view(i, reg, player_persuasion)),
                 neck: a
                     .equipment
                     .accessories
                     .get(&AccessorySlot::Neck)
-                    .map(|i| item_to_view(i, reg)),
+                    .map(|i| item_to_view(i, reg, player_persuasion)),
                 belt: a
                     .equipment
                     .accessories
                     .get(&AccessorySlot::Belt)
-                    .map(|i| item_to_view(i, reg)),
+                    .map(|i| item_to_view(i, reg, player_persuasion)),
                 ring_left: a
                     .equipment
                     .accessories
                     .get(&AccessorySlot::RingLeft)
-                    .map(|i| item_to_view(i, reg)),
+                    .map(|i| item_to_view(i, reg, player_persuasion)),
                 ring_right: a
                     .equipment
                     .accessories
                     .get(&AccessorySlot::RingRight)
-                    .map(|i| item_to_view(i, reg)),
+                    .map(|i| item_to_view(i, reg, player_persuasion)),
                 focus: a
                     .equipment
                     .accessories
                     .get(&AccessorySlot::Focus)
-                    .map(|i| item_to_view(i, reg)),
+                    .map(|i| item_to_view(i, reg, player_persuasion)),
                 zone_summaries,
                 accessory_totals: a.equipment.accessory_totals(reg),
                 speed_penalty: a.equipment.speed_penalty(reg),
@@ -934,7 +1020,7 @@ pub fn build_game_view(
             };
 
             let light_level = if a.is_player {
-                if state.zone_id == ZoneId::Dungeon && player_in_shadow {
+                if matches!(state.zone_id, ZoneId::Dungeon | ZoneId::Village) && player_in_shadow {
                     0.35
                 } else {
                     1.0
@@ -1040,6 +1126,32 @@ pub fn build_game_view(
                 None
             };
 
+            let shop_items: Vec<ShopItemView> = if a.is_merchant {
+                merchant_catalog_items(state, a.id)
+                    .into_iter()
+                    .map(|(it, is_physical)| {
+                        let base_value = it.base_value(reg);
+                        let buy_price = compute_buy_price(base_value, player_persuasion);
+                        let min_strength = it.min_strength(reg);
+                        ShopItemView {
+                            item: item_to_view(it, reg, player_persuasion),
+                            base_value,
+                            buy_price,
+                            is_physical,
+                            min_strength,
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let show_stealth_overlays = matches!(state.zone_id, ZoneId::Dungeon | ZoneId::Village)
+                && !a.is_player
+                && a.is_alive()
+                && (a.disposition == Disposition::Hostile
+                    || (state.zone_id == ZoneId::Village && a.watches_property))
+                && state.is_footprint_visible(a.footprint);
+
             ActorView {
                 id: a.id,
                 name: a.name.clone(),
@@ -1054,22 +1166,18 @@ pub fn build_game_view(
                     && a.dialogue_id.is_some()
                     && ((a.disposition == Disposition::Pacified
                         && state.actor_has_unconsumed_dialogue(a, reg))
-                        || (a.is_friendly_npc() && a.disposition != Disposition::Hostile)
+                        || matches!(a.disposition, Disposition::Friendly | Disposition::Neutral)
+                        || (state.zone_id == ZoneId::Village
+                            && a.role == "npc_watchman"
+                            && state.world_flags.contains("village_crime_active")
+                            && !state.world_flags.contains("village_crime_unforgivable"))
                         || (a.disposition == Disposition::Hostile
-                            && a.alert_state != AlertState::Alerted
-                            && a.telegraph.is_none()
-                            && a.pending_attack.is_none()
-                            && !any_alerted
+                            && !state.is_actor_in_active_combat(a)
                             && !state.world_flags.contains("bloodstained"))),
                 backstab_eligible: !a.is_player
                     && player_ref.is_some_and(|p| can_backstab_target(p, a, reg)),
                 challenged_player: a.challenged_player,
-                patrol_waypoints: if state.zone_id == ZoneId::Dungeon
-                    && !a.is_player
-                    && a.is_alive()
-                    && a.disposition == Disposition::Hostile
-                    && state.is_footprint_visible(a.footprint)
-                {
+                patrol_waypoints: if show_stealth_overlays {
                     a.patrol_waypoints.clone()
                 } else {
                     Vec::new()
@@ -1077,12 +1185,7 @@ pub fn build_game_view(
                 disposition: format!("{:?}", a.disposition),
                 alert_state: format!("{:?}", a.alert_state),
                 stealth_active: a.stealth_active,
-                vision_cone_tiles: if state.zone_id == ZoneId::Dungeon
-                    && !a.is_player
-                    && a.is_alive()
-                    && a.disposition == Disposition::Hostile
-                    && state.is_footprint_visible(a.footprint)
-                {
+                vision_cone_tiles: if show_stealth_overlays {
                     compute_enemy_vision_cone_with_props(
                         &state.grid,
                         &state.props,
@@ -1093,12 +1196,7 @@ pub fn build_game_view(
                 } else {
                     Vec::new()
                 },
-                hearing_range_tiles: if state.zone_id == ZoneId::Dungeon
-                    && !a.is_player
-                    && a.is_alive()
-                    && a.disposition == Disposition::Hostile
-                    && a.alert_state == AlertState::Unaware
-                    && state.is_footprint_visible(a.footprint)
+                hearing_range_tiles: if show_stealth_overlays && a.alert_state == AlertState::Unaware
                 {
                     compute_enemy_hearing_range(&state.grid, a)
                 } else {
@@ -1116,6 +1214,11 @@ pub fn build_game_view(
                 max_hp: a.max_hp,
                 stamina: a.stamina,
                 max_stamina: a.max_stamina,
+                gold: a.gold,
+                raw_strength: a.raw_strength,
+                is_merchant: a.is_merchant,
+                service_revoked: a.service_revoked,
+                shop_items,
                 stance_id: a.stance_id.clone(),
                 stance_name,
                 stance_pose,
@@ -1188,7 +1291,7 @@ pub fn build_game_view(
                 inventory: a
                     .inventory
                     .iter_items()
-                    .map(|i| item_to_view(i, reg))
+                    .map(|i| item_to_view(i, reg, player_persuasion))
                     .collect(),
                 inventory_grid: InventoryGridView {
                     width: a.inventory.width,
@@ -1202,7 +1305,7 @@ pub fn build_game_view(
                             y: p.y,
                             w: p.w,
                             h: p.h,
-                            item: item_to_view(&p.item, reg),
+                            item: item_to_view(&p.item, reg, player_persuasion),
                         })
                         .collect(),
                 },
@@ -1215,19 +1318,27 @@ pub fn build_game_view(
         })
         .collect();
 
+    let tile_exp_or_vis = |x: i32, y: i32| -> bool {
+        state
+            .grid
+            .idx(x, y)
+            .is_some_and(|i| state.visible[i] || state.explored[i])
+    };
     let ground_items = state
         .ground_items
         .iter()
+        .filter(|g| tile_exp_or_vis(g.x, g.y))
         .map(|g| GroundItemView {
             x: g.x,
             y: g.y,
-            item: item_to_view(&g.item, reg),
+            item: item_to_view(&g.item, reg, player_persuasion),
         })
         .collect();
 
     let decals = state
         .decals
         .iter()
+        .filter(|(&(x, y), _)| tile_exp_or_vis(x, y))
         .map(|(&(x, y), &kind)| DecalView {
             x,
             y,
@@ -1235,9 +1346,50 @@ pub fn build_game_view(
         })
         .collect();
 
+    let mut seen_buildings = std::collections::BTreeSet::new();
+    for (idx, bid_opt) in state.grid.building_ids.iter().enumerate() {
+        if let Some(bid) = bid_opt {
+            if state.visible.get(idx).copied().unwrap_or(false)
+                || state.explored.get(idx).copied().unwrap_or(false)
+            {
+                seen_buildings.insert(*bid);
+            }
+        }
+    }
+    let props: Vec<_> = state
+        .props
+        .iter()
+        .filter(|pr| {
+            if pr.cutaway_role.as_deref() == Some("roof") {
+                pr.building_id
+                    .is_some_and(|bid| seen_buildings.contains(&bid))
+            } else {
+                tile_exp_or_vis(pr.x, pr.y)
+            }
+        })
+        .cloned()
+        .collect();
+
+    let shadow_tiles: Vec<bool> = state
+        .effective_shadow_tiles()
+        .into_iter()
+        .enumerate()
+        .map(|(idx, s)| {
+            s && (state.visible.get(idx).copied().unwrap_or(false)
+                || state.explored.get(idx).copied().unwrap_or(false))
+        })
+        .collect();
+
     let initiative_queue = state.initiative_queue(reg, 10);
 
     let zone_id = match state.zone_id {
+        ZoneId::Village => "Village".to_string(),
+        ZoneId::Keep => "Keep".to_string(),
+        ZoneId::Frontier => "Frontier".to_string(),
+        ZoneId::World => "World".to_string(),
+        ZoneId::Dungeon => "Dungeon".to_string(),
+    };
+    let run_origin = match state.run_origin {
         ZoneId::Village => "Village".to_string(),
         ZoneId::Keep => "Keep".to_string(),
         ZoneId::Frontier => "Frontier".to_string(),
@@ -1281,15 +1433,43 @@ pub fn build_game_view(
                             None
                         };
                         (Some(lbl), Some(ok), fail_c)
+                    } else if let Some(rpg_core::DialogueCondition::SkillAtLeast { skill, min }) =
+                        ch.condition
+                    {
+                        let p_val = state
+                            .player()
+                            .map(|p| p.skill_value(skill, reg))
+                            .unwrap_or(0);
+                        let ok = p_val >= min;
+                        let sk_name = format!("{skill:?}").to_ascii_uppercase();
+                        let status = if ok { "PASS" } else { "FAIL" };
+                        let lbl = format!("{sk_name} {p_val}/{min} {status}");
+                        (Some(lbl), Some(ok), None)
                     } else {
                         (None, None, None)
                     };
+                let gold_cost = match &ch.effect {
+                    Some(DialogueEffect::PaidHeal { base_cost, .. }) => {
+                        Some(compute_buy_price(*base_cost, player_persuasion))
+                    }
+                    Some(DialogueEffect::SettleVillageCrime {
+                        return_goods,
+                        min_fine,
+                        ..
+                    }) if *min_fine > 0 => Some(if *return_goods {
+                        *min_fine
+                    } else {
+                        state.village_bounty_gold.max(*min_fine)
+                    }),
+                    _ => None,
+                };
                 DialogueChoiceView {
                     id: ch.id.clone(),
                     label: ch.label.clone(),
                     skill_check_label,
                     will_succeed,
                     fail_consequence,
+                    gold_cost,
                 }
             })
             .collect();
@@ -1451,6 +1631,11 @@ pub fn build_game_view(
         state_hash: format!("{:016x}", state_hash(state)),
         player_alive: state.player().is_some_and(|p| p.is_alive()),
         zone_id,
+        run_origin,
+        player_gold,
+        player_buy_pct,
+        player_sell_pct,
+        healer_cost,
         is_outdoor: state.is_outdoor,
         width: state.grid.width,
         height: state.grid.height,
@@ -1461,14 +1646,14 @@ pub fn build_game_view(
         static_meshes,
         visible: state.visible.clone(),
         explored: state.explored.clone(),
-        shadow_tiles: state.grid.shadow_tiles.clone(),
+        shadow_tiles,
         stealth_status,
         player_in_shadow,
         player_effective_stealth,
         actors,
         ground_items,
         decals,
-        props: state.props.clone(),
+        props,
         initiative_queue,
         active_dialogue,
         quests,
@@ -1528,17 +1713,30 @@ pub fn build_game_view(
             reg.dungeon.ability_allocation.default_charisma,
             reg.dungeon.ability_allocation.default_stealth,
         ),
-        derived_stats: state.ability_allocation.map(|a| a.derived_stats()),
+        derived_stats: state.ability_allocation.map(|a| {
+            let mut stats = a.derived_stats();
+            if let Some(p) = state.player() {
+                stats.max_hp = p.max_hp;
+                stats.max_stamina = p.max_stamina;
+                stats.combat_skill = p.skill_value(SkillKind::Combat, reg);
+                stats.might_skill = p.skill_value(SkillKind::Might, reg);
+                stats.stealth_skill = p.skill_value(SkillKind::Stealth, reg);
+                stats.persuasion_skill = p.skill_value(SkillKind::Persuasion, reg);
+                stats.perception_skill = p.perception_skill;
+            }
+            stats
+        }),
         doors: state
             .doors
             .values()
             .filter(|d| {
-                state.grid.door_tiles(d.door_id).into_iter().any(|(x, y)| {
-                    state
-                        .grid
-                        .idx(x, y)
-                        .is_some_and(|i| state.visible[i] || state.explored[i])
-                })
+                state.zone_id == ZoneId::Village
+                    || state.grid.door_tiles(d.door_id).into_iter().any(|(x, y)| {
+                        state
+                            .grid
+                            .idx(x, y)
+                            .is_some_and(|i| state.visible[i] || state.explored[i])
+                    })
             })
             .cloned()
             .collect(),
@@ -1656,5 +1854,608 @@ mod tests {
             view_spotted.player_effective_stealth,
             stealth_in_shadow
         );
+    }
+
+    #[test]
+    fn test_game_view_cha_pricing_matches_buy_sell_1_to_1() {
+        let reg = load_reg();
+        for (cha, exp_buy_pct, exp_sell_pct, exp_healer) in [
+            (0u32, 100u32, 40u32, 20u32),
+            (10u32, 75u32, 65u32, 15u32),
+        ] {
+            let mut state = GameState::new_village_with_allocation(
+                42,
+                AbilityAllocation::new(10 - cha, cha, 0),
+                &reg,
+            )
+            .unwrap();
+            let shop_fp = state
+                .actors
+                .iter()
+                .find(|a| a.is_merchant)
+                .unwrap()
+                .footprint;
+            let p_id = state.player().unwrap().id;
+            let near_shop = (0..state.grid.height as i32)
+                .flat_map(|y| (0..state.grid.width as i32).map(move |x| Footprint::new(x, y, 2, 2)))
+                .find(|fp| {
+                    let d = fp.edge_distance(shop_fp);
+                    d >= 1
+                        && d <= 2
+                        && !fp.overlaps(shop_fp)
+                        && state.grid.can_place_footprint(*fp)
+                        && state.is_footprint_free(*fp, Some(p_id))
+                        && rpg_core::fov::has_line_of_sight(&state.grid, *fp, shop_fp)
+                })
+                .expect("walkable 2x2 near shopkeeper");
+            state.actors[0].footprint = near_shop;
+            state.actors[0].gold = 500;
+            state.recompute_fov();
+
+            let view = build_game_view(&state, &reg, Vec::new());
+            assert_eq!(view.run_origin, "Village");
+            assert_eq!(view.player_buy_pct, exp_buy_pct);
+            assert_eq!(view.player_sell_pct, exp_sell_pct);
+            assert_eq!(view.healer_cost, exp_healer);
+            assert_eq!(view.player_gold, 500);
+
+            let shop_view = view
+                .actors
+                .iter()
+                .find(|a| a.is_merchant)
+                .expect("merchant in GameView");
+            let first_item = shop_view.shop_items.first().expect("shop catalog item");
+            let quoted_buy = first_item.buy_price;
+            let quoted_sell = first_item.item.sell_price;
+            let target_item_id = first_item.item.instance_id;
+            let merchant_id = shop_view.id;
+
+            step_action(
+                &mut state,
+                &reg,
+                PlayerAction::BuyItem {
+                    merchant_id,
+                    item_id: target_item_id,
+                },
+            );
+            assert_eq!(
+                state.player().unwrap().gold,
+                500 - quoted_buy,
+                "BuyItem gold deduction must match GameView quoted buy_price 1:1"
+            );
+
+            let view_after_buy = build_game_view(&state, &reg, Vec::new());
+            let shop_after = view_after_buy
+                .actors
+                .iter()
+                .find(|a| a.id == merchant_id)
+                .unwrap();
+            assert!(
+                !shop_after
+                    .shop_items
+                    .iter()
+                    .any(|si| si.item.instance_id == target_item_id),
+                "Bought item must disappear from GameView shop_items"
+            );
+
+            step_action(
+                &mut state,
+                &reg,
+                PlayerAction::SellItem {
+                    merchant_id,
+                    item_id: target_item_id,
+                },
+            );
+            assert_eq!(
+                state.player().unwrap().gold,
+                500 - quoted_buy + quoted_sell,
+                "SellItem gold credit must match GameView quoted sell_price 1:1"
+            );
+        }
+    }
+
+    #[test]
+    fn test_derived_stats_skill_at_least_and_scoped_can_parley() {
+        let reg = load_reg();
+        let mut state = GameState::new_village_with_allocation(
+            42,
+            AbilityAllocation::new(0, 10, 0),
+            &reg,
+        )
+        .unwrap();
+        // Unequip any starter persuasion accessory so we can verify both raw base (92) and equipped (+bonus)
+        let starter_persuasion_ids: Vec<u64> = state
+            .player()
+            .unwrap()
+            .equipment
+            .accessories
+            .values()
+            .filter(|it| {
+                reg.accessories
+                    .get(it.def_id())
+                    .is_some_and(|d| d.persuasion_bonus > 0)
+            })
+            .map(|it| it.instance_id)
+            .collect();
+        for sid in starter_persuasion_ids {
+            step_action(&mut state, &reg, PlayerAction::UnequipItem { instance_id: sid });
+        }
+
+        let view_before = build_game_view(&state, &reg, Vec::new());
+        let base_persuasion = view_before
+            .derived_stats
+            .as_ref()
+            .unwrap()
+            .persuasion_skill;
+        assert_eq!(base_persuasion, 92);
+
+        // Buy and equip a persuasion accessory from Greta's shop -> derived_stats must increase by +acc_bonus
+        let shop_fp = state
+            .actors
+            .iter()
+            .find(|a| a.is_merchant)
+            .unwrap()
+            .footprint;
+        let p_id = state.player().unwrap().id;
+        let near_shop = (0..state.grid.height as i32)
+            .flat_map(|y| (0..state.grid.width as i32).map(move |x| Footprint::new(x, y, 2, 2)))
+            .find(|fp| {
+                let d = fp.edge_distance(shop_fp);
+                d >= 1
+                    && d <= 2
+                    && !fp.overlaps(shop_fp)
+                    && state.grid.can_place_footprint(*fp)
+                    && state.is_footprint_free(*fp, Some(p_id))
+                    && rpg_core::fov::has_line_of_sight(&state.grid, *fp, shop_fp)
+            })
+            .expect("walkable 2x2 near shopkeeper");
+        state.actors[0].footprint = near_shop;
+        state.actors[0].gold = 500;
+        let shop_id = state
+            .actors
+            .iter()
+            .find(|a| a.is_merchant)
+            .unwrap()
+            .id;
+        let (acc_id, acc_bonus) = merchant_catalog_items(&state, shop_id)
+            .into_iter()
+            .find_map(|(it, _)| {
+                let def = reg.accessories.get(it.def_id())?;
+                (def.persuasion_bonus > 0).then_some((it.instance_id, def.persuasion_bonus as u32))
+            })
+            .expect("persuasion accessory in village shop");
+        step_action(
+            &mut state,
+            &reg,
+            PlayerAction::BuyItem {
+                merchant_id: shop_id,
+                item_id: acc_id,
+            },
+        );
+        step_action(
+            &mut state,
+            &reg,
+            PlayerAction::EquipItemToSlot {
+                item_id: acc_id,
+                target_slot: None,
+            },
+        );
+        let view_after = build_game_view(&state, &reg, Vec::new());
+        let boosted_persuasion = view_after
+            .derived_stats
+            .as_ref()
+            .unwrap()
+            .persuasion_skill;
+        assert_eq!(
+            boosted_persuasion,
+            base_persuasion + acc_bonus,
+            "derived_stats.persuasion_skill must include equipped persuasion accessory bonus (+{acc_bonus})"
+        );
+
+        // Talk to Reeve Aldric -> SkillAtLeast choices expose skill_check_label & will_succeed
+        let qg_id = state
+            .actors
+            .iter()
+            .find(|a| a.role == "npc_quest_giver")
+            .unwrap()
+            .id;
+        let qg_fp = state.actors.iter().find(|a| a.id == qg_id).unwrap().footprint;
+        let near_qg = (0..state.grid.height as i32)
+            .flat_map(|y| (0..state.grid.width as i32).map(move |x| Footprint::new(x, y, 2, 2)))
+            .find(|fp| {
+                let d = fp.edge_distance(qg_fp);
+                d >= 1
+                    && d <= 2
+                    && !fp.overlaps(qg_fp)
+                    && state.grid.can_place_footprint(*fp)
+                    && state.is_footprint_free(*fp, Some(p_id))
+                    && rpg_core::fov::has_line_of_sight(&state.grid, *fp, qg_fp)
+            })
+            .expect("walkable 2x2 near quest giver");
+        state.actors[0].footprint = near_qg;
+        step_action(&mut state, &reg, PlayerAction::TalkTo { target_id: qg_id });
+        let view_dlg = build_game_view(&state, &reg, Vec::new());
+        let max_bounty = view_dlg
+            .active_dialogue
+            .as_ref()
+            .unwrap()
+            .choices
+            .iter()
+            .find(|c| c.id == "accept_max_bounty")
+            .expect("accept_max_bounty visible");
+        assert_eq!(
+            max_bounty.skill_check_label.as_deref(),
+            Some(format!("PERSUASION {boosted_persuasion}/72 PASS").as_str())
+        );
+        assert_eq!(max_bounty.will_succeed, Some(true));
+
+        // Scoped can_parley in Dungeon: alerting Skirmisher must not strip can_parley from Unaware Varek
+        let mut ds = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+        let sk_idx = ds.actors.iter().position(|a| a.role == "skirmisher").unwrap();
+        ds.actors[sk_idx].alert_state = AlertState::Alerted;
+
+        // First verify Gatehouse Warden is visible when approached and has can_parley=true
+        let warden_fp = ds
+            .actors
+            .iter()
+            .find(|a| a.role == "dungeon_gatekeeper")
+            .unwrap()
+            .footprint;
+        ds.actors[0].footprint = Footprint::new(warden_fp.x, warden_fp.y + 3, 2, 2);
+        ds.recompute_fov();
+        let wview = build_game_view(&ds, &reg, Vec::new());
+        assert!(
+            !wview.actors.iter().any(|a| a.role == "dungeon_warlord"),
+            "Unseen Warlord Varek must be hidden by FOW in GameView"
+        );
+        let warden_view = wview
+            .actors
+            .iter()
+            .find(|a| a.role == "dungeon_gatekeeper")
+            .unwrap();
+        assert!(
+            warden_view.can_parley,
+            "Neutral Gatehouse Warden must have can_parley=true"
+        );
+
+        // Move into Warlord Varek's FOV and confirm he retains can_parley=true
+        let varek_fp = ds
+            .actors
+            .iter()
+            .find(|a| a.role == "dungeon_warlord")
+            .unwrap()
+            .footprint;
+        ds.actors[0].footprint = Footprint::new(varek_fp.x, varek_fp.y + 5, 2, 2);
+        ds.recompute_fov();
+        let dview = build_game_view(&ds, &reg, Vec::new());
+        let varek_view = dview
+            .actors
+            .iter()
+            .find(|a| a.role == "dungeon_warlord")
+            .unwrap();
+        assert!(
+            varek_view.can_parley,
+            "Unaware Warlord Varek must retain can_parley=true when an unrelated faction is Alerted"
+        );
+    }
+
+    #[test]
+    fn test_game_view_fow_filtering_and_shadow_tiles_parity() {
+        let reg = load_reg();
+        let mut state = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
+        let view = build_game_view(&state, &reg, Vec::new());
+
+        // 1. FOW filtering: unseen actors and distant ground items (e.g. Ironcrown Seal) must not leak
+        assert!(
+            !view.actors.iter().any(|a| a.role == "dungeon_warlord"),
+            "Warlord Varek must not leak into /api/state before explored/visible"
+        );
+        assert!(
+            !view
+                .ground_items
+                .iter()
+                .any(|g| g.item.def_id == "ironcrown_seal"),
+            "Unexplored Ironcrown Seal must not leak into /api/state ground_items"
+        );
+        assert!(
+            view.actors
+                .iter()
+                .filter(|a| !a.is_player)
+                .all(|a| state.is_footprint_visible(Footprint::new(a.x, a.y, a.w, a.h))),
+            "All living non-player actors in GameView must be within FOV"
+        );
+
+        // 2. shadow_tiles parity: every visible tile in view.shadow_tiles matches state.is_tile_in_shadow
+        let w = state.grid.width as usize;
+        for y in 0..state.grid.height as i32 {
+            for x in 0..state.grid.width as i32 {
+                let idx = (y as usize) * w + (x as usize);
+                if state.visible[idx] || state.explored[idx] {
+                    assert_eq!(
+                        view.shadow_tiles[idx],
+                        state.is_tile_in_shadow(x, y),
+                        "view.shadow_tiles must match state.is_tile_in_shadow at ({x},{y})"
+                    );
+                } else {
+                    assert!(
+                        !view.shadow_tiles[idx],
+                        "unexplored shadow_tiles must stay false at ({x},{y})"
+                    );
+                }
+            }
+        }
+
+        // 3. Extinguishing a nearby brazier immediately flips lit tiles to shadow in view.shadow_tiles
+        let prop_idx = state
+            .props
+            .iter()
+            .position(|p| p.extinguishable && !p.extinguished && p.effective_light_radius() > 0.0)
+            .expect("extinguishable brazier in dungeon");
+        let (bx, by) = (state.props[prop_idx].x, state.props[prop_idx].y);
+        state.actors[0].footprint = Footprint::new(bx, by + 2, 2, 2);
+        state.recompute_fov();
+        let before = build_game_view(&state, &reg, Vec::new());
+        let check_idx = ((by + 2) as usize) * w + (bx as usize);
+        assert!(
+            !before.shadow_tiles[check_idx],
+            "Tile beside lit brazier must not be in shadow"
+        );
+        state.props[prop_idx].extinguished = true;
+        state.props[prop_idx].light_radius = 0.0;
+        let after = build_game_view(&state, &reg, Vec::new());
+        assert_eq!(
+            after.shadow_tiles[check_idx],
+            state.is_tile_in_shadow(bx, by + 2),
+            "Extinguishing brazier must immediately update view.shadow_tiles"
+        );
+        assert!(
+            after.player_in_shadow
+                == state
+                    .player()
+                    .unwrap()
+                    .footprint
+                    .tiles()
+                    .into_iter()
+                    .all(|(tx, ty)| after.shadow_tiles[(ty as usize) * w + (tx as usize)]),
+            "player_in_shadow must agree with view.shadow_tiles when not SPOTTED"
+        );
+    }
+
+    #[test]
+    fn test_village_view_invariants_and_all_doors_present() {
+        let reg = load_reg();
+        for cha in [0u32, 3u32, 10u32] {
+            let alloc = AbilityAllocation::new(10 - cha, cha, 0);
+            let mut state = GameState::new_village_with_allocation(42, alloc, &reg).unwrap();
+            rpg_core::assert_village_invariants(&state, &reg);
+
+            // At spawn (before exploring behind the shop), GameView.doors must already expose
+            // every village LinkedDoor tile including the locked owned shop backroom door.
+            let view_spawn = build_game_view(&state, &reg, Vec::new());
+            let mut tile_door_ids = std::collections::BTreeSet::new();
+            for tile in &state.grid.tiles {
+                if let rpg_core::grid::TileKind::LinkedDoor { door_id, .. } = tile {
+                    tile_door_ids.insert(*door_id);
+                }
+            }
+            let view_door_ids: std::collections::BTreeSet<u32> =
+                view_spawn.doors.iter().map(|d| d.door_id).collect();
+            assert_eq!(
+                view_door_ids, tile_door_ids,
+                "GameView.doors must expose every village LinkedDoor tile (including locked backroom door)"
+            );
+            assert!(
+                view_spawn.doors.iter().any(|d| d.locked && d.owner_id.is_some()),
+                "GameView.doors must include the locked owned shop backroom door"
+            );
+
+            // Move player into sight of the shopkeeper semantically to check GameView merchant stock & CHA prices
+            let (shop_id, shop_fp) = state
+                .actors
+                .iter()
+                .find(|a| a.is_merchant && a.is_alive())
+                .map(|a| (a.id, a.footprint))
+                .expect("village shopkeeper");
+            let p_id = state.player().unwrap().id;
+            let near_shop = (0..state.grid.height as i32)
+                .flat_map(|y| (0..state.grid.width as i32).map(move |x| Footprint::new(x, y, 2, 2)))
+                .find(|fp| {
+                    let d = fp.edge_distance(shop_fp);
+                    d >= 1
+                        && d <= 2
+                        && !fp.overlaps(shop_fp)
+                        && state.grid.can_place_footprint(*fp)
+                        && state.is_footprint_free(*fp, Some(p_id))
+                })
+                .expect("walkable 2x2 footprint near shopkeeper");
+            state.actors[0].footprint = near_shop;
+            state.recompute_fov();
+
+            let view = build_game_view(&state, &reg, Vec::new());
+            let persuasion = state
+                .player()
+                .unwrap()
+                .skill_value(SkillKind::Persuasion, &reg);
+            let shop_view = view
+                .actors
+                .iter()
+                .find(|a| a.id == shop_id)
+                .expect("shopkeeper in GameView");
+            for g in state
+                .ground_items
+                .iter()
+                .filter(|g| g.item.owner_id == Some(shop_id))
+            {
+                let matches: Vec<_> = shop_view
+                    .shop_items
+                    .iter()
+                    .filter(|si| si.item.instance_id == g.item.instance_id)
+                    .collect();
+                assert_eq!(
+                    matches.len(),
+                    1,
+                    "Owned physical ground item {} must appear once in GameView shop_items",
+                    g.item.instance_id
+                );
+                let si = matches[0];
+                assert!(si.is_physical);
+                let base = g.item.base_value(&reg);
+                assert_eq!(si.base_value, base);
+                assert_eq!(si.buy_price, compute_buy_price(base, persuasion));
+                assert_eq!(si.item.sell_price, compute_sell_price(base, persuasion));
+            }
+        }
+    }
+
+    #[test]
+    fn test_village_view_parity_50_seeds() {
+        let reg = load_reg();
+        for seed in 1..=50u64 {
+            let cha = (seed % 11) as u32;
+            let alloc = AbilityAllocation::new(10 - cha, cha, 0);
+            let mut state = GameState::new_village_with_allocation(seed, alloc, &reg)
+                .unwrap_or_else(|e| panic!("seed={seed} village generation failed: {e}"));
+            rpg_core::assert_village_invariants(&state, &reg);
+
+            // At spawn, GameView.doors must expose every village LinkedDoor tile matching state.doors 1:1
+            let view_spawn = build_game_view(&state, &reg, Vec::new());
+            let mut tile_door_ids = std::collections::BTreeSet::new();
+            for tile in &state.grid.tiles {
+                if let rpg_core::grid::TileKind::LinkedDoor { door_id, .. } = tile {
+                    tile_door_ids.insert(*door_id);
+                }
+            }
+            let view_door_ids: std::collections::BTreeSet<u32> =
+                view_spawn.doors.iter().map(|d| d.door_id).collect();
+            assert_eq!(
+                view_door_ids, tile_door_ids,
+                "seed={seed}: GameView.doors must expose every village LinkedDoor tile"
+            );
+            for d in &view_spawn.doors {
+                assert_eq!(
+                    Some(d),
+                    state.doors.get(&d.door_id),
+                    "seed={seed}: GameView door #{} diverged from state.doors",
+                    d.door_id
+                );
+            }
+            assert!(
+                view_spawn.doors.iter().any(|d| d.locked && d.owner_id.is_some()),
+                "seed={seed}: GameView.doors must include the locked owned shop backroom door"
+            );
+
+            // Move player into unobstructed interior sight of the Shopkeeper and verify CHA pricing parity
+            let (shop_id, shop_fp) = state
+                .actors
+                .iter()
+                .find(|a| a.is_merchant && a.is_alive())
+                .map(|a| (a.id, a.footprint))
+                .expect("village shopkeeper");
+            let p_id = state.player().unwrap().id;
+            let near_shop = (0..state.grid.height as i32)
+                .flat_map(|y| (0..state.grid.width as i32).map(move |x| Footprint::new(x, y, 2, 2)))
+                .find(|fp| {
+                    let d = fp.edge_distance(shop_fp);
+                    d >= 1
+                        && d <= 2
+                        && !fp.overlaps(shop_fp)
+                        && state.grid.can_place_footprint(*fp)
+                        && state.is_footprint_free(*fp, Some(p_id))
+                        && rpg_core::fov::has_line_of_sight(&state.grid, *fp, shop_fp)
+                })
+                .unwrap_or_else(|| panic!("seed={seed}: walkable 2x2 near shopkeeper"));
+            state.actors[0].footprint = near_shop;
+            state.recompute_fov();
+
+            let view = build_game_view(&state, &reg, Vec::new());
+            let persuasion = state
+                .player()
+                .unwrap()
+                .skill_value(SkillKind::Persuasion, &reg);
+            let shop_view = view
+                .actors
+                .iter()
+                .find(|a| a.id == shop_id)
+                .unwrap_or_else(|| panic!("seed={seed}: shopkeeper missing from GameView"));
+            let core_cat = merchant_catalog_items(&state, shop_id);
+            assert_eq!(
+                shop_view.shop_items.len(),
+                core_cat.len(),
+                "seed={seed}: GameView shop_items count must match core merchant_catalog_items"
+            );
+            for (core_item, core_is_phys) in &core_cat {
+                let sv = shop_view
+                    .shop_items
+                    .iter()
+                    .find(|si| si.item.instance_id == core_item.instance_id)
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "seed={seed}: item {} missing from GameView shop_items",
+                            core_item.instance_id
+                        )
+                    });
+                assert_eq!(sv.is_physical, *core_is_phys);
+                let base = core_item.base_value(&reg);
+                assert_eq!(sv.base_value, base);
+                assert_eq!(sv.buy_price, compute_buy_price(base, persuasion));
+                assert_eq!(sv.item.sell_price, compute_sell_price(base, persuasion));
+            }
+        }
+    }
+
+    #[test]
+    fn test_dungeon_view_invariants_and_explored_doors_consistent() {
+        let reg = load_reg();
+        let mut state = GameState::new_dungeon_with_allocation(
+            42,
+            AbilityAllocation::new(4, 3, 3),
+            &reg,
+        )
+        .expect("generate Ironcrown Keep seed 42");
+        rpg_core::assert_dungeon_invariants(&state);
+        rpg_core::assert_dungeon_invariants_with_registry(&state, &reg);
+
+        // Collect all LinkedDoor IDs present in grid tiles
+        let mut tile_door_ids = std::collections::BTreeSet::new();
+        for tile in &state.grid.tiles {
+            if let rpg_core::grid::TileKind::LinkedDoor { door_id, .. } = tile {
+                tile_door_ids.insert(*door_id);
+            }
+        }
+
+        // At spawn: every door in GameView.doors must correspond to a known explored/visible tile door
+        let view_spawn = build_game_view(&state, &reg, Vec::new());
+        for d in &view_spawn.doors {
+            assert!(
+                tile_door_ids.contains(&d.door_id),
+                "GameView.doors entry #{} has no LinkedDoor tile in grid",
+                d.door_id
+            );
+            let expected = state
+                .doors
+                .get(&d.door_id)
+                .expect("GameView.doors entry must exist in state.doors");
+            assert_eq!(d, expected, "GameView.doors #{} diverged from state.doors", d.door_id);
+        }
+
+        // Once all dungeon tiles are explored, GameView.doors must expose every LinkedDoor cleanly
+        for e in &mut state.explored {
+            *e = true;
+        }
+        let view_explored = build_game_view(&state, &reg, Vec::new());
+        let explored_door_ids: std::collections::BTreeSet<u32> =
+            view_explored.doors.iter().map(|d| d.door_id).collect();
+        assert_eq!(
+            explored_door_ids, tile_door_ids,
+            "Once explored, GameView.doors must match every LinkedDoor tile in Ironcrown Keep"
+        );
+        for d in &view_explored.doors {
+            assert_eq!(
+                Some(d),
+                state.doors.get(&d.door_id),
+                "Explored GameView.doors #{} metadata mismatch",
+                d.door_id
+            );
+        }
     }
 }

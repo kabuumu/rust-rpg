@@ -355,6 +355,93 @@ fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
     build_view_with_meshes(state, reg, static_meshes)
 }
 
+/// Strips off-screen AI/movement events from the HTTP response while leaving `SessionLogger`
+/// telemetry completely unfiltered.
+fn filter_events_for_client(events: Vec<GameEvent>, game: &GameState) -> Vec<GameEvent> {
+    let active_dlg_npc = game.active_dialogue.as_ref().map(|d| d.npc_id);
+    let visible_actor_ids: std::collections::BTreeSet<u64> = game
+        .actors
+        .iter()
+        .filter(|a| {
+            a.is_player
+                || Some(a.id) == active_dlg_npc
+                || game.is_footprint_visible(a.footprint)
+        })
+        .map(|a| a.id)
+        .collect();
+    let tile_visible = |x: i32, y: i32| -> bool {
+        game.grid
+            .idx(x, y)
+            .is_some_and(|i| game.visible.get(i).copied().unwrap_or(false))
+    };
+
+    events
+        .into_iter()
+        .filter_map(|ev| match ev {
+            GameEvent::EnemyPerceptionEvaluated { actor_id, .. }
+            | GameEvent::EnemyDecisionMade { actor_id, .. } => {
+                visible_actor_ids.contains(&actor_id).then_some(ev)
+            }
+            GameEvent::Moved {
+                actor_id,
+                from_x,
+                from_y,
+                x,
+                y,
+                ..
+            } => (visible_actor_ids.contains(&actor_id)
+                || tile_visible(from_x, from_y)
+                || tile_visible(x, y))
+            .then_some(ev),
+            GameEvent::TelegraphStarted { actor_id, .. } => {
+                let any_tile_vis = game
+                    .actors
+                    .iter()
+                    .find(|a| a.id == actor_id)
+                    .and_then(|a| a.telegraph.as_ref())
+                    .is_some_and(|t| t.target_tiles.iter().any(|&(tx, ty)| tile_visible(tx, ty)));
+                (visible_actor_ids.contains(&actor_id) || any_tile_vis).then_some(ev)
+            }
+            GameEvent::NoiseEmitted {
+                tick,
+                origin_x,
+                origin_y,
+                radius,
+                volume,
+                tiles,
+                heard_by,
+                reactions,
+                is_distraction,
+            } => {
+                let filtered_heard: Vec<u64> = heard_by
+                    .into_iter()
+                    .filter(|id| visible_actor_ids.contains(id))
+                    .collect();
+                let filtered_reactions = reactions
+                    .into_iter()
+                    .filter(|r| visible_actor_ids.contains(&r.actor_id))
+                    .collect();
+                let filtered_tiles: Vec<(i32, i32)> = tiles
+                    .into_iter()
+                    .filter(|&(tx, ty)| tile_visible(tx, ty))
+                    .collect();
+                Some(GameEvent::NoiseEmitted {
+                    tick,
+                    origin_x,
+                    origin_y,
+                    radius,
+                    volume,
+                    tiles: filtered_tiles,
+                    heard_by: filtered_heard,
+                    reactions: filtered_reactions,
+                    is_distraction,
+                })
+            }
+            other => Some(other),
+        })
+        .collect()
+}
+
 pub fn serve(
     port: u16,
     data_dir: PathBuf,
@@ -867,11 +954,12 @@ fn handle_client(
             let prev_world_tick = game.world_tick;
             let events = step_action(game, registry, action.clone());
             logger.log_turn(prev_world_tick, &action, game, registry, &events);
+            let client_events = filter_events_for_client(events, game);
             let view = build_game_view(game, registry);
             let resp = ActionResponse {
                 prev_world_tick,
                 state: view,
-                events,
+                events: client_events,
             };
             let json = serde_json::to_vec(&resp).unwrap();
             write_response(&mut stream, 200, "application/json", &json)
@@ -935,7 +1023,30 @@ fn handle_client(
                 .or_else(|| guard.current_archetype.clone());
             let new_game_res = match target_zone {
                 ZoneId::Keep => GameState::new_watchtower(new_seed, &guard.registry),
-                ZoneId::Village => GameState::new_village(new_seed, &guard.registry),
+                ZoneId::Village => {
+                    let alloc = next_alloc.unwrap_or_else(|| {
+                        let c = &guard.registry.dungeon.ability_allocation;
+                        AbilityAllocation::new(
+                            c.default_strength,
+                            c.default_charisma,
+                            c.default_stealth,
+                        )
+                    });
+                    if next_alloc.is_some() || !req.starting_weapons.is_empty() {
+                        GameState::new_village_with_loadout(
+                            new_seed,
+                            alloc,
+                            &req.starting_weapons,
+                            &guard.registry,
+                        )
+                    } else {
+                        GameState::new_village_with_archetype(
+                            new_seed,
+                            next_archetype.as_deref(),
+                            &guard.registry,
+                        )
+                    }
+                }
                 ZoneId::Frontier => GameState::new_frontier(new_seed, &guard.registry),
                 ZoneId::World => GameState::new_world(new_seed, &guard.registry),
                 ZoneId::Dungeon => {
@@ -1230,7 +1341,8 @@ mod tests {
         let one = weapon_visual_from_inst(&club, &reg, true).unwrap();
         assert_eq!(two.attack_style(), "bludgeon_2h");
         assert_eq!(one.attack_style(), "bludgeon_1h");
-        let state = GameState::new_watchtower(42, &reg).unwrap();
+        let mut state = GameState::new_watchtower(42, &reg).unwrap();
+        state.visible.fill(true);
         let view = serde_json::to_value(build_game_view(&state, &reg)).unwrap();
         let spider = view["actors"]
             .as_array()
@@ -1451,6 +1563,41 @@ mod tests {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn test_filter_events_for_client_strips_offscreen_ai_leaks() {
+        let dir = test_data_dir();
+        let reg = ContentRegistry::load_from_dir(&dir).unwrap();
+        let mut state = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
+        let varek_id = state
+            .actors
+            .iter()
+            .find(|a| a.role == "dungeon_warlord")
+            .unwrap()
+            .id;
+        let raw_events = step_action(&mut state, &reg, PlayerAction::Wait);
+        assert!(
+            raw_events.iter().any(|e| matches!(
+                e,
+                GameEvent::EnemyPerceptionEvaluated { actor_id, .. } if *actor_id == varek_id
+            )),
+            "unfiltered core events should still carry full telemetry for session logging"
+        );
+        let filtered = filter_events_for_client(raw_events, &state);
+        for ev in &filtered {
+            match ev {
+                GameEvent::EnemyPerceptionEvaluated { actor_id, .. }
+                | GameEvent::EnemyDecisionMade { actor_id, .. } => {
+                    let a = state.actors.iter().find(|a| a.id == *actor_id).unwrap();
+                    assert!(
+                        state.is_footprint_visible(a.footprint),
+                        "off-screen AI event for actor {actor_id} leaked past filter_events_for_client"
+                    );
+                }
+                _ => {}
             }
         }
     }

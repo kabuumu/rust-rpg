@@ -5,10 +5,10 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rpg_core::{
-    is_footprint_in_shadow_with_props, state_hash, AbilityAllocation, AlertState, ContentRegistry,
-    DerivedAbilityStats, Disposition, GameEvent, GameState, PlayerAction, ZoneId,
+    is_footprint_in_shadow_with_props, state_hash, step_action, AbilityAllocation, AlertState,
+    ContentRegistry, DerivedAbilityStats, Disposition, GameEvent, GameState, PlayerAction, ZoneId,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
 struct PlayerSnapshot {
@@ -49,6 +49,7 @@ struct SessionStartRecord<'a> {
     seed: u64,
     zone: &'static str,
     ability_allocation: Option<AbilityAllocation>,
+    starting_weapons: &'a [String],
     derived_stats: Option<DerivedAbilityStats>,
     player_spawn: (i32, i32),
     goal_pos: [i32; 2],
@@ -238,6 +239,7 @@ impl SessionLogger {
             seed: state.seed,
             zone: z,
             ability_allocation: state.ability_allocation,
+            starting_weapons: &state.starting_weapons,
             derived_stats: state.ability_allocation.map(|a| a.derived_stats()),
             player_spawn: spawn,
             goal_pos: reg.dungeon.goal_pos,
@@ -311,19 +313,327 @@ fn write_json_line<T: Serialize>(
     Ok(())
 }
 
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplayReport {
+    pub turns_replayed: usize,
+    pub final_tick: u64,
+    pub final_hash: String,
+    pub zones_visited: Vec<ZoneId>,
+}
+
+#[derive(Deserialize)]
+struct ReplaySessionStart {
+    seed: u64,
+    zone: String,
+    #[serde(default)]
+    ability_allocation: Option<AbilityAllocation>,
+    #[serde(default)]
+    starting_weapons: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ReplayTurn {
+    seq: u64,
+    world_tick_before: u64,
+    world_tick_after: u64,
+    state_hash_after: String,
+    action: PlayerAction,
+}
+
+fn parse_zone_str(z: &str) -> Result<ZoneId, String> {
+    match z {
+        "keep" => Ok(ZoneId::Keep),
+        "village" => Ok(ZoneId::Village),
+        "frontier" => Ok(ZoneId::Frontier),
+        "world" => Ok(ZoneId::World),
+        "dungeon" => Ok(ZoneId::Dungeon),
+        other => Err(format!("Unknown zone '{other}' in session_start record")),
+    }
+}
+
+fn build_state_from_start(
+    start: &ReplaySessionStart,
+    reg: &ContentRegistry,
+) -> Result<GameState, String> {
+    let zone = parse_zone_str(&start.zone)?;
+    let default_alloc = || {
+        let c = &reg.dungeon.ability_allocation;
+        AbilityAllocation::new(c.default_strength, c.default_charisma, c.default_stealth)
+    };
+    match zone {
+        ZoneId::Village => {
+            if start.ability_allocation.is_some() || !start.starting_weapons.is_empty() {
+                GameState::new_village_with_loadout(
+                    start.seed,
+                    start.ability_allocation.unwrap_or_else(default_alloc),
+                    &start.starting_weapons,
+                    reg,
+                )
+            } else {
+                GameState::new_village(start.seed, reg)
+            }
+        }
+        ZoneId::Dungeon => {
+            if start.ability_allocation.is_some() || !start.starting_weapons.is_empty() {
+                GameState::new_dungeon_with_loadout(
+                    start.seed,
+                    start.ability_allocation.unwrap_or_else(default_alloc),
+                    &start.starting_weapons,
+                    reg,
+                )
+            } else {
+                GameState::new_dungeon(start.seed, None, reg)
+            }
+        }
+        ZoneId::Keep => GameState::new_watchtower(start.seed, reg),
+        ZoneId::Frontier => GameState::new_frontier(start.seed, reg),
+        ZoneId::World => GameState::new_world(start.seed, reg),
+    }
+}
+
+/// Parses a `session_log` JSONL buffer from scratch, replays every `PlayerAction` against a
+/// fresh `GameState`, and verifies bit-for-bit identical `world_tick` and `state_hash_after`
+/// on every single turn.
+#[allow(dead_code)]
+pub fn replay_session_jsonl(jsonl: &str, reg: &ContentRegistry) -> Result<ReplayReport, String> {
+    let mut state: Option<GameState> = None;
+    let mut turns_replayed = 0usize;
+    let mut zones_visited: Vec<ZoneId> = Vec::new();
+
+    for (line_idx, raw) in jsonl.lines().enumerate() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let val: serde_json::Value = serde_json::from_str(trimmed)
+            .map_err(|e| format!("Line {}: invalid JSON: {e}", line_idx + 1))?;
+        let rec_type = val
+            .get("record_type")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| format!("Line {}: missing record_type", line_idx + 1))?;
+
+        match rec_type {
+            "session_start" => {
+                let start: ReplaySessionStart = serde_json::from_value(val)
+                    .map_err(|e| format!("Line {}: invalid session_start: {e}", line_idx + 1))?;
+                let fresh = build_state_from_start(&start, reg)?;
+                if zones_visited.last() != Some(&fresh.zone_id) {
+                    zones_visited.push(fresh.zone_id);
+                }
+                state = Some(fresh);
+            }
+            "session_reset" => {
+                state = None;
+            }
+            "turn" => {
+                let st = state.as_mut().ok_or_else(|| {
+                    format!(
+                        "Line {}: turn encountered before session_start",
+                        line_idx + 1
+                    )
+                })?;
+                let turn: ReplayTurn = serde_json::from_value(val)
+                    .map_err(|e| format!("Line {}: invalid turn record: {e}", line_idx + 1))?;
+                if st.world_tick != turn.world_tick_before {
+                    return Err(format!(
+                        "Turn seq={} world_tick_before mismatch: replay={} vs logged={}",
+                        turn.seq, st.world_tick, turn.world_tick_before
+                    ));
+                }
+                let _events = step_action(st, reg, turn.action);
+                if st.world_tick != turn.world_tick_after {
+                    return Err(format!(
+                        "Turn seq={} world_tick_after mismatch: replay={} vs logged={}",
+                        turn.seq, st.world_tick, turn.world_tick_after
+                    ));
+                }
+                let actual_hash = format!("{:016x}", state_hash(st));
+                if actual_hash != turn.state_hash_after {
+                    return Err(format!(
+                        "Turn seq={} state_hash_after mismatch: replay={} vs logged={}",
+                        turn.seq, actual_hash, turn.state_hash_after
+                    ));
+                }
+                if zones_visited.last() != Some(&st.zone_id) {
+                    zones_visited.push(st.zone_id);
+                }
+                turns_replayed += 1;
+            }
+            other => {
+                return Err(format!(
+                    "Line {}: unknown record_type '{other}'",
+                    line_idx + 1
+                ));
+            }
+        }
+    }
+
+    let final_state = state.ok_or_else(|| "Session log contained no active session".to_string())?;
+    Ok(ReplayReport {
+        turns_replayed,
+        final_tick: final_state.world_tick,
+        final_hash: format!("{:016x}", state_hash(&final_state)),
+        zones_visited,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rpg_core::{step_action, AbilityAllocation};
+    use rpg_core::grid::{Footprint, TileKind};
+    use rpg_core::{
+        assert_dungeon_invariants, assert_dungeon_invariants_with_registry, compute_buy_price,
+        merchant_catalog_items, SkillKind,
+    };
+    use std::collections::{BTreeMap, VecDeque};
 
-    #[test]
-    fn test_session_logger_writes_valid_jsonl_with_ai_events() {
+    fn load_test_reg() -> ContentRegistry {
         let data_dir = if Path::new("data").is_dir() {
             PathBuf::from("data")
         } else {
             PathBuf::from("../data")
         };
-        let reg = ContentRegistry::load_from_dir(&data_dir).expect("load registry");
+        ContentRegistry::load_from_dir(&data_dir).expect("load registry")
+    }
+
+    fn step_and_log(
+        logger: &mut SessionLogger,
+        state: &mut GameState,
+        reg: &ContentRegistry,
+        action: PlayerAction,
+    ) -> Vec<GameEvent> {
+        let prev = state.world_tick;
+        let events = step_action(state, reg, action.clone());
+        logger.log_turn(prev, &action, state, reg, &events);
+        events
+    }
+
+    /// Shortest cardinal 2x2 path avoiding walls, locked doors, and optionally living NPCs.
+    fn find_walk_steps_with_opts<F>(
+        state: &GameState,
+        ignore_patrollers: bool,
+        goal: &F,
+    ) -> Vec<(i32, i32)>
+    where
+        F: Fn(&GameState, Footprint) -> bool,
+    {
+        let p = state.player().expect("player");
+        let start = p.footprint;
+        if goal(state, start) {
+            return Vec::new();
+        }
+        let mut parent: BTreeMap<(i32, i32), ((i32, i32), (i32, i32))> = BTreeMap::new();
+        let mut queue = VecDeque::new();
+        parent.insert((start.x, start.y), ((start.x, start.y), (0, 0)));
+        queue.push_back((start.x, start.y));
+
+        let can_step = |fp: Footprint| -> bool {
+            let tiles_ok = fp.tiles().into_iter().all(|(tx, ty)| match state.grid.get(tx, ty) {
+                Some(TileKind::LinkedDoor { door_id, .. }) => {
+                    !state.doors.get(&door_id).is_some_and(|d| d.locked && !d.broken)
+                }
+                Some(tile) => tile.is_passable_for(fp.w, fp.h),
+                None => false,
+            });
+            if !tiles_ok {
+                return false;
+            }
+            !state.actors.iter().any(|a| {
+                !a.is_player
+                    && a.is_alive()
+                    && !(ignore_patrollers
+                        && a.disposition != Disposition::Hostile
+                        && a.patrol_waypoints.len() >= 2)
+                    && a.footprint.overlaps(fp)
+            })
+        };
+
+        let mut target_pos = None;
+        while let Some((cx, cy)) = queue.pop_front() {
+            for (dx, dy) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
+                let nx = cx + dx;
+                let ny = cy + dy;
+                if parent.contains_key(&(nx, ny)) {
+                    continue;
+                }
+                let cand = Footprint::new(nx, ny, start.w, start.h);
+                if !can_step(cand) {
+                    continue;
+                }
+                parent.insert((nx, ny), ((cx, cy), (dx, dy)));
+                if goal(state, cand) {
+                    target_pos = Some((nx, ny));
+                    break;
+                }
+                queue.push_back((nx, ny));
+            }
+            if target_pos.is_some() {
+                break;
+            }
+        }
+
+        let Some(mut cur) = target_pos else {
+            return Vec::new();
+        };
+        let mut steps = Vec::new();
+        while cur != (start.x, start.y) {
+            let (prev, dir) = parent[&cur];
+            steps.push(dir);
+            cur = prev;
+        }
+        steps.reverse();
+        steps
+    }
+
+    fn walk_until<F>(
+        logger: &mut SessionLogger,
+        state: &mut GameState,
+        reg: &ContentRegistry,
+        goal: F,
+    ) where
+        F: Fn(&GameState, Footprint) -> bool,
+    {
+        for _ in 0..160 {
+            let p_fp = state.player().expect("player").footprint;
+            if goal(state, p_fp) {
+                return;
+            }
+            let steps = find_walk_steps_with_opts(state, false, &goal);
+            let Some(&(dx, dy)) = steps.first() else {
+                // If a patrolling neutral NPC transiently blocks a choke point, wait a turn
+                // rather than failing immediately.
+                let static_steps = find_walk_steps_with_opts(state, true, &goal);
+                if !static_steps.is_empty() {
+                    step_and_log(logger, state, reg, PlayerAction::Wait);
+                    continue;
+                }
+                panic!("No walkable 2x2 path found from {:?}", p_fp);
+            };
+            let next_fp = p_fp.shifted(dx, dy);
+            // If stepping onto a closed unlocked door, open it explicitly first
+            let closed_door = next_fp.tiles().into_iter().find_map(|(tx, ty)| {
+                if let Some(TileKind::LinkedDoor { door_id, open: false }) = state.grid.get(tx, ty) {
+                    Some(door_id)
+                } else {
+                    None
+                }
+            });
+            if let Some(did) = closed_door {
+                step_and_log(logger, state, reg, PlayerAction::ToggleDoor { door_id: Some(did) });
+            }
+            let zone_before = state.zone_id;
+            step_and_log(logger, state, reg, PlayerAction::Move { dx, dy });
+            if state.zone_id != zone_before {
+                return;
+            }
+        }
+        panic!("walk_until exceeded step budget");
+    }
+
+    #[test]
+    fn test_session_logger_writes_valid_jsonl_with_ai_events() {
+        let reg = load_test_reg();
         let mut state = GameState::new_dungeon_with_allocation(
             42,
             AbilityAllocation::new(4, 3, 3),
@@ -338,10 +648,7 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp_dir);
 
         let mut logger = SessionLogger::new(tmp_dir.clone(), &state, &reg);
-        let prev = state.world_tick;
-        let action = PlayerAction::Wait;
-        let events = step_action(&mut state, &reg, action.clone());
-        logger.log_turn(prev, &action, &state, &reg, &events);
+        step_and_log(&mut logger, &mut state, &reg, PlayerAction::Wait);
 
         let latest = tmp_dir.join("latest.jsonl");
         let contents = fs::read_to_string(&latest).expect("read latest.jsonl");
@@ -367,5 +674,188 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_session_log_replay_village_dungeon_round_trip() {
+        let reg = load_test_reg();
+        let alloc = AbilityAllocation::new(3, 4, 3);
+        let starting_weapons = vec!["arming_sword".to_string(), "hunting_bow".to_string()];
+
+        let mut state =
+            GameState::new_village_with_loadout(42, alloc, &starting_weapons, &reg)
+                .expect("create village with custom loadout");
+
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "openrpg_session_replay_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp_dir);
+        let mut logger = SessionLogger::new(tmp_dir.clone(), &state, &reg);
+
+        // 1. Movement + Dialogue with Village Quest-Giver (Reeve Aldric)
+        let (quest_npc_id, quest_npc_fp) = state
+            .actors
+            .iter()
+            .find(|a| !a.is_player && a.is_alive() && a.role == "npc_quest_giver")
+            .map(|a| (a.id, a.footprint))
+            .expect("village quest giver");
+        walk_until(&mut logger, &mut state, &reg, |st, fp| {
+            fp.edge_distance(quest_npc_fp) <= 2
+                && rpg_core::fov::has_line_of_sight(&st.grid, fp, quest_npc_fp)
+        });
+        step_and_log(
+            &mut logger,
+            &mut state,
+            &reg,
+            PlayerAction::TalkTo {
+                target_id: quest_npc_id,
+            },
+        );
+        let active = state
+            .active_dialogue
+            .clone()
+            .expect("dialogue with quest giver must open");
+        let node = state
+            .get_dialogue_def(&active.dialogue_id, &reg)
+            .and_then(|d| d.find_node(&active.node_id))
+            .expect("active dialogue node");
+        // Choose an available choice (preferring one that closes or advances cleanly)
+        let choice_id = node
+            .choices
+            .iter()
+            .find(|c| c.condition.is_none())
+            .map(|c| c.id.clone())
+            .expect("unconditional dialogue choice");
+        step_and_log(&mut logger, &mut state, &reg, PlayerAction::DialogueReply { choice_id });
+        // Close dialogue if it transitioned to a follow-up node
+        if let Some(follow) = state.active_dialogue.clone() {
+            if let Some(close_id) = state
+                .get_dialogue_def(&follow.dialogue_id, &reg)
+                .and_then(|d| d.find_node(&follow.node_id))
+                .and_then(|n| n.choices.iter().find(|c| c.next_node.is_none()).or_else(|| n.choices.last()))
+                .map(|c| c.id.clone())
+            {
+                step_and_log(
+                    &mut logger,
+                    &mut state,
+                    &reg,
+                    PlayerAction::DialogueReply {
+                        choice_id: close_id,
+                    },
+                );
+            }
+        }
+        assert!(
+            state.active_dialogue.is_none(),
+            "dialogue should be closed before moving on"
+        );
+
+        // 2. Movement + Trade with Village Shopkeeper (Greta)
+        let (shop_id, shop_fp) = state
+            .actors
+            .iter()
+            .find(|a| !a.is_player && a.is_alive() && a.is_merchant)
+            .map(|a| (a.id, a.footprint))
+            .expect("village shopkeeper");
+        walk_until(&mut logger, &mut state, &reg, |st, fp| {
+            fp.edge_distance(shop_fp) <= 2
+                && rpg_core::fov::has_line_of_sight(&st.grid, fp, shop_fp)
+        });
+        let player = state.player().expect("player");
+        let persuasion = player.skill_value(SkillKind::Persuasion, &reg);
+        let gold_before = player.gold;
+        let buy_item_id = merchant_catalog_items(&state, shop_id)
+            .into_iter()
+            .find(|(item, _)| {
+                let base = item.base_value(&reg);
+                base > 0 && compute_buy_price(base, persuasion) <= gold_before
+            })
+            .map(|(item, _)| item.instance_id)
+            .expect("at least one affordable shop item");
+        step_and_log(
+            &mut logger,
+            &mut state,
+            &reg,
+            PlayerAction::BuyItem {
+                merchant_id: shop_id,
+                item_id: buy_item_id,
+            },
+        );
+        assert!(
+            state.player().unwrap().gold < gold_before,
+            "BuyItem must spend player gold"
+        );
+
+        // 3. Stealth toggle + Zone transition: Village -> Ironcrown Keep
+        step_and_log(&mut logger, &mut state, &reg, PlayerAction::ToggleStealth);
+        assert!(state.player().unwrap().stealth_active);
+        let dungeon_portal = state
+            .portals
+            .iter()
+            .find(|p| p.target_zone == ZoneId::Dungeon)
+            .expect("Keep Road Gate portal")
+            .footprint();
+        walk_until(&mut logger, &mut state, &reg, |_st, fp| {
+            fp.overlaps(dungeon_portal)
+        });
+        assert_eq!(
+            state.zone_id,
+            ZoneId::Dungeon,
+            "stepping onto Keep Road Gate must transition into Ironcrown Keep"
+        );
+        assert_dungeon_invariants(&state);
+        assert_dungeon_invariants_with_registry(&state, &reg);
+
+        // 4. Stealth movement & wait in Ironcrown Keep, then transition back to Village
+        step_and_log(&mut logger, &mut state, &reg, PlayerAction::Move { dx: 0, dy: -1 });
+        step_and_log(&mut logger, &mut state, &reg, PlayerAction::Wait);
+        step_and_log(&mut logger, &mut state, &reg, PlayerAction::ToggleStealth);
+        let return_portal = state
+            .portals
+            .iter()
+            .find(|p| p.target_zone == ZoneId::Village)
+            .expect("Oakhaven Village Gate return portal")
+            .footprint();
+        walk_until(&mut logger, &mut state, &reg, |_st, fp| {
+            fp.overlaps(return_portal)
+        });
+        assert_eq!(
+            state.zone_id,
+            ZoneId::Village,
+            "stepping onto return portal must transition back to Oakhaven Village"
+        );
+
+        // 5. Parse JSONL log from scratch and replay against a fresh GameState
+        let latest = tmp_dir.join("latest.jsonl");
+        let jsonl = fs::read_to_string(&latest).expect("read recorded JSONL");
+        let _ = fs::remove_dir_all(&tmp_dir);
+
+        let report = replay_session_jsonl(&jsonl, &reg).expect("deterministic replay must match");
+        assert!(
+            report.turns_replayed >= 10,
+            "expected multi-turn round-trip replay, got {}",
+            report.turns_replayed
+        );
+        assert_eq!(report.final_tick, state.world_tick);
+        assert_eq!(report.final_hash, format!("{:016x}", state_hash(&state)));
+        assert_eq!(
+            report.zones_visited,
+            vec![ZoneId::Village, ZoneId::Dungeon, ZoneId::Village]
+        );
+
+        // 6. Negative check: tampering with any logged state_hash_after must fail replay
+        let tampered = jsonl.replacen(
+            &format!("\"state_hash_after\":\"{}\"", report.final_hash),
+            "\"state_hash_after\":\"0000000000000000\"",
+            1,
+        );
+        assert_ne!(tampered, jsonl);
+        let err = replay_session_jsonl(&tampered, &reg)
+            .expect_err("tampered state_hash_after must fail replay verification");
+        assert!(
+            err.contains("state_hash_after mismatch"),
+            "expected hash mismatch diagnostic, got: {err}"
+        );
     }
 }

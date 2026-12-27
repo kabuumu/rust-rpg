@@ -220,7 +220,7 @@ condition = { kind = "FlagNotSet", flag = "learned_watchword" }
 effect = { kind = "SetFlag", flag = "learned_watchword" }
 
 [[dialogues.nodes.choices]]
-id = "hermit_heal_learned"
+id = "hermit_heal"
 label = "Tend my wounds before I go on."
 next_node = "hermit_healed"
 effect = { kind = "HealPlayer" }
@@ -269,6 +269,12 @@ condition = { kind = "FlagNotSet", flag = "learned_boss_secret" }
 effect = { kind = "SetFlag", flag = "learned_boss_secret" }
 
 [[dialogues.nodes.choices]]
+id = "hermit_heal"
+label = "Tend my wounds before I go on."
+next_node = "hermit_healed"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
 id = "watchword_bye"
 label = "I will remember it."
 
@@ -282,6 +288,12 @@ label = "Also give me the sentry watchword."
 next_node = "hermit_watchword"
 condition = { kind = "FlagNotSet", flag = "learned_watchword" }
 effect = { kind = "SetFlag", flag = "learned_watchword" }
+
+[[dialogues.nodes.choices]]
+id = "hermit_heal"
+label = "Tend my wounds before I go on."
+next_node = "hermit_healed"
+effect = { kind = "HealPlayer" }
 
 [[dialogues.nodes.choices]]
 id = "secret_bye"
@@ -313,12 +325,20 @@ id = "gate_parley"
 text = "Halt, traveler! Ironcrown Keep is sealed under Warlord Varek's decree. State your business before I summon the watch."
 
 [[dialogues.nodes.choices]]
+id = "gate_persuade_transit"
+label = "Present Reeve Aldric's Oakhaven Letter of Transit and request peaceful passage."
+next_node = "gate_pacified"
+condition = { kind = "FlagSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 14 }, { kind = "SetFlag", flag = "bailey_pacified" }, { kind = "SetFlag", flag = "outer_gate_unbarred" }] }
+skill_check = { skill = "Persuasion", dc = 55, leverage_flag = "oakhaven_transit_letter", leverage_reduction = 30, fail_node = "gate_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
 id = "gate_persuade_watchword"
 label = "'Ashen Crown.' Unbar the outer gate - I come as an envoy."
 next_node = "gate_pacified"
 condition = { kind = "FlagSet", flag = "learned_watchword" }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 14 }, { kind = "SetFlag", flag = "bailey_pacified" }, { kind = "SetFlag", flag = "outer_gate_unbarred" }] }
-skill_check = { skill = "Persuasion", dc = 55, leverage_flag = "learned_watchword", leverage_reduction = 10, fail_node = "gate_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+skill_check = { skill = "Persuasion", dc = 55, leverage_flag = "learned_watchword", leverage_reduction = 26, fail_node = "gate_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
 
 [[dialogues.nodes.choices]]
 id = "gate_persuade"
@@ -381,7 +401,7 @@ label = "'Ashen Crown.' Lower your blade - I am an envoy seeking quiet passage."
 next_node = "sentry_pacified"
 condition = { kind = "FlagSet", flag = "learned_watchword" }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "watchpost_pacified" }] }
-skill_check = { skill = "Persuasion", dc = 75, leverage_flag = "learned_watchword", leverage_reduction = 20, fail_node = "sentry_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+skill_check = { skill = "Persuasion", dc = 75, leverage_flag = "learned_watchword", leverage_reduction = 46, fail_node = "sentry_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
 
 [[dialogues.nodes.choices]]
 id = "sentry_persuade"
@@ -442,14 +462,14 @@ id = "patrol_persuade_watchword"
 label = "'Ashen Crown.' Stand down — I am an envoy on Ironcrown business."
 next_node = "patrol_pacified"
 condition = { kind = "FlagSet", flag = "learned_watchword" }
-effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }] }
-skill_check = { skill = "Persuasion", dc = 78, leverage_flag = "learned_watchword", leverage_reduction = 20, fail_node = "patrol_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "cloister_pacified" }] }
+skill_check = { skill = "Persuasion", dc = 78, leverage_flag = "learned_watchword", leverage_reduction = 30, fail_node = "patrol_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
 
 [[dialogues.nodes.choices]]
 id = "patrol_persuade"
 label = "Lower your steel. I am an envoy seeking quiet passage."
 next_node = "patrol_pacified"
-effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }] }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "cloister_pacified" }] }
 skill_check = { skill = "Persuasion", dc = 78, fail_node = "patrol_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
 
 [[dialogues.nodes.choices]]
@@ -505,7 +525,7 @@ label = "'Ashen Crown.' Grant safe passage and the Tribute Ledger - Varek expect
 next_node = "hark_pacified"
 condition = { kind = "FlagSet", flag = "learned_watchword" }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 8 }, { kind = "SetFlag", flag = "tribute_pacified" }, { kind = "SetFlag", flag = "tribute_ledger" }] }
-skill_check = { skill = "Persuasion", dc = 82, leverage_flag = "learned_watchword", leverage_reduction = 20, fail_node = "hark_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+skill_check = { skill = "Persuasion", dc = 82, leverage_flag = "learned_watchword", leverage_reduction = 28, fail_node = "hark_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
 
 [[dialogues.nodes.choices]]
 id = "hark_persuade"
@@ -674,3 +694,364 @@ text = "Lies and weak chatter! Ironcrown answers only to steel!"
 [[dialogues.nodes.choices]]
 id = "varek_failed_bye"
 label = "Stand ready!"
+
+# =============================================================================
+# Fixed Campaign Village Dialogues (Contract Negotiation, Healer, Shop, Watch)
+# =============================================================================
+
+[[dialogues]]
+id = "village_quest_giver"
+speaker_title = "Reeve Aldric - Village Hall"
+
+[[dialogues.nodes]]
+id = "contract_completed"
+text = "The frontier roads breathe easier thanks to you, sellsword. Oakhaven will long remember what you did at Ironcrown Keep."
+entry_condition = { kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "Completed" }
+
+[[dialogues.nodes.choices]]
+id = "completed_bye"
+label = "Stay safe, Reeve."
+
+[[dialogues.nodes]]
+id = "turn_in_pre_contract"
+text = "Wait — word already reached the gate! You marched into Ironcrown Keep and settled Warlord Varek's threat before we even signed a contract! Name your terms for the bounty."
+entry_condition = { kind = "IroncrownResolvedPreContract", quest_id = "village_ironcrown_contract" }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_max"
+label = "[Persuasion 72+] Demand the maximum bounty (175g) plus a 25g supply bonus and tonic."
+next_node = "turned_in"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 72 }
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "contract_bounty_max" }, { kind = "GiveGold", amount = 25 }, { kind = "GiveItem", item_id = "apothecary_tonic" }, { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_high"
+label = "[Persuasion 45+] Negotiate a higher bounty (140g) for settling Ironcrown Keep."
+next_node = "turned_in"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 45 }
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "contract_bounty_high" }, { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_standard"
+label = "Claim the standard 100g bounty and close the contract."
+next_node = "turned_in"
+effect = { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_later"
+label = "Give me a moment first."
+
+[[dialogues.nodes]]
+id = "turn_in_active"
+text = "You are back from Ironcrown Keep — and the road north is quiet at last! Ready to report your outcome and collect your bounty?"
+entry_condition = { kind = "IroncrownResolvedActive", quest_id = "village_ironcrown_contract" }
+
+[[dialogues.nodes.choices]]
+id = "turn_in_complete"
+label = "Report the outcome and collect my bounty."
+next_node = "turned_in"
+effect = { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }
+
+[[dialogues.nodes.choices]]
+id = "turn_in_later"
+label = "Not just yet."
+
+[[dialogues.nodes]]
+id = "contract_active"
+text = "Ironcrown Keep lies straight through the north stone gate. Slay Warlord Varek, secure a treaty with him, or claim the Ironcrown Seal — then return here to collect your gold."
+entry_condition = { kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "Active" }
+
+[[dialogues.nodes.choices]]
+id = "active_ask_transit"
+label = "Can you give me a letter of transit or intel on Ironcrown's gate watch?"
+next_node = "reeve_keep_intel"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
+
+[[dialogues.nodes.choices]]
+id = "active_bye"
+label = "I am heading back to Ironcrown Keep."
+
+[[dialogues.nodes]]
+id = "intro"
+text = "Well met, sellsword. Warlord Varek's Ironcrown Keep chokes our northern road. End his hold — by steel, by treaty, or by lifting the Ironcrown Seal from his vault — and Oakhaven offers a 100 gold bounty."
+
+[[dialogues.nodes.choices]]
+id = "accept_max_bounty"
+label = "[Persuasion 72+] Press for maximum bounty (175g) plus an upfront advance (25g + Apothecary Tonic)."
+next_node = "accepted_max"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 72 }
+effect = { kind = "Multiple", effects = [{ kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }, { kind = "SetFlag", flag = "contract_bounty_max" }, { kind = "GiveGold", amount = 25 }, { kind = "GiveItem", item_id = "apothecary_tonic" }] }
+
+[[dialogues.nodes.choices]]
+id = "accept_high_bounty"
+label = "[Persuasion 45+] Negotiate a higher bounty (140g) for the risk."
+next_node = "accepted_high"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 45 }
+effect = { kind = "Multiple", effects = [{ kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }, { kind = "SetFlag", flag = "contract_bounty_high" }] }
+
+[[dialogues.nodes.choices]]
+id = "accept_standard"
+label = "I accept the contract for 100 gold."
+next_node = "accepted_standard"
+effect = { kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }
+
+[[dialogues.nodes.choices]]
+id = "intro_ask_transit"
+label = "Before I march north, do you have a writ or intelligence on Ironcrown's gate?"
+next_node = "reeve_keep_intel"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
+
+[[dialogues.nodes.choices]]
+id = "decline"
+label = "I will look around the village first."
+
+[[dialogues.nodes]]
+id = "reeve_keep_intel"
+text = "Take this Oakhaven Letter of Transit — the Gatehouse Warden at Ironcrown's outer bailey still respects my seal if you approach peacefully. Also speak with Sister Maren in the apothecary; she bandaged a wounded Ironcrown deserter who whispered their watchword."
+
+[[dialogues.nodes.choices]]
+id = "intel_discuss_terms"
+label = "Now let us discuss the Ironcrown contract terms."
+next_node = "intro"
+condition = { kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "NotStarted" }
+
+[[dialogues.nodes.choices]]
+id = "intel_accept_standard"
+label = "Useful. I accept the Ironcrown contract (100g)."
+next_node = "accepted_standard"
+condition = { kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "NotStarted" }
+effect = { kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }
+
+[[dialogues.nodes.choices]]
+id = "intel_bye"
+label = "Thank you, Reeve. I will put this to use."
+
+[[dialogues.nodes]]
+id = "accepted_max"
+text = "A hard bargain, envoy — 175 gold upon completion, plus 25 gold and a tonic upfront. Bring Ironcrown to heel and return here."
+
+[[dialogues.nodes.choices]]
+id = "accepted_max_intel"
+label = "Also give me your Oakhaven Letter of Transit for Ironcrown's outer gate."
+next_node = "reeve_keep_intel"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
+
+[[dialogues.nodes.choices]]
+id = "accepted_max_bye"
+label = "Consider it done."
+
+[[dialogues.nodes]]
+id = "accepted_high"
+text = "Fair enough — 140 gold upon completion. Head through the north stone gate when you are ready."
+
+[[dialogues.nodes.choices]]
+id = "accepted_high_intel"
+label = "Can you spare a Letter of Transit for Ironcrown's gate watch?"
+next_node = "reeve_keep_intel"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
+
+[[dialogues.nodes.choices]]
+id = "accepted_high_bye"
+label = "I will be back."
+
+[[dialogues.nodes]]
+id = "accepted_standard"
+text = "Good. Take the dirt lane north through the Ironcrown Gate. Visit Greta's Smithy or Sister Maren's Apothecary before you leave if you need supplies."
+
+[[dialogues.nodes.choices]]
+id = "accepted_std_intel"
+label = "Any intel or writ that might get me past Ironcrown's outer gate?"
+next_node = "reeve_keep_intel"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
+
+[[dialogues.nodes.choices]]
+id = "accepted_standard_bye"
+label = "Understood."
+
+[[dialogues.nodes]]
+id = "turned_in"
+text = "Then the contract is fulfilled! Here is your promised gold, sellsword — Oakhaven stands free of Ironcrown's shadow."
+
+[[dialogues.nodes.choices]]
+id = "turned_in_bye"
+label = "Well met, Reeve."
+
+[[dialogues]]
+id = "village_healer"
+speaker_title = "Sister Maren - Village Apothecary"
+
+[[dialogues.nodes]]
+id = "healer_intro"
+text = "Peace to you, traveler. For a modest fee I can mend wounds, staunch bleeding, and restore your fighting breath."
+
+[[dialogues.nodes.choices]]
+id = "pay_heal"
+label = "Pay for full treatment (restores HP, stamina, and clears bleed)."
+next_node = "healer_treated"
+effect = { kind = "PaidHeal", base_cost = 20, fail_node = "healer_no_gold" }
+
+[[dialogues.nodes.choices]]
+id = "healer_ask_rumor"
+label = "Have you heard any rumors or watchwords from Ironcrown Keep?"
+next_node = "healer_keep_rumor"
+condition = { kind = "FlagNotSet", flag = "learned_watchword" }
+effect = { kind = "SetFlag", flag = "learned_watchword" }
+
+[[dialogues.nodes.choices]]
+id = "healer_bye"
+label = "Perhaps later, Sister."
+
+[[dialogues.nodes]]
+id = "healer_keep_rumor"
+text = "Last night I stitched up a runaway Ironcrown courier. In his fever he kept repeating their gate watchword: 'Ashen Crown'. Use it wisely — it may calm the outer watch, though Warlord Varek himself answers only to his old oath."
+
+[[dialogues.nodes.choices]]
+id = "healer_rumor_heal"
+label = "Thank you. Can you also tend my wounds?"
+next_node = "healer_treated"
+effect = { kind = "PaidHeal", base_cost = 20, fail_node = "healer_no_gold" }
+
+[[dialogues.nodes.choices]]
+id = "healer_rumor_bye"
+label = "'Ashen Crown.' I will remember that, Sister."
+
+[[dialogues.nodes]]
+id = "healer_treated"
+text = "Clean linen, bitterroot draught, and steady hands. Your wounds are mended and your strength is restored."
+
+[[dialogues.nodes.choices]]
+id = "healer_treated_bye"
+label = "Thank you, Sister."
+
+[[dialogues.nodes]]
+id = "healer_no_gold"
+text = "You are short on coin, traveler. Return when you can afford the poultices and herbs."
+
+[[dialogues.nodes.choices]]
+id = "healer_no_gold_bye"
+label = "I will return with gold."
+
+[[dialogues]]
+id = "village_shopkeeper"
+speaker_title = "Greta - Village Smith & Outfitter"
+
+[[dialogues.nodes]]
+id = "shop_revoked"
+text = "Thief! My counter is closed to you forever!"
+entry_condition = { kind = "FlagSet", flag = "village_theft_caught" }
+
+[[dialogues.nodes.choices]]
+id = "shop_revoked_bye"
+label = "Leave."
+
+[[dialogues.nodes]]
+id = "shop_intro"
+text = "Steel, plate, stealth gear, and tonics — browse my racks or trade from your pack. Heavy plate demands real strength, mind you, and keep your hands off the stock unless you pay."
+
+[[dialogues.nodes.choices]]
+id = "shop_bye"
+label = "I will take a look."
+
+[[dialogues]]
+id = "village_watchman"
+speaker_title = "Watchman Bram - Village Patrol"
+
+[[dialogues.nodes]]
+id = "watch_confront_theft"
+text = "Halt, thief! You were caught red-handed meddling with Greta's smithy! Return what you took and pay restitution, settle the bounty in coin, or answer to my steel."
+entry_condition = { kind = "FlagSet", flag = "village_crime_active" }
+
+[[dialogues.nodes.choices]]
+id = "watch_return_and_fine"
+label = "Return Greta's stolen goods and pay a 25g restitution fine."
+next_node = "watch_settled_honest"
+effect = { kind = "SettleVillageCrime", return_goods = true, min_fine = 25, restore_shop = true, fail_node = "watch_cannot_pay" }
+
+[[dialogues.nodes.choices]]
+id = "watch_pay_full_fine"
+label = "Pay the full bounty fine in gold and settle the charge."
+next_node = "watch_settled_fine"
+effect = { kind = "SettleVillageCrime", return_goods = false, min_fine = 40, restore_shop = true, fail_node = "watch_cannot_pay" }
+
+[[dialogues.nodes.choices]]
+id = "watch_bluff_crime"
+label = "Bluff: claim Greta misunderstood and you were only checking stock on Reeve's business."
+next_node = "watch_bluffed"
+effect = { kind = "SettleVillageCrime", return_goods = false, min_fine = 0, restore_shop = false }
+skill_check = { skill = "Persuasion", dc = 45, fail_node = "watch_bluff_failed", fail_effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "village_crime_unforgivable" }, { kind = "ProvokeSpeakerFaction" }] } }
+
+[[dialogues.nodes.choices]]
+id = "watch_refuse_arrest"
+label = "Stand aside — I am not paying a copper."
+next_node = "watch_fight"
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "village_crime_unforgivable" }, { kind = "ProvokeSpeakerFaction" }] }
+
+[[dialogues.nodes]]
+id = "watch_intro"
+text = "Eyes open, traveler. Keep the peace in the square and respect Greta's stock. The north gate leads straight to Ironcrown Keep."
+
+[[dialogues.nodes.choices]]
+id = "watch_bye"
+label = "Stay sharp, Watchman."
+
+[[dialogues.nodes]]
+id = "watch_settled_honest"
+text = "Wise choice. I will return Greta's property and log your fine. Keep your hands to yourself from here on out — the square is at peace."
+
+[[dialogues.nodes.choices]]
+id = "watch_settled_honest_bye"
+label = "Understood, Watchman."
+
+[[dialogues.nodes]]
+id = "watch_settled_fine"
+text = "Coin counts as good as iron in Oakhaven. The charge is cleared and the watch stands down — don't try Greta's patience again."
+
+[[dialogues.nodes.choices]]
+id = "watch_settled_fine_bye"
+label = "Fair enough."
+
+[[dialogues.nodes]]
+id = "watch_bluffed"
+text = "Reeve's inspection, eh? ...Hmph. Fine, I'll stand the watch down, though Greta won't let you near her counter again. Move along."
+
+[[dialogues.nodes.choices]]
+id = "watch_bluffed_bye"
+label = "Safe watch, Bram."
+
+[[dialogues.nodes]]
+id = "watch_cannot_pay"
+text = "Your purse is too light to cover the fine! Either talk your way out, or face the watch!"
+
+[[dialogues.nodes.choices]]
+id = "watch_cannot_pay_bluff"
+label = "Wait — it was a misunderstanding on Reeve's business!"
+next_node = "watch_bluffed"
+effect = { kind = "SettleVillageCrime", return_goods = false, min_fine = 0, restore_shop = false }
+skill_check = { skill = "Persuasion", dc = 45, fail_node = "watch_bluff_failed", fail_effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "village_crime_unforgivable" }, { kind = "ProvokeSpeakerFaction" }] } }
+
+[[dialogues.nodes.choices]]
+id = "watch_cannot_pay_fight"
+label = "Then come take it!"
+next_node = "watch_fight"
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "village_crime_unforgivable" }, { kind = "ProvokeSpeakerFaction" }] }
+
+[[dialogues.nodes]]
+id = "watch_bluff_failed"
+text = "Save your silver-tongued lies for the gallows! Draw steel!"
+
+[[dialogues.nodes.choices]]
+id = "watch_bluff_failed_bye"
+label = "So be it."
+
+[[dialogues.nodes]]
+id = "watch_fight"
+text = "Have it your way, thief! For Oakhaven!"
+
+[[dialogues.nodes.choices]]
+id = "watch_fight_bye"
+label = "Stand clear!"

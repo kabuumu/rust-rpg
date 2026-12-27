@@ -66,6 +66,15 @@ pub enum DialogueCondition {
         min: u32,
     },
     SpeakerPacified,
+    IroncrownResolvedNotCompleted {
+        quest_id: String,
+    },
+    IroncrownResolvedPreContract {
+        quest_id: String,
+    },
+    IroncrownResolvedActive {
+        quest_id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +83,26 @@ pub enum DialogueEffect {
     AcceptQuest { quest_id: String },
     CompleteQuest { quest_id: String },
     HealPlayer,
+    PaidHeal {
+        base_cost: u32,
+        #[serde(default)]
+        fail_node: Option<String>,
+    },
+    GiveGold { amount: u32 },
+    CompleteIroncrownContract {
+        quest_id: String,
+        base_bounty: u32,
+    },
+    SettleVillageCrime {
+        #[serde(default)]
+        return_goods: bool,
+        #[serde(default)]
+        min_fine: u32,
+        #[serde(default)]
+        restore_shop: bool,
+        #[serde(default)]
+        fail_node: Option<String>,
+    },
     PacifySpeaker,
     ProvokeSpeaker,
     PacifySpeakerFaction,

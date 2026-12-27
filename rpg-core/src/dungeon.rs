@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actor::{AbilityAllocation, Actor, AlertState, Disposition};
 use crate::equipment::EquipSlot;
-use crate::grid::{DoorState, TileGrid, TileKind, TileSurface, ZoneId, ZonePortal};
+use crate::grid::{DoorState, TileGrid, TileKind, TileSurface, ZonePortal};
 use crate::items::{
     AccessoryKind, AiArchetype, ContentRegistry, HandSlot, ItemInstance, LoadoutTierDef,
 };
@@ -36,6 +36,19 @@ pub struct GeneratedDungeon {
     pub starting_weapons: Vec<String>,
 }
 
+pub struct GeneratedVillage {
+    pub slice: GeneratedSlice,
+    pub doors: BTreeMap<u32, DoorState>,
+    pub portals: Vec<ZonePortal>,
+    pub sub_regions: Vec<SubRegionBox>,
+    pub archetype_id: String,
+    pub ability_allocation: AbilityAllocation,
+    pub starting_weapons: Vec<String>,
+    pub player_spawn: (i32, i32),
+    pub gate_return_spawn: (i32, i32),
+    pub attempts_used: u32,
+}
+
 /// Validate and apply up to 2 player-selected starting weapons from `dungeon.toml` `[ability_allocation].starter_weapons`.
 /// Weapon #1 is equipped in `MainHand` (clearing off-hand if `TwoHand`). Weapon #2 is placed in `inventory`.
 /// If any selected weapon requires ammo, one stack of matching ammo is added to `inventory` data-driven from `reg.ammo`.
@@ -63,18 +76,42 @@ pub fn apply_starting_weapons(
         if !reg.weapons.contains_key(wid) {
             return Err(format!("Unknown weapon '{wid}'"));
         }
+        let wdef_check = reg.weapons.get(wid).unwrap();
+        if wdef_check.min_strength > 0 && actor.raw_strength < wdef_check.min_strength {
+            return Err(format!(
+                "Starting weapon '{}' requires Strength {} (have {})",
+                wdef_check.name, wdef_check.min_strength, actor.raw_strength
+            ));
+        }
         if seen.contains(&wid.as_str()) {
             return Err(format!("Duplicate starting weapon '{wid}'"));
         }
         seen.push(wid.as_str());
     }
 
-    // Deduplicate chosen starting_weapons against any weapons granted by stat loadout_tiers
-    // (e.g. STR 7+ grants raven_warhammer in inventory; STL 4+ grants hunting_bow in inventory).
-    actor
-        .inventory
-        .placements
-        .retain(|p| !starting_weapons.iter().any(|wid| wid == p.item.def_id()));
+    // Replace stat-tier granted weapons in backpack (non-shield weapons) so choosing explicit
+    // `starting_weapons` never produces duplicate weapons (e.g. 2x War Pick / 2x Bow) or
+    // unrequested extra stat-tier weapons. Also prune unrequested ammo if no chosen weapon uses it.
+    let mut needs_ammo_types: Vec<String> = Vec::new();
+    for wid in starting_weapons {
+        if let Some(ref atype) = reg.weapons.get(wid).and_then(|w| w.ammo_type.clone()) {
+            if !needs_ammo_types.iter().any(|t| t == atype) {
+                needs_ammo_types.push(atype.clone());
+            }
+        }
+    }
+    actor.inventory.placements.retain(|p| match &p.item.kind {
+        crate::items::ItemKind::Weapon(wid) => reg
+            .weapons
+            .get(wid)
+            .is_some_and(|w| w.hand_slot == HandSlot::OffHand)
+            && !starting_weapons.iter().any(|sw| sw == wid),
+        crate::items::ItemKind::Ammo(aid) => reg
+            .ammo
+            .get(aid)
+            .is_some_and(|a| needs_ammo_types.iter().any(|t| t == &a.ammo_type)),
+        _ => true,
+    });
     if actor
         .equipment
         .off_hand
@@ -84,7 +121,6 @@ pub fn apply_starting_weapons(
         actor.equipment.off_hand = None;
     }
 
-    let mut needs_ammo_types: Vec<String> = Vec::new();
     for (idx, wid) in starting_weapons.iter().enumerate() {
         let wdef = reg.weapons.get(wid).unwrap();
         let iid = *next_item_id;
@@ -97,11 +133,6 @@ pub fn apply_starting_weapons(
             let _ = actor.equipment.equip_item(inst, Some(EquipSlot::MainHand), reg)?;
         } else {
             let _ = actor.inventory.auto_place_item(inst, reg);
-        }
-        if let Some(ref atype) = wdef.ammo_type {
-            if !needs_ammo_types.iter().any(|t| t == atype) {
-                needs_ammo_types.push(atype.clone());
-            }
         }
     }
 
@@ -191,6 +222,7 @@ pub fn apply_ability_allocation_to_actor(
     actor.stealth_skill = derived.stealth_skill;
     actor.persuasion_skill = derived.persuasion_skill;
     actor.perception_skill = derived.perception_skill;
+    actor.raw_strength = alloc.strength as u8;
 
     // Pick the highest matching tier for each ability, ordered by ascending points so the
     // player's primary ability gets final say on conflicting slots (weapon/stance/armour).
@@ -302,6 +334,7 @@ pub fn generate_dungeon_from_config(
                 max_hp: ddef.hp,
                 broken: false,
                 label: ddef.label.clone(),
+                owner_id: None,
             },
         );
     }
@@ -884,200 +917,6 @@ pub fn generate_watchtower_slice(
     })
 }
 
-/// Deterministically builds the Step A Starting Village Square + Explorable Cottage + Keep Gate (22×22).
-pub fn generate_village_slice(
-    reg: &ContentRegistry,
-    _rng: &mut ChaCha8Rng,
-    next_actor_id: &mut u64,
-    next_item_id: &mut u64,
-) -> Result<(GeneratedSlice, Vec<ZonePortal>), String> {
-    let w = 22u32;
-    let h = 22u32;
-    let mut grid = TileGrid::new(w, h, TileKind::Floor);
-
-    // Default outdoor surface is grass
-    for y in 0..(h as i32) {
-        for x in 0..(w as i32) {
-            grid.set_surface(x, y, TileSurface::Grass);
-        }
-    }
-
-    // Outer perimeter walls
-    for x in 0..(w as i32) {
-        grid.set(x, 0, TileKind::Wall);
-        grid.set(x, h as i32 - 1, TileKind::Wall);
-    }
-    for y in 0..(h as i32) {
-        grid.set(0, y, TileKind::Wall);
-        grid.set(w as i32 - 1, y, TileKind::Wall);
-    }
-
-    // Cobbled Village Square (x = 5..=16, y = 10..=17)
-    for y in 10..=17 {
-        for x in 5..=16 {
-            grid.set_surface(x, y, TileSurface::Cobble);
-        }
-    }
-    // Dirt lane leading north to the Keep Gate (x = 13..=15, y = 4..=9)
-    for y in 4..=9 {
-        for x in 13..=15 {
-            grid.set_surface(x, y, TileSurface::Dirt);
-        }
-    }
-    // Keep Gate stone apron (x = 14..=15, y = 2..=4)
-    for y in 2..=4 {
-        for x in 14..=15 {
-            grid.set_surface(x, y, TileSurface::KeepStone);
-        }
-    }
-
-    // Explorable Cottage: perimeter walls on x=2, x=9, y=2, y=9 for x in 2..=9, y in 2..=9
-    for x in 2..=9 {
-        grid.set(x, 2, TileKind::Wall);
-        grid.set(x, 9, TileKind::Wall);
-    }
-    for y in 2..=9 {
-        grid.set(2, y, TileKind::Wall);
-        grid.set(9, y, TileKind::Wall);
-    }
-    // 2-tile interactive hinged door at (5, 9) and (6, 9)
-    grid.set(
-        5,
-        9,
-        TileKind::LinkedDoor {
-            door_id: 101,
-            open: false,
-        },
-    );
-    grid.set(
-        6,
-        9,
-        TileKind::LinkedDoor {
-            door_id: 101,
-            open: false,
-        },
-    );
-    grid.set_surface(5, 9, TileSurface::WoodFloor);
-    grid.set_surface(6, 9, TileSurface::WoodFloor);
-
-    // Cottage interior (x = 3..=8, y = 3..=8)
-    for y in 3..=8 {
-        for x in 3..=8 {
-            grid.set_building_id(x, y, Some(1));
-            grid.set_surface(x, y, TileSurface::WoodFloor);
-        }
-    }
-
-    // Solid interior cottage furniture (PropSolid, building_id = Some(1))
-    for &(fx, fy) in &[
-        (3, 3),
-        (4, 3),
-        (3, 4),
-        (4, 4), // Bed
-        (6, 3),
-        (7, 3), // Table
-        (6, 4), // Chair
-        (8, 4), // Chest
-    ] {
-        grid.set(fx, fy, TileKind::PropSolid);
-    }
-
-    // Stone Keep Gate on north edge of square
-    for &(wx, wy) in &[(12, 2), (13, 2), (16, 2), (17, 2)] {
-        grid.set(wx, wy, TileKind::Wall);
-        grid.set_surface(wx, wy, TileSurface::KeepStone);
-    }
-    for x in 12..=17 {
-        grid.set(x, 1, TileKind::Wall);
-        grid.set_surface(x, 1, TileSurface::KeepStone);
-    }
-    for &(ax, ay) in &[(14, 2), (15, 2), (14, 3), (15, 3)] {
-        grid.set(ax, ay, TileKind::Floor);
-        grid.set_surface(ax, ay, TileSurface::KeepStone);
-    }
-
-    // Village framing props & perimeter nature (all non-walkable PropSolid)
-    // SW wooden fence run
-    for x in 2..=7 {
-        grid.set(x, 17, TileKind::PropSolid);
-    }
-    // East wooden fence run
-    for y in 10..=15 {
-        grid.set(18, y, TileKind::PropSolid);
-    }
-    // Wagon
-    for y in 15..=16 {
-        for x in 15..=17 {
-            grid.set(x, y, TileKind::PropSolid);
-        }
-    }
-    // Barrels & crates
-    for &(px, py) in &[(10, 7), (10, 8), (14, 17), (17, 14)] {
-        grid.set(px, py, TileKind::PropSolid);
-    }
-    // Perimeter trees, bushes, and rocks
-    for &(nx, ny) in &[
-        (1, 5),
-        (1, 13),
-        (1, 18),
-        (2, 11),
-        (2, 19),
-        (5, 19),
-        (9, 19),
-        (10, 3),
-        (11, 2),
-        (11, 19),
-        (13, 19),
-        (17, 19),
-        (18, 2),
-        (18, 4),
-        (18, 7),
-        (18, 18),
-        (19, 8),
-        (19, 13),
-        (19, 17),
-    ] {
-        grid.set(nx, ny, TileKind::PropSolid);
-    }
-
-    // Player spawn on open cobbled square
-    let mut actors = Vec::new();
-    let player_def = reg
-        .first_creature_by_role("player")
-        .ok_or_else(|| "No creature with role 'player' in creatures.toml".to_string())?;
-    let pid = *next_actor_id;
-    *next_actor_id += 1;
-    actors.push(Actor::from_creature_def(
-        pid,
-        player_def,
-        10,
-        13,
-        next_item_id,
-        reg,
-    )?);
-
-    let portals = vec![ZonePortal {
-        x: 14,
-        y: 2,
-        w: 2,
-        h: 2,
-        target_zone: ZoneId::Keep,
-        target_spawn: (6, 22),
-        target_macro: None,
-        label: "Keep Gate".to_string(),
-    }];
-
-    Ok((
-        GeneratedSlice {
-            grid,
-            actors,
-            ground_items: Vec::new(),
-            props: Vec::new(),
-        },
-        portals,
-    ))
-}
-
 fn frontier_prop(
     x: i32,
     y: i32,
@@ -1597,7 +1436,12 @@ pub fn generate_frontier_slice(
     let mut ground_items = Vec::new();
 
     // Place the primary quest's target relic right before the Sanctum Pedestal at (22, 3)
-    if let Some(quest) = reg.quests.values().next() {
+    if let Some(quest) = reg
+        .quests
+        .values()
+        .find(|q| actors.iter().any(|a| a.role == q.giver_role))
+        .or_else(|| reg.quests.values().next())
+    {
         let iid = *next_item_id;
         *next_item_id += 1;
         ground_items.push(GroundItem {

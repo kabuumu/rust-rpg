@@ -337,7 +337,7 @@ key_drop_tag = "garrison_key"
 # Room 4: Shadow Cloister Patrol Guard (keeps northern gap clear of postern guard's lure path)
 [[actor_spawns]]
 role = "dungeon_patrol"
-faction = "ironcrown_tribute"
+faction = "ironcrown_cloister"
 pos = [11, 32]
 facing = [0, -1]
 patrol_waypoints = [[11, 32], [11, 26]]
@@ -345,7 +345,7 @@ patrol_waypoints = [[11, 32], [11, 26]]
 # Room 4: Shadow Cloister Postern Chokepoint Guard (must be distracted to reach Door #6 unseen)
 [[actor_spawns]]
 role = "dungeon_patrol"
-faction = "ironcrown_tribute"
+faction = "ironcrown_cloister"
 pos = [10, 15]
 facing = [-1, 0]
 patrol_waypoints = [[10, 15]]
@@ -447,6 +447,10 @@ item_id = "steel_greaves"
 [[loot_spawns]]
 pos = [46, 47]
 item_id = "apothecary_tonic"
+
+[[loot_spawns]]
+pos = [46, 48]
+item_id = "raven_warhammer"
 
 [[prop_spawns]]
 pos = [23, 46]

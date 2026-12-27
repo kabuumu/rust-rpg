@@ -21,6 +21,8 @@ pub struct DoorState {
     #[serde(default)]
     pub broken: bool,
     pub label: String,
+    #[serde(default)]
+    pub owner_id: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

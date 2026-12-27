@@ -138,6 +138,10 @@ pub const CHALLENGE_GRACE_TICKS: u64 = 260;
 fn default_patrol_dir() -> i8 {
     1
 }
+
+fn default_raw_strength() -> u8 {
+    10
+}
 /// Baseline radius of the player's torchlight pool (tiles); accessories add `light_radius_bonus`.
 pub const BASE_LIGHT_RADIUS: f32 = 7.2;
 
@@ -263,6 +267,18 @@ pub struct Actor {
     pub persuasion_skill: u32,
     #[serde(default)]
     pub perception_skill: u32,
+    #[serde(default = "default_raw_strength")]
+    pub raw_strength: u8,
+    #[serde(default)]
+    pub gold: u32,
+    #[serde(default)]
+    pub is_merchant: bool,
+    #[serde(default)]
+    pub service_revoked: bool,
+    #[serde(default)]
+    pub watches_property: bool,
+    #[serde(default)]
+    pub shop_stock: Vec<crate::items::ItemInstance>,
     #[serde(default)]
     pub attackable_by_player: bool,
     #[serde(default)]
@@ -424,6 +440,16 @@ impl Actor {
             stealth_skill: def.stealth_skill.clamp(1, 100),
             persuasion_skill: def.persuasion_skill.clamp(1, 100),
             perception_skill: def.perception_skill.clamp(1, 100),
+            raw_strength: default_raw_strength(),
+            gold: if is_player {
+                def.starting_gold
+            } else {
+                def.gold_drop
+            },
+            is_merchant: false,
+            service_revoked: false,
+            watches_property: false,
+            shop_stock: Vec::new(),
             attackable_by_player,
             disposition,
             alert_state: AlertState::Alerted,

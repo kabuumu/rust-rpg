@@ -300,6 +300,10 @@ pub struct ArmourDef {
     pub grid_h: u8,
     #[serde(default)]
     pub icon_model_id: Option<String>,
+    #[serde(default)]
+    pub base_value: u32,
+    #[serde(default)]
+    pub min_strength: u8,
 }
 
 fn default_armour_silhouette() -> String {
@@ -358,6 +362,8 @@ pub struct AccessoryDef {
     pub stealth_bonus: i32,
     #[serde(default)]
     pub persuasion_bonus: i32,
+    #[serde(default)]
+    pub base_value: u32,
     #[serde(default)]
     pub magic_hook: Option<ItemMagicHook>,
 }
@@ -472,6 +478,10 @@ pub struct WeaponDef {
     pub grid_h: u8,
     #[serde(default)]
     pub icon_model_id: Option<String>,
+    #[serde(default)]
+    pub base_value: u32,
+    #[serde(default)]
+    pub min_strength: u8,
 }
 
 fn default_weapon_silhouette() -> String {
@@ -515,6 +525,8 @@ pub struct ConsumableDef {
     pub grid_h: u8,
     #[serde(default)]
     pub icon_model_id: Option<String>,
+    #[serde(default)]
+    pub base_value: u32,
 }
 
 fn default_consumable_silhouette() -> String {
@@ -544,6 +556,8 @@ pub struct AmmoDef {
     pub grid_h: u8,
     #[serde(default)]
     pub icon_model_id: Option<String>,
+    #[serde(default)]
+    pub base_value: u32,
 }
 
 fn default_ammo_silhouette() -> String {
@@ -676,6 +690,10 @@ pub struct CreatureDef {
     pub inventory_items: Vec<String>,
     #[serde(default)]
     pub dialogue_id: Option<String>,
+    #[serde(default)]
+    pub starting_gold: u32,
+    #[serde(default)]
+    pub gold_drop: u32,
     pub color_hex: String,
     #[serde(default = "default_model_id")]
     pub model_id: String,
@@ -747,6 +765,8 @@ pub struct ItemInstance {
     pub custom_name: Option<String>,
     #[serde(default)]
     pub quest_tag: Option<String>,
+    #[serde(default)]
+    pub owner_id: Option<u64>,
 }
 
 impl ItemInstance {
@@ -935,6 +955,56 @@ impl ItemInstance {
                 .unwrap_or_else(|| "arrows".to_string()),
         }
     }
+
+    pub fn base_value(&self, reg: &ContentRegistry) -> u32 {
+        match &self.kind {
+            ItemKind::Weapon(id) => reg.weapons.get(id).map(|w| w.base_value).unwrap_or(0),
+            ItemKind::Armour(id) => reg.armour.get(id).map(|a| a.base_value).unwrap_or(0),
+            ItemKind::Accessory(id) => reg.accessories.get(id).map(|a| a.base_value).unwrap_or(0),
+            ItemKind::Consumable(id) => reg.consumables.get(id).map(|c| c.base_value).unwrap_or(0),
+            ItemKind::Ammo(id) => reg.ammo.get(id).map(|a| a.base_value).unwrap_or(0),
+        }
+    }
+
+    pub fn min_strength(&self, reg: &ContentRegistry) -> u8 {
+        match &self.kind {
+            ItemKind::Weapon(id) => reg.weapons.get(id).map(|w| w.min_strength).unwrap_or(0),
+            ItemKind::Armour(id) => reg.armour.get(id).map(|a| a.min_strength).unwrap_or(0),
+            ItemKind::Accessory(_) | ItemKind::Consumable(_) | ItemKind::Ammo(_) => 0,
+        }
+    }
+}
+
+/// Canonical CHA buy-price percentage: linear from 100% at persuasion <= 2 down to 75% at persuasion >= 92.
+pub fn cha_buy_pct(persuasion_skill: u32) -> u32 {
+    let clamped = persuasion_skill.clamp(2, 92);
+    let discount = ((clamped - 2) * 25 + 45) / 90;
+    100 - discount
+}
+
+/// Canonical CHA sell-price percentage: linear from 40% at persuasion <= 2 up to 65% at persuasion >= 92.
+pub fn cha_sell_pct(persuasion_skill: u32) -> u32 {
+    let clamped = persuasion_skill.clamp(2, 92);
+    let bonus = ((clamped - 2) * 25 + 45) / 90;
+    40 + bonus
+}
+
+/// Canonical buy/service price with exact half-up integer rounding, min 1 when `base_value > 0`.
+pub fn compute_buy_price(base_value: u32, persuasion_skill: u32) -> u32 {
+    if base_value == 0 {
+        return 0;
+    }
+    let pct = cha_buy_pct(persuasion_skill);
+    ((base_value as u64 * pct as u64 + 50) / 100).max(1) as u32
+}
+
+/// Canonical sell price with exact floor integer rounding, min 1 when `base_value > 0` (0 if `base_value == 0`).
+pub fn compute_sell_price(base_value: u32, persuasion_skill: u32) -> u32 {
+    if base_value == 0 {
+        return 0;
+    }
+    let pct = cha_sell_pct(persuasion_skill);
+    ((base_value as u64 * pct as u64) / 100).max(1) as u32
 }
 
 #[derive(Debug, Deserialize)]
@@ -1070,6 +1140,71 @@ pub struct WorldgenConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CampaignVillageConfig {
+    pub width: u32,
+    pub height: u32,
+    pub max_attempts: u32,
+    pub region_id: String,
+    pub region_name: String,
+    pub gate_label: String,
+    pub return_portal_label: String,
+    pub quest_giver_role: String,
+    pub shopkeeper_role: String,
+    pub healer_role: String,
+    pub watchman_role: String,
+    pub quest_hall_name: String,
+    pub smithy_front_name: String,
+    pub smithy_backroom_name: String,
+    pub smithy_alley_name: String,
+    pub apothecary_name: String,
+    pub filler_names: Vec<String>,
+    pub gate_x_min: i32,
+    pub gate_x_max: i32,
+    pub square_w_min: i32,
+    pub square_w_max: i32,
+    pub square_h_min: i32,
+    pub square_h_max: i32,
+    pub filler_building_min: usize,
+    pub filler_building_max: usize,
+    pub smithy_backroom_lock_dc_min: u32,
+    pub smithy_backroom_lock_dc_max: u32,
+    pub smithy_backroom_loot_min: usize,
+    pub smithy_backroom_loot_max: usize,
+    pub smithy_front_display_min: usize,
+    pub smithy_front_display_max: usize,
+    pub shop_stock_extra_min: usize,
+    pub shop_stock_extra_max: usize,
+    pub heavy_strength_min: u8,
+    pub low_noise_armour_max: i32,
+    pub street_lamp_min: usize,
+    pub street_lamp_max: usize,
+    pub street_lamp_radius: f32,
+    pub street_lamp_alley_buffer: f32,
+    pub indoor_lamp_radius: f32,
+    pub smithy_front_lamp_radius: f32,
+    pub watchman_waypoints_min: usize,
+    pub watchman_waypoints_max: usize,
+    pub watchman_min_waypoint_spacing: u32,
+    pub tree_count_min: usize,
+    pub tree_count_max: usize,
+    pub decor_prop_count_min: usize,
+    pub decor_prop_count_max: usize,
+    pub roof_model: String,
+    pub gate_arch_model: String,
+    pub lamp_model: String,
+    pub smithy_lamp_model: String,
+    pub well_model: String,
+    pub bed_model: String,
+    pub table_model: String,
+    pub chest_model: String,
+    pub anvil_model: String,
+    pub barrel_model: String,
+    pub crate_model: String,
+    pub tree_models: Vec<String>,
+    pub decor_models: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DungeonRoomDef {
     pub id: String,
     pub name: String,
@@ -1133,6 +1268,8 @@ pub struct DungeonLootSpawnDef {
     pub custom_name: Option<String>,
     #[serde(default)]
     pub quest_tag: Option<String>,
+    #[serde(default)]
+    pub owner_id: Option<u64>,
 }
 
 fn default_distraction_volume() -> u32 {
@@ -1291,6 +1428,7 @@ pub struct ContentRegistry {
     pub combat: CombatRules,
     pub worldgen: WorldgenConfig,
     pub dungeon: DungeonConfig,
+    pub village_gen: CampaignVillageConfig,
 }
 
 pub struct ContentSources<'a> {
@@ -1308,6 +1446,7 @@ pub struct ContentSources<'a> {
     pub combat: &'a str,
     pub worldgen: &'a str,
     pub dungeon: &'a str,
+    pub village_gen: &'a str,
     pub models: &'a [(&'a str, &'a str)],
 }
 
@@ -1341,6 +1480,8 @@ impl ContentRegistry {
             .map_err(|e| format!("Failed reading worldgen.toml: {e}"))?;
         let dungeon_txt = fs::read_to_string(dir.join("dungeon.toml"))
             .map_err(|e| format!("Failed reading dungeon.toml: {e}"))?;
+        let village_gen_txt = fs::read_to_string(dir.join("village_gen.toml"))
+            .map_err(|e| format!("Failed reading village_gen.toml: {e}"))?;
 
         let models_dir = dir.join("models");
         let entries = fs::read_dir(&models_dir)
@@ -1381,6 +1522,7 @@ impl ContentRegistry {
             combat: &combat_txt,
             worldgen: &worldgen_txt,
             dungeon: &dungeon_txt,
+            village_gen: &village_gen_txt,
             models: &model_refs,
         })
     }
@@ -1414,6 +1556,8 @@ impl ContentRegistry {
             toml::from_str(src.worldgen).map_err(|e| format!("Invalid worldgen.toml: {e}"))?;
         let dungeon: DungeonConfig =
             toml::from_str(src.dungeon).map_err(|e| format!("Invalid dungeon.toml: {e}"))?;
+        let village_gen: CampaignVillageConfig = toml::from_str(src.village_gen)
+            .map_err(|e| format!("Invalid village_gen.toml: {e}"))?;
 
         let mut model_anatomies = BTreeMap::new();
         for &(label, text) in src.models {
@@ -1493,6 +1637,7 @@ impl ContentRegistry {
             combat,
             worldgen,
             dungeon,
+            village_gen,
         };
         reg.validate()?;
         Ok(reg)
@@ -1863,6 +2008,85 @@ impl ContentRegistry {
             }
         }
         self.validate_dungeon()?;
+        self.validate_village_gen()?;
+        Ok(())
+    }
+
+    fn validate_village_gen(&self) -> Result<(), String> {
+        let v = &self.village_gen;
+        if v.width < 32 || v.height < 22 {
+            return Err("village_gen.toml: dimensions must be at least 32x22".into());
+        }
+        if v.max_attempts == 0 {
+            return Err("village_gen.toml: max_attempts must be >= 1".into());
+        }
+        if v.gate_x_min < 3 || v.gate_x_min > v.gate_x_max || v.gate_x_max + 4 >= v.width as i32 {
+            return Err(format!(
+                "village_gen.toml: invalid gate_x range ({}..={}) for width {}",
+                v.gate_x_min, v.gate_x_max, v.width
+            ));
+        }
+        if v.square_w_min < 6
+            || v.square_w_min > v.square_w_max
+            || v.square_h_min < 4
+            || v.square_h_min > v.square_h_max
+        {
+            return Err("village_gen.toml: invalid central square dimensions".into());
+        }
+        if v.filler_building_min < 1 || v.filler_building_min > v.filler_building_max {
+            return Err("village_gen.toml: invalid filler_building range".into());
+        }
+        if v.smithy_backroom_lock_dc_min == 0
+            || v.smithy_backroom_lock_dc_min > v.smithy_backroom_lock_dc_max
+        {
+            return Err("village_gen.toml: invalid smithy_backroom_lock_dc range".into());
+        }
+        if v.smithy_backroom_loot_min < 1
+            || v.smithy_backroom_loot_min > v.smithy_backroom_loot_max
+        {
+            return Err("village_gen.toml: invalid smithy_backroom_loot range".into());
+        }
+        if v.smithy_front_display_min < 1
+            || v.smithy_front_display_min > v.smithy_front_display_max
+        {
+            return Err("village_gen.toml: invalid smithy_front_display range".into());
+        }
+        if v.shop_stock_extra_min > v.shop_stock_extra_max {
+            return Err("village_gen.toml: invalid shop_stock_extra range".into());
+        }
+        if v.street_lamp_min < 1
+            || v.street_lamp_min > v.street_lamp_max
+            || v.street_lamp_radius <= 0.0
+            || v.indoor_lamp_radius <= 0.0
+            || v.smithy_front_lamp_radius <= 0.0
+        {
+            return Err("village_gen.toml: invalid street/indoor lamp settings".into());
+        }
+        if v.watchman_waypoints_min < 3
+            || v.watchman_waypoints_min > v.watchman_waypoints_max
+            || v.watchman_waypoints_max > 5
+        {
+            return Err("village_gen.toml: watchman_waypoints range must lie within 3..=5".into());
+        }
+        if v.filler_names.is_empty() || v.tree_models.is_empty() || v.decor_models.is_empty() {
+            return Err(
+                "village_gen.toml: filler_names, tree_models, and decor_models must not be empty"
+                    .into(),
+            );
+        }
+        for (label, role) in [
+            ("quest_giver_role", &v.quest_giver_role),
+            ("shopkeeper_role", &v.shopkeeper_role),
+            ("healer_role", &v.healer_role),
+            ("watchman_role", &v.watchman_role),
+        ] {
+            if self.first_creature_by_role(role).is_none() {
+                return Err(format!(
+                    "village_gen.toml: {label} '{}' matches no creature in creatures.toml",
+                    role
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -2129,7 +2353,10 @@ impl ContentRegistry {
                 }
             }
             DialogueCondition::HasQuestTagAndNotCompleted { quest_id, .. }
-            | DialogueCondition::BossDefeatedAndQuestNotCompleted { quest_id, .. } => {
+            | DialogueCondition::BossDefeatedAndQuestNotCompleted { quest_id, .. }
+            | DialogueCondition::IroncrownResolvedNotCompleted { quest_id }
+            | DialogueCondition::IroncrownResolvedPreContract { quest_id }
+            | DialogueCondition::IroncrownResolvedActive { quest_id } => {
                 if !self.quests.contains_key(quest_id) {
                     return Err(format!(
                         "Dialogue '{}' condition references unknown quest '{}'",
@@ -2153,7 +2380,8 @@ impl ContentRegistry {
     ) -> Result<(), String> {
         match eff {
             DialogueEffect::AcceptQuest { quest_id }
-            | DialogueEffect::CompleteQuest { quest_id } => {
+            | DialogueEffect::CompleteQuest { quest_id }
+            | DialogueEffect::CompleteIroncrownContract { quest_id, .. } => {
                 if !self.quests.contains_key(quest_id) {
                     return Err(format!(
                         "Dialogue '{}' choice '{}' references unknown quest '{}'",
@@ -2182,7 +2410,21 @@ impl ContentRegistry {
                     self.validate_dialogue_effect(dialogue_id, choice_id, sub)?;
                 }
             }
+            DialogueEffect::PaidHeal { fail_node, .. }
+            | DialogueEffect::SettleVillageCrime { fail_node, .. } => {
+                if let Some(ref fid) = fail_node {
+                    if let Some(dlg) = self.dialogues.get(dialogue_id) {
+                        if dlg.find_node(fid).is_none() {
+                            return Err(format!(
+                                "Dialogue '{}' choice '{}' references unknown fail_node '{}'",
+                                dialogue_id, choice_id, fid
+                            ));
+                        }
+                    }
+                }
+            }
             DialogueEffect::HealPlayer
+            | DialogueEffect::GiveGold { .. }
             | DialogueEffect::PacifySpeaker
             | DialogueEffect::ProvokeSpeaker
             | DialogueEffect::PacifySpeakerFaction
@@ -2218,6 +2460,7 @@ impl ContentRegistry {
             magic_hook: None,
             custom_name: None,
             quest_tag: None,
+            owner_id: None,
         })
     }
 
@@ -2247,6 +2490,7 @@ impl ContentRegistry {
             magic_hook: None,
             custom_name: None,
             quest_tag: None,
+            owner_id: None,
         })
     }
 
@@ -2269,6 +2513,7 @@ impl ContentRegistry {
             magic_hook: def.magic_hook.clone(),
             custom_name: None,
             quest_tag: None,
+            owner_id: None,
         })
     }
 
@@ -2297,6 +2542,7 @@ impl ContentRegistry {
             magic_hook: None,
             custom_name: None,
             quest_tag: None,
+            owner_id: None,
         })
     }
 
@@ -2325,6 +2571,7 @@ impl ContentRegistry {
             magic_hook: None,
             custom_name: None,
             quest_tag: None,
+            owner_id: None,
         })
     }
 

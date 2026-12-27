@@ -225,7 +225,30 @@ pub unsafe extern "C" fn wasm_reset(ptr: *const u8, len: usize) -> u64 {
             .or_else(|| app.current_archetype.clone());
         let new_game_res = match target_zone {
             ZoneId::Keep => GameState::new_watchtower(new_seed, &app.registry),
-            ZoneId::Village => GameState::new_village(new_seed, &app.registry),
+            ZoneId::Village => {
+                let alloc = next_alloc.unwrap_or_else(|| {
+                    let c = &app.registry.dungeon.ability_allocation;
+                    AbilityAllocation::new(
+                        c.default_strength,
+                        c.default_charisma,
+                        c.default_stealth,
+                    )
+                });
+                if next_alloc.is_some() || !req.starting_weapons.is_empty() {
+                    GameState::new_village_with_loadout(
+                        new_seed,
+                        alloc,
+                        &req.starting_weapons,
+                        &app.registry,
+                    )
+                } else {
+                    GameState::new_village_with_archetype(
+                        new_seed,
+                        next_archetype.as_deref(),
+                        &app.registry,
+                    )
+                }
+            }
             ZoneId::Frontier => GameState::new_frontier(new_seed, &app.registry),
             ZoneId::World => GameState::new_world(new_seed, &app.registry),
             ZoneId::Dungeon => {

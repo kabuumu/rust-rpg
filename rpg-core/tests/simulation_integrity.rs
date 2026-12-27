@@ -25,6 +25,7 @@ fn make_item(id: u64, kind: ItemKind, material_id: &str) -> ItemInstance {
         magic_hook: None,
         custom_name: None,
         quest_tag: None,
+        owner_id: None,
     }
 }
 
@@ -548,7 +549,7 @@ fn test_witness_requires_real_los_across_y18_wall() {
         .actors
         .iter()
         .enumerate()
-        .filter(|(_, a)| a.role == "dungeon_patrol" && a.faction == "ironcrown_tribute")
+        .filter(|(_, a)| a.role == "dungeon_patrol" && a.faction == "ironcrown_cloister")
         .map(|(i, _)| i)
         .collect();
     assert!(patrols.len() >= 2);
@@ -723,6 +724,19 @@ fn test_smashing_gate_provokes_warden_and_friendly_neutral_never_stuck_suspiciou
         "Friendly Brother Corvus behind the closed outer gate must NOT be provoked by smashing Door #14"
     );
     assert_eq!(state.actors[hermit_idx].alert_state, AlertState::Unaware);
+
+    // Provoked hostile Gatehouse Warden must now appear in initiative_queue (while Friendly Corvus does not)
+    let warden_id = state.actors[warden_idx].id;
+    let hermit_id = state.actors[hermit_idx].id;
+    let queue = state.initiative_queue(&reg, 10);
+    assert!(
+        queue.iter().any(|e| e.actor_id == warden_id),
+        "Provoked hostile Gatehouse Warden must appear in initiative_queue"
+    );
+    assert!(
+        !queue.iter().any(|e| e.actor_id == hermit_id),
+        "Friendly Brother Corvus must NOT appear in initiative_queue"
+    );
 }
 
 #[test]
@@ -1142,4 +1156,658 @@ fn test_balanced_4_3_3_vs_brawler_loadout_tiers_and_varek_guard_crush() {
         "Guard Crush must drain heavy stamina (before={stam_before}, after={})",
         s.actors[0].stamina
     );
+}
+
+#[test]
+fn test_starting_weapons_prune_unrequested_stat_tier_weapons_and_ammo() {
+    let reg = load_reg();
+
+    // STR 8 tier grants battle_axe + raven_warhammer; explicitly choosing ["arming_sword", "iron_spear"]
+    // must NOT leave an unrequested raven_warhammer or battle_axe behind.
+    let s_str = GameState::new_dungeon_with_loadout(
+        42,
+        AbilityAllocation::new(8, 1, 1),
+        &["arming_sword".to_string(), "iron_spear".to_string()],
+        &reg,
+    )
+    .expect("str custom weapons");
+    assert_eq!(count_weapon_id(&s_str, "arming_sword"), 1);
+    assert_eq!(count_weapon_id(&s_str, "iron_spear"), 1);
+    assert_eq!(
+        count_weapon_id(&s_str, "raven_warhammer"),
+        0,
+        "STR 8 choosing arming_sword+iron_spear must not keep unrequested stat-tier raven_warhammer"
+    );
+    assert_eq!(
+        count_weapon_id(&s_str, "battle_axe"),
+        0,
+        "STR 8 choosing arming_sword+iron_spear must not keep unrequested stat-tier battle_axe"
+    );
+    // Shield in off-hand is defensive gear, preserved for 1H main_hand
+    assert_eq!(
+        s_str
+            .player()
+            .unwrap()
+            .equipment
+            .off_hand
+            .as_ref()
+            .map(|i| i.def_id()),
+        Some("heater_shield")
+    );
+
+    // STL 7 tier grants rondel_dagger + hunting_bow + iron_arrows; explicitly choosing ["rondel_dagger"]
+    // must NOT leave an unrequested hunting_bow or unused iron_arrows behind.
+    let s_stl = GameState::new_dungeon_with_loadout(
+        42,
+        AbilityAllocation::new(1, 2, 7),
+        &["rondel_dagger".to_string()],
+        &reg,
+    )
+    .expect("stl dagger only");
+    assert_eq!(count_weapon_id(&s_stl, "rondel_dagger"), 1);
+    assert_eq!(
+        count_weapon_id(&s_stl, "hunting_bow"),
+        0,
+        "STL 7 choosing dagger only must not keep unrequested stat-tier hunting_bow"
+    );
+    assert!(
+        s_stl
+            .player()
+            .unwrap()
+            .inventory
+            .iter_items()
+            .all(|i| !matches!(i.kind, ItemKind::Ammo(_))),
+        "STL 7 choosing dagger only must not keep unrequested arrows"
+    );
+}
+
+#[test]
+fn test_full_pack_grid_pickup_and_ground_equip_never_block_ironcrown_seal() {
+    let reg = load_reg();
+    let mut state = GameState::new_dungeon(42, Some("alloc_4_3_3"), &reg).unwrap();
+    // Fill every single pack cell with 1x1 junk rings AND fill Focus slot so ground-equip displaces it
+    while state.actors[0].inventory.find_first_fit(1, 1).is_some() {
+        let jid = state.next_item_id;
+        state.next_item_id += 1;
+        let junk = make_item(jid, ItemKind::Accessory("iron_signet_ring".into()), "iron");
+        state.actors[0]
+            .inventory
+            .auto_place_item(junk, &reg)
+            .unwrap();
+    }
+    let focus_id = state.next_item_id;
+    state.next_item_id += 1;
+    let existing_focus = make_item(
+        focus_id,
+        ItemKind::Accessory("brass_lantern_charm".into()),
+        "brass",
+    );
+    let _ = state.actors[0]
+        .equipment
+        .equip_item(existing_focus, None, &reg)
+        .unwrap();
+
+    // 1. Dragging a quest key into an occupied cell via PickupItemToGrid evicts junk & succeeds
+    let p_fp = state.actors[0].footprint;
+    let key_id = state.next_item_id;
+    state.next_item_id += 1;
+    let mut key = make_item(key_id, ItemKind::Accessory("iron_signet_ring".into()), "brass");
+    key.quest_tag = Some("garrison_key".into());
+    state.ground_items.push(GroundItem {
+        x: p_fp.x,
+        y: p_fp.y,
+        item: key,
+    });
+    let total_before = count_all_items(&state);
+    let evs_grid = step_action(
+        &mut state,
+        &reg,
+        PlayerAction::PickupItemToGrid {
+            item_id: key_id,
+            to_x: 0,
+            to_y: 0,
+        },
+    );
+    assert!(
+        evs_grid
+            .iter()
+            .any(|e| matches!(e, GameEvent::ItemPickedUp { instance_id, .. } if *instance_id == key_id)),
+        "PickupItemToGrid must never block a priority quest key; got {evs_grid:?}"
+    );
+    assert_eq!(count_all_items(&state), total_before);
+
+    // 2. Refill pack 100% and equip Ironcrown Seal directly from ground onto occupied Focus slot
+    while state.actors[0].inventory.find_first_fit(1, 1).is_some() {
+        let jid = state.next_item_id;
+        state.next_item_id += 1;
+        let junk = make_item(jid, ItemKind::Accessory("iron_signet_ring".into()), "iron");
+        state.actors[0]
+            .inventory
+            .auto_place_item(junk, &reg)
+            .unwrap();
+    }
+    let seal_id = state.next_item_id;
+    state.next_item_id += 1;
+    let mut seal = make_item(
+        seal_id,
+        ItemKind::Accessory(reg.dungeon.goal_item_id.clone()),
+        "gold",
+    );
+    seal.quest_tag = Some(reg.dungeon.goal_tag.clone());
+    state.ground_items.push(GroundItem {
+        x: p_fp.x,
+        y: p_fp.y,
+        item: seal,
+    });
+    let total_with_seal = count_all_items(&state);
+    let evs_equip = step_action(
+        &mut state,
+        &reg,
+        PlayerAction::EquipItemToSlot {
+            item_id: seal_id,
+            target_slot: None,
+        },
+    );
+    assert!(
+        evs_equip
+            .iter()
+            .any(|e| matches!(e, GameEvent::ItemEquipped { instance_id, .. } if *instance_id == seal_id)),
+        "EquipItemToSlot from ground must never block Ironcrown Seal on a full pack; got {evs_equip:?}"
+    );
+    assert_eq!(count_all_items(&state), total_with_seal);
+}
+
+#[test]
+fn test_cloister_and_tribute_factions_are_strictly_scoped() {
+    let reg = load_reg();
+    let mut state = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+    state.world_flags.insert("learned_watchword".into());
+
+    // Persuading Quartermaster Hark (Tribute Chamber: ironcrown_tribute) must NOT pacify Shadow Cloister guards!
+    let hark_id = state
+        .actors
+        .iter()
+        .find(|a| a.role == "dungeon_quartermaster")
+        .unwrap()
+        .id;
+    let h_fp = state
+        .actors
+        .iter()
+        .find(|a| a.id == hark_id)
+        .unwrap()
+        .footprint;
+    state.actors[0].footprint = Footprint::new(h_fp.x - 2, h_fp.y, 2, 2);
+    step_action(&mut state, &reg, PlayerAction::TalkTo { target_id: hark_id });
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "hark_persuade_watchword".into(),
+        },
+    );
+    step_action(&mut state, &reg, PlayerAction::CloseDialogue);
+
+    assert!(state.world_flags.contains("tribute_pacified"));
+    assert!(!state.world_flags.contains("cloister_pacified"));
+    let cloister_guards: Vec<&rpg_core::actor::Actor> = state
+        .actors
+        .iter()
+        .filter(|a| a.faction == "ironcrown_cloister")
+        .collect();
+    assert_eq!(cloister_guards.len(), 2);
+    assert!(
+        cloister_guards
+            .iter()
+            .all(|g| g.disposition == Disposition::Hostile),
+        "Persuading Quartermaster Hark in Tribute Chamber must NOT pacify Shadow Cloister patrols"
+    );
+
+    // Persuading a Cloister patrol sets cloister_pacified and pacifies Cloister guards without affecting Garrison
+    let patrol_id = cloister_guards[0].id;
+    let pt_fp = cloister_guards[0].footprint;
+    state.actors[0].footprint = Footprint::new(pt_fp.x - 2, pt_fp.y, 2, 2);
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::TalkTo {
+            target_id: patrol_id,
+        },
+    );
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "patrol_persuade_watchword".into(),
+        },
+    );
+    step_action(&mut state, &reg, PlayerAction::CloseDialogue);
+    assert!(state.world_flags.contains("cloister_pacified"));
+    assert!(state
+        .actors
+        .iter()
+        .filter(|a| a.faction == "ironcrown_cloister")
+        .all(|g| g.disposition == Disposition::Pacified));
+    assert_eq!(
+        state
+            .actors
+            .iter()
+            .find(|a| a.role == "dungeon_captain")
+            .unwrap()
+            .disposition,
+        Disposition::Hostile
+    );
+}
+
+#[test]
+fn test_village_to_keep_hooks_enable_cha3_early_parley_while_keeping_varek_high_dc() {
+    let reg = load_reg();
+    // CHA 3 (persuasion = 29): talk to Reeve Aldric + Sister Maren in Oakhaven Village
+    let mut state =
+        GameState::new_village_with_allocation(42, AbilityAllocation::new(4, 3, 3), &reg).unwrap();
+    let reeve_id = state
+        .actors
+        .iter()
+        .find(|a| a.role == "npc_quest_giver")
+        .unwrap()
+        .id;
+    let healer_id = state
+        .actors
+        .iter()
+        .find(|a| a.role == "npc_healer")
+        .unwrap()
+        .id;
+
+    let find_near = |st: &GameState, target: Footprint| -> Footprint {
+        let p_id = st.player().map(|p| p.id);
+        let mut best: Option<(u32, Footprint)> = None;
+        for y in (target.y - 4).max(0)..=(target.y + target.h as i32 + 4).min(st.grid.height as i32 - 2) {
+            for x in (target.x - 4).max(0)..=(target.x + target.w as i32 + 4).min(st.grid.width as i32 - 2) {
+                let cand = Footprint::new(x, y, 2, 2);
+                let d = cand.edge_distance(target);
+                if d >= 1
+                    && d <= 2
+                    && !cand.overlaps(target)
+                    && st.grid.can_place_footprint(cand)
+                    && st.is_footprint_free(cand, p_id)
+                    && rpg_core::fov::has_line_of_sight(&st.grid, cand, target)
+                {
+                    if best.is_none_or(|(bd, _)| d < bd) {
+                        best = Some((d, cand));
+                    }
+                }
+            }
+        }
+        best.expect("walkable 2x2 near NPC").1
+    };
+
+    // 1. Obtain Oakhaven Letter of Transit from Reeve Aldric
+    let r_fp = state
+        .actors
+        .iter()
+        .find(|a| a.id == reeve_id)
+        .unwrap()
+        .footprint;
+    state.actors[0].footprint = find_near(&state, r_fp);
+    step_action(&mut state, &reg, PlayerAction::TalkTo { target_id: reeve_id });
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "intro_ask_transit".into(),
+        },
+    );
+    step_action(&mut state, &reg, PlayerAction::CloseDialogue);
+    assert!(state.world_flags.contains("oakhaven_transit_letter"));
+
+    // 2. Obtain Ironcrown watchword rumor from Sister Maren
+    let h_fp = state
+        .actors
+        .iter()
+        .find(|a| a.id == healer_id)
+        .unwrap()
+        .footprint;
+    state.actors[0].footprint = find_near(&state, h_fp);
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::TalkTo {
+            target_id: healer_id,
+        },
+    );
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "healer_ask_rumor".into(),
+        },
+    );
+    step_action(&mut state, &reg, PlayerAction::CloseDialogue);
+    assert!(state.world_flags.contains("learned_watchword"));
+
+    // 3. Travel north into Ironcrown Keep: CHA 3 (29) + Reeve's Letter of Transit passes Gatehouse Warden (DC 25)
+    state
+        .transition_to_zone(
+            rpg_core::grid::ZoneId::Dungeon,
+            (reg.dungeon.player_spawn[0], reg.dungeon.player_spawn[1]),
+            &reg,
+        )
+        .unwrap();
+    let warden_id = state
+        .actors
+        .iter()
+        .find(|a| a.role == "dungeon_gatekeeper")
+        .unwrap()
+        .id;
+    let w_fp = state
+        .actors
+        .iter()
+        .find(|a| a.id == warden_id)
+        .unwrap()
+        .footprint;
+    state.actors[0].footprint = Footprint::new(w_fp.x, w_fp.y + 2, 2, 2);
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::TalkTo {
+            target_id: warden_id,
+        },
+    );
+    let gate_choices = state.visible_choices_for_active_dialogue(&reg);
+    assert!(gate_choices.iter().any(|c| c.id == "gate_persuade_transit"));
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "gate_persuade_transit".into(),
+        },
+    );
+    assert_eq!(
+        state.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("gate_pacified"),
+        "CHA 3 with Reeve's Letter of Transit must pass Gatehouse Warden"
+    );
+    assert!(!state.doors.get(&14).unwrap().locked);
+    step_action(&mut state, &reg, PlayerAction::CloseDialogue);
+
+    // 4. CHA 3 (29) + Sister Maren's watchword passes Watchpost Sentry (DC 29)
+    let sentry_id = state
+        .actors
+        .iter()
+        .find(|a| a.role == "dungeon_sentry")
+        .unwrap()
+        .id;
+    let s_fp = state
+        .actors
+        .iter()
+        .find(|a| a.id == sentry_id)
+        .unwrap()
+        .footprint;
+    state.actors[0].footprint = Footprint::new(s_fp.x, s_fp.y + 2, 2, 2);
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::TalkTo {
+            target_id: sentry_id,
+        },
+    );
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "sentry_persuade_watchword".into(),
+        },
+    );
+    assert_eq!(
+        state.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("sentry_pacified"),
+        "CHA 3 with watchword must pass Watchpost Sentry"
+    );
+    step_action(&mut state, &reg, PlayerAction::CloseDialogue);
+
+    // 5. Warlord Varek still demands a true Charisma build (DC 75 leveraged): CHA 3 (29) MUST fail!
+    state.world_flags.insert("learned_boss_secret".into());
+    let varek_id = state
+        .actors
+        .iter()
+        .find(|a| a.role == "dungeon_warlord")
+        .unwrap()
+        .id;
+    state.actors[0].footprint = Footprint::new(28, 17, 2, 2);
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::TalkTo {
+            target_id: varek_id,
+        },
+    );
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "varek_invoke_oath".into(),
+        },
+    );
+    assert_eq!(
+        state.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("varek_failed"),
+        "CHA 3 must still fail Warlord Varek's high-CHA oath check"
+    );
+}
+
+#[test]
+fn test_village_crime_resolution_fine_return_bluff_and_ironcrown_isolation() {
+    let reg = load_reg();
+
+    // Helper: get caught stealing a front display item in Greta's Shop
+    let setup_caught_theft = |alloc: AbilityAllocation, gold: u32| -> (GameState, u64, u64, u64) {
+        let mut s = GameState::new_village_with_allocation(42, alloc, &reg).unwrap();
+        s.actors[0].gold = gold;
+        let shop_id = s
+            .actors
+            .iter()
+            .find(|a| a.role == "npc_shopkeeper")
+            .unwrap()
+            .id;
+        let watch_id = s
+            .actors
+            .iter()
+            .find(|a| a.role == "npc_watchman")
+            .unwrap()
+            .id;
+        let reachable = rpg_core::village_bfs_reachable(
+            &s,
+            s.player().unwrap().footprint,
+            &std::collections::BTreeSet::new(),
+        );
+        let front_item = s
+            .ground_items
+            .iter()
+            .find(|g| {
+                g.item.owner_id == Some(shop_id)
+                    && reachable.iter().any(|&(rx, ry)| {
+                        Footprint::new(rx, ry, 2, 2)
+                            .edge_distance(Footprint::new(g.x, g.y, 1, 1))
+                            <= 1
+                    })
+            })
+            .map(|g| (g.x, g.y, g.item.instance_id))
+            .expect("front display item");
+        let p_id = s.player().unwrap().id;
+        let item_stand = (-2..=2)
+            .flat_map(|dy| (-2..=2).map(move |dx| Footprint::new(front_item.0 + dx, front_item.1 + dy, 2, 2)))
+            .find(|fp| {
+                fp.edge_distance(Footprint::new(front_item.0, front_item.1, 1, 1)) <= 1
+                    && s.grid.can_place_footprint(*fp)
+                    && s.is_footprint_free(*fp, Some(p_id))
+            })
+            .expect("walkable 2x2 near front display item");
+        s.actors[0].footprint = item_stand;
+        s.actors[0].stealth_active = false;
+        let evs = step_action(
+            &mut s,
+            &reg,
+            PlayerAction::PickupItem {
+                instance_id: front_item.2,
+            },
+        );
+        assert!(evs.iter().any(|e| matches!(e, GameEvent::TheftCaught { .. })));
+        assert!(s.world_flags.contains("village_crime_active"));
+        assert!(!s.world_flags.contains("bloodstained"));
+        // Position player near Watchman Bram to talk
+        let w_fp = s.actors.iter().find(|a| a.id == watch_id).unwrap().footprint;
+        let watch_stand = (-4..=4)
+            .flat_map(|dy| (-4..=4).map(move |dx| Footprint::new(w_fp.x + dx, w_fp.y + dy, 2, 2)))
+            .find(|fp| {
+                let d = fp.edge_distance(w_fp);
+                d >= 1
+                    && d <= 2
+                    && !fp.overlaps(w_fp)
+                    && s.grid.can_place_footprint(*fp)
+                    && s.is_footprint_free(*fp, Some(p_id))
+                    && rpg_core::fov::has_line_of_sight(&s.grid, *fp, w_fp)
+            })
+            .expect("walkable 2x2 near watchman");
+        s.actors[0].footprint = watch_stand;
+        (s, shop_id, watch_id, front_item.2)
+    };
+
+    // 1. Return stolen goods + pay 25g fine: restores peace, returns item to Greta's stock, reopens shop!
+    {
+        let (mut s, shop_id, watch_id, stolen_id) =
+            setup_caught_theft(AbilityAllocation::new(4, 3, 3), 60);
+        let total_items = count_all_items(&s)
+            + s.actors
+                .iter()
+                .map(|a| a.shop_stock.len())
+                .sum::<usize>();
+        step_action(
+            &mut s,
+            &reg,
+            PlayerAction::TalkTo {
+                target_id: watch_id,
+            },
+        );
+        assert_eq!(
+            s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+            Some("watch_confront_theft")
+        );
+        step_action(
+            &mut s,
+            &reg,
+            PlayerAction::DialogueReply {
+                choice_id: "watch_return_and_fine".into(),
+            },
+        );
+        assert_eq!(
+            s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+            Some("watch_settled_honest")
+        );
+        step_action(&mut s, &reg, PlayerAction::CloseDialogue);
+
+        assert_eq!(s.player().unwrap().gold, 35);
+        assert!(!s.world_flags.contains("village_crime_active"));
+        assert!(!s.world_flags.contains("village_theft_caught"));
+        assert!(s.player().unwrap().inventory.get_item(stolen_id).is_none());
+        let shop = s.actors.iter().find(|a| a.id == shop_id).unwrap();
+        assert_eq!(shop.disposition, Disposition::Friendly);
+        assert!(!shop.service_revoked);
+        assert!(
+            s.ground_items.iter().any(|g| {
+                g.item.instance_id == stolen_id && g.item.owner_id == Some(shop_id)
+            }) || shop.shop_stock.iter().any(|i| i.instance_id == stolen_id),
+            "Returned stolen shop item must be restored to Greta's physical rack or shop stock"
+        );
+        let watch = s.actors.iter().find(|a| a.id == watch_id).unwrap();
+        assert_eq!(watch.disposition, Disposition::Friendly);
+        assert_eq!(
+            count_all_items(&s)
+                + s.actors
+                    .iter()
+                    .map(|a| a.shop_stock.len())
+                    .sum::<usize>(),
+            total_items,
+            "Returning stolen goods must conserve all items"
+        );
+    }
+
+    // 2. Charisma bluff (CHA 5 -> persuasion 47 >= 45): watch stands down, player keeps item, Greta stays closed
+    {
+        let (mut s, shop_id, watch_id, stolen_id) =
+            setup_caught_theft(AbilityAllocation::new(3, 5, 2), 10);
+        step_action(
+            &mut s,
+            &reg,
+            PlayerAction::TalkTo {
+                target_id: watch_id,
+            },
+        );
+        step_action(
+            &mut s,
+            &reg,
+            PlayerAction::DialogueReply {
+                choice_id: "watch_bluff_crime".into(),
+            },
+        );
+        assert_eq!(
+            s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+            Some("watch_bluffed")
+        );
+        step_action(&mut s, &reg, PlayerAction::CloseDialogue);
+        assert_eq!(s.player().unwrap().gold, 10);
+        assert!(!s.world_flags.contains("village_crime_active"));
+        assert!(s.player().unwrap().inventory.get_item(stolen_id).is_some());
+        let watch = s.actors.iter().find(|a| a.id == watch_id).unwrap();
+        assert_eq!(watch.disposition, Disposition::Friendly);
+        let shop = s.actors.iter().find(|a| a.id == shop_id).unwrap();
+        assert_eq!(shop.disposition, Disposition::Friendly);
+        assert!(shop.service_revoked, "Bluffing Bram leaves Greta's counter closed");
+    }
+
+    // 3. Refusing/fighting Bram stays strictly scoped to Oakhaven: Ironcrown Keep is NOT bloodstained!
+    {
+        let (mut s, _, watch_id, _) = setup_caught_theft(AbilityAllocation::new(8, 1, 1), 0);
+        step_action(
+            &mut s,
+            &reg,
+            PlayerAction::TalkTo {
+                target_id: watch_id,
+            },
+        );
+        step_action(
+            &mut s,
+            &reg,
+            PlayerAction::DialogueReply {
+                choice_id: "watch_refuse_arrest".into(),
+            },
+        );
+        step_action(&mut s, &reg, PlayerAction::CloseDialogue);
+        assert!(s.world_flags.contains("village_crime_unforgivable"));
+        assert!(
+            !s.world_flags.contains("bloodstained"),
+            "Village crime/fighting must NEVER leak bloodstained into Ironcrown Keep"
+        );
+
+        // Travel to Ironcrown Keep -> Gatehouse Warden and Watchpost Sentry are unaffected!
+        s.transition_to_zone(
+            rpg_core::grid::ZoneId::Dungeon,
+            (reg.dungeon.player_spawn[0], reg.dungeon.player_spawn[1]),
+            &reg,
+        )
+        .unwrap();
+        assert!(!s.world_flags.contains("bloodstained"));
+        let warden_id = s
+            .actors
+            .iter()
+            .find(|a| a.role == "dungeon_gatekeeper")
+            .unwrap()
+            .id;
+        let w_fp = s.actors.iter().find(|a| a.id == warden_id).unwrap().footprint;
+        s.actors[0].footprint = Footprint::new(w_fp.x, w_fp.y + 2, 2, 2);
+        step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: warden_id });
+        assert_eq!(
+            s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+            Some("gate_parley"),
+            "Ironcrown Gatehouse Warden must stay completely unaffected by Oakhaven Village crime"
+        );
+    }
 }

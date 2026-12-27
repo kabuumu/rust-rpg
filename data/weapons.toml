@@ -31,6 +31,7 @@ weight_g = 450
 base_durability = 110
 droppable = true
 loot_tier = 1
+base_value = 24
 
 [[weapons]]
 id = "arming_sword"
@@ -65,6 +66,7 @@ weight_g = 1150
 base_durability = 140
 droppable = true
 loot_tier = 1
+base_value = 34
 
 [[weapons]]
 id = "heater_shield"
@@ -96,6 +98,7 @@ weight_g = 2800
 base_durability = 160
 droppable = true
 loot_tier = 1
+base_value = 28
 
 [[weapons]]
 id = "battle_axe"
@@ -130,6 +133,7 @@ weight_g = 1950
 base_durability = 150
 droppable = true
 loot_tier = 2
+base_value = 46
 
 [[weapons]]
 id = "raven_warhammer"
@@ -164,6 +168,7 @@ weight_g = 1650
 base_durability = 160
 droppable = true
 loot_tier = 2
+base_value = 48
 
 [[weapons]]
 id = "rat_fangs"
@@ -324,6 +329,7 @@ weight_g = 950
 base_durability = 110
 droppable = true
 loot_tier = 1
+base_value = 18
 
 [[weapons]]
 id = "goblin_shiv"
@@ -355,6 +361,7 @@ weight_g = 350
 base_durability = 85
 droppable = true
 loot_tier = 1
+base_value = 12
 
 [[weapons]]
 id = "hunting_bow"
@@ -388,6 +395,7 @@ weight_g = 900
 base_durability = 120
 droppable = true
 loot_tier = 1
+base_value = 36
 
 [[weapons]]
 id = "iron_spear"
@@ -421,3 +429,76 @@ weight_g = 1750
 base_durability = 135
 droppable = true
 loot_tier = 1
+base_value = 32
+
+[[weapons]]
+id = "ironclad_broadaxe"
+name = "Ironclad Broadaxe"
+description = "Heavy steel executioner's broadaxe demanding formidable strength to cleave armoured lines."
+default_material = "steel"
+hand_slot = "MainHand"
+weapon_class = "Axe"
+attack_style = "slash_1h"
+silhouette = "axe"
+grid_w = 2
+grid_h = 3
+visual_length = 0.96
+reach_tiles = 2
+attack_ticks = 118
+swap_ticks = 85
+stamina_cost = 12
+slash_dmg = 21
+pierce_dmg = 5
+blunt_dmg = 9
+gap_find_bonus = 0.05
+stagger_power = 20
+knockback_force = 8.2
+block_chance = 0.14
+block_mitigation = 0.42
+is_ranged = false
+can_sweep = true
+cleave_adjacent = true
+telegraph_shape = "arc"
+windup_ticks = 95
+weight_g = 2400
+base_durability = 175
+droppable = true
+loot_tier = 3
+base_value = 85
+min_strength = 7
+
+[[weapons]]
+id = "crusher_warhammer"
+name = "Siege War Pick"
+description = "Masterwork steel war pick balanced to crush heavy cuirasses and send foes reeling."
+default_material = "steel"
+hand_slot = "MainHand"
+weapon_class = "Pickaxe"
+attack_style = "bludgeon_1h"
+silhouette = "pickaxe"
+grid_w = 2
+grid_h = 3
+visual_length = 0.90
+reach_tiles = 2
+attack_ticks = 140
+swap_ticks = 85
+stamina_cost = 12
+slash_dmg = 0
+pierce_dmg = 7
+blunt_dmg = 22
+gap_find_bonus = 0.0
+stagger_power = 26
+knockback_force = 15.0
+push_tiles = 1
+block_chance = 0.12
+block_mitigation = 0.38
+is_ranged = false
+can_sweep = false
+telegraph_shape = "slam"
+windup_ticks = 105
+weight_g = 2200
+base_durability = 185
+droppable = true
+loot_tier = 3
+base_value = 88
+min_strength = 7

@@ -2138,59 +2138,9 @@
     const floorBp = floorMap ? TileModelEngine.get(floorMap.tile_model_id) : null;
     const brazierMap = TileModelEngine.resolveMapping("Brazier");
 
-    if (state.zone_id === "Village") {
-      const surfaces = state.surface_tags || [];
-      mb.surfaceClass = SURF_ENV;
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const idx = y * w + x;
-          const vis = visible[idx];
-          const exp = explored[idx];
-          if (!exp && !vis) continue;
-          const visVal = vis ? 1.0 : 0.45;
-          mb.visState = visVal;
-          const th = tileHash(x, y);
-          const surf = surfaces[idx] || 0;
-          const jit = Math.round((th - 0.5) * 14);
-          let baseCol;
-          if (surf === 1) {
-            baseCol = [86 + jit, 84 + jit, 80 + jit];
-          } else if (surf === 3) {
-            baseCol = [78 + jit, 64 + jit, 50 + jit];
-          } else if (surf === 4) {
-            baseCol = [68 + jit, 52 + jit, 38 + jit];
-          } else if (surf === 5) {
-            baseCol = [92 + jit, 94 + jit, 102 + jit];
-          } else {
-            baseCol = [54 + jit, 68 + jit, 42 + jit];
-          }
-          mb.addFlatRect(x, 0.0, y, x + 1, y + 1, baseCol);
-          if (surf === 1 || surf === 5) {
-            const seamCol = [
-              Math.max(20, baseCol[0] - 16),
-              Math.max(20, baseCol[1] - 16),
-              Math.max(20, baseCol[2] - 16),
-            ];
-            mb.addFlatRect(x + 0.04, 0.004, y + 0.04, x + 0.46, y + 0.46, seamCol);
-            mb.addFlatRect(x + 0.54, 0.004, y + 0.54, x + 0.96, y + 0.96, seamCol);
-          } else if (surf === 2 && ((x * 7 + y * 13) % 5 === 0)) {
-            mb.addFlatRect(x + 0.25, 0.004, y + 0.25, x + 0.72, y + 0.68, [46 + jit, 60 + jit, 36 + jit]);
-          }
-        }
-      }
-      for (const pt of (state.portals || [])) {
-        if (isExpOrVis(pt.x, pt.y)) {
-          mb.visState = 1.0;
-          mb.surfaceClass = SURF_ENV;
-          mb.addFlatRect(pt.x + 0.06, 0.014, pt.y + 0.06, pt.x + pt.w - 0.06, pt.y + pt.h - 0.06, [126, 122, 114]);
-        }
-      }
-      return { verts: new Float32Array(mb.verts), dynamicProps, staticLights, hingedDoors, groundGltfDraws: [] };
-    }
-
     const renderedDoors = new Set();
     const surfaces = state.surface_tags || [];
-    const isFrontier = state.zone_id === "Frontier" || state.zone_id === "World";
+    const isFrontier = state.zone_id === "Frontier" || state.zone_id === "World" || state.zone_id === "Village";
 
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
@@ -2233,6 +2183,11 @@
         if (tileAt(x, y - 1) === "Wall" || tileAt(x, y - 1) === "Pillar") wallNeighbors++;
         if (tileAt(x, y + 1) === "Wall" || tileAt(x, y + 1) === "Pillar") wallNeighbors++;
 
+        const isShadowFloor = Boolean(
+          Array.isArray(state.shadow_tiles)
+          && state.shadow_tiles.length > idx
+          && state.shadow_tiles[idx]
+        );
         if (isFrontier && surf !== 0 && surf !== 5) {
           mb.visState = visVal;
           mb.surfaceClass = SURF_ENV;
@@ -2251,14 +2206,16 @@
             mb.texId = TEX_GRASS;
             baseCol = [74 + jit, 102 + jit, 58 + jit];
           }
+          if (isShadowFloor) {
+            baseCol = [
+              Math.max(14, Math.round(baseCol[0] * 0.44)),
+              Math.max(16, Math.round(baseCol[1] * 0.48)),
+              Math.max(22, Math.round(baseCol[2] * 0.64)),
+            ];
+          }
           mb.addFlatRect(x, 0.0, y, x + 1, y + 1, baseCol);
           mb.texId = TEX_NONE;
         } else if (floorBp) {
-          const isShadowFloor = Boolean(
-            Array.isArray(state.shadow_tiles)
-            && state.shadow_tiles.length > idx
-            && state.shadow_tiles[idx]
-          );
           appendTileBlueprintMesh(mb, floorBp, mat4Translate(mat4Identity(), cx, 0, cz), visVal, {
             tileHashVal: th,
             wallNeighbors,
@@ -2267,8 +2224,8 @@
           });
         }
 
-        // Doorway-flank & room-corner torch braziers (min spacing 5 tiles; dungeon interior only in Frontier)
-        const allowAutoBrazier = !isFrontier || surf === 0 || surf === 5;
+        // Doorway-flank & room-corner torch braziers (min spacing 5 tiles; dungeon interior only, disabled in Village)
+        const allowAutoBrazier = state.zone_id !== "Village" && (!isFrontier || surf === 0 || surf === 5);
         const nearDoorJamb =
           (isDoorTile(tileAt(x - 1, y)) || isDoorTile(tileAt(x + 1, y)) || isDoorTile(tileAt(x, y - 1)) || isDoorTile(tileAt(x, y + 1))) &&
           wallNeighbors >= 1;
@@ -2371,12 +2328,25 @@
       }
     }
 
-    // Precompute per-building max visibility so unified building roofs render cleanly whenever any wall is seen
+    // Precompute per-building max visibility and footprint bounds so unified building roofs scale cleanly
     const buildingVisMap = new Map();
+    const buildingBounds = new Map();
     if (buildingIds.length > 0) {
       for (let i = 0; i < buildingIds.length; i++) {
         const bid = buildingIds[i];
         if (bid === null || bid === undefined) continue;
+        const bx = i % w;
+        const by = (i - bx) / w;
+        let bnd = buildingBounds.get(bid);
+        if (!bnd) {
+          bnd = { minX: bx, maxX: bx, minY: by, maxY: by };
+          buildingBounds.set(bid, bnd);
+        } else {
+          if (bx < bnd.minX) bnd.minX = bx;
+          if (bx > bnd.maxX) bnd.maxX = bx;
+          if (by < bnd.minY) bnd.minY = by;
+          if (by > bnd.maxY) bnd.maxY = by;
+        }
         if (!visible[i] && !explored[i]) continue;
         const v = visible[i] ? 1.0 : 0.45;
         const prev = buildingVisMap.get(bid) || 0;
@@ -2384,7 +2354,7 @@
       }
     }
 
-    // Decorative & structural procedural props (supports roof cutaway by building_id)
+    // Decorative & structural procedural props (supports roof cutaway & footprint scaling by building_id)
     for (const prop of (state.props || [])) {
       const hasCutaway = prop.building_id !== null && prop.building_id !== undefined && !!prop.cutaway_role;
       let visVal = 0;
@@ -2397,10 +2367,26 @@
       }
       const pBp = TileModelEngine.get(prop.tile_model_id);
       if (!pBp) continue;
-      const ox = pBp.footprint && pBp.footprint[0] > 1 ? prop.x + pBp.footprint[0] * 0.5 : prop.x + 0.5;
-      const oz = pBp.footprint && pBp.footprint[1] > 1 ? prop.y + pBp.footprint[1] * 0.5 : prop.y + 0.5;
+      let ox = pBp.footprint && pBp.footprint[0] > 1 ? prop.x + pBp.footprint[0] * 0.5 : prop.x + 0.5;
+      let oz = pBp.footprint && pBp.footprint[1] > 1 ? prop.y + pBp.footprint[1] * 0.5 : prop.y + 0.5;
+      let scaleX = 1.0;
+      let scaleZ = 1.0;
+      if (hasCutaway && prop.cutaway_role === "roof") {
+        const bnd = buildingBounds.get(prop.building_id);
+        if (bnd) {
+          const bw = bnd.maxX - bnd.minX + 1;
+          const bh = bnd.maxY - bnd.minY + 1;
+          ox = (bnd.minX + bnd.maxX + 1) * 0.5;
+          oz = (bnd.minY + bnd.maxY + 1) * 0.5;
+          const baseW = (pBp.footprint && pBp.footprint[0]) ? pBp.footprint[0] : 1;
+          const baseH = (pBp.footprint && pBp.footprint[1]) ? pBp.footprint[1] : 1;
+          scaleX = Math.max(0.85, (bw - 0.55) / Math.max(1, baseW));
+          scaleZ = Math.max(0.85, (bh - 0.55) / Math.max(1, baseH));
+        }
+      }
       const extinguished = Boolean(prop.extinguished);
-      if (TileModelEngine.hasOscillation(pBp) || hasCutaway || prop.extinguishable || prop.distractible) {
+      const propLightRadius = (typeof prop.light_radius === "number" && prop.light_radius > 0) ? prop.light_radius : 0;
+      if (TileModelEngine.hasOscillation(pBp) || hasCutaway || prop.extinguishable || prop.distractible || propLightRadius > 0) {
         dynamicProps.push({
           x: ox,
           z: oz,
@@ -2412,6 +2398,9 @@
           buildingId: prop.building_id ?? null,
           cutawayRole: prop.cutaway_role || null,
           extinguished,
+          lightRadius: propLightRadius,
+          scaleX,
+          scaleZ,
         });
       } else {
         const pMat = mat4RotateY(mat4Translate(mat4Identity(), ox, 0, oz), (prop.yaw_deg || 0) * DEG2RAD);
@@ -2423,10 +2412,19 @@
       }
     }
 
-    // Highlight macro-world road exit portals cleanly on the ground
-    if (state.zone_id === "World" && Array.isArray(state.portals)) {
+    // Highlight road / zone exit portals cleanly on the ground (strictly gated by visibility/exploration)
+    if ((state.zone_id === "World" || state.zone_id === "Village" || state.zone_id === "Dungeon") && Array.isArray(state.portals)) {
       for (const pt of state.portals) {
-        if (!isExpOrVis(pt.x, pt.y)) continue;
+        let anySeen = false;
+        for (let py = pt.y; py < pt.y + pt.h && !anySeen; py++) {
+          for (let px = pt.x; px < pt.x + pt.w; px++) {
+            if (isExpOrVis(px, py)) {
+              anySeen = true;
+              break;
+            }
+          }
+        }
+        if (!anySeen) continue;
         mb.visState = 1.0;
         mb.surfaceClass = SURF_ENV;
         mb.texId = TEX_NONE;
@@ -2844,14 +2842,31 @@
       if (!bp) continue;
       let dpMat = mat4Translate(mat4Identity(), dp.x, 0, dp.z);
       if (dp.yawDeg) dpMat = mat4RotateY(dpMat, dp.yawDeg * DEG2RAD);
+      if ((dp.scaleX && dp.scaleX !== 1.0) || (dp.scaleZ && dp.scaleZ !== 1.0)) {
+        dpMat = mat4Scale(dpMat, dp.scaleX || 1.0, 1.0, dp.scaleZ || 1.0);
+      }
       const le = appendTileBlueprintMesh(mb, bp, dpMat, dp.vis, {
         timeSec,
         phaseOffset: dp.phaseOffset || 0,
         paletteOverrides: dp.paletteOverrides,
         extinguished: Boolean(dp.extinguished),
       });
-      if (le && !dp.extinguished && dp.vis >= 0.7) {
-        collectedLights.push(le);
+      if (!dp.extinguished && dp.vis >= 0.7) {
+        if (le) {
+          if (dp.lightRadius > 0) le.radius = dp.lightRadius;
+          collectedLights.push(le);
+        } else if (dp.lightRadius > 0) {
+          collectedLights.push({
+            x: dp.x,
+            y: 1.45,
+            z: dp.z,
+            radius: dp.lightRadius,
+            rgb: [255, 214, 148],
+            flicker: 0.06,
+            pulse_hz: 2.2,
+            phase: dp.phaseOffset || 0,
+          });
+        }
       }
     }
 
@@ -2913,9 +2928,14 @@
       }
     }
 
-    // 1c. Static Quaternius .gltf Architecture, Props & Nature (with indoor Dual Cutaway)
+    // 1c. Static Quaternius .gltf Architecture, Props & Nature (only when procedural props are absent)
     const staticGltfDraws = [];
-    if (Array.isArray(state.static_meshes) && state.static_meshes.length > 0 && window.QuaterniusAssets) {
+    if (
+      Array.isArray(state.static_meshes)
+      && state.static_meshes.length > 0
+      && !(Array.isArray(state.props) && state.props.length > 0)
+      && window.QuaterniusAssets
+    ) {
       const doorOpenMap = new Map();
       for (let i = 0; i < tiles.length; i++) {
         const t = tiles[i];

@@ -1,0 +1,81 @@
+# Procedural Campaign Village generator configuration.
+# Keeps map bounds, tiles, buildings, roofs, lamps, and props compatible with the existing renderer.
+
+width = 38
+height = 26
+max_attempts = 24
+
+region_id = "oakhaven_village"
+region_name = "Oakhaven Village Square"
+gate_label = "Ironcrown Keep Gate"
+return_portal_label = "Oakhaven Village Gate"
+
+quest_giver_role = "npc_quest_giver"
+shopkeeper_role = "npc_shopkeeper"
+healer_role = "npc_healer"
+watchman_role = "npc_watchman"
+
+quest_hall_name = "Reeve's Hall"
+smithy_front_name = "Greta's Smithy & Shop"
+smithy_backroom_name = "Smithy Backroom"
+smithy_alley_name = "Smithy Shadow Alley"
+apothecary_name = "Sister Maren's Apothecary"
+filler_names = [
+  "Woodcutter's Shed",
+  "Grain Store",
+  "Tanner's Cottage",
+  "Cooper's Loft",
+  "Village Storehall"
+]
+
+gate_x_min = 6
+gate_x_max = 30
+square_w_min = 8
+square_w_max = 11
+square_h_min = 5
+square_h_max = 6
+
+filler_building_min = 1
+filler_building_max = 2
+
+smithy_backroom_lock_dc_min = 38
+smithy_backroom_lock_dc_max = 48
+smithy_backroom_loot_min = 1
+smithy_backroom_loot_max = 2
+smithy_front_display_min = 3
+smithy_front_display_max = 5
+
+shop_stock_extra_min = 2
+shop_stock_extra_max = 5
+heavy_strength_min = 6
+low_noise_armour_max = 2
+
+street_lamp_min = 4
+street_lamp_max = 6
+street_lamp_radius = 5.0
+street_lamp_alley_buffer = 1.25
+indoor_lamp_radius = 4.5
+smithy_front_lamp_radius = 5.5
+
+watchman_waypoints_min = 3
+watchman_waypoints_max = 5
+watchman_min_waypoint_spacing = 4
+
+tree_count_min = 8
+tree_count_max = 15
+decor_prop_count_min = 4
+decor_prop_count_max = 8
+
+roof_model = "cottage_roof"
+gate_arch_model = "gate_arch"
+lamp_model = "lantern_post"
+smithy_lamp_model = "brazier_iron"
+well_model = "village_well"
+bed_model = "cottage_bed"
+table_model = "cottage_table"
+chest_model = "wood_chest"
+anvil_model = "forge_anvil"
+barrel_model = "wood_barrel"
+crate_model = "wood_crate"
+tree_models = ["village_tree", "village_pine"]
+decor_models = ["wood_barrel", "wood_crate"]

@@ -2,6 +2,7 @@
 name = "rpg-server"
 version = "0.1.0"
 edition = "2021"
+default-run = "rpg-server"
 
 [dependencies]
 rpg-core = { path = "../rpg-core" }

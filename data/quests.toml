@@ -7,3 +7,13 @@ reward_item_id = "quicksilver_band"
 summary_active = "Travel north into the Watchtower Dungeon and retrieve the Oakhaven Sun-Relic."
 summary_ready = "Return the Oakhaven Sun-Relic to Elder Aldric in Oakhaven Square."
 summary_completed = "The Oakhaven Sun-Relic has been restored to Elder Aldric."
+
+[[quests]]
+id = "village_ironcrown_contract"
+title = "The Ironcrown Contract"
+giver_role = "npc_quest_giver"
+target_item_id = "ironcrown_seal"
+reward_item_id = "quicksilver_band"
+summary_active = "Enter Ironcrown Keep north of the village and end Warlord Varek's threat — by steel, treaty, or claiming the Ironcrown Seal."
+summary_ready = "Return to Reeve Aldric in the village to report your resolution of Ironcrown Keep and claim your bounty."
+summary_completed = "The Ironcrown Keep contract is fulfilled and Oakhaven stands secure."

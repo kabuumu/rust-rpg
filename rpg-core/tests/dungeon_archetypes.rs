@@ -2564,10 +2564,10 @@ fn test_murder_hobo_full_dungeon_clear_and_challenge_never_blocks_aggression() {
     let p = state.player().unwrap();
     let v = state.victory.as_ref().expect("Murderhobo full-clear must trigger VictorySummary");
     assert_eq!(
-        v.telemetry.npcs_killed, 2,
-        "Brother Corvus + Gatehouse Warden (provoked by smashing his locked gate) should both be killed"
+        v.telemetry.npcs_killed, 1,
+        "Only Brother Corvus (friendly hermit) counts in npcs_killed; hostile Gatehouse Warden counts in enemies_killed"
     );
-    assert_eq!(v.telemetry.enemies_killed, 7, "all 7 hostile non-vermin dungeon foes should be dead");
+    assert_eq!(v.telemetry.enemies_killed, 8, "all 8 hostile Ironcrown Keep foes including Gatehouse Warden should be dead");
     assert!(v.telemetry.doors_smashed >= 3);
     assert!(v.world_flags.contains(&"bloodstained".to_string()));
     // Print stats cleanly with --nocapture if desired
