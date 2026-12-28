@@ -33,8 +33,9 @@ use crate::items::{
     ItemKind, RegionMeta, SkillKind,
 };
 use crate::magic::{
-    compute_backlash, compute_detonation_tiles, compute_spell_damage, compute_spell_tiles,
-    ActiveTileHazard, ChannelingState, SpellShape,
+    compute_backlash, compute_detonation_tiles, compute_spell_damage,
+    compute_spell_damage_at_distance, compute_spell_tiles_scaled,
+    distance_attenuation_multipliers, ActiveTileHazard, ChannelingState, SpellShape,
 };
 
 pub const VILLAGE_HEALER_BASE_COST: u32 = 20;
@@ -153,6 +154,10 @@ pub enum PlayerAction {
         spell_id: String,
         target_x: i32,
         target_y: i32,
+        #[serde(default)]
+        force_dx: i32,
+        #[serde(default)]
+        force_dy: i32,
     },
     FeedSpell,
     ReleaseSpell,
@@ -3779,6 +3784,8 @@ pub fn step_action(
             spell_id,
             target_x,
             target_y,
+            force_dx,
+            force_dy,
         } => {
             delta_t = execute_open_spell(
                 state,
@@ -3787,6 +3794,8 @@ pub fn step_action(
                 &spell_id,
                 target_x,
                 target_y,
+                force_dx,
+                force_dy,
                 &mut events,
             );
         }
@@ -9802,6 +9811,9 @@ fn ignite_tile_hazard(
         let surf_rule = reg.magic.flammability.surface_rule(state.grid.get_surface(x, y));
         dur = ((dur as f32) * surf_rule.burn_duration_mult.max(0.25)).round() as u64;
         dur = dur.max(100);
+        if matches!(tk, TileKind::LinkedDoor { open: false, .. }) {
+            dur = dur.saturating_add(240);
+        }
         for p in &state.props {
             if p.x == x && p.y == y {
                 if let Some(pr) = reg.magic.flammability.prop_rule(&p.tile_model_id) {
@@ -9892,6 +9904,7 @@ fn ignite_caster_feet_backlash(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn execute_open_spell(
     state: &mut GameState,
     reg: &ContentRegistry,
@@ -9899,6 +9912,8 @@ fn execute_open_spell(
     spell_id: &str,
     target_x: i32,
     target_y: i32,
+    force_dx: i32,
+    force_dy: i32,
     events: &mut Vec<GameEvent>,
 ) -> u64 {
     let now = state.world_tick;
@@ -9934,15 +9949,15 @@ fn execute_open_spell(
         return 0;
     };
     let p_fp = state.actors[p_idx].footprint;
-    if matches!(spell.shape, SpellShape::Burst) {
-        let max_range = spell.tiers.iter().map(|t| t.range).max().unwrap_or(tier1.range);
+    if matches!(spell.shape, SpellShape::Burst | SpellShape::ShapedRift) {
+        let spell_cap = spell.tiers.iter().map(|t| t.range).max().unwrap_or(tier1.range);
+        let max_range = state.actors[p_idx].max_spell_reach(reg).min(spell_cap);
         let dist = p_fp.edge_distance(Footprint::new(target_x, target_y, 1, 1));
         if dist > max_range {
             events.push(GameEvent::Info {
                 tick: now,
                 message: format!(
-                    "{} target is out of range ({dist} > {max_range} tiles).",
-                    spell.name
+                    "Target is out of reach ({dist} > {max_range} tiles — raise Arcane skill to extend reach)."
                 ),
             });
             return 0;
@@ -9989,7 +10004,9 @@ fn execute_open_spell(
         (aim_dx, aim_dy)
     };
 
-    let safe_tier = state.actors[p_idx].safe_containment_tier(reg);
+    let origin_dist = p_fp.edge_distance(Footprint::new(target_x, target_y, 1, 1));
+    let has_force = force_dx != 0 || force_dy != 0;
+    let safe_tier = state.actors[p_idx].safe_containment_tier_for(origin_dist, has_force, reg);
     let overchanneling = 1 > safe_tier;
     let (backlash_dmg, backlash_stm) = compute_backlash(1, safe_tier, &reg.magic.containment);
 
@@ -10003,6 +10020,8 @@ fn execute_open_spell(
         target_x,
         target_y,
         aim_dir,
+        force_dx,
+        force_dy,
         opened_at_tick: now,
         last_fed_tick: now,
         overchannel_steps: u8::from(overchanneling),
@@ -10105,7 +10124,7 @@ fn execute_feed_spell(
         return 0;
     }
 
-    let safe_tier = state.actors[p_idx].safe_containment_tier(reg);
+    let safe_tier = state.actors[p_idx].active_safe_containment_tier(reg);
     let overchanneling = next_tier > safe_tier;
     let (backlash_dmg, backlash_stm) = compute_backlash(next_tier, safe_tier, &reg.magic.containment);
 
@@ -10208,8 +10227,48 @@ fn execute_release_spell(
     let p_id = state.actors[p_idx].id;
     let p_fp = state.actors[p_idx].footprint;
     let eff_skill = state.actors[p_idx].effective_arcane_skill(reg);
-    let spell_dmg = compute_spell_damage(tier_def, eff_skill);
+    let origin_dist = p_fp.edge_distance(Footprint::new(ch.target_x, ch.target_y, 1, 1));
+    let max_t = spell.max_tier().min(reg.magic.containment.max_tier);
+    let req_tier = state.actors[p_idx].min_breakthrough_tier_for(origin_dist, max_t, reg);
     let was_overchanneling = ch.overchannel_steps > 0;
+
+    // Distant origins that have not been Fed to their breakthrough tier fizzle harmlessly.
+    if ch.tier < req_tier {
+        let delta_t = state.actors[p_idx].scale_ticks(spell.cancel_ticks, 1.0, reg);
+        record_actor_action(
+            &mut state.actors[p_idx],
+            ActorActionKind::Idle,
+            now,
+            delta_t,
+            None,
+            None,
+        );
+        events.push(GameEvent::SpellReleased {
+            tick: now,
+            actor_id: p_id,
+            spell_id: spell.id.clone(),
+            spell_name: spell.name.clone(),
+            tier: ch.tier,
+            target_x: ch.target_x,
+            target_y: ch.target_y,
+            affected_tiles: Vec::new(),
+            hits: 0,
+            total_damage: 0,
+        });
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!(
+                "The distant rift was too faint to erupt (charge to Tier {req_tier} to break through)."
+            ),
+        });
+        sync_hazard_grid_caches(state, reg);
+        return delta_t;
+    }
+
+    let spell_dmg =
+        compute_spell_damage_at_distance(tier_def, eff_skill, origin_dist, &reg.magic.attenuation);
+    let (_, spread_mult) =
+        distance_attenuation_multipliers(origin_dist, eff_skill, &reg.magic.attenuation);
 
     state.actors[p_idx].stamina = (state.actors[p_idx].stamina - spell.release_stamina).max(0);
     let delta_t = state.actors[p_idx].scale_ticks(spell.release_ticks, 1.0, reg);
@@ -10222,7 +10281,7 @@ fn execute_release_spell(
         Some((ch.target_x as f32 + 0.5, ch.target_y as f32 + 0.5)),
     );
 
-    let affected_tiles = compute_spell_tiles(
+    let affected_tiles = compute_spell_tiles_scaled(
         &state.grid,
         p_fp,
         spell,
@@ -10230,6 +10289,9 @@ fn execute_release_spell(
         ch.target_x,
         ch.target_y,
         ch.aim_dir,
+        ch.force_dx,
+        ch.force_dy,
+        spread_mult,
     );
 
     let mut hits = 0usize;
@@ -10317,7 +10379,30 @@ fn execute_release_spell(
         }
     }
 
-    // Ignite affected tiles with the spell's environmental hazard.
+    // Ignite affected tiles with the spell's environmental hazard and immediately scorch closed doors.
+    let mut hit_door_ids: BTreeSet<u32> = BTreeSet::new();
+    let damages_doors = spell
+        .hazard_id
+        .as_deref()
+        .and_then(|hid| reg.magic.hazard(hid))
+        .is_some_and(|hdef| hdef.door_damage_per_pulse > 0);
+    if damages_doors {
+        for &(tx, ty) in &affected_tiles {
+            for (cx, cy) in [(tx, ty), (tx + 1, ty), (tx - 1, ty), (tx, ty + 1), (tx, ty - 1)] {
+                if let Some(TileKind::LinkedDoor {
+                    door_id,
+                    open: false,
+                }) = state.grid.get(cx, cy)
+                {
+                    hit_door_ids.insert(door_id);
+                }
+            }
+        }
+    }
+    for door_id in hit_door_ids {
+        apply_fire_damage_to_door(state, reg, door_id, spell_dmg, true, now, events);
+    }
+
     if let Some(hid) = spell.hazard_id.as_deref() {
         for &(tx, ty) in &affected_tiles {
             ignite_tile_hazard(
@@ -10350,7 +10435,7 @@ fn execute_release_spell(
     });
 
     if tier_def.noise_radius > 0 {
-        let noise_fp = if matches!(spell.shape, SpellShape::Burst) {
+        let noise_fp = if matches!(spell.shape, SpellShape::Burst | SpellShape::ShapedRift) {
             Footprint::new(ch.target_x, ch.target_y, 1, 1)
         } else {
             p_fp
@@ -10429,7 +10514,7 @@ fn check_overchannel_interrupt_detonation(
     let Some(ch) = &state.actors[actor_idx].channeling else {
         return;
     };
-    let safe_tier = state.actors[actor_idx].safe_containment_tier(reg);
+    let safe_tier = state.actors[actor_idx].active_safe_containment_tier(reg);
     if ch.tier <= safe_tier {
         return;
     }
@@ -10526,6 +10611,29 @@ fn trigger_spell_detonation(
                 events,
             );
         }
+    }
+
+    let mut det_door_ids: BTreeSet<u32> = BTreeSet::new();
+    if spell
+        .hazard_id
+        .as_deref()
+        .and_then(|hid| reg.magic.hazard(hid))
+        .is_some_and(|hdef| hdef.door_damage_per_pulse > 0)
+    {
+        for &(tx, ty) in &affected_tiles {
+            for (cx, cy) in [(tx, ty), (tx + 1, ty), (tx - 1, ty), (tx, ty + 1), (tx, ty - 1)] {
+                if let Some(TileKind::LinkedDoor {
+                    door_id,
+                    open: false,
+                }) = state.grid.get(cx, cy)
+                {
+                    det_door_ids.insert(door_id);
+                }
+            }
+        }
+    }
+    for door_id in det_door_ids {
+        apply_fire_damage_to_door(state, reg, door_id, base_dmg, caster_is_player, now, events);
     }
 
     if let Some(hid) = spell.hazard_id.as_deref() {
@@ -10677,9 +10785,7 @@ fn advance_tile_hazards(
                 }
             }
 
-            if state.actors[idx].is_alive() {
-                check_overchannel_interrupt_detonation(state, reg, idx, dmg, tick, events);
-            } else {
+            if !state.actors[idx].is_alive() {
                 handle_actor_death(
                     state,
                     reg,
@@ -10828,85 +10934,7 @@ fn advance_tile_hazards(
 
         // Apply door burn damage
         for (door_id, (dmg, player_src)) in door_dmg {
-            let mut broke_door = false;
-            let mut rem_hp = 0i32;
-            let mut had_owner = false;
-            if let Some(ds) = state.doors.get_mut(&door_id) {
-                if !ds.broken {
-                    ds.hp = (ds.hp - dmg).max(0);
-                    rem_hp = ds.hp;
-                    had_owner = ds.owner_id.is_some();
-                    if ds.hp == 0 {
-                        ds.broken = true;
-                        ds.locked = false;
-                        broke_door = true;
-                    }
-                }
-            } else {
-                // Unregistered linked door: create a transient state so fire can still burn it down
-                let max_hp = 40;
-                let hp = (max_hp - dmg).max(0);
-                rem_hp = hp;
-                broke_door = hp == 0;
-                state.doors.insert(
-                    door_id,
-                    DoorState {
-                        door_id,
-                        locked: false,
-                        lock_dc: 0,
-                        key_tag: None,
-                        hp,
-                        max_hp,
-                        broken: broke_door,
-                        label: "Wooden Door".to_string(),
-                        owner_id: None,
-                    },
-                );
-            }
-            if broke_door {
-                let d_tiles = state.grid.door_tiles(door_id);
-                for (dx, dy) in &d_tiles {
-                    state.grid.set(
-                        *dx,
-                        *dy,
-                        TileKind::LinkedDoor {
-                            door_id,
-                            open: true,
-                        },
-                    );
-                    state.decals.insert((*dx, *dy), DecalKind::Scorch);
-                }
-                state.telemetry.doors_smashed += 1;
-                if player_src {
-                    let key = format!("door_{door_id}");
-                    if state.burned_obstacle_ids.insert(key) {
-                        award_player_skill_xp(
-                            state,
-                            reg,
-                            SkillKind::Arcane,
-                            reg.magic.xp.xp_hazard_obstacle_destroyed,
-                            tick,
-                            events,
-                        );
-                    }
-                    if state.zone_id == ZoneId::Village || had_owner {
-                        trigger_village_fire_hostility(
-                            state,
-                            tick,
-                            "You burned down a village door!",
-                            false,
-                            events,
-                        );
-                    }
-                }
-            }
-            events.push(GameEvent::DoorDamaged {
-                tick,
-                door_id,
-                damage: dmg,
-                remaining_hp: rem_hp,
-                broken: broke_door,
-            });
+            apply_fire_damage_to_door(state, reg, door_id, dmg, player_src, tick, events);
         }
 
         // Apply flammable prop burn damage
@@ -10974,4 +11002,97 @@ fn advance_tile_hazards(
     if changed {
         sync_hazard_grid_caches(state, reg);
     }
+}
+
+fn apply_fire_damage_to_door(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    door_id: u32,
+    dmg: i32,
+    player_src: bool,
+    tick: u64,
+    events: &mut Vec<GameEvent>,
+) {
+    if dmg <= 0 {
+        return;
+    }
+    let mut broke_door = false;
+    let rem_hp;
+    let mut had_owner = false;
+    if let Some(ds) = state.doors.get_mut(&door_id) {
+        if ds.broken {
+            return;
+        }
+        ds.hp = (ds.hp - dmg).max(0);
+        rem_hp = ds.hp;
+        had_owner = ds.owner_id.is_some();
+        if ds.hp == 0 {
+            ds.broken = true;
+            ds.locked = false;
+            broke_door = true;
+        }
+    } else {
+        let max_hp = 40;
+        let hp = (max_hp - dmg).max(0);
+        rem_hp = hp;
+        broke_door = hp == 0;
+        state.doors.insert(
+            door_id,
+            DoorState {
+                door_id,
+                locked: false,
+                lock_dc: 0,
+                key_tag: None,
+                hp,
+                max_hp,
+                broken: broke_door,
+                label: "Wooden Door".to_string(),
+                owner_id: None,
+            },
+        );
+    }
+    if broke_door {
+        let d_tiles = state.grid.door_tiles(door_id);
+        for (dx, dy) in &d_tiles {
+            state.grid.set(
+                *dx,
+                *dy,
+                TileKind::LinkedDoor {
+                    door_id,
+                    open: true,
+                },
+            );
+            state.decals.insert((*dx, *dy), DecalKind::Scorch);
+        }
+        state.telemetry.doors_smashed += 1;
+        if player_src {
+            let key = format!("door_{door_id}");
+            if state.burned_obstacle_ids.insert(key) {
+                award_player_skill_xp(
+                    state,
+                    reg,
+                    SkillKind::Arcane,
+                    reg.magic.xp.xp_hazard_obstacle_destroyed,
+                    tick,
+                    events,
+                );
+            }
+            if state.zone_id == ZoneId::Village || had_owner {
+                trigger_village_fire_hostility(
+                    state,
+                    tick,
+                    "You burned down a village door!",
+                    false,
+                    events,
+                );
+            }
+        }
+    }
+    events.push(GameEvent::DoorDamaged {
+        tick,
+        door_id,
+        damage: dmg,
+        remaining_hp: rem_hp,
+        broken: broke_door,
+    });
 }

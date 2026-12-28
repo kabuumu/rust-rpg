@@ -10,7 +10,9 @@ use crate::items::{
     EquipSocket, HandSlot, HitZone, SkillKind, StanceDef,
 };
 use crate::magic::{
-    effective_containment_skill, safe_containment_tier, ChannelingState, StartingArchetypeDef,
+    compute_shaping_strain, effective_containment_skill, effective_shaped_containment_skill,
+    max_cast_reach, min_breakthrough_tier, safe_containment_tier, ChannelingState,
+    StartingArchetypeDef,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -591,9 +593,64 @@ impl Actor {
         effective_containment_skill(base, interf, &reg.magic.containment)
     }
 
-    /// Highest spell charge tier this actor can hold without Overchanneling.
+    /// Highest spell charge tier this actor can hold without Overchanneling (base, unshaped close rift).
     pub fn safe_containment_tier(&self, reg: &ContentRegistry) -> u8 {
         safe_containment_tier(self.effective_arcane_skill(reg), &reg.magic.containment)
+    }
+
+    /// Shaping containment strain for a rift at `origin_dist` tiles with optional directional force.
+    pub fn shaping_strain_for(&self, origin_dist: u32, has_force: bool, reg: &ContentRegistry) -> u32 {
+        compute_shaping_strain(origin_dist, has_force, &reg.magic.containment)
+    }
+
+    /// Highest safe containment tier for a rift placed at `origin_dist` tiles with optional directional force.
+    pub fn safe_containment_tier_for(
+        &self,
+        origin_dist: u32,
+        has_force: bool,
+        reg: &ContentRegistry,
+    ) -> u8 {
+        let base = self.skill_value(SkillKind::Arcane, reg);
+        let interf = self.equipment.arcane_interference(reg);
+        let eff = effective_shaped_containment_skill(
+            base,
+            interf,
+            origin_dist,
+            has_force,
+            &reg.magic.containment,
+        );
+        safe_containment_tier(eff, &reg.magic.containment)
+    }
+
+    /// Skill-scaled maximum origin reach (tiles from this actor's footprint).
+    pub fn max_spell_reach(&self, reg: &ContentRegistry) -> u32 {
+        max_cast_reach(self.effective_arcane_skill(reg), &reg.magic.attenuation)
+    }
+
+    /// Minimum charge tier required for a rift at `origin_dist` to break through and erupt.
+    pub fn min_breakthrough_tier_for(
+        &self,
+        origin_dist: u32,
+        max_tier: u8,
+        reg: &ContentRegistry,
+    ) -> u8 {
+        min_breakthrough_tier(
+            origin_dist,
+            self.effective_arcane_skill(reg),
+            max_tier,
+            &reg.magic.attenuation,
+        )
+    }
+
+    /// Highest safe containment tier for this actor's currently open rift (or base if not channeling).
+    pub fn active_safe_containment_tier(&self, reg: &ContentRegistry) -> u8 {
+        let Some(ch) = &self.channeling else {
+            return self.safe_containment_tier(reg);
+        };
+        let dist = self
+            .footprint
+            .edge_distance(Footprint::new(ch.target_x, ch.target_y, 1, 1));
+        self.safe_containment_tier_for(dist, ch.has_directional_force(), reg)
     }
 
     /// Configures this actor from a data-driven `StartingArchetypeDef` in `data/magic.toml`.

@@ -2773,7 +2773,7 @@
     mb.addFrustum(mat4Translate(arrowMat, 0, -0.92, 0), 0.012, 0.012, 0.03, 0.03, 0.5, 4, [255, 240, 180], 0.0);
   }
 
-  function buildDynamicScene(state, envData, hoverTile, displayTick, animOverrides, mouseIntent, liveDeathIds, showVisionCones, activeNoiseWaves, waveNowMs, activeProjectiles, spellPreviewTiles, spellPreviewOverchannel, channelHoverMode) {
+  function buildDynamicScene(state, envData, hoverTile, displayTick, animOverrides, mouseIntent, liveDeathIds, showVisionCones, activeNoiseWaves, waveNowMs, activeProjectiles, spellPreviewTiles, spellPreviewOverchannel, channelHoverMode, spellOrigin, spellForce, spellMaxReach, spellOutOfReach, spellUnformed) {
     const mb = new MeshBuilder();
     const w = state.width;
     const h = state.height;
@@ -3499,17 +3499,20 @@
     if (chView && Array.isArray(chView.blast_tiles)) {
       const blastSet = new Set(chView.blast_tiles.map(([tx, ty]) => `${tx},${ty}`));
       const isOver = Boolean(chView.overchanneling);
+      const isUnformed = Boolean(chView.is_unformed);
       const previewingFeed = channelHoverMode === "feed";
       const fillCol = isOver
         ? (pulseOn ? [228, 48, 38] : [245, 112, 44])
         : (pulseOn ? [232, 120, 42] : [245, 164, 58]);
-      const edgeCol = isOver ? [255, 206, 128] : [255, 224, 148];
+      const edgeCol = isUnformed ? [196, 152, 92] : (isOver ? [255, 206, 128] : [255, 224, 148]);
       for (const [tx, ty] of chView.blast_tiles) {
         if (visible && !visible[ty * w + tx]) continue;
-        mb.texId = TEX_DITHER_OVERLAY;
-        mb.addFlatRect(tx + 0.07, 0.028, ty + 0.07, tx + 0.93, ty + 0.93, fillCol);
-        mb.texId = TEX_NONE;
-        addFloorBrackets(tx + 0.04, ty + 0.04, 0.92, 0.92, edgeCol, 0.032, 0.20, 0.032);
+        if (!isUnformed) {
+          mb.texId = TEX_DITHER_OVERLAY;
+          mb.addFlatRect(tx + 0.07, 0.028, ty + 0.07, tx + 0.93, ty + 0.93, fillCol);
+          mb.texId = TEX_NONE;
+        }
+        addFloorBrackets(tx + 0.04, ty + 0.04, 0.92, 0.92, edgeCol, isUnformed ? 0.024 : 0.032, isUnformed ? 0.14 : 0.20, 0.032);
       }
       // Outer expansion outline showing how much wider Feeding will grow the blast (fills brightly when hovering FEED)
       if (Array.isArray(chView.next_tier_blast_tiles)) {
@@ -3529,6 +3532,29 @@
           }
         }
       }
+      // Native floor-tile origin reticle & subtle dotted directional trail for the open rift
+      if (typeof chView.target_x === "number" && typeof chView.target_y === "number") {
+        const origOuter = isOver ? [242, 74, 58] : [255, 204, 88];
+        const origInner = [255, 244, 196];
+        addFloorBrackets(chView.target_x, chView.target_y, 1, 1, origOuter, 0.065, 0.30, 0.036);
+        addFloorBrackets(chView.target_x + 0.16, chView.target_y + 0.16, 0.68, 0.68, origInner, 0.032, 0.16, 0.039);
+        if (chView.force_dx || chView.force_dy) {
+          const fMag = Math.hypot(chView.force_dx, chView.force_dy) || 1;
+          const ndx = chView.force_dx / fMag;
+          const ndy = chView.force_dy / fMag;
+          const ox = chView.target_x + 0.5;
+          const oz = chView.target_y + 0.5;
+          const trailLen = Math.min(2.6, Math.max(1.2, fMag));
+          const steps = Math.max(2, Math.round(trailLen / 0.55));
+          for (let i = 1; i <= steps; i++) {
+            const d = (i / steps) * trailLen;
+            const mx = ox + ndx * d;
+            const mz = oz + ndy * d;
+            const sz = i === steps ? 0.10 : 0.065;
+            mb.addFlatRect(mx - sz, 0.042, mz - sz, mx + sz, mz + sz, i === steps ? origInner : origOuter);
+          }
+        }
+      }
       // If feeding risks an Interrupt Detonation, highlight the self-detonation zone in pulsing crimson
       if (state.feed_preview && state.feed_preview.spell_detonated && Array.isArray(state.feed_preview.spell_tiles)) {
         const detCol = pulseOn ? [255, 36, 36] : [255, 140, 48];
@@ -3542,15 +3568,64 @@
           addFloorBrackets(tx + 0.03, ty + 0.03, 0.94, 0.94, detCol, 0.048, 0.28, 0.04);
         }
       }
-    } else if (Array.isArray(spellPreviewTiles) && spellPreviewTiles.length > 0) {
-      const aimFill = spellPreviewOverchannel ? [224, 52, 42] : [232, 126, 46];
-      const aimEdge = spellPreviewOverchannel ? [255, 196, 112] : [255, 224, 148];
-      for (const [tx, ty] of spellPreviewTiles) {
-        if (visible && !visible[ty * w + tx]) continue;
-        mb.texId = TEX_DITHER_OVERLAY;
-        mb.addFlatRect(tx + 0.08, 0.028, ty + 0.08, tx + 0.92, ty + 0.92, aimFill);
-        mb.texId = TEX_NONE;
-        addFloorBrackets(tx + 0.04, ty + 0.04, 0.92, 0.92, aimEdge, 0.032, 0.20, 0.032);
+    } else {
+      // Subtle skill-scaled reach perimeter while aiming Fire Magic
+      if (spellMaxReach > 0 && p) {
+        const minX = Math.max(0, p.x - spellMaxReach);
+        const maxX = Math.min(w - 1, p.x + p.w - 1 + spellMaxReach);
+        const minY = Math.max(0, p.y - spellMaxReach);
+        const maxY = Math.min(h - 1, p.y + p.h - 1 + spellMaxReach);
+        const reachCol = [176, 132, 72];
+        for (let ty = minY; ty <= maxY; ty++) {
+          for (let tx = minX; tx <= maxX; tx++) {
+            const dx = Math.max(0, tx - (p.x + p.w - 1), p.x - tx);
+            const dy = Math.max(0, ty - (p.y + p.h - 1), p.y - ty);
+            if (Math.max(dx, dy) !== spellMaxReach) continue;
+            if (visible && !visible[ty * w + tx]) continue;
+            const tk = tiles[ty * w + tx];
+            if (tk === "Wall" || tk === "Pillar") continue;
+            mb.addFlatRect(tx + 0.44, 0.025, ty + 0.44, tx + 0.56, ty + 0.56, reachCol);
+          }
+        }
+      }
+      if (spellOutOfReach && spellOrigin && typeof spellOrigin.x === "number" && typeof spellOrigin.y === "number") {
+        addFloorBrackets(spellOrigin.x, spellOrigin.y, 1, 1, [196, 72, 64], 0.055, 0.26, 0.036);
+      } else if (Array.isArray(spellPreviewTiles) && spellPreviewTiles.length > 0) {
+        const aimFill = spellPreviewOverchannel ? [224, 52, 42] : [232, 126, 46];
+        const aimEdge = spellUnformed
+          ? [196, 152, 92]
+          : (spellPreviewOverchannel ? [255, 196, 112] : [255, 224, 148]);
+        for (const [tx, ty] of spellPreviewTiles) {
+          if (visible && !visible[ty * w + tx]) continue;
+          if (!spellUnformed) {
+            mb.texId = TEX_DITHER_OVERLAY;
+            mb.addFlatRect(tx + 0.08, 0.028, ty + 0.08, tx + 0.92, ty + 0.92, aimFill);
+            mb.texId = TEX_NONE;
+          }
+          addFloorBrackets(tx + 0.04, ty + 0.04, 0.92, 0.92, aimEdge, spellUnformed ? 0.024 : 0.032, spellUnformed ? 0.14 : 0.20, 0.032);
+        }
+        if (spellOrigin && typeof spellOrigin.x === "number" && typeof spellOrigin.y === "number") {
+          const origOuter = spellPreviewOverchannel ? [242, 74, 58] : (spellUnformed ? [196, 152, 92] : [255, 212, 96]);
+          const origInner = [255, 246, 202];
+          addFloorBrackets(spellOrigin.x, spellOrigin.y, 1, 1, origOuter, 0.065, 0.30, 0.036);
+          addFloorBrackets(spellOrigin.x + 0.16, spellOrigin.y + 0.16, 0.68, 0.68, origInner, 0.032, 0.16, 0.039);
+          if (spellForce && (spellForce.dx || spellForce.dy)) {
+            const fMag = Math.hypot(spellForce.dx, spellForce.dy) || 1;
+            const ndx = spellForce.dx / fMag;
+            const ndy = spellForce.dy / fMag;
+            const ox = spellOrigin.x + 0.5;
+            const oz = spellOrigin.y + 0.5;
+            const trailLen = Math.min(2.6, Math.max(1.2, fMag));
+            const steps = Math.max(2, Math.round(trailLen / 0.55));
+            for (let i = 1; i <= steps; i++) {
+              const d = (i / steps) * trailLen;
+              const mx = ox + ndx * d;
+              const mz = oz + ndy * d;
+              const sz = i === steps ? 0.10 : 0.065;
+              mb.addFlatRect(mx - sz, 0.042, mz - sz, mx + sz, mz + sz, i === steps ? origInner : origOuter);
+            }
+          }
+        }
       }
     }
 
@@ -5454,7 +5529,12 @@
         opts.activeProjectiles,
         opts.spellPreviewTiles,
         opts.spellPreviewOverchannel,
-        opts.channelHoverMode
+        opts.channelHoverMode,
+        opts.spellOrigin,
+        opts.spellForce,
+        opts.spellMaxReach,
+        opts.spellOutOfReach,
+        opts.spellUnformed
       );
 
       const p = state.actors.find((a) => a.is_player);

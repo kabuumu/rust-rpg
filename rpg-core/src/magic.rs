@@ -15,6 +15,7 @@ fn default_one_f32() -> f32 {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum SpellShape {
+    ShapedRift,
     Cone,
     Burst,
     SelfNova,
@@ -26,6 +27,14 @@ pub struct ContainmentConfig {
     pub safe_tier_skill_thresholds: Vec<u32>,
     #[serde(default)]
     pub arcane_interference_skill_penalty: f32,
+    #[serde(default)]
+    pub distance_strain_start_tiles: u32,
+    #[serde(default)]
+    pub distance_strain_per_tile: f32,
+    #[serde(default)]
+    pub hand_force_strain_cost: u32,
+    #[serde(default)]
+    pub force_strain_skill_cost: u32,
     pub backlash_damage_per_excess_tier: i32,
     pub backlash_stamina_per_excess_tier: i32,
     #[serde(default = "default_true")]
@@ -50,6 +59,10 @@ impl Default for ContainmentConfig {
             max_tier: 4,
             safe_tier_skill_thresholds: vec![1, 25, 50, 75],
             arcane_interference_skill_penalty: 20.0,
+            distance_strain_start_tiles: 1,
+            distance_strain_per_tile: 3.0,
+            hand_force_strain_cost: 0,
+            force_strain_skill_cost: 8,
             backlash_damage_per_excess_tier: 6,
             backlash_stamina_per_excess_tier: 8,
             backlash_ignite_caster_feet: true,
@@ -59,6 +72,43 @@ impl Default for ContainmentConfig {
             interrupt_detonate_on_overchannel: true,
             interrupt_detonation_self_mult: 0.85,
             rupture_detonation_self_mult: 1.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AttenuationConfig {
+    pub base_reach_tiles: u32,
+    pub reach_skill_divisor: u32,
+    pub max_reach_cap: u32,
+    pub hand_origin_max_dist: u32,
+    pub damage_drop_per_tile: f32,
+    pub spread_drop_per_tile: f32,
+    pub skill_attenuation_softening_divisor: f32,
+    pub max_skill_attenuation_softening: f32,
+    pub min_damage_mult: f32,
+    pub min_spread_mult: f32,
+    pub breakthrough_free_dist_base: u32,
+    pub breakthrough_skill_per_tile: u32,
+    pub breakthrough_tiles_per_tier: u32,
+}
+
+impl Default for AttenuationConfig {
+    fn default() -> Self {
+        Self {
+            base_reach_tiles: 3,
+            reach_skill_divisor: 10,
+            max_reach_cap: 12,
+            hand_origin_max_dist: 1,
+            damage_drop_per_tile: 0.08,
+            spread_drop_per_tile: 0.10,
+            skill_attenuation_softening_divisor: 150.0,
+            max_skill_attenuation_softening: 0.50,
+            min_damage_mult: 0.45,
+            min_spread_mult: 0.55,
+            breakthrough_free_dist_base: 1,
+            breakthrough_skill_per_tile: 25,
+            breakthrough_tiles_per_tier: 3,
         }
     }
 }
@@ -109,6 +159,8 @@ pub struct SpellTierDef {
     pub tier: u8,
     pub range: u32,
     pub radius: f32,
+    #[serde(default)]
+    pub cone_length: u32,
     pub base_damage: i32,
     #[serde(default)]
     pub skill_damage_scale: f32,
@@ -315,6 +367,8 @@ pub struct MagicConfig {
     #[serde(default)]
     pub containment: ContainmentConfig,
     #[serde(default)]
+    pub attenuation: AttenuationConfig,
+    #[serde(default)]
     pub xp: MagicXpConfig,
     #[serde(default)]
     pub schools: Vec<MagicSchoolDef>,
@@ -354,9 +408,19 @@ pub struct ChannelingState {
     pub target_x: i32,
     pub target_y: i32,
     pub aim_dir: (i32, i32),
+    #[serde(default)]
+    pub force_dx: i32,
+    #[serde(default)]
+    pub force_dy: i32,
     pub opened_at_tick: u64,
     pub last_fed_tick: u64,
     pub overchannel_steps: u8,
+}
+
+impl ChannelingState {
+    pub fn has_directional_force(&self) -> bool {
+        self.force_dx != 0 || self.force_dy != 0
+    }
 }
 
 /// Active environmental hazard on a grid tile (e.g., burning fire, choking smoke).
@@ -371,6 +435,73 @@ pub struct ActiveTileHazard {
     pub is_player_sourced: bool,
 }
 
+/// Skill-scaled maximum origin reach (tiles from caster footprint).
+pub fn max_cast_reach(effective_skill: u32, att: &AttenuationConfig) -> u32 {
+    let div = att.reach_skill_divisor.max(1);
+    let bonus = effective_skill / div;
+    att.base_reach_tiles
+        .saturating_add(bonus)
+        .min(att.max_reach_cap.max(att.base_reach_tiles))
+}
+
+/// Minimum charge tier required for a rift at `origin_dist` to break through and erupt.
+/// Close origins erupt immediately at Tier 1; distant origins open as a faint link and must be Fed.
+pub fn min_breakthrough_tier(
+    origin_dist: u32,
+    effective_skill: u32,
+    max_tier: u8,
+    att: &AttenuationConfig,
+) -> u8 {
+    let div = att.breakthrough_skill_per_tile.max(1);
+    let free_dist = att.breakthrough_free_dist_base.saturating_add(effective_skill / div);
+    if origin_dist <= free_dist {
+        return 1;
+    }
+    let excess = origin_dist - free_dist;
+    let step = att.breakthrough_tiles_per_tier.max(1);
+    let extra_tiers = excess.div_ceil(step) as u8;
+    1u8.saturating_add(extra_tiers).min(max_tier.max(1))
+}
+
+/// Returns `(damage_mult, spread_mult)` for a rift at `origin_dist` and `effective_skill`.
+/// Hand-origin (`origin_dist <= hand_origin_max_dist`) has full `(1.0, 1.0)`.
+pub fn distance_attenuation_multipliers(
+    origin_dist: u32,
+    effective_skill: u32,
+    att: &AttenuationConfig,
+) -> (f32, f32) {
+    let extra = origin_dist.saturating_sub(att.hand_origin_max_dist) as f32;
+    if extra <= 0.0 {
+        return (1.0, 1.0);
+    }
+    let soften = ((effective_skill as f32) / att.skill_attenuation_softening_divisor.max(1.0))
+        .clamp(0.0, att.max_skill_attenuation_softening.clamp(0.0, 0.9));
+    let dmg_mult = (1.0 - extra * att.damage_drop_per_tile * (1.0 - soften))
+        .clamp(att.min_damage_mult, 1.0);
+    let spread_mult = (1.0 - extra * att.spread_drop_per_tile * (1.0 - soften))
+        .clamp(att.min_spread_mult, 1.0);
+    (dmg_mult, spread_mult)
+}
+
+/// Deterministic containment strain from stretching origin distance and/or applying directional force.
+/// Hand-origin cones (`origin_dist <= distance_strain_start_tiles`) use `hand_force_strain_cost` (0 by default).
+pub fn compute_shaping_strain(
+    origin_dist: u32,
+    has_force: bool,
+    cfg: &ContainmentConfig,
+) -> u32 {
+    let extra_dist = origin_dist.saturating_sub(cfg.distance_strain_start_tiles);
+    let dist_strain = ((extra_dist as f32) * cfg.distance_strain_per_tile.max(0.0)).round() as u32;
+    let force_strain = if !has_force {
+        0
+    } else if origin_dist <= cfg.distance_strain_start_tiles {
+        cfg.hand_force_strain_cost
+    } else {
+        cfg.force_strain_skill_cost
+    };
+    dist_strain.saturating_add(force_strain)
+}
+
 /// Effective containment skill after subtracting heavy armour arcane interference.
 pub fn effective_containment_skill(
     base_skill: u32,
@@ -380,6 +511,19 @@ pub fn effective_containment_skill(
     let penalty = (arcane_interference.max(0.0) * cfg.arcane_interference_skill_penalty)
         .round() as i32;
     (base_skill as i32 - penalty).max(0) as u32
+}
+
+/// Effective containment skill including spatial shaping strain (origin distance + directional force).
+pub fn effective_shaped_containment_skill(
+    base_skill: u32,
+    arcane_interference: f32,
+    origin_dist: u32,
+    has_force: bool,
+    cfg: &ContainmentConfig,
+) -> u32 {
+    let base_eff = effective_containment_skill(base_skill, arcane_interference, cfg);
+    let strain = compute_shaping_strain(origin_dist, has_force, cfg);
+    base_eff.saturating_sub(strain)
 }
 
 /// Highest charge tier the caster can hold safely without Overchanneling.
@@ -404,6 +548,18 @@ pub fn compute_backlash(tier: u8, safe_tier: u8, cfg: &ContainmentConfig) -> (i3
         excess * cfg.backlash_damage_per_excess_tier.max(0),
         excess * cfg.backlash_stamina_per_excess_tier.max(0),
     )
+}
+
+/// Deterministic spell damage from tier base damage, effective school skill, and distance attenuation.
+pub fn compute_spell_damage_at_distance(
+    tier_def: &SpellTierDef,
+    effective_skill: u32,
+    origin_dist: u32,
+    att: &AttenuationConfig,
+) -> i32 {
+    let raw = compute_spell_damage(tier_def, effective_skill);
+    let (dmg_mult, _) = distance_attenuation_multipliers(origin_dist, effective_skill, att);
+    ((raw as f32) * dmg_mult).round().max(1.0) as i32
 }
 
 /// Deterministic spell damage from tier base damage and caster's effective school skill.
@@ -460,8 +616,44 @@ fn tile_los_solid(grid: &TileGrid, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
     }
 }
 
+/// Computes the deterministic set of affected tiles for a spell release with `spread_mult`
+/// (distance attenuation scales radius and cone length smoothly for distant origins).
+#[allow(clippy::too_many_arguments)]
+pub fn compute_spell_tiles_scaled(
+    grid: &TileGrid,
+    caster_fp: Footprint,
+    spell: &SpellDef,
+    tier_def: &SpellTierDef,
+    target_x: i32,
+    target_y: i32,
+    aim_dir: (i32, i32),
+    force_dx: i32,
+    force_dy: i32,
+    spread_mult: f32,
+) -> Vec<(i32, i32)> {
+    let scale = spread_mult.clamp(0.4, 1.5);
+    let mut scaled_tier = tier_def.clone();
+    scaled_tier.radius = (tier_def.radius * scale).max(0.75);
+    if tier_def.cone_length > 0 {
+        scaled_tier.cone_length = ((tier_def.cone_length as f32) * scale).round().max(2.0) as u32;
+    }
+    compute_spell_tiles(
+        grid,
+        caster_fp,
+        spell,
+        &scaled_tier,
+        target_x,
+        target_y,
+        aim_dir,
+        force_dx,
+        force_dy,
+    )
+}
+
 /// Computes the deterministic set of affected tiles for a spell release.
-/// Respects multi-tile caster footprints and solid terrain occlusion.
+/// Supports unified `ShapedRift` (radial when `force_dx == 0 && force_dy == 0`, directional cone/stream
+/// from `(target_x, target_y)` along `(force_dx, force_dy)` otherwise) as well as legacy shapes.
+#[allow(clippy::too_many_arguments)]
 pub fn compute_spell_tiles(
     grid: &TileGrid,
     caster_fp: Footprint,
@@ -470,9 +662,104 @@ pub fn compute_spell_tiles(
     target_x: i32,
     target_y: i32,
     aim_dir: (i32, i32),
+    force_dx: i32,
+    force_dy: i32,
 ) -> Vec<(i32, i32)> {
     let mut set = BTreeSet::new();
     match spell.shape {
+        SpellShape::ShapedRift => {
+            if force_dx == 0 && force_dy == 0 {
+                // Unshaped radial Fire Rift centered on (target_x, target_y)
+                let r = tier_def.radius.max(0.5);
+                let ri = r.ceil() as i32;
+                let min_x = (target_x - ri).max(0);
+                let max_x = (target_x + ri).min(grid.width as i32 - 1);
+                let min_y = (target_y - ri).max(0);
+                let max_y = (target_y + ri).min(grid.height as i32 - 1);
+                let r_sq = (r + 0.25) * (r + 0.25);
+
+                for ty in min_y..=max_y {
+                    for tx in min_x..=max_x {
+                        let Some(tk) = grid.get(tx, ty) else {
+                            continue;
+                        };
+                        if matches!(tk, crate::grid::TileKind::Wall | crate::grid::TileKind::Pillar)
+                        {
+                            continue;
+                        }
+                        let dx = (tx - target_x) as f32;
+                        let dy = (ty - target_y) as f32;
+                        if dx * dx + dy * dy <= r_sq
+                            && tile_los_solid(grid, target_x, target_y, tx, ty)
+                        {
+                            set.insert((tx, ty));
+                        }
+                    }
+                }
+            } else {
+                // Directional cone/stream anchored at (target_x, target_y) pushed along (force_dx, force_dy)
+                let mag = ((force_dx * force_dx + force_dy * force_dy) as f32)
+                    .sqrt()
+                    .max(1.0);
+                let dir_x = force_dx as f32 / mag;
+                let dir_y = force_dy as f32 / mag;
+                let half_angle_rad = spell.cone_half_angle_deg.clamp(12.0, 85.0).to_radians();
+                let cos_limit = half_angle_rad.cos();
+                let cone_len = if tier_def.cone_length > 0 {
+                    tier_def.cone_length
+                } else {
+                    tier_def.range.clamp(3, 12)
+                } as f32;
+                let search_r = cone_len.ceil() as i32 + 1;
+                let min_x = (target_x - search_r).max(0);
+                let max_x = (target_x + search_r).min(grid.width as i32 - 1);
+                let min_y = (target_y - search_r).max(0);
+                let max_y = (target_y + search_r).min(grid.height as i32 - 1);
+
+                // Include the origin tile itself if non-wall and not inside caster's own footprint
+                if !caster_fp.contains(target_x, target_y) {
+                    if let Some(tk) = grid.get(target_x, target_y) {
+                        if !matches!(tk, crate::grid::TileKind::Wall | crate::grid::TileKind::Pillar)
+                        {
+                            set.insert((target_x, target_y));
+                        }
+                    }
+                }
+
+                for ty in min_y..=max_y {
+                    for tx in min_x..=max_x {
+                        if (tx == target_x && ty == target_y) || caster_fp.contains(tx, ty) {
+                            continue;
+                        }
+                        let Some(tk) = grid.get(tx, ty) else {
+                            continue;
+                        };
+                        if matches!(tk, crate::grid::TileKind::Wall | crate::grid::TileKind::Pillar)
+                        {
+                            continue;
+                        }
+                        let vx = (tx - target_x) as f32;
+                        let vy = (ty - target_y) as f32;
+                        let dist = (vx * vx + vy * vy).sqrt();
+                        if dist < 0.1 || dist > cone_len + 0.35 {
+                            continue;
+                        }
+                        let dot = (vx * dir_x + vy * dir_y) / dist;
+                        let eff_cos = if dist <= 1.5 {
+                            cos_limit.min(0.55)
+                        } else {
+                            cos_limit
+                        };
+                        if dot < eff_cos {
+                            continue;
+                        }
+                        if tile_los_solid(grid, target_x, target_y, tx, ty) {
+                            set.insert((tx, ty));
+                        }
+                    }
+                }
+            }
+        }
         SpellShape::Cone => {
             let (cx, cy) = caster_fp.center_f32();
             let mut dir_x = (target_x as f32 + 0.5) - cx;

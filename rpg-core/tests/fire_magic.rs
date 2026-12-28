@@ -26,8 +26,7 @@ fn test_arcane_pyromancer_starting_archetype_and_zero_empty_room_xp() {
     assert_eq!(p.base_skill_level(SkillKind::BlockArmour), 8);
     assert!(p.equipment.main_hand.is_none(), "pyromancer starts without martial blade");
     assert!(p.equipment.off_hand.is_none(), "pyromancer starts without shield");
-    assert!(p.known_spells.contains(&"flame_cone".to_string()));
-    assert!(p.known_spells.contains(&"fire_rift".to_string()));
+    assert_eq!(p.known_spells, vec!["fire_rift".to_string()]);
     assert_eq!(p.safe_containment_tier(&reg), 2);
 
     // Village start also works with arcane_pyromancer
@@ -43,9 +42,11 @@ fn test_arcane_pyromancer_starting_archetype_and_zero_empty_room_xp() {
         &mut state,
         &reg,
         PlayerAction::OpenSpell {
-            spell_id: "flame_cone".into(),
+            spell_id: "fire_rift".into(),
             target_x: pfp.x,
-            target_y: pfp.y - 3,
+            target_y: pfp.y - 2,
+            force_dx: 0,
+            force_dy: -3,
         },
     );
     step_action(&mut state, &reg, PlayerAction::ReleaseSpell);
@@ -54,14 +55,14 @@ fn test_arcane_pyromancer_starting_archetype_and_zero_empty_room_xp() {
 }
 
 #[test]
-fn test_open_feed_release_scaling_and_cancel() {
+fn test_unified_radial_vs_directional_scaling_and_cancel() {
     let reg = load_reg();
     let mut base = GameState::new_dungeon(42, Some("arcane_pyromancer"), &reg).unwrap();
     // Raise Arcane skill so Tiers 1..=4 are all safe for clean scaling comparison
-    base.actors[0].set_skill_level(SkillKind::Arcane, 85);
+    base.actors[0].set_skill_level(SkillKind::Arcane, 90);
 
     let pfp = base.player().unwrap().footprint;
-    let (tx, ty) = (pfp.x, pfp.y - 3);
+    let (tx, ty) = (pfp.x, pfp.y - 2);
 
     // Stance lock & Cancel test
     let mut cancel_state = base.clone();
@@ -72,6 +73,8 @@ fn test_open_feed_release_scaling_and_cancel() {
             spell_id: "fire_rift".into(),
             target_x: tx,
             target_y: ty,
+            force_dx: 0,
+            force_dy: 0,
         },
     );
     assert!(ev_open.iter().any(|e| matches!(e, GameEvent::SpellOpened { tier: 1, .. })));
@@ -93,8 +96,47 @@ fn test_open_feed_release_scaling_and_cancel() {
     assert!(cancel_state.player().unwrap().channeling.is_none());
     assert!(cancel_state.tile_hazards.is_empty());
 
-    // Compare Tier 1 vs Tier 2 vs Tier 3 vs Tier 4 blast area & damage scaling for both spells
-    for spell_id in ["flame_cone", "fire_rift"] {
+    // Radial vs Directional cone produce distinct footprints from the same unified fire_rift spell
+    let radial_prev = preview_action(
+        &base,
+        &reg,
+        &PlayerAction::OpenSpell {
+            spell_id: "fire_rift".into(),
+            target_x: tx,
+            target_y: ty,
+            force_dx: 0,
+            force_dy: 0,
+        },
+    );
+    let cone_prev = preview_action(
+        &base,
+        &reg,
+        &PlayerAction::OpenSpell {
+            spell_id: "fire_rift".into(),
+            target_x: tx,
+            target_y: ty,
+            force_dx: 0,
+            force_dy: -3,
+        },
+    );
+    assert!(!radial_prev.spell_is_directional);
+    assert!(cone_prev.spell_is_directional);
+    assert_ne!(
+        radial_prev.spell_tiles, cone_prev.spell_tiles,
+        "directional drag must project a cone distinct from an unshaped radial bloom"
+    );
+    // Directional north cone should NOT extend south behind the origin, while radial bloom does
+    assert!(
+        radial_prev.spell_tiles.iter().any(|&(_, y)| y > ty),
+        "radial bloom expands in all directions around origin"
+    );
+    assert!(
+        cone_prev.spell_tiles.iter().all(|&(_, y)| y <= ty),
+        "northward directional cone projects forward along force vector"
+    );
+
+    // Compare Tier 1..=4 blast area & damage scaling for both radial and directional shapes
+    for (label, fdx, fdy) in [("radial", 0, 0), ("directional_cone", 0, -3)] {
         let mut prev_tiles = 0usize;
         let mut prev_dmg = 0i32;
         for target_tier in 1..=4u8 {
@@ -104,9 +146,11 @@ fn test_open_feed_release_scaling_and_cancel() {
                 &mut s,
                 &reg,
                 PlayerAction::OpenSpell {
-                    spell_id: spell_id.into(),
+                    spell_id: "fire_rift".into(),
                     target_x: tx,
                     target_y: ty,
+                    force_dx: fdx,
+                    force_dy: fdy,
                 },
             );
             assert!(s.world_tick > t0, "opening rift must advance world ticks");
@@ -129,12 +173,12 @@ fn test_open_feed_release_scaling_and_cancel() {
             assert_eq!(tier, target_tier);
             assert!(
                 tile_count >= prev_tiles && (target_tier == 1 || tile_count > prev_tiles),
-                "{spell_id} T{target_tier} tile_count ({tile_count}) should expand past T{} ({prev_tiles})",
+                "{label} T{target_tier} tile_count ({tile_count}) should expand past T{} ({prev_tiles})",
                 target_tier - 1
             );
             assert!(
                 prev.spell_direct_damage > prev_dmg,
-                "{spell_id} T{target_tier} damage ({}) should exceed previous ({prev_dmg})",
+                "{label} T{target_tier} damage ({}) should exceed previous ({prev_dmg})",
                 prev.spell_direct_damage
             );
             prev_tiles = tile_count;
@@ -144,20 +188,98 @@ fn test_open_feed_release_scaling_and_cancel() {
 }
 
 #[test]
-fn test_containment_heat_backlash_and_heavy_armour_interference() {
+fn test_shaping_strain_containment_heat_backlash_and_heavy_armour() {
     let reg = load_reg();
     let mut state = GameState::new_dungeon(42, Some("arcane_pyromancer"), &reg).unwrap();
     let pfp = state.player().unwrap().footprint;
     assert_eq!(state.player().unwrap().safe_containment_tier(&reg), 2);
 
-    // Open T1 & Feed to T2 (safe ceiling): 0 backlash
+    // 1. Hand-origin close radial rift (dist = 1, no force): 0 strain -> safe ceiling = T2
+    let close_radial = preview_action(
+        &state,
+        &reg,
+        &PlayerAction::OpenSpell {
+            spell_id: "fire_rift".into(),
+            target_x: pfp.x,
+            target_y: pfp.y - 1,
+            force_dx: 0,
+            force_dy: 0,
+        },
+    );
+    assert_eq!(close_radial.spell_shaping_strain, 0);
+    assert_eq!(close_radial.spell_safe_tier, 2);
+    assert!(!close_radial.spell_is_unformed);
+
+    // 2. Hand-origin Flame Cone (dist = 1, dragged outward): 0 extra shaping strain -> safe ceiling = T2!
+    let hand_cone = preview_action(
+        &state,
+        &reg,
+        &PlayerAction::OpenSpell {
+            spell_id: "fire_rift".into(),
+            target_x: pfp.x,
+            target_y: pfp.y - 1,
+            force_dx: 0,
+            force_dy: -3,
+        },
+    );
+    assert_eq!(hand_cone.spell_shaping_strain, 0);
+    assert_eq!(hand_cone.spell_safe_tier, 2);
+    assert!(!hand_cone.spell_is_unformed);
+
+    // 3. Distant directional stream (dist = 4, dragged): high distance + force strain -> safe ceiling drops to T1!
+    let distant_cone = preview_action(
+        &state,
+        &reg,
+        &PlayerAction::OpenSpell {
+            spell_id: "fire_rift".into(),
+            target_x: pfp.x,
+            target_y: pfp.y - 4,
+            force_dx: 0,
+            force_dy: -3,
+        },
+    );
+    assert!(distant_cone.spell_shaping_strain > reg.magic.containment.force_strain_skill_cost);
+    assert_eq!(distant_cone.spell_safe_tier, 1);
+
+    // Verify feeding a distant directional cone to T2 triggers Overchannel Heat Backlash at Arcane 25
+    let mut cone_state = state.clone();
+    step_action(
+        &mut cone_state,
+        &reg,
+        PlayerAction::OpenSpell {
+            spell_id: "fire_rift".into(),
+            target_x: pfp.x,
+            target_y: pfp.y - 4,
+            force_dx: 0,
+            force_dy: -3,
+        },
+    );
+    let hp_before_cone_t2 = cone_state.player().unwrap().hp;
+    let ev_cone_t2 = step_action(&mut cone_state, &reg, PlayerAction::FeedSpell);
+    assert!(
+        ev_cone_t2.iter().any(|e| matches!(
+            e,
+            GameEvent::SpellFed {
+                tier: 2,
+                overchanneling: true,
+                backlash_damage,
+                ..
+            } if *backlash_damage > 0
+        )),
+        "feeding a strained distant cone to T2 at Arcane 25 must trigger Overchannel backlash"
+    );
+    assert!(cone_state.player().unwrap().hp < hp_before_cone_t2);
+
+    // 4. Close hand-origin radial rift holds T2 safely, then Overchannels at T3 with exact Heat Backlash
     step_action(
         &mut state,
         &reg,
         PlayerAction::OpenSpell {
             spell_id: "fire_rift".into(),
             target_x: pfp.x,
-            target_y: pfp.y - 3,
+            target_y: pfp.y - 1,
+            force_dx: 0,
+            force_dy: 0,
         },
     );
     let hp_t1 = state.player().unwrap().hp;
@@ -173,7 +295,6 @@ fn test_containment_heat_backlash_and_heavy_armour_interference() {
     )));
     assert_eq!(state.player().unwrap().hp, hp_t1);
 
-    // Feed to T3 (Overchanneling!): exact Heat Backlash self-burn + ignites caster's feet!
     let ev_t3 = step_action(&mut state, &reg, PlayerAction::FeedSpell);
     let fed_t3 = ev_t3.iter().find_map(|e| match e {
         GameEvent::SpellFed {
@@ -195,7 +316,19 @@ fn test_containment_heat_backlash_and_heavy_armour_interference() {
         "Heat Backlash must ignite floor tiles under caster's feet"
     );
 
-    // Equipping heavy plate armour lowers safe containment tier via arcane_interference
+    // Regression: feeding to T4 with NO enemy attacking must NOT trigger an Interrupt Detonation
+    // from the caster's own ground-fire burn ticks!
+    let ev_t4 = step_action(&mut state, &reg, PlayerAction::FeedSpell);
+    assert!(
+        !ev_t4.iter().any(|e| matches!(e, GameEvent::SpellDetonated { .. })),
+        "caster's own backlash flames at feet must never trigger Interrupt Detonation"
+    );
+    assert!(
+        state.player().unwrap().channeling.as_ref().is_some_and(|c| c.tier == 4),
+        "player should still be holding Tier 4 cleanly when no enemy interrupts them"
+    );
+
+    // 5. Equipping heavy plate armour lowers safe containment tier via arcane_interference
     let mut armoured = GameState::new_dungeon(42, Some("arcane_pyromancer"), &reg).unwrap();
     let cuirass = reg.instantiate_armour(99999, "steel_cuirass", None).unwrap();
     let _ = armoured.actors[0].equipment.equip_item(cuirass, None, &reg).unwrap();
@@ -212,7 +345,6 @@ fn test_interrupt_detonation_when_hit_while_overchanneling() {
     let mut state = GameState::new_dungeon(42, Some("arcane_pyromancer"), &reg).unwrap();
     let pfp = state.player().unwrap().footprint;
 
-    // Move an existing hostile skirmisher right next to the player and alert them
     let enemy_idx = state
         .actors
         .iter()
@@ -225,7 +357,6 @@ fn test_interrupt_detonation_when_hit_while_overchanneling() {
     state.actors[enemy_idx].max_hp = 80;
     state.actors[enemy_idx].next_act_tick = state.world_tick;
 
-    // Put player directly into overchanneling T3 (safe ceiling = 2) with plenty of HP to survive the hit + detonation
     state.actors[0].hp = 200;
     state.actors[0].max_hp = 200;
     state.actors[0].stamina = 200;
@@ -236,10 +367,11 @@ fn test_interrupt_detonation_when_hit_while_overchanneling() {
         PlayerAction::OpenSpell {
             spell_id: "fire_rift".into(),
             target_x: pfp.x,
-            target_y: pfp.y - 4,
+            target_y: pfp.y - 2,
+            force_dx: 0,
+            force_dy: -3,
         },
     );
-    // Feed until overchanneling T3 and enemy lands a strike -> Interrupt Detonation!
     let mut detonated = false;
     let enemy_hp_before = state.actors.iter().find(|a| a.id == enemy_id).unwrap().hp;
     for _ in 0..4 {
@@ -275,9 +407,8 @@ fn test_interrupt_detonation_when_hit_while_overchanneling() {
 fn test_fire_spread_props_locked_door_and_smoke_los() {
     let reg = load_reg();
     let mut state = GameState::new_dungeon(42, Some("arcane_pyromancer"), &reg).unwrap();
-    state.actors[0].set_skill_level(SkillKind::Arcane, 80);
+    state.actors[0].set_skill_level(SkillKind::Arcane, 85);
 
-    // Find a locked wooden door in Ironcrown Keep
     let locked_door_id = state
         .doors
         .values()
@@ -287,7 +418,6 @@ fn test_fire_spread_props_locked_door_and_smoke_los() {
     let door_tiles = state.grid.door_tiles(locked_door_id);
     let (dx, dy) = door_tiles[0];
 
-    // Place player nearby with clear LOS to the door
     let mut placed = None;
     for oy in -4..=4 {
         for ox in -4..=4 {
@@ -306,14 +436,12 @@ fn test_fire_spread_props_locked_door_and_smoke_los() {
     }
     let p_fp = placed.expect("must find clear cast spot near locked door");
     state.actors[0].footprint = p_fp;
-    // Clear nearby hostiles so we isolate fire/door/smoke mechanics cleanly
     for a in &mut state.actors {
         if !a.is_player {
             a.hp = 0;
         }
     }
 
-    // Also place a flammable wooden floor strip and a wooden crate next to the cast target
     let crate_pos = (p_fp.x, p_fp.y - 2);
     let wood_spread_pos = (crate_pos.0 + 1, crate_pos.1);
     if state.grid.get(crate_pos.0, crate_pos.1) == Some(TileKind::Floor)
@@ -342,7 +470,6 @@ fn test_fire_spread_props_locked_door_and_smoke_los() {
 
     let arcane_xp_before = state.player().unwrap().skills.get(&SkillKind::Arcane).unwrap().xp;
 
-    // Cast Tier 3 Fire Rift on the locked door
     step_action(
         &mut state,
         &reg,
@@ -350,13 +477,14 @@ fn test_fire_spread_props_locked_door_and_smoke_los() {
             spell_id: "fire_rift".into(),
             target_x: dx,
             target_y: dy,
+            force_dx: 0,
+            force_dy: 0,
         },
     );
     step_action(&mut state, &reg, PlayerAction::FeedSpell);
     step_action(&mut state, &reg, PlayerAction::FeedSpell);
     step_action(&mut state, &reg, PlayerAction::ReleaseSpell);
 
-    // Wait several turns so fire pulses burn through the locked door & generate smoke
     let mut saw_smoke = false;
     let mut saw_smoke_blocks_los = false;
     for _ in 0..14 {
@@ -365,7 +493,6 @@ fn test_fire_spread_props_locked_door_and_smoke_los() {
             if list.iter().any(|h| h.hazard_id == "smoke") {
                 saw_smoke = true;
                 assert!(state.grid.is_opaque_hazard(sx, sy), "smoke tile must mark opaque_hazard_tiles");
-                // Check LOS across the smoke tile is blocked
                 let a = Footprint::new(sx - 1, sy, 1, 1);
                 let b = Footprint::new(sx + 1, sy, 1, 1);
                 if state.grid.in_bounds(sx - 1, sy)
@@ -399,7 +526,6 @@ fn test_village_fire_triggers_town_hostility() {
     let reg = load_reg();
     let mut state = GameState::new_village_with_archetype(42, Some("arcane_pyromancer"), &reg).unwrap();
 
-    // Find a flammable village prop or building tile and place player nearby with LOS
     let target_prop = state
         .props
         .iter()
@@ -432,6 +558,8 @@ fn test_village_fire_triggers_town_hostility() {
             spell_id: "fire_rift".into(),
             target_x: target_prop.x,
             target_y: target_prop.y,
+            force_dx: 0,
+            force_dy: 0,
         },
     );
     step_action(&mut state, &reg, PlayerAction::ReleaseSpell);
@@ -449,17 +577,19 @@ fn test_village_fire_triggers_town_hostility() {
 #[test]
 fn test_spell_preview_parity_and_deterministic_replay_hash() {
     let reg = load_reg();
-    let run_script = || -> Vec<(u64, i32)> {
+    let run_script = |fdx: i32, fdy: i32| -> Vec<(u64, i32)> {
         let mut s = GameState::new_dungeon(42, Some("arcane_pyromancer"), &reg).unwrap();
         let pfp = s.player().unwrap().footprint;
         let actions = vec![
             PlayerAction::OpenSpell {
                 spell_id: "fire_rift".into(),
                 target_x: pfp.x,
-                target_y: pfp.y - 3,
+                target_y: pfp.y - 2,
+                force_dx: fdx,
+                force_dy: fdy,
             },
             PlayerAction::FeedSpell,
-            PlayerAction::FeedSpell, // Overchanneling T3 with Heat Backlash!
+            PlayerAction::FeedSpell,
             PlayerAction::ReleaseSpell,
             PlayerAction::Wait,
             PlayerAction::Wait,
@@ -488,7 +618,128 @@ fn test_spell_preview_parity_and_deterministic_replay_hash() {
         trace
     };
 
-    let run1 = run_script();
-    let run2 = run_script();
-    assert_eq!(run1, run2, "deterministic replay must produce identical state_hash() trace");
+    // Both radial and directional casts match 1:1 with preview and replay deterministically
+    let radial_1 = run_script(0, 0);
+    let radial_2 = run_script(0, 0);
+    assert_eq!(radial_1, radial_2, "radial replay must produce identical state_hash() trace");
+
+    let cone_1 = run_script(0, -3);
+    let cone_2 = run_script(0, -3);
+    assert_eq!(cone_1, cone_2, "directional cone replay must produce identical state_hash() trace");
+    assert_ne!(radial_1, cone_1, "radial vs directional casts must produce distinct state hashes");
+}
+
+#[test]
+fn test_skill_scaled_reach_and_distant_breakthrough_attenuation() {
+    let reg = load_reg();
+    let mut state = GameState::new_dungeon(42, Some("arcane_pyromancer"), &reg).unwrap();
+    let pfp = state.player().unwrap().footprint;
+
+    // 1. Novice (Arcane 25) reach is tightly constrained to 5 tiles -> dist 7 is blocked!
+    let novice_reach = state.player().unwrap().max_spell_reach(&reg);
+    assert_eq!(novice_reach, 5);
+    let out_of_reach_act = PlayerAction::OpenSpell {
+        spell_id: "fire_rift".into(),
+        target_x: pfp.x,
+        target_y: pfp.y - 7,
+        force_dx: 0,
+        force_dy: 0,
+    };
+    let oor_prev = preview_action(&state, &reg, &out_of_reach_act);
+    assert!(oor_prev.spell_out_of_reach);
+    assert_eq!(oor_prev.spell_max_reach, 5);
+    let tick_before = state.world_tick;
+    step_action(&mut state, &reg, out_of_reach_act.clone());
+    assert_eq!(state.world_tick, tick_before, "out-of-reach cast must spend 0 ticks");
+    assert!(state.player().unwrap().channeling.is_none(), "out-of-reach cast must not open a rift");
+
+    // 2. Distant in-reach origin (dist 4 at Arcane 25) starts unformed (needs Tier 2 to break through!)
+    let distant_open = PlayerAction::OpenSpell {
+        spell_id: "fire_rift".into(),
+        target_x: pfp.x,
+        target_y: pfp.y - 4,
+        force_dx: 0,
+        force_dy: 0,
+    };
+    let dist_prev = preview_action(&state, &reg, &distant_open);
+    assert!(!dist_prev.spell_out_of_reach);
+    assert!(dist_prev.spell_is_unformed, "dist 4 at Arcane 25 must start as a faint unformed link");
+    assert_eq!(dist_prev.spell_min_breakthrough_tier, 2);
+    assert_eq!(dist_prev.spell_direct_damage, 0);
+
+    // Releasing an unformed Tier 1 distant rift fizzles harmlessly (no cheap Tier 1 sniping!)
+    let mut fizzle_state = state.clone();
+    step_action(&mut fizzle_state, &reg, distant_open.clone());
+    let ev_fizzle = step_action(&mut fizzle_state, &reg, PlayerAction::ReleaseSpell);
+    assert!(ev_fizzle.iter().any(|e| matches!(
+        e,
+        GameEvent::SpellReleased {
+            affected_tiles,
+            total_damage: 0,
+            ..
+        } if affected_tiles.is_empty()
+    )));
+    assert!(fizzle_state.tile_hazards.is_empty(), "fizzled unformed rift must not ignite tiles");
+
+    // Feeding the distant rift to Tier 2 breaks through and erupts cleanly!
+    let mut breakthrough_state = state.clone();
+    step_action(&mut breakthrough_state, &reg, distant_open);
+    step_action(&mut breakthrough_state, &reg, PlayerAction::FeedSpell);
+    let ev_erupt = step_action(&mut breakthrough_state, &reg, PlayerAction::ReleaseSpell);
+    assert!(ev_erupt.iter().any(|e| matches!(
+        e,
+        GameEvent::SpellReleased {
+            tier: 2,
+            affected_tiles,
+            ..
+        } if !affected_tiles.is_empty()
+    )));
+    assert!(!breakthrough_state.tile_hazards.is_empty());
+
+    // 3. Hand-origin (dist 1) has stronger Tier 1 damage & wider spread than dist 4 even when formed
+    let mut skilled = GameState::new_dungeon(42, Some("arcane_pyromancer"), &reg).unwrap();
+    skilled.actors[0].set_skill_level(SkillKind::Arcane, 75);
+    assert!(skilled.player().unwrap().max_spell_reach(&reg) >= 10, "high Arcane skill must expand reach");
+
+    // Distance 7 is now cleanly in reach at Arcane 75!
+    let high_reach_prev = preview_action(&skilled, &reg, &out_of_reach_act);
+    assert!(!high_reach_prev.spell_out_of_reach);
+
+    // Compare Hand-Origin (dist 1) vs Mid-Range (dist 4) at Arcane 75 (both immediately formed at T1)
+    let hand_prev = preview_action(
+        &skilled,
+        &reg,
+        &PlayerAction::OpenSpell {
+            spell_id: "fire_rift".into(),
+            target_x: pfp.x,
+            target_y: pfp.y - 1,
+            force_dx: 0,
+            force_dy: 0,
+        },
+    );
+    let mid_prev = preview_action(
+        &skilled,
+        &reg,
+        &PlayerAction::OpenSpell {
+            spell_id: "fire_rift".into(),
+            target_x: pfp.x,
+            target_y: pfp.y - 4,
+            force_dx: 0,
+            force_dy: 0,
+        },
+    );
+    assert!(!hand_prev.spell_is_unformed);
+    assert!(!mid_prev.spell_is_unformed, "high Arcane skill softens breakthrough distance");
+    assert!(
+        hand_prev.spell_direct_damage > mid_prev.spell_direct_damage,
+        "hand-origin thermal punch ({}) must exceed distant punch ({})",
+        hand_prev.spell_direct_damage,
+        mid_prev.spell_direct_damage
+    );
+    assert!(
+        hand_prev.spell_tiles.len() >= mid_prev.spell_tiles.len(),
+        "hand-origin spread ({}) must be at least as wide as distant spread ({})",
+        hand_prev.spell_tiles.len(),
+        mid_prev.spell_tiles.len()
+    );
 }

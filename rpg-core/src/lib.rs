@@ -44,8 +44,11 @@ pub use items::{
     SkillKind,
 };
 pub use magic::{
-    compute_backlash, compute_detonation_tiles, compute_spell_damage, compute_spell_tiles,
-    effective_containment_skill, safe_containment_tier, ActiveTileHazard, ChannelingState,
+    compute_backlash, compute_detonation_tiles, compute_shaping_strain, compute_spell_damage,
+    compute_spell_damage_at_distance, compute_spell_tiles, compute_spell_tiles_scaled,
+    distance_attenuation_multipliers, effective_containment_skill,
+    effective_shaped_containment_skill, max_cast_reach, min_breakthrough_tier,
+    safe_containment_tier, ActiveTileHazard, AttenuationConfig, ChannelingState,
     ContainmentConfig, FlammabilityConfig, MagicConfig, MagicSchoolDef, MagicXpConfig,
     PropFlammabilityDef, SpellDef, SpellShape, SpellTierDef, StartingArchetypeDef,
     SurfaceFlammabilityDef, TileHazardDef,

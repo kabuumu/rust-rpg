@@ -275,6 +275,8 @@ fn mix_actors(h: &mut u64, actors: &[Actor]) {
             mix_i32(h, ch.target_y);
             mix_i32(h, ch.aim_dir.0);
             mix_i32(h, ch.aim_dir.1);
+            mix_i32(h, ch.force_dx);
+            mix_i32(h, ch.force_dy);
             mix_u64(h, ch.opened_at_tick);
             mix_u64(h, ch.last_fed_tick);
         } else {

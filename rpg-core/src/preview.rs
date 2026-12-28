@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::game::{step_action, GameEvent, GameState, PlayerAction};
 use crate::items::{ContentRegistry, HitZone};
-use crate::magic::{compute_spell_damage, compute_spell_tiles};
+use crate::magic::{
+    compute_spell_damage_at_distance, compute_spell_tiles_scaled,
+    distance_attenuation_multipliers,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TargetOutcomePreview {
@@ -70,6 +73,20 @@ pub struct ActionPreview {
     pub spell_direct_damage: i32,
     #[serde(default)]
     pub spell_stamina_cost: i32,
+    #[serde(default)]
+    pub spell_shaping_strain: u32,
+    #[serde(default)]
+    pub spell_is_directional: bool,
+    #[serde(default)]
+    pub spell_out_of_reach: bool,
+    #[serde(default)]
+    pub spell_max_reach: u32,
+    #[serde(default)]
+    pub spell_origin_dist: u32,
+    #[serde(default)]
+    pub spell_min_breakthrough_tier: u8,
+    #[serde(default)]
+    pub spell_is_unformed: bool,
 }
 
 /// Pure dry-run preview: clones `state`, executes `action` until the player's next turn,
@@ -120,13 +137,77 @@ pub fn preview_action(
             spell_detonation_reason: None,
             spell_direct_damage: 0,
             spell_stamina_cost: 0,
+            spell_shaping_strain: 0,
+            spell_is_directional: false,
+            spell_out_of_reach: false,
+            spell_max_reach: 0,
+            spell_origin_dist: 0,
+            spell_min_breakthrough_tier: 1,
+            spell_is_unformed: false,
         };
     };
 
     let p_id = p_before.id;
     let p_hp_before = p_before.hp;
     let p_stamina_before = p_before.stamina;
-    let p_safe_tier = p_before.safe_containment_tier(reg);
+    let spell_max_reach = p_before.max_spell_reach(reg);
+    let (
+        mut p_safe_tier,
+        mut spell_shaping_strain,
+        mut spell_is_directional,
+        mut spell_origin_dist,
+        mut spell_out_of_reach,
+        mut spell_min_breakthrough_tier,
+    ) = match action {
+        PlayerAction::OpenSpell {
+            spell_id,
+            target_x,
+            target_y,
+            force_dx,
+            force_dy,
+        } => {
+            let dist = p_before
+                .footprint
+                .edge_distance(crate::grid::Footprint::new(*target_x, *target_y, 1, 1));
+            let has_force = *force_dx != 0 || *force_dy != 0;
+            let max_t = reg
+                .magic
+                .spell(spell_id)
+                .map(|s| s.max_tier().min(reg.magic.containment.max_tier))
+                .unwrap_or(reg.magic.containment.max_tier);
+            (
+                p_before.safe_containment_tier_for(dist, has_force, reg),
+                p_before.shaping_strain_for(dist, has_force, reg),
+                has_force,
+                dist,
+                dist > spell_max_reach,
+                p_before.min_breakthrough_tier_for(dist, max_t, reg),
+            )
+        }
+        _ => {
+            if let Some(ch) = &p_before.channeling {
+                let dist = p_before
+                    .footprint
+                    .edge_distance(crate::grid::Footprint::new(ch.target_x, ch.target_y, 1, 1));
+                let has_force = ch.has_directional_force();
+                let max_t = reg
+                    .magic
+                    .spell(&ch.spell_id)
+                    .map(|s| s.max_tier().min(reg.magic.containment.max_tier))
+                    .unwrap_or(reg.magic.containment.max_tier);
+                (
+                    p_before.safe_containment_tier_for(dist, has_force, reg),
+                    p_before.shaping_strain_for(dist, has_force, reg),
+                    has_force,
+                    dist,
+                    false,
+                    p_before.min_breakthrough_tier_for(dist, max_t, reg),
+                )
+            } else {
+                (p_before.safe_containment_tier(reg), 0, false, 0, false, 1)
+            }
+        }
+    };
     let p_from = (p_before.footprint.x, p_before.footprint.y);
     let tick_before = state.world_tick;
 
@@ -433,13 +514,20 @@ pub fn preview_action(
         });
     }
 
-    // If the action opened or fed a rift without detonating, expose the resulting blast footprint and direct damage.
+    // If the action opened or fed a rift without detonating, expose the resulting attenuated blast footprint and damage.
+    let mut spell_is_unformed = false;
     if let Some(pa) = sim.player() {
         if let Some(ch) = &pa.channeling {
             if let Some(sp) = reg.magic.spell(&ch.spell_id) {
                 if let Some(td) = sp.tier_def(ch.tier) {
+                    let dist = pa
+                        .footprint
+                        .edge_distance(crate::grid::Footprint::new(ch.target_x, ch.target_y, 1, 1));
+                    let eff_sk = pa.effective_arcane_skill(reg);
+                    let (_, spread_mult) =
+                        distance_attenuation_multipliers(dist, eff_sk, &reg.magic.attenuation);
                     if spell_tiles.is_empty() {
-                        spell_tiles = compute_spell_tiles(
+                        spell_tiles = compute_spell_tiles_scaled(
                             &sim.grid,
                             pa.footprint,
                             sp,
@@ -447,28 +535,51 @@ pub fn preview_action(
                             ch.target_x,
                             ch.target_y,
                             ch.aim_dir,
+                            ch.force_dx,
+                            ch.force_dy,
+                            spread_mult,
                         );
                     }
+                    let has_force = ch.has_directional_force();
+                    let max_t = sp.max_tier().min(reg.magic.containment.max_tier);
+                    p_safe_tier = pa.safe_containment_tier_for(dist, has_force, reg);
+                    spell_shaping_strain = pa.shaping_strain_for(dist, has_force, reg);
+                    spell_is_directional = has_force;
+                    spell_origin_dist = dist;
+                    spell_out_of_reach = false;
+                    spell_min_breakthrough_tier = pa.min_breakthrough_tier_for(dist, max_t, reg);
                     spell_tier = ch.tier;
+                    spell_is_unformed = ch.tier < spell_min_breakthrough_tier;
                     spell_overchanneling = ch.tier > p_safe_tier;
-                    spell_direct_damage = compute_spell_damage(td, pa.effective_arcane_skill(reg));
-                }
-            }
-        }
-    } else if spell_direct_damage == 0 {
-        if let Some(ch) = &p_before.channeling {
-            if let Some(sp) = reg.magic.spell(&ch.spell_id) {
-                if let Some(td) = sp.tier_def(ch.tier) {
-                    spell_direct_damage = compute_spell_damage(td, p_before.effective_arcane_skill(reg));
+                    spell_direct_damage = if spell_is_unformed {
+                        0
+                    } else {
+                        compute_spell_damage_at_distance(td, eff_sk, dist, &reg.magic.attenuation)
+                    };
                 }
             }
         }
     }
-    if spell_direct_damage == 0 {
+    if spell_direct_damage == 0 && !spell_is_unformed {
         if let Some(ch) = &p_before.channeling {
             if let Some(sp) = reg.magic.spell(&ch.spell_id) {
                 if let Some(td) = sp.tier_def(ch.tier) {
-                    spell_direct_damage = compute_spell_damage(td, p_before.effective_arcane_skill(reg));
+                    let dist = p_before
+                        .footprint
+                        .edge_distance(crate::grid::Footprint::new(ch.target_x, ch.target_y, 1, 1));
+                    let max_t = sp.max_tier().min(reg.magic.containment.max_tier);
+                    let req = p_before.min_breakthrough_tier_for(dist, max_t, reg);
+                    spell_min_breakthrough_tier = req;
+                    if ch.tier < req {
+                        spell_is_unformed = true;
+                    } else {
+                        spell_direct_damage = compute_spell_damage_at_distance(
+                            td,
+                            p_before.effective_arcane_skill(reg),
+                            dist,
+                            &reg.magic.attenuation,
+                        );
+                    }
                 }
             }
         }
@@ -505,5 +616,12 @@ pub fn preview_action(
         spell_detonation_reason,
         spell_direct_damage,
         spell_stamina_cost,
+        spell_shaping_strain,
+        spell_is_directional,
+        spell_out_of_reach,
+        spell_max_reach,
+        spell_origin_dist,
+        spell_min_breakthrough_tier,
+        spell_is_unformed,
     }
 }

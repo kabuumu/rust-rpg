@@ -7,7 +7,10 @@ use rpg_core::items::{
     AccessoryTotals, ArmourClass, EquipSocket, HitZone, ItemInstance, ItemKind, StanceDef,
 };
 use rpg_core::model_schema::DungeonPropPlacement;
-use rpg_core::magic::{compute_backlash, compute_spell_damage, compute_spell_tiles};
+use rpg_core::magic::{
+    compute_backlash, compute_spell_damage, compute_spell_damage_at_distance,
+    compute_spell_tiles_scaled, distance_attenuation_multipliers,
+};
 use rpg_core::{
     can_backstab_target, cha_buy_pct, cha_sell_pct, compute_buy_price,
     compute_enemy_hearing_range, compute_enemy_vision_cone_with_props, compute_sell_price,
@@ -428,9 +431,17 @@ pub struct ChannelingView {
     pub tier: u8,
     pub max_tier: u8,
     pub safe_tier: u8,
+    pub base_safe_tier: u8,
     pub overchanneling: bool,
     pub target_x: i32,
     pub target_y: i32,
+    pub force_dx: i32,
+    pub force_dy: i32,
+    pub is_directional: bool,
+    pub origin_dist: u32,
+    pub shaping_strain: u32,
+    pub min_breakthrough_tier: u8,
+    pub is_unformed: bool,
     pub blast_tiles: Vec<(i32, i32)>,
     pub next_tier_blast_tiles: Vec<(i32, i32)>,
     pub current_damage: i32,
@@ -534,6 +545,7 @@ pub struct GameView {
     pub feed_preview: Option<ActionPreview>,
     pub release_preview: Option<ActionPreview>,
     pub safe_containment_tier: u8,
+    pub max_spell_reach: u32,
     pub effective_arcane_skill: u32,
     pub arcane_interference: f32,
     pub tile_hazards: Vec<TileHazardView>,
@@ -1739,6 +1751,10 @@ pub fn build_game_view(
         .player()
         .map(|p| p.safe_containment_tier(reg))
         .unwrap_or(0);
+    let max_spell_reach = state
+        .player()
+        .map(|p| p.max_spell_reach(reg))
+        .unwrap_or(0);
     let effective_arcane_skill = state
         .player()
         .map(|p| p.effective_arcane_skill(reg))
@@ -1804,7 +1820,20 @@ pub fn build_game_view(
         let td = sp.tier_def(ch.tier)?;
         let sc = reg.magic.school(&sp.school_id);
         let max_tier = sp.max_tier().min(reg.magic.containment.max_tier);
-        let blast_tiles = compute_spell_tiles(
+        let origin_dist = p
+            .footprint
+            .edge_distance(rpg_core::grid::Footprint::new(ch.target_x, ch.target_y, 1, 1));
+        let is_directional = ch.has_directional_force();
+        let shaping_strain = p.shaping_strain_for(origin_dist, is_directional, reg);
+        let shaped_safe_tier = p.safe_containment_tier_for(origin_dist, is_directional, reg);
+        let min_breakthrough_tier = p.min_breakthrough_tier_for(origin_dist, max_tier, reg);
+        let is_unformed = ch.tier < min_breakthrough_tier;
+        let (_, spread_mult) = distance_attenuation_multipliers(
+            origin_dist,
+            effective_arcane_skill,
+            &reg.magic.attenuation,
+        );
+        let blast_tiles = compute_spell_tiles_scaled(
             &state.grid,
             p.footprint,
             sp,
@@ -1812,13 +1841,16 @@ pub fn build_game_view(
             ch.target_x,
             ch.target_y,
             ch.aim_dir,
+            ch.force_dx,
+            ch.force_dy,
+            spread_mult,
         );
         let next_tier = ch.tier.saturating_add(1);
         let next_is_rupture = next_tier > max_tier;
         let next_tier_def = sp.tier_def(next_tier);
         let next_tier_blast_tiles = next_tier_def
             .map(|ntd| {
-                compute_spell_tiles(
+                compute_spell_tiles_scaled(
                     &state.grid,
                     p.footprint,
                     sp,
@@ -1826,12 +1858,35 @@ pub fn build_game_view(
                     ch.target_x,
                     ch.target_y,
                     ch.aim_dir,
+                    ch.force_dx,
+                    ch.force_dy,
+                    spread_mult,
                 )
             })
             .unwrap_or_default();
-        let current_damage = compute_spell_damage(td, effective_arcane_skill);
+        let current_damage = if is_unformed {
+            0
+        } else {
+            compute_spell_damage_at_distance(
+                td,
+                effective_arcane_skill,
+                origin_dist,
+                &reg.magic.attenuation,
+            )
+        };
         let next_tier_damage = next_tier_def
-            .map(|ntd| compute_spell_damage(ntd, effective_arcane_skill))
+            .map(|ntd| {
+                if next_tier < min_breakthrough_tier {
+                    0
+                } else {
+                    compute_spell_damage_at_distance(
+                        ntd,
+                        effective_arcane_skill,
+                        origin_dist,
+                        &reg.magic.attenuation,
+                    )
+                }
+            })
             .unwrap_or(current_damage);
         let (next_backlash_damage, next_backlash_stamina) = if next_is_rupture {
             (
@@ -1840,7 +1895,7 @@ pub fn build_game_view(
                 0,
             )
         } else {
-            compute_backlash(next_tier, safe_containment_tier, &reg.magic.containment)
+            compute_backlash(next_tier, shaped_safe_tier, &reg.magic.containment)
         };
         Some(ChannelingView {
             spell_id: sp.id.clone(),
@@ -1848,10 +1903,18 @@ pub fn build_game_view(
             school_id: sp.school_id.clone(),
             tier: ch.tier,
             max_tier,
-            safe_tier: safe_containment_tier,
-            overchanneling: ch.tier > safe_containment_tier,
+            safe_tier: shaped_safe_tier,
+            base_safe_tier: safe_containment_tier,
+            overchanneling: ch.tier > shaped_safe_tier,
             target_x: ch.target_x,
             target_y: ch.target_y,
+            force_dx: ch.force_dx,
+            force_dy: ch.force_dy,
+            is_directional,
+            origin_dist,
+            shaping_strain,
+            min_breakthrough_tier,
+            is_unformed,
             blast_tiles,
             next_tier_blast_tiles,
             current_damage,
@@ -2115,6 +2178,7 @@ pub fn build_game_view(
         feed_preview,
         release_preview,
         safe_containment_tier,
+        max_spell_reach,
         effective_arcane_skill,
         arcane_interference,
         tile_hazards,

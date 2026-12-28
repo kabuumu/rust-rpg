@@ -11,6 +11,12 @@ max_tier = 4
 safe_tier_skill_thresholds = [1, 25, 50, 75]
 # Heavy armour arcane_interference (typically 0.0..1.5) reduces effective containment skill.
 arcane_interference_skill_penalty = 20.0
+# Spatial shaping strain: hand-origin cones (adjacent to caster) carry 0 extra strain;
+# stretching origin distance or forcing a distant rift into a cone adds deterministic strain.
+distance_strain_start_tiles = 1
+distance_strain_per_tile = 3.0
+hand_force_strain_cost = 0
+force_strain_skill_cost = 8
 # Predictable self-burn and extra stamina drain per tier above safe ceiling when feeding/holding.
 backlash_damage_per_excess_tier = 6
 backlash_stamina_per_excess_tier = 8
@@ -23,6 +29,27 @@ interrupt_detonate_on_overchannel = true
 interrupt_detonation_self_mult = 0.85
 # Feeding past max_tier ruptures the gate immediately centered on the caster.
 rupture_detonation_self_mult = 1.0
+
+[attenuation]
+# Skill-scaled reach limit: max_reach = clamp(base_reach_tiles + effective_skill / reach_skill_divisor, base_reach_tiles, max_reach_cap)
+# Level 1 Pyromancer (Arcane 25) gets 5-tile reach; Arcane 50 -> 8 tiles; Arcane 90+ -> 12 tiles.
+base_reach_tiles = 3
+reach_skill_divisor = 10
+max_reach_cap = 12
+# Adjacent to caster (distance <= 1) is Hand-Origin: 100% power, 100% spread, 0 distance strain.
+hand_origin_max_dist = 1
+# Distance attenuation beyond hand_origin_max_dist (softened smoothly as Arcane skill grows).
+damage_drop_per_tile = 0.08
+spread_drop_per_tile = 0.10
+skill_attenuation_softening_divisor = 150.0
+max_skill_attenuation_softening = 0.50
+min_damage_mult = 0.45
+min_spread_mult = 0.55
+# Distant breakthrough threshold: origins beyond free_dist = base + skill / skill_per_tile
+# open as a faint unformed link at Tier 1 and must be Fed to break through and erupt.
+breakthrough_free_dist_base = 1
+breakthrough_skill_per_tile = 25
+breakthrough_tiles_per_tier = 3
 
 [xp]
 # Use-based Arcane skill XP (strictly anti-cheese: empty-room casts grant 0 XP).
@@ -46,16 +73,16 @@ channel_noise_radius = 6
 channel_noise_volume = 55
 
 [[spells]]
-id = "flame_cone"
-name = "Flame Cone"
-short_label = "CONE"
-description = "Directional fan of dimensional fire projected from the open rift."
+id = "fire_rift"
+name = "Fire Rift"
+short_label = "FIRE"
+description = "Click for a radial Fire Rift, or click-and-drag outward to push flames into a directional cone."
 school_id = "fire"
-shape = "Cone"
+shape = "ShapedRift"
 cone_half_angle_deg = 32.0
 requires_los = true
 open_ticks = 35
-open_stamina = 8
+open_stamina = 9
 feed_ticks = 45
 feed_stamina = 6
 release_ticks = 30
@@ -65,74 +92,9 @@ hazard_id = "fire"
 
 [[spells.tiers]]
 tier = 1
-range = 5
-radius = 1.0
-base_damage = 14
-skill_damage_scale = 0.20
-hazard_duration_ticks = 220
-hazard_intensity = 1
-noise_radius = 10
-noise_volume = 75
-stagger_power = 0
-
-[[spells.tiers]]
-tier = 2
-range = 7
-radius = 1.35
-base_damage = 24
-skill_damage_scale = 0.30
-hazard_duration_ticks = 300
-hazard_intensity = 2
-noise_radius = 14
-noise_volume = 90
-stagger_power = 8
-
-[[spells.tiers]]
-tier = 3
-range = 9
-radius = 1.75
-base_damage = 38
-skill_damage_scale = 0.42
-hazard_duration_ticks = 400
-hazard_intensity = 3
-noise_radius = 18
-noise_volume = 105
-stagger_power = 16
-
-[[spells.tiers]]
-tier = 4
-range = 11
-radius = 2.20
-base_damage = 54
-skill_damage_scale = 0.55
-hazard_duration_ticks = 520
-hazard_intensity = 4
-noise_radius = 22
-noise_volume = 120
-stagger_power = 26
-
-[[spells]]
-id = "fire_rift"
-name = "Fire Rift"
-short_label = "RIFT"
-description = "Targeted fiery detonation centered on a chosen location within line of sight."
-school_id = "fire"
-shape = "Burst"
-cone_half_angle_deg = 0.0
-requires_los = true
-open_ticks = 40
-open_stamina = 10
-feed_ticks = 50
-feed_stamina = 7
-release_ticks = 35
-release_stamina = 0
-cancel_ticks = 20
-hazard_id = "fire"
-
-[[spells.tiers]]
-tier = 1
 range = 10
 radius = 1.6
+cone_length = 5
 base_damage = 16
 skill_damage_scale = 0.22
 hazard_duration_ticks = 240
@@ -145,6 +107,7 @@ stagger_power = 4
 tier = 2
 range = 12
 radius = 2.5
+cone_length = 7
 base_damage = 28
 skill_damage_scale = 0.34
 hazard_duration_ticks = 340
@@ -157,6 +120,7 @@ stagger_power = 12
 tier = 3
 range = 14
 radius = 3.5
+cone_length = 9
 base_damage = 44
 skill_damage_scale = 0.48
 hazard_duration_ticks = 440
@@ -169,6 +133,7 @@ stagger_power = 20
 tier = 4
 range = 16
 radius = 4.5
+cone_length = 11
 base_damage = 62
 skill_damage_scale = 0.62
 hazard_duration_ticks = 560
@@ -325,7 +290,7 @@ starting_gold = 30
 equipped_armour = ["hooded_mantle", "linen_gambeson", "leather_boots"]
 equipped_accessories = ["ember_rift_focus"]
 inventory_items = ["linen_bandage", "apothecary_tonic"]
-known_spells = ["flame_cone", "fire_rift"]
+known_spells = ["fire_rift"]
 
 [starting_archetypes.skills]
 Arcane = 25

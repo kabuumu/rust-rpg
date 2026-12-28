@@ -198,6 +198,22 @@
       let activeNoiseWaves = [];
       let activeProjectiles = [];
       let liveDeathIds = new Set();
+      const DEATH_BANNER_POST_SETTLE_MS = 350;
+      const DEATH_BANNER_FALLBACK_MS = 800;
+      const DEATH_BANNER_MAX_WAIT_MS = 6000;
+      let deathBannerPending = false;
+      let deathSeqStartedMs = 0;
+      let deathBannerRevealAtMs = 0;
+      let deathPostTimelineMs = 0;
+      function resetDeathBannerState() {
+        deathBannerPending = false;
+        deathSeqStartedMs = 0;
+        deathBannerRevealAtMs = 0;
+        deathPostTimelineMs = 0;
+      }
+      function shouldShowDeathBanner() {
+        return Boolean(state && !state.player_alive && !deathBannerPending);
+      }
       let smoothedActorYaws = new Map();
       let alertJustSnappedIds = new Set();
       let hasActiveFacingLerp = false;
@@ -1090,15 +1106,17 @@
           case "ActorPacified":
             return `${ev.actor_name || "FOE"} STANDS DOWN PEACEFULLY.`;
           case "SpellOpened":
-            return `OPENED ${String(ev.spell_name || "RIFT").toUpperCase()} (TIER ${ev.tier || 1})${ev.overchanneling ? " [OVERCHANNEL!]" : ""}`;
+            return `OPENED ${String(ev.spell_name || "FIRE RIFT").toUpperCase()} (TIER ${ev.tier || 1})${ev.overchanneling ? " — OVERCHANNELING!" : ""}`;
           case "SpellFed":
-            return `FED ${String(ev.spell_name || "RIFT").toUpperCase()} -> TIER ${ev.tier || 1}${ev.backlash_damage > 0 ? ` (BACKLASH -${ev.backlash_damage} HP)` : ""}`;
+            return `CHARGED ${String(ev.spell_name || "FIRE RIFT").toUpperCase()} TO TIER ${ev.tier || 1}${ev.backlash_damage > 0 ? ` (SELF-BURN -${ev.backlash_damage} HP)` : ""}`;
           case "SpellReleased":
-            return `UNLEASHED ${String(ev.spell_name || "RIFT").toUpperCase()} T${ev.tier || 1}: ${ev.hits || 0} HIT (${ev.total_damage || 0} DMG)`;
+            return `RELEASED ${String(ev.spell_name || "FIRE RIFT").toUpperCase()} (TIER ${ev.tier || 1}): ${ev.hits || 0} HIT, ${ev.total_damage || 0} DAMAGE`;
           case "SpellCanceled":
-            return `CLOSED ${String(ev.spell_name || "RIFT").toUpperCase()} SAFELY.`;
-          case "SpellDetonated":
-            return `RIFT DETONATION (${String(ev.reason || "rupture").toUpperCase()})! -${ev.self_damage || 0} HP (${ev.hits || 0} NEARBY)`;
+            return `CLOSED ${String(ev.spell_name || "FIRE RIFT").toUpperCase()} SAFELY.`;
+          case "SpellDetonated": {
+            const why = ev.reason === "rupture" ? "MAX CHARGE RUPTURE" : "INTERRUPTED BY HIT";
+            return `RIFT EXPLODED (${why})! YOU TOOK -${ev.self_damage || 0} HP (${ev.hits || 0} NEARBY HIT)`;
+          }
           case "HazardBurnTick":
             return `${String(ev.actor_name || "ACTOR").toUpperCase()} BURNS (-${ev.damage || 0} HP)`;
           case "PropBurned":
@@ -1386,18 +1404,18 @@
           // --- BARE-BONES NORMAL HUD: HEALTH ORB + COMPACT IRON DOCKS ---
           const dispHp = hudHpPreview ? hudHpPreview.hp : hp;
           const dispMaxHp = hudHpPreview ? hudHpPreview.maxHp : maxHp;
-          const hasOverlayModal = Boolean(modalMode || state.active_dialogue || state.victory || !state.player_alive);
+          const hasOverlayModal = Boolean(modalMode || state.active_dialogue || state.victory || shouldShowDeathBanner());
 
           if (!hasOverlayModal) {
             drawHealthGlobe(dispHp, dispMaxHp, performance.now());
 
-            // Framed stamina bar directly above the bottom-left dock beside the health orb
-            let blStackTopY = 202;
+            // Framed stamina bar tucked cleanly beside the health orb
+            let blStackTopY = 222;
             if (p) {
               const stRatio = maxStm > 0 ? Math.max(0, Math.min(1, stm / maxStm)) : 0;
               const stX = BL_DOCK_RECT.x;
               const stY = blStackTopY;
-              const stW = BL_DOCK_RECT.w;
+              const stW = 68;
               const stH = 7;
               const flashExhausted = performance.now() < staminaFlashUntilMs;
               drawNineSliceFrame(stX, stY, stW, stH, {
@@ -1489,9 +1507,8 @@
             }
             if (!turnStripVisible) drawAutoFadingRoomBanner(4);
             if (turnStripVisible) drawTurnOrderStrip(p);
-            drawBottomLeftDock(p, blStackTopY);
             drawBottomRightDock();
-            drawSpellDock();
+            drawSpellDock(p);
             if (mouseVirtual && isOverHealthGlobe(mouseVirtual.vx, mouseVirtual.vy)) {
               drawTwoTierTooltip("VITALITY", `HP ${dispHp}/${dispMaxHp} · ST ${stm}/${maxStm}`, 6, Math.min(200, blStackTopY - 3), { align: "left" });
             }
@@ -1575,7 +1592,7 @@
           }
 
           // --- DEATH BANNER ---
-          if (!modalMode && !state.player_alive) {
+          if (!modalMode && shouldShowDeathBanner()) {
             const dx = 94, dy = 74, dw = 240, dh = 86;
             drawNineSliceFrame(dx, dy, dw, dh, { variant: "alert", bg: "rgba(24, 12, 14, 0.97)", rivets: true });
             drawText("YOU HAVE FALLEN", 214, dy + 12, UI_PAL.bone, "#07080c", "center");
@@ -2775,21 +2792,19 @@
         return lines;
       }
 
-      const BL_DOCK_RECT = { x: 42, y: 211, w: 84, h: 22 };
-      let bcSpellDockRect = { x: 162, y: 207, w: 104, h: 26 };
+      const BL_DOCK_RECT = { x: 42, y: 211, w: 68, h: 22 };
+      let bcSpellDockRect = { x: 140, y: 207, w: 148, h: 26 };
       const BR_DOCK_RECT = { x: 339, y: 211, w: 81, h: 22 };
       let spellAimId = null;
+      let spellDrag = null; // { spellId, originX, originY, startVx, startVy, curTx, curTy, forceDx, forceDy, dragged }
+      let suppressNextStageClick = false;
       let hoveredSpellAction = null; // null | "feed" | "release" | "cancel"
 
       function isOverBottomDocks(vx, vy) {
         if (!state || isAnyModalOpen()) return false;
-        const hasSpells = Boolean(
-          (Array.isArray(state.known_spells) && state.known_spells.length > 0) || state.channeling
-        );
         return (
-          vxInRect(vx, vy, BL_DOCK_RECT) ||
           vxInRect(vx, vy, BR_DOCK_RECT) ||
-          (hasSpells && vxInRect(vx, vy, bcSpellDockRect))
+          vxInRect(vx, vy, bcSpellDockRect)
         );
       }
 
@@ -3244,28 +3259,138 @@
       }
 
       function drawAbilitySlotButton(opts) {
-        const { id, x, y, w, h, glyph, palette, hotkey, active, variant, bg, onClick } = opts;
+        const { id, x, y, w, h, glyph, palette, hotkey, active, disabled, variant, bg, className, onClick } = opts;
         const isHov = Boolean(mouseVirtual && vxInRect(mouseVirtual.vx, mouseVirtual.vy, { x, y, w, h }));
         drawNineSliceFrame(x, y, w, h, {
-          variant: active ? (variant || "active") : (isHov ? (variant || "iron") : "recessed"),
-          bg: active ? (bg || "#3a2212") : (isHov ? "#242834" : "#12141b"),
+          variant: disabled ? "recessed" : (active ? (variant || "active") : (isHov ? (variant || "iron") : "recessed")),
+          bg: disabled ? "#0e1016" : (active ? (bg || "#3a2212") : (isHov ? "#242834" : "#12141b")),
           rivets: false,
           thin: true,
         });
+        hudCtx.save();
+        if (disabled) hudCtx.globalAlpha = 0.32;
         drawGlyphPixels(x + Math.floor(w * 0.5) - 1, y + Math.floor(h * 0.5), glyph, palette, null);
+        hudCtx.restore();
         // Into-the-Breach-style corner hotkey badge
         if (hotkey) {
           const bx = x + w - 8;
           const by = y + h - 8;
-          hudCtx.fillStyle = active ? "#3d2712" : "#0b0d12";
+          hudCtx.fillStyle = disabled ? "#090a0e" : (active ? "#3d2712" : "#0b0d12");
           hudCtx.fillRect(bx, by, 7, 7);
-          hudCtx.fillStyle = active ? UI_PAL.amber : "#3c4252";
+          hudCtx.fillStyle = disabled ? "#252934" : (active ? UI_PAL.amber : "#3c4252");
           hudCtx.fillRect(bx, by, 7, 1);
           hudCtx.fillRect(bx, by, 1, 7);
-          drawText(String(hotkey), bx + 4, by + 1, active ? "#ffd98a" : UI_PAL.bone, "#07080c", "center");
+          drawText(String(hotkey), bx + 4, by + 1, disabled ? UI_PAL.dim : (active ? "#ffd98a" : UI_PAL.bone), "#07080c", "center");
         }
-        hitButtons.push({ id, x, y, w, h, onClick });
+        if (!disabled && onClick) {
+          hitButtons.push({ id, x, y, w, h, className: className || "", onClick });
+        }
         return isHov;
+      }
+
+      function edgeDistRects(ax, ay, aw, ah, bx, by, bw, bh) {
+        const dx = Math.max(0, bx - (ax + aw - 1), ax - (bx + bw - 1));
+        const dy = Math.max(0, by - (ay + ah - 1), ay - (by + bh - 1));
+        return Math.max(dx, dy);
+      }
+
+      function resolveContextualInteraction(p) {
+        if (!p || !state || !state.player_alive || state.channeling) return null;
+        // 1. Nearby talkable / parleyable NPC (edge distance <= 2)
+        const talkNpc = (state.actors || [])
+          .filter((a) => !a.is_player && a.alive && isActorFootprintVisible(a) && (a.can_parley || a.dialogue_id) && edgeDistRects(p.x, p.y, p.w, p.h, a.x, a.y, a.w, a.h) <= 2)
+          .sort((a, b) => edgeDistRects(p.x, p.y, p.w, p.h, a.x, a.y, a.w, a.h) - edgeDistRects(p.x, p.y, p.w, p.h, b.x, b.y, b.w, b.h))[0];
+        if (talkNpc) {
+          return {
+            title: `TALK · ${String(talkNpc.name || "NPC").toUpperCase()}`,
+            meta: "[E] SPEAK OR PARLEY",
+            glyph: GLYPH_TALK,
+            variant: "sage",
+            bg: "#16281c",
+            action: { type: "TalkTo", target_id: talkNpc.id },
+          };
+        }
+        // 2. Adjacent locked or closed/open door
+        const w = state.width, h = state.height;
+        let adjLockedDoor = null;
+        let adjDoor = null;
+        for (let ty = Math.max(0, p.y - 1); ty <= Math.min(h - 1, p.y + p.h); ty++) {
+          for (let tx = Math.max(0, p.x - 1); tx <= Math.min(w - 1, p.x + p.w); tx++) {
+            const tile = state.tiles[ty * w + tx];
+            if (tile && typeof tile === "object" && tile.LinkedDoor) {
+              const did = tile.LinkedDoor.door_id;
+              const ds = (state.doors || []).find((d) => d.door_id === did);
+              if (ds && ds.locked && !ds.broken && !adjLockedDoor) {
+                adjLockedDoor = { door_id: did, ds };
+              } else if ((!ds || !ds.broken) && !adjDoor) {
+                adjDoor = { door_id: did, open: Boolean(tile.LinkedDoor.open), ds };
+              }
+            }
+          }
+        }
+        if (adjLockedDoor) {
+          return {
+            title: "PICK LOCK",
+            meta: `[E] DC ${adjLockedDoor.ds.lock_dc} · ${String(adjLockedDoor.ds.label || "DOOR").toUpperCase()}`,
+            glyph: GLYPH_PICK,
+            variant: "active",
+            bg: "#302412",
+            action: { type: "PickLock", door_id: adjLockedDoor.door_id },
+          };
+        }
+        if (adjDoor) {
+          return {
+            title: adjDoor.open ? "CLOSE DOOR" : "OPEN DOOR",
+            meta: `[E] ${String((adjDoor.ds && adjDoor.ds.label) || "DOOR").toUpperCase()}`,
+            glyph: GLYPH_DOOR,
+            variant: "active",
+            bg: "#282218",
+            action: { type: "ToggleDoor", door_id: adjDoor.door_id },
+          };
+        }
+        // 3. Nearby ground item (edge distance <= 1)
+        const nearItem = (state.ground_items || []).find(
+          (g) => edgeDistRects(p.x, p.y, p.w, p.h, g.x, g.y, 1, 1) <= 1
+        );
+        if (nearItem) {
+          return {
+            title: `PICKUP · ${fitLabel(String((nearItem.item && nearItem.item.name) || "ITEM").toUpperCase(), 16)}`,
+            meta: "[E] TAKE NEARBY ITEM",
+            glyph: GLYPH_PICKUP,
+            variant: "active",
+            bg: "#282418",
+            action: { type: "PickupNearby" },
+          };
+        }
+        // 4. Nearby Zone Portal (edge distance <= 1)
+        const nearPortal = (state.portals || []).find(
+          (pt) => edgeDistRects(p.x, p.y, p.w, p.h, pt.x, pt.y, pt.w, pt.h) <= 1
+        );
+        if (nearPortal) {
+          const step = stepTowardActor(p, nearPortal);
+          if (step) {
+            return {
+              title: `ENTER · ${fitLabel(String(nearPortal.label || "GATE").toUpperCase(), 16)}`,
+              meta: "[E] TRAVEL THROUGH GATE",
+              glyph: GLYPH_DOOR,
+              variant: "active",
+              bg: "#242834",
+              action: { type: "Move", dx: step.dx, dy: step.dy },
+            };
+          }
+        }
+        // 5. Safe & hurt -> Rest
+        if (state.can_rest && p.hp < p.max_hp) {
+          return {
+            title: "REST",
+            meta: "[E] RECOVER HP & STAMINA",
+            glyph: GLYPH_WAIT,
+            variant: "sage",
+            bg: "#16261c",
+            action: { type: "Rest" },
+          };
+        }
+        return null;
       }
 
       function drawContainmentPips(x, y, maxTier, safeTier, curTier, highlightNext) {
@@ -3323,7 +3448,7 @@
         }
       }
 
-      function drawSpellDock() {
+      function drawSpellDock(p) {
         const prevHover = hoveredSpellAction;
         hoveredSpellAction = null;
         if (!state || !state.player_alive) {
@@ -3332,11 +3457,6 @@
         }
         const spells = Array.isArray(state.known_spells) ? state.known_spells : [];
         const ch = state.channeling || null;
-        if (spells.length === 0 && !ch) {
-          if (prevHover !== null) renderScene();
-          return;
-        }
-
         const safeTier = typeof state.safe_containment_tier === "number" ? state.safe_containment_tier : 1;
         const slotW = 24;
         const slotH = 20;
@@ -3344,6 +3464,7 @@
         const dockY = 207;
         const dockH = 26;
 
+        // 1. CHANNELING BAR MORPH: focused Feed / Release / Cancel + live Containment gauge
         if (ch) {
           const fPrev = state.feed_preview || null;
           const rPrev = state.release_preview || null;
@@ -3362,7 +3483,6 @@
             rivets: true,
           });
 
-          // Left: Into-the-Breach segmented charge/containment pips
           const pipX = dockX + 5;
           const pipY = dockY + 6;
           drawContainmentPips(pipX, pipY, maxT, ch.safe_tier, ch.tier, true);
@@ -3411,9 +3531,9 @@
             glyph: GLYPH_SPELL_RELEASE,
             palette: relPal,
             hotkey: "R",
-            active: true,
-            variant: "active",
-            bg: "#3b2312",
+            active: !ch.is_unformed,
+            variant: ch.is_unformed ? "iron" : "active",
+            bg: ch.is_unformed ? "#181a22" : "#3b2312",
             onClick: () => sendAction({ type: "ReleaseSpell" }),
           });
           const canHov = drawAbilitySlotButton({
@@ -3435,56 +3555,90 @@
           else if (relHov) hoveredSpellAction = "release";
           else if (canHov) hoveredSpellAction = "cancel";
 
-          // Hover tooltips above the dock (or compact danger pill if overchanneling/detonating)
+          const shapeName = ch.is_directional ? "FLAME CONE" : "FIRE BLAST";
+          const fmtSec = (ticks) => `${((ticks || 0) / 100).toFixed(2)}S`;
           if (feedHov) {
-            const l1 = detDanger
-              ? "DANGER: INTERRUPT DETONATION!"
-              : (ch.next_is_rupture ? "RUPTURE RIFT!" : (nextIsOver ? `OVERCHANNEL -> T${ch.tier + 1}` : `FEED RIFT -> T${ch.tier + 1}`));
-            const l2 = detDanger
-              ? `-${fPrev.player_hp_loss || 0} HP SELF · ${(fPrev.targets || []).length} NEARBY`
-              : (ch.next_backlash_damage > 0
-                ? `-${ch.next_backlash_damage} HP · IGNITES FEET · ${fPrev ? fPrev.ticks_elapsed : 45}T`
-                : `${ch.next_tier_damage} DMG · ${fPrev ? fPrev.ticks_elapsed : 45}T`);
+            const isRupture = ch.next_is_rupture || (detDanger && fPrev.spell_detonation_reason === "rupture");
+            const isInterrupt = detDanger && !isRupture;
+            const l1 = isInterrupt
+              ? "DANGER: ENEMY HIT WILL EXPLODE RIFT!"
+              : (isRupture
+                ? "MAX CHARGE: FEEDING EXPLODES ON YOU!"
+                : (nextIsOver
+                  ? `OVERCHANNEL TO TIER ${ch.tier + 1} (UNSAFE)`
+                  : `CHARGE TO TIER ${ch.tier + 1} (SAFE)`));
+            const l2 = isInterrupt
+              ? `YOU TAKE -${fPrev.player_hp_loss || 0} HP · ${(fPrev.targets || []).length} NEARBY HIT`
+              : (isRupture
+                ? `RELEASE OR CANCEL · EXPLOSION DEALS -${ch.next_backlash_damage} HP`
+                : (ch.next_backlash_damage > 0
+                  ? `SELF-BURN -${ch.next_backlash_damage} HP + IGNITES FEET · ${fmtSec(fPrev ? fPrev.ticks_elapsed : 45)}`
+                  : `GROWS TO ${ch.next_tier_damage} DAMAGE · TAKES ${fmtSec(fPrev ? fPrev.ticks_elapsed : 45)}`));
             drawTwoTierTooltip(l1, l2, VIRTUAL_W * 0.5, dockY - 3, {
               align: "center",
-              variant: detDanger || nextIsOver ? "alert" : "active",
-              line1Color: detDanger ? "#ff7a6e" : (nextIsOver ? "#ffaa66" : UI_PAL.amber),
+              variant: detDanger || isRupture || nextIsOver ? "alert" : "active",
+              line1Color: detDanger || isRupture ? "#ff7a6e" : (nextIsOver ? "#ffaa66" : UI_PAL.amber),
             });
           } else if (relHov) {
-            const relHits = rPrev && Array.isArray(rPrev.targets) ? rPrev.targets.length : 0;
-            const relKills = rPrev && Array.isArray(rPrev.targets) ? rPrev.targets.filter((t) => t.is_kill).length : 0;
-            const hitStr = relKills > 0 ? `${relHits} HIT (${relKills} KILL)` : `${relHits} HIT`;
-            drawTwoTierTooltip(
-              `RELEASE ${String(ch.spell_name || "RIFT").toUpperCase()} T${ch.tier}`,
-              `${ch.current_damage} DMG · ${hitStr} · ${rPrev ? rPrev.ticks_elapsed : 30}T`,
-              btnStartX + slotW + slotGap + slotW * 0.5,
-              dockY - 3,
-              { align: "center", variant: "active", line1Color: "#ffd98a" }
-            );
+            if (ch.is_unformed) {
+              drawTwoTierTooltip(
+                "TOO FAINT TO ERUPT",
+                `CHARGE TO TIER ${ch.min_breakthrough_tier} FIRST · RELEASING FIZZLES`,
+                VIRTUAL_W * 0.5,
+                dockY - 3,
+                { align: "center", variant: "iron", line1Color: UI_PAL.muted }
+              );
+            } else {
+              const relHits = rPrev && Array.isArray(rPrev.targets) ? rPrev.targets.length : 0;
+              const relKills = rPrev && Array.isArray(rPrev.targets) ? rPrev.targets.filter((t) => t.is_kill).length : 0;
+              const hitStr = relHits === 0
+                ? "NO TARGETS"
+                : (relKills > 0 ? `HITS ${relHits} (${relKills} KILL)` : `HITS ${relHits}`);
+              drawTwoTierTooltip(
+                `RELEASE ${shapeName} (TIER ${ch.tier})`,
+                `${ch.current_damage} DAMAGE · ${hitStr} · ${fmtSec(rPrev ? rPrev.ticks_elapsed : 30)}`,
+                VIRTUAL_W * 0.5,
+                dockY - 3,
+                { align: "center", variant: "active", line1Color: "#ffd98a" }
+              );
+            }
           } else if (canHov) {
             drawTwoTierTooltip(
               "CANCEL RIFT",
-              "CLOSE SAFELY WITHOUT FIRING",
-              btnStartX + (slotW + slotGap) * 2 + slotW * 0.5,
+              `CLOSE SAFELY WITHOUT FIRING · ${fmtSec(20)}`,
+              VIRTUAL_W * 0.5,
               dockY - 3,
               { align: "center", variant: "iron" }
             );
           } else if (pipHov) {
+            const strainTag = ch.shaping_strain > 0 ? " · DISTANCE/SHAPING REDUCED LIMIT" : "";
             drawTwoTierTooltip(
-              `${String(ch.spell_name || "RIFT").toUpperCase()} · T${ch.tier}/${maxT}`,
-              `SAFE CEILING <= T${ch.safe_tier} · ARCANE ${state.effective_arcane_skill || 0}`,
-              pipX + pipsW * 0.5,
+              `CHARGE TIER ${ch.tier} OF ${maxT} · SAFE LIMIT: TIER ${ch.safe_tier}`,
+              `ARCANE SKILL ${state.effective_arcane_skill || 0}${strainTag}`,
+              VIRTUAL_W * 0.5,
               dockY - 3,
               { align: "center", variant: isOver ? "alert" : "active" }
             );
-          } else if (detDanger || isOver) {
-            const alertTxt = detDanger
-              ? `DETONATION RISK (-${fPrev.player_hp_loss || 0} HP)`
-              : `OVERCHANNEL T${ch.tier}/${maxT}`;
-            const aw = Math.max(dockW, measureText(alertTxt) + 12);
+          } else {
+            const isInterruptRisk = detDanger && fPrev.spell_detonation_reason !== "rupture";
+            const pillTxt = isInterruptRisk
+              ? `WARNING: ENEMY HIT WILL EXPLODE RIFT (-${fPrev.player_hp_loss || 0} HP)`
+              : (ch.is_unformed
+                ? `FAINT LINK (TIER ${ch.tier} OF ${maxT}) · CHARGE TO TIER ${ch.min_breakthrough_tier} TO ERUPT`
+                : (ch.next_is_rupture
+                  ? `${shapeName} · MAX TIER ${ch.tier} OF ${maxT} · RELEASE OR CANCEL`
+                  : (isOver
+                    ? `OVERCHANNELING TIER ${ch.tier} OF ${maxT} · ENEMY HIT EXPLODES`
+                    : `${shapeName} · TIER ${ch.tier} OF ${maxT} · SAFE LIMIT: TIER ${ch.safe_tier}`)));
+            const aw = Math.max(dockW, measureText(pillTxt) + 12);
             const ax = Math.round(VIRTUAL_W * 0.5 - aw * 0.5);
-            drawNineSliceFrame(ax, dockY - 14, aw, 12, { variant: "alert", bg: "rgba(48, 12, 12, 0.95)", rivets: false, thin: true });
-            drawText(alertTxt, VIRTUAL_W * 0.5, dockY - 11, detDanger ? "#ff7a6e" : "#ffaa66", "#07080c", "center");
+            drawNineSliceFrame(ax, dockY - 14, aw, 12, {
+              variant: isInterruptRisk || isOver ? "alert" : "active",
+              bg: isInterruptRisk || isOver ? "rgba(48, 12, 12, 0.95)" : "rgba(22, 18, 14, 0.94)",
+              rivets: false,
+              thin: true,
+            });
+            drawText(pillTxt, VIRTUAL_W * 0.5, dockY - 11, isInterruptRisk ? "#ff7a6e" : (isOver ? "#ffaa66" : UI_PAL.amber), "#07080c", "center");
           }
 
           if (hoveredSpellAction !== prevHover) {
@@ -3493,11 +3647,13 @@
           return;
         }
 
-        // Normal Abilities Dock: graphical spell cards with corner hotkeys + 4-pip containment gauge
-        const maxT = spells.reduce((m, s) => Math.max(m, s.max_tier || 4), 4);
-        const pipsW = maxT * 5 + Math.max(0, maxT - 1) * 2;
-        const slotsW = spells.length * slotW + Math.max(0, spells.length - 1) * slotGap;
-        const dockW = 6 + slotsW + 7 + pipsW + 5;
+        // 2. COMPACT FIXED-SLOT BOTTOM ACTION DOCK: [Stealth] [Attack] [Fire] [Interact] | [Containment Pips]
+        const primarySpell = spells.length > 0 ? spells[0] : null;
+        const maxT = primarySpell ? (primarySpell.max_tier || 4) : 4;
+        const pipsW = primarySpell ? (maxT * 5 + Math.max(0, maxT - 1) * 2) : 0;
+        const fixedSlotCount = 4;
+        const slotsW = fixedSlotCount * slotW + (fixedSlotCount - 1) * slotGap;
+        const dockW = 5 + slotsW + (primarySpell ? (7 + pipsW) : 0) + 5;
         const dockX = Math.round(VIRTUAL_W * 0.5 - dockW * 0.5);
         bcSpellDockRect = { x: dockX, y: dockY, w: dockW, h: dockH };
 
@@ -3507,84 +3663,206 @@
           rivets: true,
         });
 
-        let hoveredSpell = null;
-        let hoveredSpellCx = 0;
-        for (let i = 0; i < spells.length; i++) {
-          const sp = spells[i];
-          const isAim = spellAimId === sp.id;
-          const bx = dockX + 5 + i * (slotW + slotGap);
-          const pal = {
-            "#": "#07080c",
-            "W": "#fff4d8",
-            "B": sp.glow_color_hex || "#ffbe55",
-            "R": sp.color_hex || "#ff6b2b",
-          };
-          const isHov = drawAbilitySlotButton({
-            id: `spell-btn-${sp.id}`,
-            x: bx,
-            y: dockY + 3,
-            w: slotW,
-            h: slotH,
-            glyph: spellShapeGlyph(sp.shape),
-            palette: pal,
-            hotkey: String(i + 1),
-            active: isAim,
-            variant: "active",
-            bg: "#3a2212",
-            onClick: () => {
-              spellAimId = spellAimId === sp.id ? null : sp.id;
-              cursorActionMode = "auto";
-              refreshMouseIntent(true);
-              renderHud();
-            },
-          });
-          if (isHov) {
-            hoveredSpell = sp;
-            hoveredSpellCx = bx + slotW * 0.5;
+        const basePal = {
+          "#": "#07080c",
+          "W": UI_PAL.bone,
+          "G": UI_PAL.sage,
+          "S": "#489162",
+          "R": UI_PAL.crimson,
+          "B": UI_PAL.amber,
+          "P": "#b37338",
+          "D": UI_PAL.muted,
+          "I": UI_PAL.indigo,
+          "A": "#e0a943",
+        };
+        const btnY = dockY + 3;
+        let tip = null;
+
+        // Slot 0: [TAB] Stealth
+        const rawStatus = state.stealth_status || "OFF";
+        const sneaking = Boolean(p && p.stealth_active);
+        const inShadow = isPlayerInShadow(p);
+        let eyeGlyph = GLYPH_EYE_OFF, eyeVar = "recessed", eyeBg = "#12141b", eyeLbl = "STANDING", eyeCol = UI_PAL.bone, eyeCls = "";
+        if (rawStatus === "SPOTTED") {
+          eyeGlyph = GLYPH_EYE_SPOTTED; eyeVar = "alert"; eyeBg = "#341414"; eyeLbl = "SPOTTED"; eyeCol = "#f08276";
+          if (sneaking) eyeCls = "stealth-active stealth-spotted";
+        } else if (sneaking) {
+          if (inShadow && rawStatus !== "CAUTION") {
+            eyeGlyph = GLYPH_EYE_HIDDEN; eyeVar = "stealth"; eyeBg = "#1b2746"; eyeLbl = "HIDDEN"; eyeCol = UI_PAL.indigo; eyeCls = "stealth-active";
+          } else {
+            eyeGlyph = GLYPH_EYE_CAUTION; eyeVar = "active"; eyeBg = "#302412"; eyeLbl = "IN LIGHT"; eyeCol = UI_PAL.amber; eyeCls = "stealth-active stealth-caution";
+          }
+        }
+        const s0x = dockX + 5;
+        if (drawAbilitySlotButton({
+          id: "toggle-stealth",
+          x: s0x,
+          y: btnY,
+          w: slotW,
+          h: slotH,
+          glyph: eyeGlyph,
+          palette: basePal,
+          hotkey: "T",
+          active: sneaking || rawStatus === "SPOTTED",
+          variant: eyeVar,
+          bg: eyeBg,
+          className: eyeCls,
+          onClick: () => sendAction({ type: "ToggleStealth" }),
+        })) {
+          tip = { l1: "STEALTH", l2: `[TAB] · ${eyeLbl}`, cx: s0x + slotW * 0.5, col: eyeCol, variant: eyeVar };
+        }
+
+        // Slot 1: [A] Force Attack
+        const s1x = s0x + slotW + slotGap;
+        const atkAct = cursorActionMode === "attack";
+        if (drawAbilitySlotButton({
+          id: "mode-attack",
+          x: s1x,
+          y: btnY,
+          w: slotW,
+          h: slotH,
+          glyph: SWORD_DIAG_NE,
+          palette: basePal,
+          hotkey: "A",
+          active: atkAct,
+          variant: "alert",
+          bg: "#341414",
+          onClick: () => {
+            spellAimId = null;
+            spellDrag = null;
+            cursorActionMode = cursorActionMode === "attack" ? "auto" : "attack";
+            refreshMouseIntent(true);
+            renderHud();
+          },
+        })) {
+          tip = { l1: "FORCE ATTACK", l2: atkAct ? "ACTIVE · CLICK TO CLEAR" : "STRIKE OR SMASH", cx: s1x + slotW * 0.5, col: UI_PAL.bone, variant: atkAct ? "alert" : "iron" };
+        }
+
+        // Slot 2: [1] Single Fire Magic Entry Point (dimmed with reason if character has no spells)
+        const s2x = s1x + slotW + slotGap;
+        const isFireAim = Boolean(primarySpell && spellAimId === primarySpell.id);
+        const firePal = {
+          "#": "#07080c",
+          "W": "#fff4d8",
+          "B": (primarySpell && primarySpell.glow_color_hex) || "#ffbe55",
+          "R": (primarySpell && primarySpell.color_hex) || "#ff6b2b",
+        };
+        if (drawAbilitySlotButton({
+          id: primarySpell ? `spell-btn-${primarySpell.id}` : "spell-btn-none",
+          x: s2x,
+          y: btnY,
+          w: slotW,
+          h: slotH,
+          glyph: GLYPH_SPELL_BURST,
+          palette: firePal,
+          hotkey: "1",
+          active: isFireAim,
+          disabled: !primarySpell,
+          variant: "active",
+          bg: "#3a2212",
+          onClick: primarySpell ? () => {
+            spellDrag = null;
+            spellAimId = spellAimId === primarySpell.id ? null : primarySpell.id;
+            cursorActionMode = "auto";
+            refreshMouseIntent(true);
+            renderScene();
+            renderHud();
+          } : null,
+        })) {
+          if (primarySpell) {
+            const t1 = Array.isArray(primarySpell.tiers) && primarySpell.tiers[0] ? primarySpell.tiers[0] : null;
+            tip = {
+              l1: "FIRE MAGIC",
+              l2: t1 ? `CLICK: BLAST · DRAG: CONE · ${t1.damage} DAMAGE` : "CLICK: BLAST · DRAG: FLAME CONE",
+              cx: VIRTUAL_W * 0.5,
+              col: primarySpell.glow_color_hex || UI_PAL.amber,
+              variant: "active",
+            };
+          } else {
+            tip = { l1: "FIRE MAGIC", l2: "NO FIRE SPELLS LEARNED", cx: s2x + slotW * 0.5, col: UI_PAL.muted, variant: "iron" };
           }
         }
 
-        // Divider + 4-pip Containment Meter
-        const divX = dockX + 5 + slotsW + 3;
-        hudCtx.fillStyle = "#0b0c10";
-        hudCtx.fillRect(divX, dockY + 5, 1, 16);
-        hudCtx.fillStyle = "#3a3f4d";
-        hudCtx.fillRect(divX + 1, dockY + 5, 1, 16);
+        // Slot 3: [E] Dedicated Contextual Interact Slot (always anchored; dims when nothing nearby)
+        const s3x = s2x + slotW + slotGap;
+        const ctxAct = resolveContextualInteraction(p);
+        if (drawAbilitySlotButton({
+          id: "ctx-interact",
+          x: s3x,
+          y: btnY,
+          w: slotW,
+          h: slotH,
+          glyph: ctxAct ? ctxAct.glyph : GLYPH_DOOR,
+          palette: basePal,
+          hotkey: "E",
+          active: Boolean(ctxAct),
+          disabled: !ctxAct,
+          variant: ctxAct ? ctxAct.variant : "iron",
+          bg: ctxAct ? ctxAct.bg : "#12141b",
+          onClick: ctxAct ? () => sendAction(ctxAct.action) : null,
+        })) {
+          tip = ctxAct
+            ? { l1: ctxAct.title, l2: ctxAct.meta, cx: s3x + slotW * 0.5, col: UI_PAL.bone, variant: ctxAct.variant }
+            : { l1: "INTERACT [E]", l2: "NO NEARBY OBJECT OR NPC", cx: s3x + slotW * 0.5, col: UI_PAL.muted, variant: "iron" };
+        }
 
-        const pipX = divX + 4;
-        const pipY = dockY + 6;
-        drawContainmentPips(pipX, pipY, maxT, safeTier, 0, false);
-        const pipHov = Boolean(mouseVirtual && vxInRect(mouseVirtual.vx, mouseVirtual.vy, { x: pipX, y: pipY, w: pipsW, h: 14 }));
+        // Optional divider + 4-pip Containment Meter for casters
+        let pipHov = false;
+        let pipCx = 0;
+        if (primarySpell) {
+          const divX = dockX + 5 + slotsW + 3;
+          hudCtx.fillStyle = "#0b0c10";
+          hudCtx.fillRect(divX, dockY + 5, 1, 16);
+          hudCtx.fillStyle = "#3a3f4d";
+          hudCtx.fillRect(divX + 1, dockY + 5, 1, 16);
 
-        if (hoveredSpell) {
-          const t1 = Array.isArray(hoveredSpell.tiers) && hoveredSpell.tiers[0] ? hoveredSpell.tiers[0] : null;
-          const meta = t1
-            ? `T1 ${t1.damage} DMG · ${hoveredSpell.open_stamina} STA · ${hoveredSpell.open_ticks}T`
-            : `${hoveredSpell.open_stamina} STA · ${hoveredSpell.open_ticks}T`;
-          drawTwoTierTooltip(
-            String(hoveredSpell.name || "SPELL").toUpperCase(),
-            meta,
-            hoveredSpellCx,
-            dockY - 3,
-            { align: "center", variant: "active", line1Color: hoveredSpell.glow_color_hex || UI_PAL.amber }
-          );
+          const pipX = divX + 4;
+          const pipY = dockY + 6;
+          const previewSafe = (spellAimId && hoverPreview && typeof hoverPreview.spell_safe_tier === "number" && hoverPreview.spell_safe_tier > 0)
+            ? hoverPreview.spell_safe_tier
+            : safeTier;
+          drawContainmentPips(pipX, pipY, maxT, previewSafe, spellAimId ? 1 : 0, false);
+          pipHov = Boolean(mouseVirtual && vxInRect(mouseVirtual.vx, mouseVirtual.vy, { x: pipX, y: pipY, w: pipsW, h: 14 }));
+          pipCx = pipX + pipsW * 0.5;
+        }
+
+        if (tip) {
+          drawTwoTierTooltip(tip.l1, tip.l2, tip.cx, dockY - 3, { align: "center", variant: tip.variant, line1Color: tip.col });
         } else if (pipHov) {
           drawTwoTierTooltip(
-            `CONTAINMENT · SAFE <= T${safeTier}`,
-            `ARCANE ${state.effective_arcane_skill || 0} · HIGHER TIERS OVERCHANNEL`,
-            pipX + pipsW * 0.5,
+            `SAFE LIMIT: TIER ${safeTier} · ARCANE SKILL ${state.effective_arcane_skill || 0}`,
+            "HIGHER TIERS BURN YOU · ENEMY HITS DETONATE",
+            VIRTUAL_W * 0.5,
             dockY - 3,
             { align: "center", variant: "iron", line1Color: UI_PAL.amber }
           );
         } else if (spellAimId) {
-          const sp = spells.find((s) => s.id === spellAimId);
-          const aimTxt = hoverPreview && hoverPreview.action_kind === "spell_open"
-            ? `${String(sp ? sp.name : "SPELL").toUpperCase()} T1 · ${hoverPreview.spell_direct_damage || 0} DMG`
-            : `AIM ${String(sp ? sp.name : "SPELL").toUpperCase()} · CLICK TILE`;
+          const isDrag = Boolean(spellDrag && spellDrag.dragged);
+          const prev = hoverPreview && hoverPreview.action_kind === "spell_open" ? hoverPreview : null;
+          const modeLbl = isDrag ? "FLAME CONE" : "FIRE BLAST";
+          const maxReach = state.max_spell_reach || 5;
+          let aimTxt;
+          let isAlertAim = false;
+          if (prev && prev.spell_out_of_reach) {
+            aimTxt = `OUT OF REACH (MAX ${maxReach} TILES · ARCANE SKILL ${state.effective_arcane_skill || 0})`;
+            isAlertAim = true;
+          } else if (prev && prev.spell_is_unformed) {
+            aimTxt = `DISTANT LINK · NEEDS TIER ${prev.spell_min_breakthrough_tier} TO ERUPT · SAFE LIMIT: TIER ${prev.spell_safe_tier}`;
+          } else if (prev) {
+            aimTxt = `${modeLbl} · ${prev.spell_direct_damage || 0} DAMAGE · SAFE LIMIT: TIER ${prev.spell_safe_tier}`;
+            isAlertAim = Boolean(prev.spell_overchanneling);
+          } else {
+            aimTxt = `FIRE MAGIC (REACH ${maxReach} TILES) · CLICK: BLAST · DRAG: CONE`;
+          }
           const aw = Math.max(dockW, measureText(aimTxt) + 12);
           const ax = Math.round(VIRTUAL_W * 0.5 - aw * 0.5);
-          drawNineSliceFrame(ax, dockY - 14, aw, 12, { variant: "active", bg: "rgba(28, 20, 14, 0.95)", rivets: false, thin: true });
-          drawText(aimTxt, VIRTUAL_W * 0.5, dockY - 11, UI_PAL.amber, "#07080c", "center");
+          drawNineSliceFrame(ax, dockY - 14, aw, 12, {
+            variant: isAlertAim ? "alert" : "active",
+            bg: isAlertAim ? "rgba(48, 12, 12, 0.95)" : "rgba(28, 20, 14, 0.95)",
+            rivets: false,
+            thin: true,
+          });
+          drawText(aimTxt, VIRTUAL_W * 0.5, dockY - 11, isAlertAim ? "#ff8a7a" : UI_PAL.amber, "#07080c", "center");
         }
         if (prevHover !== null) renderScene();
       }
@@ -3604,6 +3882,8 @@
             spell_id: intent.spellId,
             target_x: intent.tile.x,
             target_y: intent.tile.y,
+            force_dx: intent.forceDx || 0,
+            force_dy: intent.forceDy || 0,
           };
         }
         if (intent.kind === "attack" && intent.target) {
@@ -3689,11 +3969,13 @@
           let variant = "alert";
           let col = UI_PAL.bone;
           if (activePrev.spell_detonated) {
-            label = `DETONATION -${activePrev.player_hp_loss}!`;
+            label = activePrev.spell_detonation_reason === "rupture"
+              ? `MAX-CHARGE EXPLOSION -${activePrev.player_hp_loss} HP!`
+              : `INTERRUPT EXPLOSION -${activePrev.player_hp_loss} HP!`;
             variant = "alert";
             col = "#ff7266";
           } else if (activePrev.spell_backlash_damage > 0 && activePrev.player_hp_loss <= activePrev.spell_backlash_damage) {
-            label = `BACKLASH -${activePrev.player_hp_loss}`;
+            label = `SELF-BURN -${activePrev.player_hp_loss} HP`;
             variant = "alert";
             col = "#ff9a5c";
           } else if (activePrev.player_parried) {
@@ -4477,7 +4759,7 @@
           drawText("STARTING KIT", 317, 109, UI_PAL.amber, "#07080c", "center");
           const archKitLines = selArch.allow_starter_weapons
             ? gearLines
-            : ["FLAME CONE + FIRE RIFT", "EMBER FOCUS + LIGHT ROBES", "NO HEAVY ARMOUR OR BLADE"];
+            : ["FIRE RIFT (CLICK=RIFT/DRAG=CONE)", "EMBER FOCUS + LIGHT ROBES", "NO HEAVY ARMOUR OR BLADE"];
           for (let i = 0; i < Math.min(3, archKitLines.length); i++) {
             drawText(fitLabel(archKitLines[i], 26), 317, 118 + i * 8, i === 0 ? UI_PAL.bone : UI_PAL.muted, "#07080c", "center");
           }
@@ -5843,12 +6125,15 @@
           actorCount: (state.actors || []).length,
           livingCount,
           corpseCount,
+          deathBannerPending,
+          deathBannerVisible: shouldShowDeathBanner(),
           ragdoll: window.RagdollPhysics ? window.RagdollPhysics.getStatus() : null,
         };
         gameCanvas.setAttribute("data-world-tick", String(state.world_tick));
         gameCanvas.setAttribute("data-display-tick", String(dTick));
         gameCanvas.setAttribute("data-frozen", String(frozen));
         gameCanvas.setAttribute("data-corpse-count", String(corpseCount));
+        gameCanvas.setAttribute("data-death-banner-visible", String(shouldShowDeathBanner()));
         if (window.RagdollPhysics) {
           const rs = window.RagdollPhysics.getStatus();
           const summary = rs.corpses
@@ -5936,6 +6221,15 @@
           spellPreviewTiles: (spellAimId && hoverPreview && Array.isArray(hoverPreview.spell_tiles)) ? hoverPreview.spell_tiles : null,
           spellPreviewOverchannel: Boolean(spellAimId && hoverPreview && hoverPreview.spell_overchanneling),
           channelHoverMode: hoveredSpellAction,
+          spellOrigin: spellDrag
+            ? { x: spellDrag.originX, y: spellDrag.originY }
+            : (spellAimId && mouseIntent && mouseIntent.kind === "spell_aim" && mouseIntent.tile ? mouseIntent.tile : null),
+          spellForce: (spellDrag && spellDrag.dragged)
+            ? { dx: spellDrag.forceDx, dy: spellDrag.forceDy }
+            : null,
+          spellMaxReach: (spellAimId && !state.channeling) ? (state.max_spell_reach || 0) : 0,
+          spellOutOfReach: Boolean(spellAimId && hoverPreview && hoverPreview.spell_out_of_reach),
+          spellUnformed: Boolean(spellAimId && hoverPreview && hoverPreview.spell_is_unformed),
           nowMs,
         });
         updateAnimStatus();
@@ -6016,18 +6310,24 @@
         const px = p.x + p.w * 0.5;
         const pz = p.y + p.h * 0.5;
 
-        // -1. Active spell aiming mode: click any tile to open the rift at (tx, ty)
+        // -1. Active spell aiming mode: click for radial Fire Rift, click-and-drag outward for directional Flame Cone
         if (spellAimId && !state.channeling) {
           const sp = (state.known_spells || []).find((s) => s.id === spellAimId);
+          const ox = spellDrag ? spellDrag.originX : tx;
+          const oy = spellDrag ? spellDrag.originY : ty;
+          const fdx = (spellDrag && spellDrag.dragged) ? spellDrag.forceDx : 0;
+          const fdy = (spellDrag && spellDrag.dragged) ? spellDrag.forceDy : 0;
           return {
             kind: "spell_aim",
             spellId: spellAimId,
             dx: 0,
             dy: 0,
             screenDir: "",
-            tile: { x: tx, y: ty },
-            action: { type: "OpenSpell", spell_id: spellAimId, target_x: tx, target_y: ty },
-            label: `OPEN ${String(sp ? sp.name : "SPELL").toUpperCase()}`,
+            tile: { x: ox, y: oy },
+            forceDx: fdx,
+            forceDy: fdy,
+            action: { type: "OpenSpell", spell_id: spellAimId, target_x: ox, target_y: oy, force_dx: fdx, force_dy: fdy },
+            label: (fdx || fdy) ? `CONE ${String(sp ? sp.name : "FIRE").toUpperCase()}` : `RIFT ${String(sp ? sp.name : "FIRE").toUpperCase()}`,
           };
         }
 
@@ -6532,7 +6832,7 @@
           : "";
         mouseIntent.preview = (expectedKey && expectedKey === hoverPreviewKey) ? hoverPreview : null;
         updateCursorStatus(nextIntent);
-        const intentKey = `${nextIntent.kind}:${nextIntent.dx}:${nextIntent.dy}:${nextIntent.screenDir}:${nextIntent.dest ? `${nextIntent.dest.x},${nextIntent.dest.y}` : ""}:${nextIntent.target ? nextIntent.target.id : ""}:${nextIntent.tile ? `${nextIntent.tile.x},${nextIntent.tile.y}` : ""}:${hoverTile ? `${hoverTile.x},${hoverTile.y}` : ""}`;
+        const intentKey = `${nextIntent.kind}:${nextIntent.dx}:${nextIntent.dy}:${nextIntent.screenDir}:${nextIntent.dest ? `${nextIntent.dest.x},${nextIntent.dest.y}` : ""}:${nextIntent.target ? nextIntent.target.id : ""}:${nextIntent.tile ? `${nextIntent.tile.x},${nextIntent.tile.y}` : ""}:${nextIntent.forceDx || 0},${nextIntent.forceDy || 0}:${hoverTile ? `${hoverTile.x},${hoverTile.y}` : ""}`;
         if (forceScene || intentKey !== lastIntentKey) {
           lastIntentKey = intentKey;
           requestHoverPreview(nextIntent);
@@ -6599,6 +6899,7 @@
         activeNoiseWaves.length = 0;
         activeProjectiles.length = 0;
         liveDeathIds.clear();
+        resetDeathBannerState();
         if (window.RagdollPhysics) window.RagdollPhysics.clear();
         const p = getPlayer();
         if (p && !camInit) {
@@ -6812,6 +7113,12 @@
           }
           if (prePlayer && prePlayer.alive && state && !state.player_alive) {
             liveDeathIds.add(prePlayer.id);
+            deathBannerPending = true;
+            deathSeqStartedMs = performance.now();
+            deathBannerRevealAtMs = 0;
+            deathPostTimelineMs = 0;
+          } else if (state && state.player_alive) {
+            resetDeathBannerState();
           }
 
           if (changedMap) {
@@ -6901,6 +7208,7 @@
           }
           state = nextState;
           spellAimId = null;
+          spellDrag = null;
           clearHoverPreview(true);
           mouseIntent = null;
           lastIntentKey = "";
@@ -6922,6 +7230,7 @@
           lastBannerRegion = "";
           camInit = false;
           liveDeathIds.clear();
+          resetDeathBannerState();
           pendingAlertSignals = [];
           smoothedActorYaws.clear();
           alertJustSnappedIds.clear();
@@ -6959,13 +7268,77 @@
         if (dragState && Math.hypot(mouseVirtual.vx - dragState.startVx, mouseVirtual.vy - dragState.startVy) > 2.5) {
           dragState.moved = true;
         }
+        if (spellDrag && !isAnyModalOpen()) {
+          const w = window.SceneRenderer.pickWorldVirtual ? window.SceneRenderer.pickWorldVirtual(mouseVirtual.vx, mouseVirtual.vy) : null;
+          if (w) {
+            const screenDist = Math.hypot(mouseVirtual.vx - spellDrag.startVx, mouseVirtual.vy - spellDrag.startVy);
+            if ((w.tx === spellDrag.originX && w.ty === spellDrag.originY) || screenDist < 9) {
+              spellDrag.dragged = false;
+              spellDrag.forceDx = 0;
+              spellDrag.forceDy = 0;
+              spellDrag.curTx = spellDrag.originX;
+              spellDrag.curTy = spellDrag.originY;
+            } else {
+              spellDrag.dragged = true;
+              spellDrag.curTx = w.tx;
+              spellDrag.curTy = w.ty;
+              spellDrag.forceDx = w.tx - spellDrag.originX;
+              spellDrag.forceDy = w.ty - spellDrag.originY;
+            }
+          }
+        }
         syncCursorVisibility();
         refreshMouseIntent(false);
         renderHud();
       });
 
       retroStage.addEventListener("mousedown", (e) => {
-        if (modalMode !== "paperdoll" || e.button !== 0 || !state) return;
+        if (!state) return;
+        // Mid-drag right-click cleanly aborts spell aiming without opening the rift
+        if (e.button === 2 && (spellDrag || spellAimId)) {
+          e.preventDefault();
+          spellDrag = null;
+          spellAimId = null;
+          clearHoverPreview(false);
+          refreshMouseIntent(true);
+          renderScene();
+          renderHud();
+          return;
+        }
+        if (!isAnyModalOpen() && e.button === 0 && spellAimId && !state.channeling) {
+          const { vx, vy } = clientToVirtual(e.clientX, e.clientY);
+          mouseVirtual = { vx, vy };
+          if (isOverAnyHudElement(vx, vy)) return;
+          const w = window.SceneRenderer && window.SceneRenderer.pickWorldVirtual
+            ? window.SceneRenderer.pickWorldVirtual(vx, vy)
+            : null;
+          if (!w) return;
+          const pCur = getPlayer();
+          const maxReach = state.max_spell_reach || 5;
+          if (pCur && edgeDistRects(pCur.x, pCur.y, pCur.w, pCur.h, w.tx, w.ty, 1, 1) > maxReach) {
+            e.preventDefault();
+            suppressNextStageClick = true;
+            return;
+          }
+          e.preventDefault();
+          spellDrag = {
+            spellId: spellAimId,
+            originX: w.tx,
+            originY: w.ty,
+            startVx: vx,
+            startVy: vy,
+            curTx: w.tx,
+            curTy: w.ty,
+            forceDx: 0,
+            forceDy: 0,
+            dragged: false,
+          };
+          refreshMouseIntent(true);
+          renderScene();
+          renderHud();
+          return;
+        }
+        if (modalMode !== "paperdoll" || e.button !== 0) return;
         if (e.target && e.target.classList && e.target.classList.contains("hit-btn")) return;
         const p = getPlayer();
         if (!p) return;
@@ -6980,6 +7353,21 @@
       });
 
       retroStage.addEventListener("mouseup", (e) => {
+        if (e.button === 0 && spellDrag && state) {
+          const d = spellDrag;
+          spellDrag = null;
+          spellAimId = null;
+          suppressNextStageClick = true;
+          sendAction({
+            type: "OpenSpell",
+            spell_id: d.spellId,
+            target_x: d.originX,
+            target_y: d.originY,
+            force_dx: d.dragged ? d.forceDx : 0,
+            force_dy: d.dragged ? d.forceDy : 0,
+          });
+          return;
+        }
         if (modalMode !== "paperdoll" || e.button !== 0 || !dragState || !state) return;
         if (!dragState.moved) return; // keep click-to-lift active for click-pick / click-place
         const p = getPlayer();
@@ -6992,6 +7380,16 @@
 
       retroStage.addEventListener("contextmenu", (e) => {
         if (modalMode !== "paperdoll" || !state) {
+          if (spellDrag || spellAimId) {
+            e.preventDefault();
+            spellDrag = null;
+            spellAimId = null;
+            clearHoverPreview(false);
+            refreshMouseIntent(true);
+            renderScene();
+            renderHud();
+            return;
+          }
           if (!modalMode && cursorActionMode !== "auto") {
             e.preventDefault();
             cursorActionMode = "auto";
@@ -7045,6 +7443,10 @@
       });
 
       retroStage.addEventListener("click", (e) => {
+        if (suppressNextStageClick) {
+          suppressNextStageClick = false;
+          return;
+        }
         if (!state || !window.SceneRenderer || isAnyModalOpen()) return;
         const { vx, vy } = clientToVirtual(e.clientX, e.clientY);
         if (isOverAnyHudElement(vx, vy)) return;
@@ -7117,7 +7519,16 @@
         if (k === "Escape") {
           e.preventDefault();
           if (dragState) { dragState = null; renderHud(); return; }
-          if (spellAimId) { spellAimId = null; refreshMouseIntent(true); renderHud(); return; }
+          if (spellDrag || spellAimId) {
+            spellDrag = null;
+            spellAimId = null;
+            if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+            clearHoverPreview(false);
+            refreshMouseIntent(true);
+            renderScene();
+            renderHud();
+            return;
+          }
           if (state && state.channeling && !modalMode) {
             sendAction({ type: "CancelSpell" });
             return;
@@ -7148,16 +7559,23 @@
             return;
           }
         }
-        if (!modalMode && state && state.player_alive && !state.channeling && Array.isArray(state.known_spells) && state.known_spells.length > 0) {
-          if (e.code === "Digit1" || e.code === "Digit2" || e.code === "Digit3") {
-            const sIdx = Number(e.code.slice(5)) - 1;
-            const sp = state.known_spells[sIdx];
-            if (sp) {
+        if (!modalMode && state && state.player_alive && !state.channeling) {
+          if (e.code === "Digit1" && Array.isArray(state.known_spells) && state.known_spells.length > 0) {
+            const sp = state.known_spells[0];
+            e.preventDefault();
+            spellDrag = null;
+            spellAimId = spellAimId === sp.id ? null : sp.id;
+            cursorActionMode = "auto";
+            refreshMouseIntent(true);
+            renderScene();
+            renderHud();
+            return;
+          }
+          if (k === "e" || k === "E") {
+            const ctxAct = resolveContextualInteraction(getPlayer());
+            if (ctxAct) {
               e.preventDefault();
-              spellAimId = spellAimId === sp.id ? null : sp.id;
-              cursorActionMode = "auto";
-              refreshMouseIntent(true);
-              renderHud();
+              sendAction(ctxAct.action);
               return;
             }
           }
@@ -7206,7 +7624,7 @@
           renderHud();
           return;
         }
-        if ((k === "r" || k === "R") && state && !state.player_alive) {
+        if ((k === "r" || k === "R") && shouldShowDeathBanner()) {
           const retryZone = getRetryZone();
           resetGame(state.seed, retryZone, getCurrentBuildSpec(), state.starting_weapons || null);
           return;
@@ -7398,6 +7816,39 @@
         if (window.RagdollPhysics && window.RagdollPhysics.hasActiveRagdolls()) {
           window.RagdollPhysics.stepAll(nowMs);
           needsRender = true;
+        }
+
+        if (deathBannerPending && state) {
+          if (state.player_alive) {
+            resetDeathBannerState();
+          } else if (nowMs - deathSeqStartedMs >= DEATH_BANNER_MAX_WAIT_MS) {
+            resetDeathBannerState();
+            updateAnimStatus();
+            needsHud = true;
+          } else if (!playbackTimeline) {
+            const playerRag = (p && window.RagdollPhysics) ? window.RagdollPhysics.get(p.id) : null;
+            if (playerRag) {
+              if (playerRag.settled) {
+                if (deathBannerRevealAtMs <= 0) {
+                  deathBannerRevealAtMs = nowMs + DEATH_BANNER_POST_SETTLE_MS;
+                }
+                if (nowMs >= deathBannerRevealAtMs) {
+                  resetDeathBannerState();
+                  updateAnimStatus();
+                  needsHud = true;
+                }
+              }
+            } else {
+              if (deathPostTimelineMs <= 0) {
+                deathPostTimelineMs = nowMs;
+              }
+              if (nowMs - deathPostTimelineMs >= DEATH_BANNER_FALLBACK_MS) {
+                resetDeathBannerState();
+                updateAnimStatus();
+                needsHud = true;
+              }
+            }
+          }
         }
 
         if (pendingAlertSignals.length > 0) {
