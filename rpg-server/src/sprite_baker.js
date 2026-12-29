@@ -2773,7 +2773,7 @@
     mb.addFrustum(mat4Translate(arrowMat, 0, -0.92, 0), 0.012, 0.012, 0.03, 0.03, 0.5, 4, [255, 240, 180], 0.0);
   }
 
-  function buildDynamicScene(state, envData, hoverTile, displayTick, animOverrides, mouseIntent, liveDeathIds, showVisionCones, activeNoiseWaves, waveNowMs, activeProjectiles, spellPreviewTiles, spellPreviewOverchannel, channelHoverMode, spellOrigin, spellForce, spellMaxReach, spellOutOfReach, spellUnformed) {
+  function buildDynamicScene(state, envData, hoverTile, displayTick, animOverrides, mouseIntent, liveDeathIds, showVisionCones, activeNoiseWaves, waveNowMs, activeProjectiles, spellPreviewTiles, spellPreviewOverchannel, channelHoverMode, spellOrigin, spellForce, spellMaxReach, spellOutOfReach, spellUnformed, spellKineticPreview) {
     const mb = new MeshBuilder();
     const w = state.width;
     const h = state.height;
@@ -3470,19 +3470,30 @@
       }
     }
 
-    // 2c. Channeling Caster Aura & Spell Blast-Area / Overchannel Previews
+    // 2c. Channeling Caster Aura & Spell Blast-Area / Kinetic Chain-Reaction Previews
     mb.visState = 1.0;
     mb.surfaceClass = SURF_EMISSIVE;
     const chView = state.channeling || null;
+    const kinPrev = spellKineticPreview || null;
+    const isKinSpell = Boolean((chView && chView.kinetic) || (kinPrev && kinPrev.isKinetic));
+    const parseHexRgb = (hex, fallback) => {
+      const s = String(hex || "").replace("#", "");
+      if (s.length !== 6) return fallback;
+      const r = parseInt(s.slice(0, 2), 16);
+      const g = parseInt(s.slice(2, 4), 16);
+      const b = parseInt(s.slice(4, 6), 16);
+      return Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b) ? [r, g, b] : fallback;
+    };
     if (Array.isArray(state.actors)) {
       const tSec = (waveNowMs || performance.now()) * 0.001;
       for (const a of state.actors) {
         if (!a || !a.alive || !a.channeling) continue;
         const isOver = Boolean(a.is_player && chView && chView.overchanneling);
         const tier = Math.max(1, a.channeling_tier || 1);
+        const baseRgb = parseHexRgb(a.channeling_color, [255, 178, 72]);
         const auraCol = isOver
           ? (pulseOn ? [255, 64, 52] : [255, 168, 68])
-          : [255, 178, 72];
+          : baseRgb;
         addFloorBrackets(a.x - 0.08, a.y - 0.08, a.w + 0.16, a.h + 0.16, auraCol, 0.065, 0.45, 0.036);
         const motes = 2 + tier;
         for (let mi = 0; mi < motes; mi++) {
@@ -3496,6 +3507,96 @@
         }
       }
     }
+    const drawKineticOriginVisuals = (oxTile, oyTile, fdx, fdy, isOver, isUnf) => {
+      const tSec = (waveNowMs || performance.now()) * 0.001;
+      const ringCol = isOver ? [242, 74, 58] : (isUnf ? [124, 176, 198] : [79, 209, 232]);
+      const brightCol = [208, 248, 255];
+      // Translucent kinetic ripples expanding outward from origin tile
+      const r1 = 0.38 + ((tSec * 1.1) % 0.65);
+      const r2 = 0.38 + (((tSec * 1.1) + 0.32) % 0.65);
+      addFloorBrackets(oxTile + 0.5 - r1, oyTile + 0.5 - r1, r1 * 2, r1 * 2, ringCol, 0.032, 0.22, 0.038);
+      addFloorBrackets(oxTile + 0.5 - r2, oyTile + 0.5 - r2, r2 * 2, r2 * 2, brightCol, 0.022, 0.16, 0.040);
+      if (fdx || fdy) {
+        const fMag = Math.hypot(fdx, fdy) || 1;
+        const ndx = fdx / fMag;
+        const ndy = fdy / fMag;
+        const px = -ndy;
+        const py = ndx;
+        const ox = oxTile + 0.5;
+        const oz = oyTile + 0.5;
+        // Animated directional wind/gust streaks
+        for (let lane = -1; lane <= 1; lane++) {
+          const phase = ((tSec * 2.4 + (lane + 1) * 0.33) % 1.0);
+          const d = 0.5 + phase * 2.8;
+          const mx = ox + ndx * d + px * lane * 0.38;
+          const mz = oz + ndy * d + py * lane * 0.38;
+          const sz = lane === 0 ? 0.085 : 0.055;
+          mb.addFlatRect(mx - sz, 0.044, mz - sz, mx + sz, mz + sz, lane === 0 ? brightCol : ringCol);
+        }
+      }
+    };
+    const drawKineticChainPreviews = () => {
+      if (!kinPrev) return;
+      // Projected swept flame tiles (bright ember-orange wave!)
+      if (Array.isArray(kinPrev.sweptFlameTiles)) {
+        for (const [tx, ty] of kinPrev.sweptFlameTiles) {
+          if (visible && !visible[ty * w + tx]) continue;
+          mb.texId = TEX_DITHER_OVERLAY;
+          mb.addFlatRect(tx + 0.06, 0.032, ty + 0.06, tx + 0.94, ty + 0.94, pulseOn ? [248, 128, 36] : [255, 178, 52]);
+          mb.texId = TEX_NONE;
+          addFloorBrackets(tx + 0.03, ty + 0.03, 0.94, 0.94, [255, 224, 120], 0.038, 0.22, 0.036);
+        }
+      }
+      // Projected displaced smoke landing tiles (pale slate-blue)
+      if (Array.isArray(kinPrev.displacedSmokeTiles)) {
+        for (const [tx, ty] of kinPrev.displacedSmokeTiles) {
+          if (visible && !visible[ty * w + tx]) continue;
+          addFloorBrackets(tx + 0.10, ty + 0.10, 0.80, 0.80, [156, 174, 204], 0.036, 0.20, 0.035);
+        }
+      }
+      // Affected doors highlighted with crisp cyan kinetic brackets
+      if (Array.isArray(kinPrev.affectedDoors) && kinPrev.affectedDoors.length > 0) {
+        const doorSet = new Set(kinPrev.affectedDoors);
+        for (let ty = 0; ty < h; ty++) {
+          for (let tx = 0; tx < w; tx++) {
+            const tk = tiles[ty * w + tx];
+            if (tk && typeof tk === "object" && tk.LinkedDoor && doorSet.has(tk.LinkedDoor.door_id)) {
+              if (visible && !visible[ty * w + tx]) continue;
+              addFloorBrackets(tx + 0.04, ty + 0.04, 0.92, 0.92, [132, 236, 255], 0.048, 0.26, 0.040);
+            }
+          }
+        }
+      }
+      // Projected landing tiles + knockback trajectories for pushed actors
+      if (Array.isArray(kinPrev.projectedTargets)) {
+        for (const pt of kinPrev.projectedTargets) {
+          const dest = pt.push_dest || pt.from_pos;
+          if (!dest) continue;
+          const impactAlert = Boolean(pt.wall_slam || pt.actor_collision || pt.shoved_into_hazard);
+          const col = impactAlert ? [255, 118, 72] : [96, 232, 248];
+          const innerCol = impactAlert ? [255, 224, 132] : [208, 250, 255];
+          if (pt.push_dest) {
+            addFloorBrackets(dest[0] + 0.04, dest[1] + 0.04, pt.w - 0.08, pt.h - 0.08, col, 0.065, 0.34, 0.040);
+            addFloorBrackets(dest[0] + 0.16, dest[1] + 0.16, Math.max(0.4, pt.w - 0.32), Math.max(0.4, pt.h - 0.32), innerCol, 0.032, 0.18, 0.042);
+            const sx = pt.from_pos[0] + pt.w * 0.5;
+            const sz = pt.from_pos[1] + pt.h * 0.5;
+            const ex = dest[0] + pt.w * 0.5;
+            const ez = dest[1] + pt.h * 0.5;
+            const dist = Math.hypot(ex - sx, ez - sz);
+            const steps = Math.max(2, Math.round(dist / 0.55));
+            for (let i = 1; i <= steps; i++) {
+              const f = i / steps;
+              const mx = sx + (ex - sx) * f;
+              const mz = sz + (ez - sz) * f;
+              const szBox = i === steps ? 0.11 : 0.065;
+              mb.addFlatRect(mx - szBox, 0.044, mz - szBox, mx + szBox, mz + szBox, i === steps ? innerCol : col);
+            }
+          } else if (impactAlert) {
+            addFloorBrackets(pt.from_pos[0] + 0.04, pt.from_pos[1] + 0.04, pt.w - 0.08, pt.h - 0.08, col, 0.065, 0.34, 0.040);
+          }
+        }
+      }
+    };
     if (chView && Array.isArray(chView.blast_tiles)) {
       const blastSet = new Set(chView.blast_tiles.map(([tx, ty]) => `${tx},${ty}`));
       const isOver = Boolean(chView.overchanneling);
@@ -3503,8 +3604,12 @@
       const previewingFeed = channelHoverMode === "feed";
       const fillCol = isOver
         ? (pulseOn ? [228, 48, 38] : [245, 112, 44])
-        : (pulseOn ? [232, 120, 42] : [245, 164, 58]);
-      const edgeCol = isUnformed ? [196, 152, 92] : (isOver ? [255, 206, 128] : [255, 224, 148]);
+        : (isKinSpell
+          ? (pulseOn ? [56, 178, 214] : [88, 214, 236])
+          : (pulseOn ? [232, 120, 42] : [245, 164, 58]));
+      const edgeCol = isUnformed
+        ? (isKinSpell ? [126, 172, 192] : [196, 152, 92])
+        : (isOver ? [255, 206, 128] : (isKinSpell ? [192, 246, 255] : [255, 224, 148]));
       for (const [tx, ty] of chView.blast_tiles) {
         if (visible && !visible[ty * w + tx]) continue;
         if (!isUnformed) {
@@ -3517,8 +3622,8 @@
       // Outer expansion outline showing how much wider Feeding will grow the blast (fills brightly when hovering FEED)
       if (Array.isArray(chView.next_tier_blast_tiles)) {
         const nextIsOver = chView.tier + 1 > chView.safe_tier;
-        const nextCol = nextIsOver ? [255, 86, 68] : [255, 214, 118];
-        const nextFill = nextIsOver ? [216, 48, 38] : [236, 148, 52];
+        const nextCol = nextIsOver ? [255, 86, 68] : (isKinSpell ? [156, 238, 255] : [255, 214, 118]);
+        const nextFill = nextIsOver ? [216, 48, 38] : (isKinSpell ? [64, 188, 222] : [236, 148, 52]);
         for (const [tx, ty] of chView.next_tier_blast_tiles) {
           if (blastSet.has(`${tx},${ty}`)) continue;
           if (visible && !visible[ty * w + tx]) continue;
@@ -3534,26 +3639,33 @@
       }
       // Native floor-tile origin reticle & subtle dotted directional trail for the open rift
       if (typeof chView.target_x === "number" && typeof chView.target_y === "number") {
-        const origOuter = isOver ? [242, 74, 58] : [255, 204, 88];
-        const origInner = [255, 244, 196];
-        addFloorBrackets(chView.target_x, chView.target_y, 1, 1, origOuter, 0.065, 0.30, 0.036);
-        addFloorBrackets(chView.target_x + 0.16, chView.target_y + 0.16, 0.68, 0.68, origInner, 0.032, 0.16, 0.039);
-        if (chView.force_dx || chView.force_dy) {
-          const fMag = Math.hypot(chView.force_dx, chView.force_dy) || 1;
-          const ndx = chView.force_dx / fMag;
-          const ndy = chView.force_dy / fMag;
-          const ox = chView.target_x + 0.5;
-          const oz = chView.target_y + 0.5;
-          const trailLen = Math.min(2.6, Math.max(1.2, fMag));
-          const steps = Math.max(2, Math.round(trailLen / 0.55));
-          for (let i = 1; i <= steps; i++) {
-            const d = (i / steps) * trailLen;
-            const mx = ox + ndx * d;
-            const mz = oz + ndy * d;
-            const sz = i === steps ? 0.10 : 0.065;
-            mb.addFlatRect(mx - sz, 0.042, mz - sz, mx + sz, mz + sz, i === steps ? origInner : origOuter);
+        if (isKinSpell) {
+          drawKineticOriginVisuals(chView.target_x, chView.target_y, chView.force_dx, chView.force_dy, isOver, isUnformed);
+        } else {
+          const origOuter = isOver ? [242, 74, 58] : [255, 204, 88];
+          const origInner = [255, 244, 196];
+          addFloorBrackets(chView.target_x, chView.target_y, 1, 1, origOuter, 0.065, 0.30, 0.036);
+          addFloorBrackets(chView.target_x + 0.16, chView.target_y + 0.16, 0.68, 0.68, origInner, 0.032, 0.16, 0.039);
+          if (chView.force_dx || chView.force_dy) {
+            const fMag = Math.hypot(chView.force_dx, chView.force_dy) || 1;
+            const ndx = chView.force_dx / fMag;
+            const ndy = chView.force_dy / fMag;
+            const ox = chView.target_x + 0.5;
+            const oz = chView.target_y + 0.5;
+            const trailLen = Math.min(2.6, Math.max(1.2, fMag));
+            const steps = Math.max(2, Math.round(trailLen / 0.55));
+            for (let i = 1; i <= steps; i++) {
+              const d = (i / steps) * trailLen;
+              const mx = ox + ndx * d;
+              const mz = oz + ndy * d;
+              const sz = i === steps ? 0.10 : 0.065;
+              mb.addFlatRect(mx - sz, 0.042, mz - sz, mx + sz, mz + sz, i === steps ? origInner : origOuter);
+            }
           }
         }
+      }
+      if (isKinSpell) {
+        drawKineticChainPreviews();
       }
       // If feeding risks an Interrupt Detonation, highlight the self-detonation zone in pulsing crimson
       if (state.feed_preview && state.feed_preview.spell_detonated && Array.isArray(state.feed_preview.spell_tiles)) {
@@ -3569,13 +3681,13 @@
         }
       }
     } else {
-      // Subtle skill-scaled reach perimeter while aiming Fire Magic
+      // Subtle skill-scaled reach perimeter while aiming Magic
       if (spellMaxReach > 0 && p) {
         const minX = Math.max(0, p.x - spellMaxReach);
         const maxX = Math.min(w - 1, p.x + p.w - 1 + spellMaxReach);
         const minY = Math.max(0, p.y - spellMaxReach);
         const maxY = Math.min(h - 1, p.y + p.h - 1 + spellMaxReach);
-        const reachCol = [176, 132, 72];
+        const reachCol = isKinSpell ? [96, 178, 206] : [176, 132, 72];
         for (let ty = minY; ty <= maxY; ty++) {
           for (let tx = minX; tx <= maxX; tx++) {
             const dx = Math.max(0, tx - (p.x + p.w - 1), p.x - tx);
@@ -3591,10 +3703,12 @@
       if (spellOutOfReach && spellOrigin && typeof spellOrigin.x === "number" && typeof spellOrigin.y === "number") {
         addFloorBrackets(spellOrigin.x, spellOrigin.y, 1, 1, [196, 72, 64], 0.055, 0.26, 0.036);
       } else if (Array.isArray(spellPreviewTiles) && spellPreviewTiles.length > 0) {
-        const aimFill = spellPreviewOverchannel ? [224, 52, 42] : [232, 126, 46];
+        const aimFill = spellPreviewOverchannel
+          ? [224, 52, 42]
+          : (isKinSpell ? [64, 186, 220] : [232, 126, 46]);
         const aimEdge = spellUnformed
-          ? [196, 152, 92]
-          : (spellPreviewOverchannel ? [255, 196, 112] : [255, 224, 148]);
+          ? (isKinSpell ? [126, 172, 192] : [196, 152, 92])
+          : (spellPreviewOverchannel ? [255, 196, 112] : (isKinSpell ? [192, 246, 255] : [255, 224, 148]));
         for (const [tx, ty] of spellPreviewTiles) {
           if (visible && !visible[ty * w + tx]) continue;
           if (!spellUnformed) {
@@ -3605,26 +3719,40 @@
           addFloorBrackets(tx + 0.04, ty + 0.04, 0.92, 0.92, aimEdge, spellUnformed ? 0.024 : 0.032, spellUnformed ? 0.14 : 0.20, 0.032);
         }
         if (spellOrigin && typeof spellOrigin.x === "number" && typeof spellOrigin.y === "number") {
-          const origOuter = spellPreviewOverchannel ? [242, 74, 58] : (spellUnformed ? [196, 152, 92] : [255, 212, 96]);
-          const origInner = [255, 246, 202];
-          addFloorBrackets(spellOrigin.x, spellOrigin.y, 1, 1, origOuter, 0.065, 0.30, 0.036);
-          addFloorBrackets(spellOrigin.x + 0.16, spellOrigin.y + 0.16, 0.68, 0.68, origInner, 0.032, 0.16, 0.039);
-          if (spellForce && (spellForce.dx || spellForce.dy)) {
-            const fMag = Math.hypot(spellForce.dx, spellForce.dy) || 1;
-            const ndx = spellForce.dx / fMag;
-            const ndy = spellForce.dy / fMag;
-            const ox = spellOrigin.x + 0.5;
-            const oz = spellOrigin.y + 0.5;
-            const trailLen = Math.min(2.6, Math.max(1.2, fMag));
-            const steps = Math.max(2, Math.round(trailLen / 0.55));
-            for (let i = 1; i <= steps; i++) {
-              const d = (i / steps) * trailLen;
-              const mx = ox + ndx * d;
-              const mz = oz + ndy * d;
-              const sz = i === steps ? 0.10 : 0.065;
-              mb.addFlatRect(mx - sz, 0.042, mz - sz, mx + sz, mz + sz, i === steps ? origInner : origOuter);
+          if (isKinSpell) {
+            drawKineticOriginVisuals(
+              spellOrigin.x,
+              spellOrigin.y,
+              spellForce ? spellForce.dx : 0,
+              spellForce ? spellForce.dy : 0,
+              spellPreviewOverchannel,
+              spellUnformed
+            );
+          } else {
+            const origOuter = spellPreviewOverchannel ? [242, 74, 58] : (spellUnformed ? [196, 152, 92] : [255, 212, 96]);
+            const origInner = [255, 246, 202];
+            addFloorBrackets(spellOrigin.x, spellOrigin.y, 1, 1, origOuter, 0.065, 0.30, 0.036);
+            addFloorBrackets(spellOrigin.x + 0.16, spellOrigin.y + 0.16, 0.68, 0.68, origInner, 0.032, 0.16, 0.039);
+            if (spellForce && (spellForce.dx || spellForce.dy)) {
+              const fMag = Math.hypot(spellForce.dx, spellForce.dy) || 1;
+              const ndx = spellForce.dx / fMag;
+              const ndy = spellForce.dy / fMag;
+              const ox = spellOrigin.x + 0.5;
+              const oz = spellOrigin.y + 0.5;
+              const trailLen = Math.min(2.6, Math.max(1.2, fMag));
+              const steps = Math.max(2, Math.round(trailLen / 0.55));
+              for (let i = 1; i <= steps; i++) {
+                const d = (i / steps) * trailLen;
+                const mx = ox + ndx * d;
+                const mz = oz + ndy * d;
+                const sz = i === steps ? 0.10 : 0.065;
+                mb.addFlatRect(mx - sz, 0.042, mz - sz, mx + sz, mz + sz, i === steps ? origInner : origOuter);
+              }
             }
           }
+        }
+        if (isKinSpell) {
+          drawKineticChainPreviews();
         }
       }
     }
@@ -5534,7 +5662,8 @@
         opts.spellForce,
         opts.spellMaxReach,
         opts.spellOutOfReach,
-        opts.spellUnformed
+        opts.spellUnformed,
+        opts.spellKineticPreview
       );
 
       const p = state.actors.find((a) => a.is_player);

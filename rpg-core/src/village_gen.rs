@@ -4,11 +4,8 @@ use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
-use crate::actor::{AbilityAllocation, Actor, AlertState, Disposition};
-use crate::dungeon::{
-    apply_ability_allocation_to_actor, apply_starting_weapons, GeneratedSlice, GeneratedVillage,
-    GroundItem,
-};
+use crate::actor::{Actor, AlertState, CharacterCreationSpec, Disposition};
+use crate::dungeon::{GeneratedSlice, GeneratedVillage, GroundItem};
 use crate::fov::has_line_of_sight;
 use crate::game::{GameState, PlaythroughTelemetry};
 use crate::grid::{DoorState, Footprint, TileGrid, TileKind, TileSurface, ZoneId, ZonePortal};
@@ -215,8 +212,7 @@ struct PlacedBuilding {
 pub fn generate_campaign_village(
     seed: u64,
     reg: &ContentRegistry,
-    alloc: Option<AbilityAllocation>,
-    starting_weapons: &[String],
+    spec: Option<&CharacterCreationSpec>,
     next_actor_id: &mut u64,
     next_item_id: &mut u64,
 ) -> Result<GeneratedVillage, String> {
@@ -239,8 +235,7 @@ pub fn generate_campaign_village(
             attempt + 1,
             &mut rng,
             reg,
-            alloc,
-            starting_weapons,
+            spec,
             &mut trial_actor_id,
             &mut trial_item_id,
         ) {
@@ -287,7 +282,7 @@ fn build_validation_state(
         zone_id: ZoneId::Village,
         run_origin: ZoneId::Village,
         archetype_id: village.archetype_id.clone(),
-        ability_allocation: village.ability_allocation,
+        character_spec: village.character_spec.clone(),
         starting_weapons: village.starting_weapons.clone(),
         region: RegionMeta {
             region_id: reg.village_gen.region_id.clone(),
@@ -337,8 +332,7 @@ fn try_generate_village_candidate(
     attempt_num: u32,
     rng: &mut ChaCha8Rng,
     reg: &ContentRegistry,
-    alloc: Option<AbilityAllocation>,
-    starting_weapons: &[String],
+    spec: Option<&CharacterCreationSpec>,
     next_actor_id: &mut u64,
     next_item_id: &mut u64,
 ) -> Result<GeneratedVillage, String> {
@@ -1554,7 +1548,7 @@ fn try_generate_village_candidate(
     let mut ground_items: Vec<GroundItem> = Vec::new();
 
     // Player
-    let base_role = reg.dungeon.ability_allocation.base_creature_role.as_str();
+    let base_role = reg.progression.base_creature_role.as_str();
     let player_def = reg
         .first_creature_by_role(base_role)
         .or_else(|| reg.first_creature_by_role("player"))
@@ -1571,14 +1565,11 @@ fn try_generate_village_candidate(
         next_item_id,
         reg,
     )?;
-    let archetype_id = if let Some(a) = alloc {
-        apply_ability_allocation_to_actor(&mut player, a, next_item_id, reg)?;
-        a.key()
-    } else {
-        player.apply_level1_blank_canvas(reg);
-        "level_1".to_string()
-    };
-    apply_starting_weapons(&mut player, starting_weapons, next_item_id, reg)?;
+    let default_spec = CharacterCreationSpec::level1_default(reg);
+    let active_spec = spec.unwrap_or(&default_spec);
+    let norm_spec = player.apply_character_creation_spec(active_spec, next_item_id, reg)?;
+    let archetype_id = norm_spec.label_id();
+    let starting_weapons = norm_spec.starting_weapons.clone();
     player.facing = (0, -1);
     player.alert_state = AlertState::Unaware;
     actors.push(player);
@@ -1801,8 +1792,8 @@ fn try_generate_village_candidate(
         portals: vec![gate_portal],
         sub_regions,
         archetype_id,
-        ability_allocation: alloc,
-        starting_weapons: starting_weapons.to_vec(),
+        character_spec: Some(norm_spec),
+        starting_weapons,
         player_spawn,
         gate_return_spawn,
         attempts_used: attempt_num,

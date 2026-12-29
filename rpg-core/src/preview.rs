@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::game::{step_action, GameEvent, GameState, PlayerAction};
-use crate::items::{ContentRegistry, HitZone};
+use crate::items::{ContentRegistry, HitZone, SkillKind};
 use crate::magic::{
-    compute_spell_damage_at_distance, compute_spell_tiles_scaled,
+    compute_school_backlash, compute_spell_damage_at_distance, compute_spell_tiles_scaled,
     distance_attenuation_multipliers,
 };
 
@@ -27,6 +27,10 @@ pub struct TargetOutcomePreview {
     pub push_dest: Option<(i32, i32)>,
     pub wall_slam: bool,
     pub wall_slam_damage: i32,
+    #[serde(default)]
+    pub actor_collision: bool,
+    #[serde(default)]
+    pub shoved_into_hazard: bool,
     pub interrupted: bool,
     pub staggered: bool,
     pub is_cleave: bool,
@@ -87,6 +91,18 @@ pub struct ActionPreview {
     pub spell_min_breakthrough_tier: u8,
     #[serde(default)]
     pub spell_is_unformed: bool,
+    #[serde(default)]
+    pub spell_is_kinetic: bool,
+    #[serde(default)]
+    pub spell_backlash_stagger_ticks: u64,
+    #[serde(default)]
+    pub spell_swept_flame_tiles: Vec<(i32, i32)>,
+    #[serde(default)]
+    pub spell_displaced_smoke_tiles: Vec<(i32, i32)>,
+    #[serde(default)]
+    pub spell_affected_doors: Vec<u32>,
+    #[serde(default)]
+    pub spell_projected_targets: Vec<TargetOutcomePreview>,
 }
 
 /// Pure dry-run preview: clones `state`, executes `action` until the player's next turn,
@@ -144,13 +160,29 @@ pub fn preview_action(
             spell_origin_dist: 0,
             spell_min_breakthrough_tier: 1,
             spell_is_unformed: false,
+            spell_is_kinetic: false,
+            spell_backlash_stagger_ticks: 0,
+            spell_swept_flame_tiles: Vec::new(),
+            spell_displaced_smoke_tiles: Vec::new(),
+            spell_affected_doors: Vec::new(),
+            spell_projected_targets: Vec::new(),
         };
     };
 
     let p_id = p_before.id;
     let p_hp_before = p_before.hp;
     let p_stamina_before = p_before.stamina;
-    let spell_max_reach = p_before.max_spell_reach(reg);
+    let active_spell_id: Option<&str> = match action {
+        PlayerAction::OpenSpell { spell_id, .. } => Some(spell_id.as_str()),
+        _ => p_before.channeling.as_ref().map(|c| c.spell_id.as_str()),
+    };
+    let spell_skill = active_spell_id
+        .map(|sid| p_before.spell_skill(sid, reg))
+        .unwrap_or(SkillKind::Arcane);
+    let spell_is_kinetic = active_spell_id
+        .and_then(|sid| reg.magic.spell(sid))
+        .is_some_and(|sp| sp.kinetic);
+    let spell_max_reach = p_before.max_spell_reach_for_skill(spell_skill, reg);
     let (
         mut p_safe_tier,
         mut spell_shaping_strain,
@@ -176,12 +208,12 @@ pub fn preview_action(
                 .map(|s| s.max_tier().min(reg.magic.containment.max_tier))
                 .unwrap_or(reg.magic.containment.max_tier);
             (
-                p_before.safe_containment_tier_for(dist, has_force, reg),
+                p_before.safe_containment_tier_for_skill(spell_skill, dist, has_force, reg),
                 p_before.shaping_strain_for(dist, has_force, reg),
                 has_force,
                 dist,
                 dist > spell_max_reach,
-                p_before.min_breakthrough_tier_for(dist, max_t, reg),
+                p_before.min_breakthrough_tier_for_skill(spell_skill, dist, max_t, reg),
             )
         }
         _ => {
@@ -196,12 +228,12 @@ pub fn preview_action(
                     .map(|s| s.max_tier().min(reg.magic.containment.max_tier))
                     .unwrap_or(reg.magic.containment.max_tier);
                 (
-                    p_before.safe_containment_tier_for(dist, has_force, reg),
+                    p_before.safe_containment_tier_for_skill(spell_skill, dist, has_force, reg),
                     p_before.shaping_strain_for(dist, has_force, reg),
                     has_force,
                     dist,
                     false,
-                    p_before.min_breakthrough_tier_for(dist, max_t, reg),
+                    p_before.min_breakthrough_tier_for_skill(spell_skill, dist, max_t, reg),
                 )
             } else {
                 (p_before.safe_containment_tier(reg), 0, false, 0, false, 1)
@@ -275,6 +307,9 @@ pub fn preview_action(
     let mut spell_detonation_reason: Option<String> = None;
     let mut spell_direct_damage = 0i32;
     let mut has_spell_damage = false;
+    let mut spell_swept_flame_tiles: Vec<(i32, i32)> = Vec::new();
+    let mut spell_displaced_smoke_tiles: Vec<(i32, i32)> = Vec::new();
+    let mut spell_affected_doors: Vec<u32> = Vec::new();
 
     // Track per-target combat details from events
     struct TargetEvAcc {
@@ -282,6 +317,8 @@ pub fn preview_action(
         hit_zone: Option<HitZone>,
         wall_slam: bool,
         wall_slam_damage: i32,
+        actor_collision: bool,
+        shoved_into_hazard: bool,
         interrupted: bool,
         is_cleave: bool,
         grazed: bool,
@@ -332,6 +369,8 @@ pub fn preview_action(
                         hit_zone: None,
                         wall_slam: false,
                         wall_slam_damage: 0,
+                        actor_collision: false,
+                        shoved_into_hazard: false,
                         interrupted: false,
                         is_cleave: false,
                         grazed: false,
@@ -424,6 +463,80 @@ pub fn preview_action(
             GameEvent::HazardBurnTick { .. } => {
                 has_spell_damage = true;
             }
+            GameEvent::ForceActorPushed {
+                actor_id,
+                from_x,
+                from_y,
+                to_x,
+                to_y,
+                wall_slam,
+                wall_slam_damage,
+                collided_with_actor_id,
+                shoved_into_hazard,
+                interrupted,
+                ..
+            } => {
+                has_spell_damage = true;
+                if *actor_id != p_id {
+                    let acc = target_acc.entry(*actor_id).or_insert(TargetEvAcc {
+                        attack_damage: 0,
+                        hit_zone: None,
+                        wall_slam: false,
+                        wall_slam_damage: 0,
+                        actor_collision: false,
+                        shoved_into_hazard: false,
+                        interrupted: false,
+                        is_cleave: false,
+                        grazed: false,
+                        friendly_fire: false,
+                        push_dest: None,
+                    });
+                    if (*to_x, *to_y) != (*from_x, *from_y) {
+                        acc.push_dest = Some((*to_x, *to_y));
+                    }
+                    if *wall_slam {
+                        acc.wall_slam = true;
+                        acc.wall_slam_damage += *wall_slam_damage;
+                    }
+                    if collided_with_actor_id.is_some() {
+                        acc.actor_collision = true;
+                    }
+                    if *shoved_into_hazard {
+                        acc.shoved_into_hazard = true;
+                    }
+                    if *interrupted {
+                        acc.interrupted = true;
+                    }
+                }
+                if let Some(other_id) = collided_with_actor_id {
+                    if *other_id != p_id {
+                        let oacc = target_acc.entry(*other_id).or_insert(TargetEvAcc {
+                            attack_damage: 0,
+                            hit_zone: None,
+                            wall_slam: false,
+                            wall_slam_damage: 0,
+                            actor_collision: false,
+                            shoved_into_hazard: false,
+                            interrupted: false,
+                            is_cleave: false,
+                            grazed: false,
+                            friendly_fire: false,
+                            push_dest: None,
+                        });
+                        oacc.actor_collision = true;
+                    }
+                }
+            }
+            GameEvent::ForceWorldEffect {
+                swept_flame_tiles,
+                displaced_smoke_tiles,
+                affected_door_ids,
+                ..
+            } => {
+                spell_swept_flame_tiles = swept_flame_tiles.clone();
+                spell_displaced_smoke_tiles = displaced_smoke_tiles.clone();
+                spell_affected_doors = affected_door_ids.clone();
+            }
             _ => {}
         }
     }
@@ -465,6 +578,8 @@ pub fn preview_action(
             hit_zone,
             wall_slam,
             wall_slam_damage,
+            actor_collision,
+            shoved_into_hazard,
             interrupted,
             is_cleave,
             grazed,
@@ -476,6 +591,8 @@ pub fn preview_action(
                 c.hit_zone,
                 c.wall_slam,
                 c.wall_slam_damage,
+                c.actor_collision,
+                c.shoved_into_hazard,
                 c.interrupted,
                 c.is_cleave,
                 c.grazed,
@@ -483,7 +600,7 @@ pub fn preview_action(
                 c.push_dest,
             )
         } else {
-            (0, None, false, 0, false, false, false, false, None)
+            (0, None, false, 0, false, false, false, false, false, false, None)
         };
         let push_dest = push_dest.filter(|&pd| pd != *from_pos && to_pos != *from_pos);
         let (attack_damage, bleed_damage) = if attack_damage == 0 && has_spell_damage {
@@ -506,6 +623,8 @@ pub fn preview_action(
             push_dest,
             wall_slam,
             wall_slam_damage,
+            actor_collision,
+            shoved_into_hazard,
             interrupted,
             staggered,
             is_cleave,
@@ -516,14 +635,18 @@ pub fn preview_action(
 
     // If the action opened or fed a rift without detonating, expose the resulting attenuated blast footprint and damage.
     let mut spell_is_unformed = false;
+    let mut spell_backlash_stagger_ticks = 0u64;
+    let mut spell_projected_targets: Vec<TargetOutcomePreview> = Vec::new();
     if let Some(pa) = sim.player() {
         if let Some(ch) = &pa.channeling {
             if let Some(sp) = reg.magic.spell(&ch.spell_id) {
                 if let Some(td) = sp.tier_def(ch.tier) {
+                    let sc = reg.magic.school(&sp.school_id);
+                    let sk = sc.map(|s| s.skill).unwrap_or(SkillKind::Arcane);
                     let dist = pa
                         .footprint
                         .edge_distance(crate::grid::Footprint::new(ch.target_x, ch.target_y, 1, 1));
-                    let eff_sk = pa.effective_arcane_skill(reg);
+                    let eff_sk = pa.effective_magic_skill(sk, reg);
                     let (_, spread_mult) =
                         distance_attenuation_multipliers(dist, eff_sk, &reg.magic.attenuation);
                     if spell_tiles.is_empty() {
@@ -542,15 +665,25 @@ pub fn preview_action(
                     }
                     let has_force = ch.has_directional_force();
                     let max_t = sp.max_tier().min(reg.magic.containment.max_tier);
-                    p_safe_tier = pa.safe_containment_tier_for(dist, has_force, reg);
+                    p_safe_tier = pa.safe_containment_tier_for_skill(sk, dist, has_force, reg);
                     spell_shaping_strain = pa.shaping_strain_for(dist, has_force, reg);
                     spell_is_directional = has_force;
                     spell_origin_dist = dist;
                     spell_out_of_reach = false;
-                    spell_min_breakthrough_tier = pa.min_breakthrough_tier_for(dist, max_t, reg);
+                    spell_min_breakthrough_tier =
+                        pa.min_breakthrough_tier_for_skill(sk, dist, max_t, reg);
                     spell_tier = ch.tier;
                     spell_is_unformed = ch.tier < spell_min_breakthrough_tier;
                     spell_overchanneling = ch.tier > p_safe_tier;
+                    if spell_overchanneling {
+                        let (_, _, stag) = compute_school_backlash(
+                            ch.tier,
+                            p_safe_tier,
+                            sc,
+                            &reg.magic.containment,
+                        );
+                        spell_backlash_stagger_ticks = stag;
+                    }
                     spell_direct_damage = if spell_is_unformed {
                         0
                     } else {
@@ -564,18 +697,19 @@ pub fn preview_action(
         if let Some(ch) = &p_before.channeling {
             if let Some(sp) = reg.magic.spell(&ch.spell_id) {
                 if let Some(td) = sp.tier_def(ch.tier) {
+                    let sk = p_before.spell_skill(&ch.spell_id, reg);
                     let dist = p_before
                         .footprint
                         .edge_distance(crate::grid::Footprint::new(ch.target_x, ch.target_y, 1, 1));
                     let max_t = sp.max_tier().min(reg.magic.containment.max_tier);
-                    let req = p_before.min_breakthrough_tier_for(dist, max_t, reg);
+                    let req = p_before.min_breakthrough_tier_for_skill(sk, dist, max_t, reg);
                     spell_min_breakthrough_tier = req;
                     if ch.tier < req {
                         spell_is_unformed = true;
                     } else {
                         spell_direct_damage = compute_spell_damage_at_distance(
                             td,
-                            p_before.effective_arcane_skill(reg),
+                            p_before.effective_magic_skill(sk, reg),
                             dist,
                             &reg.magic.attenuation,
                         );
@@ -583,6 +717,22 @@ pub fn preview_action(
                 }
             }
         }
+    }
+    // For kinetic OpenSpell / FeedSpell previews (while aiming or hovering Feed), dry-run ReleaseSpell
+    // on the post-open/post-feed state to project exact knockback landing tiles, slams, flame waves, smoke, and doors
+    // without mutating `targets` (preserving strict 1:1 preview_action <-> step_action parity).
+    if spell_is_kinetic
+        && matches!(action, PlayerAction::OpenSpell { .. } | PlayerAction::FeedSpell)
+        && !spell_out_of_reach
+        && !spell_detonated
+        && !spell_is_unformed
+        && sim.player().is_some_and(|p| p.is_alive() && p.channeling.is_some())
+    {
+        let rel_prev = preview_action(&sim, reg, &PlayerAction::ReleaseSpell);
+        spell_projected_targets = rel_prev.targets;
+        spell_swept_flame_tiles = rel_prev.spell_swept_flame_tiles;
+        spell_displaced_smoke_tiles = rel_prev.spell_displaced_smoke_tiles;
+        spell_affected_doors = rel_prev.spell_affected_doors;
     }
     let p_stamina_after = sim.player().map(|p| p.stamina).unwrap_or(0);
     let spell_stamina_cost = (p_stamina_before - p_stamina_after).max(0);
@@ -623,5 +773,11 @@ pub fn preview_action(
         spell_origin_dist,
         spell_min_breakthrough_tier,
         spell_is_unformed,
+        spell_is_kinetic,
+        spell_backlash_stagger_ticks,
+        spell_swept_flame_tiles,
+        spell_displaced_smoke_tiles,
+        spell_affected_doors,
+        spell_projected_targets,
     }
 }

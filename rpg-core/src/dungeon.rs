@@ -4,12 +4,10 @@ use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
 
-use crate::actor::{AbilityAllocation, Actor, AlertState, Disposition};
+use crate::actor::{Actor, AlertState, CharacterCreationSpec, Disposition};
 use crate::equipment::EquipSlot;
 use crate::grid::{DoorState, TileGrid, TileKind, TileSurface, ZonePortal};
-use crate::items::{
-    AccessoryKind, AiArchetype, ContentRegistry, HandSlot, ItemInstance, LoadoutTierDef, SkillKind,
-};
+use crate::items::{AccessoryKind, AiArchetype, ContentRegistry, HandSlot, ItemInstance};
 use crate::model_schema::DungeonPropPlacement;
 use crate::world::SubRegionBox;
 
@@ -32,7 +30,7 @@ pub struct GeneratedDungeon {
     pub doors: BTreeMap<u32, DoorState>,
     pub sub_regions: Vec<SubRegionBox>,
     pub archetype_id: String,
-    pub ability_allocation: Option<AbilityAllocation>,
+    pub character_spec: Option<CharacterCreationSpec>,
     pub starting_weapons: Vec<String>,
 }
 
@@ -42,14 +40,14 @@ pub struct GeneratedVillage {
     pub portals: Vec<ZonePortal>,
     pub sub_regions: Vec<SubRegionBox>,
     pub archetype_id: String,
-    pub ability_allocation: Option<AbilityAllocation>,
+    pub character_spec: Option<CharacterCreationSpec>,
     pub starting_weapons: Vec<String>,
     pub player_spawn: (i32, i32),
     pub gate_return_spawn: (i32, i32),
     pub attempts_used: u32,
 }
 
-/// Validate and apply up to 2 player-selected starting weapons from `dungeon.toml` `[ability_allocation].starter_weapons`.
+/// Validate and apply up to 2 player-selected starting weapons from `progression.toml` `starter_weapons`.
 /// Weapon #1 is equipped in `MainHand` (clearing off-hand if `TwoHand`). Weapon #2 is placed in `inventory`.
 /// If any selected weapon requires ammo, one stack of matching ammo is added to `inventory` data-driven from `reg.ammo`.
 pub fn apply_starting_weapons(
@@ -67,7 +65,7 @@ pub fn apply_starting_weapons(
             starting_weapons.len()
         ));
     }
-    let allowed = &reg.dungeon.ability_allocation.starter_weapons;
+    let allowed = &reg.progression.starter_weapons;
     let mut seen: Vec<&str> = Vec::new();
     for wid in starting_weapons {
         if !allowed.is_empty() && !allowed.iter().any(|a| a == wid) {
@@ -150,117 +148,11 @@ pub fn apply_starting_weapons(
     Ok(())
 }
 
-fn apply_loadout_tier(
-    actor: &mut Actor,
-    tier: &LoadoutTierDef,
-    next_item_id: &mut u64,
-    reg: &ContentRegistry,
-) -> Result<(), String> {
-    if let Some(ref st) = tier.stance_id {
-        if reg.stances.contains_key(st) {
-            actor.stance_id = st.clone();
-        }
-    }
-    if let Some(ref mh_id) = tier.main_hand {
-        let iid = *next_item_id;
-        *next_item_id += 1;
-        let inst = reg.instantiate_weapon(iid, mh_id, None)?;
-        let _ = actor.equipment.equip_item(inst, Some(EquipSlot::MainHand), reg)?;
-    }
-    if let Some(ref oh_id) = tier.off_hand {
-        let iid = *next_item_id;
-        *next_item_id += 1;
-        let inst = reg.instantiate_weapon(iid, oh_id, None)?;
-        let _ = actor.equipment.equip_item(inst, Some(EquipSlot::OffHand), reg)?;
-    }
-    for arm_id in &tier.armour {
-        let iid = *next_item_id;
-        *next_item_id += 1;
-        let inst = reg.instantiate_armour(iid, arm_id, None)?;
-        let _ = actor.equipment.equip_item(inst, None, reg)?;
-    }
-    for acc_id in &tier.accessories {
-        let iid = *next_item_id;
-        *next_item_id += 1;
-        let inst = reg.instantiate_accessory(iid, acc_id)?;
-        let _ = actor.equipment.equip_item(inst, None, reg)?;
-    }
-    for inv_id in &tier.inventory_items {
-        let iid = *next_item_id;
-        *next_item_id += 1;
-        let inst = reg.instantiate_by_id(iid, inv_id, None)?;
-        let _ = actor.inventory.auto_place_item(inst, reg);
-    }
-    Ok(())
-}
-
-/// Apply derived stats and data-driven `loadout_tiers` from `dungeon.toml` onto the base player actor.
-pub fn apply_ability_allocation_to_actor(
-    actor: &mut Actor,
-    alloc: AbilityAllocation,
-    next_item_id: &mut u64,
-    reg: &ContentRegistry,
-) -> Result<(), String> {
-    let cfg = &reg.dungeon.ability_allocation;
-    alloc.validate(cfg)?;
-
-    let derived = alloc.derived_stats();
-    actor.base_max_hp = derived.max_hp;
-    actor.base_max_stamina = derived.max_stamina;
-    actor.base_speed = derived.base_speed;
-    actor.base_move_ticks = derived.base_move_ticks;
-    actor.base_attack_ticks = derived.base_attack_ticks;
-    actor.perception_skill = derived.perception_skill;
-    actor.raw_strength = alloc.strength as u8;
-    actor.set_skill_level(SkillKind::Melee, derived.combat_skill);
-    actor.set_skill_level(
-        SkillKind::BlockArmour,
-        derived.might_skill.max(derived.combat_skill),
-    );
-    actor.set_skill_level(SkillKind::Stealth, derived.stealth_skill);
-    actor.set_skill_level(
-        SkillKind::Ranged,
-        ((derived.combat_skill + derived.stealth_skill) / 2).max(derived.stealth_skill),
-    );
-    actor.set_skill_level(
-        SkillKind::Dodge,
-        derived.stealth_skill.max(derived.combat_skill / 2),
-    );
-    actor.set_skill_level(SkillKind::Persuasion, derived.persuasion_skill);
-    actor.character_level = reg.progression.starting_level;
-    actor.skill_ups_toward_level = 0;
-
-    // Pick the highest matching tier for each ability, ordered by ascending points so the
-    // player's primary ability gets final say on conflicting slots (weapon/stance/armour).
-    let mut selected: Vec<(u32, &str, &LoadoutTierDef)> = Vec::new();
-    for ability in ["charisma", "stealth", "strength"] {
-        let pts = alloc.points_for(ability);
-        if let Some(best) = cfg
-            .loadout_tiers
-            .iter()
-            .filter(|t| t.ability == ability && pts >= t.min_points)
-            .max_by_key(|t| t.min_points)
-        {
-            selected.push((pts, ability, best));
-        }
-    }
-    selected.sort_by_key(|(pts, ability, _)| (*pts, *ability));
-    for (_, _, tier) in selected {
-        apply_loadout_tier(actor, tier, next_item_id, reg)?;
-    }
-
-    actor.refresh_derived_stats(reg);
-    actor.hp = actor.max_hp;
-    actor.stamina = actor.max_stamina;
-    Ok(())
-}
-
 /// Deterministically builds the data-driven Sunken Vault dungeon from `data/dungeon.toml`.
 /// Zero room coordinates, door IDs, lock DCs, or creature IDs are hardcoded in Rust.
 pub fn generate_dungeon_from_config(
     reg: &ContentRegistry,
-    alloc: Option<AbilityAllocation>,
-    starting_weapons: &[String],
+    spec: Option<&CharacterCreationSpec>,
     next_actor_id: &mut u64,
     next_item_id: &mut u64,
 ) -> Result<GeneratedDungeon, String> {
@@ -373,7 +265,7 @@ pub fn generate_dungeon_from_config(
         });
     }
 
-    let base_role = reg.dungeon.ability_allocation.base_creature_role.as_str();
+    let base_role = reg.progression.base_creature_role.as_str();
     let player_def = reg
         .first_creature_by_role(base_role)
         .or_else(|| reg.first_creature_by_role("player"))
@@ -392,14 +284,11 @@ pub fn generate_dungeon_from_config(
         next_item_id,
         reg,
     )?;
-    let archetype_id = if let Some(a) = alloc {
-        apply_ability_allocation_to_actor(&mut player, a, next_item_id, reg)?;
-        a.key()
-    } else {
-        player.apply_level1_blank_canvas(reg);
-        "level_1".to_string()
-    };
-    apply_starting_weapons(&mut player, starting_weapons, next_item_id, reg)?;
+    let default_spec = CharacterCreationSpec::level1_default(reg);
+    let active_spec = spec.unwrap_or(&default_spec);
+    let norm_spec = player.apply_character_creation_spec(active_spec, next_item_id, reg)?;
+    let archetype_id = norm_spec.label_id();
+    let starting_weapons = norm_spec.starting_weapons.clone();
     player.facing = (cfg.player_facing[0], cfg.player_facing[1]);
     player.alert_state = AlertState::Unaware;
     actors.push(player);
@@ -480,8 +369,8 @@ pub fn generate_dungeon_from_config(
         doors,
         sub_regions,
         archetype_id,
-        ability_allocation: alloc,
-        starting_weapons: starting_weapons.to_vec(),
+        character_spec: Some(norm_spec),
+        starting_weapons,
     })
 }
 

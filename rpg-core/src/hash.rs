@@ -474,11 +474,23 @@ pub fn state_hash(state: &GameState) -> u64 {
         ],
     );
     mix_str(&mut h, &state.archetype_id);
-    if let Some(alloc) = state.ability_allocation {
+    if let Some(ref spec) = state.character_spec {
         mix_bytes(&mut h, &[1]);
-        mix_u64(&mut h, alloc.strength as u64);
-        mix_u64(&mut h, alloc.charisma as u64);
-        mix_u64(&mut h, alloc.stealth as u64);
+        if let Some(ref pid) = spec.preset_id {
+            mix_str(&mut h, pid);
+        }
+        if let Some(ref kid) = spec.kit_id {
+            mix_str(&mut h, kid);
+        }
+        mix_u64(&mut h, spec.skills.len() as u64);
+        for (&sk, &lvl) in &spec.skills {
+            mix_str(&mut h, &format!("{sk:?}"));
+            mix_u64(&mut h, lvl as u64);
+        }
+        mix_u64(&mut h, spec.magic_schools.len() as u64);
+        for sid in &spec.magic_schools {
+            mix_str(&mut h, sid);
+        }
     } else {
         mix_bytes(&mut h, &[0]);
     }

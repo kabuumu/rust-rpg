@@ -19,10 +19,11 @@ pub enum SkillKind {
     Dodge,
     Persuasion,
     Arcane,
+    Force,
 }
 
 impl SkillKind {
-    pub const ALL: [SkillKind; 7] = [
+    pub const ALL: [SkillKind; 8] = [
         SkillKind::Stealth,
         SkillKind::Ranged,
         SkillKind::Melee,
@@ -30,6 +31,7 @@ impl SkillKind {
         SkillKind::Dodge,
         SkillKind::Persuasion,
         SkillKind::Arcane,
+        SkillKind::Force,
     ];
 
     pub fn label(self) -> &'static str {
@@ -41,6 +43,7 @@ impl SkillKind {
             SkillKind::Dodge => "Dodge",
             SkillKind::Persuasion => "Persuasion",
             SkillKind::Arcane => "Arcane",
+            SkillKind::Force => "Force Magic",
         }
     }
 }
@@ -1218,9 +1221,91 @@ pub struct ProgressionConfig {
     pub graze_mult_base: f32,
     pub graze_mult_min: f32,
     pub graze_clean_evade_threshold: u32,
+    #[serde(default = "default_max_starting_level")]
+    pub max_starting_level: u32,
+    #[serde(default = "default_base_creature_role")]
+    pub base_creature_role: String,
+    #[serde(default = "default_kit_id")]
+    pub default_kit_id: String,
+    #[serde(default = "default_preset_id")]
+    pub default_preset_id: String,
+    #[serde(default)]
+    pub starter_weapons: Vec<String>,
+    #[serde(default)]
+    pub starting_kits: Vec<StartingKitDef>,
+    #[serde(default)]
+    pub character_presets: Vec<CharacterPresetDef>,
+}
+
+fn default_max_starting_level() -> u32 {
+    25
+}
+fn default_base_creature_role() -> String {
+    "player_base".to_string()
+}
+fn default_kit_id() -> String {
+    "traveller".to_string()
+}
+fn default_preset_id() -> String {
+    "traveller".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartingKitDef {
+    pub id: String,
+    pub name: String,
+    pub short_label: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub default_main_hand: Option<String>,
+    #[serde(default)]
+    pub off_hand: Option<String>,
+    #[serde(default)]
+    pub armour: Vec<String>,
+    #[serde(default)]
+    pub accessories: Vec<String>,
+    #[serde(default)]
+    pub inventory_items: Vec<String>,
+    #[serde(default)]
+    pub starting_gold: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CharacterPresetDef {
+    pub id: String,
+    pub name: String,
+    pub short_label: String,
+    #[serde(default)]
+    pub summary: String,
+    pub kit_id: String,
+    #[serde(default)]
+    pub magic_schools: Vec<String>,
+    #[serde(default)]
+    pub starting_weapons: Vec<String>,
+    #[serde(default)]
+    pub skills: BTreeMap<SkillKind, u32>,
 }
 
 impl ProgressionConfig {
+    pub fn kit(&self, id: &str) -> Option<&StartingKitDef> {
+        self.starting_kits.iter().find(|k| k.id == id)
+    }
+
+    pub fn preset(&self, id: &str) -> Option<&CharacterPresetDef> {
+        self.character_presets.iter().find(|p| p.id == id)
+    }
+
+    pub fn default_kit(&self) -> Option<&StartingKitDef> {
+        self.kit(&self.default_kit_id)
+            .or_else(|| self.starting_kits.first())
+    }
+
+    pub fn default_preset(&self) -> Option<&CharacterPresetDef> {
+        self.preset(&self.default_preset_id)
+            .or_else(|| self.character_presets.first())
+    }
+
     pub fn xp_for_next_skill_level(&self, current_level: u32) -> u32 {
         self.xp_base
             .saturating_add(current_level.saturating_sub(1).saturating_mul(self.xp_per_level))
@@ -1408,81 +1493,6 @@ pub struct DungeonPropSpawnDef {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LoadoutTierDef {
-    pub ability: String,
-    pub min_points: u32,
-    #[serde(default)]
-    pub stance_id: Option<String>,
-    #[serde(default)]
-    pub main_hand: Option<String>,
-    #[serde(default)]
-    pub off_hand: Option<String>,
-    #[serde(default)]
-    pub armour: Vec<String>,
-    #[serde(default)]
-    pub accessories: Vec<String>,
-    #[serde(default)]
-    pub inventory_items: Vec<String>,
-}
-
-fn default_alloc_budget() -> u32 {
-    10
-}
-fn default_alloc_max() -> u32 {
-    10
-}
-fn default_base_creature_role() -> String {
-    "player".to_string()
-}
-fn default_alloc_strength() -> u32 {
-    4
-}
-fn default_alloc_charisma() -> u32 {
-    3
-}
-fn default_alloc_stealth() -> u32 {
-    3
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AbilityAllocationConfig {
-    #[serde(default = "default_alloc_budget")]
-    pub budget: u32,
-    #[serde(default)]
-    pub min_per_ability: u32,
-    #[serde(default = "default_alloc_max")]
-    pub max_per_ability: u32,
-    #[serde(default = "default_base_creature_role")]
-    pub base_creature_role: String,
-    #[serde(default = "default_alloc_strength")]
-    pub default_strength: u32,
-    #[serde(default = "default_alloc_charisma")]
-    pub default_charisma: u32,
-    #[serde(default = "default_alloc_stealth")]
-    pub default_stealth: u32,
-    #[serde(default)]
-    pub loadout_tiers: Vec<LoadoutTierDef>,
-    #[serde(default)]
-    pub starter_weapons: Vec<String>,
-}
-
-impl Default for AbilityAllocationConfig {
-    fn default() -> Self {
-        Self {
-            budget: default_alloc_budget(),
-            min_per_ability: 0,
-            max_per_ability: default_alloc_max(),
-            base_creature_role: default_base_creature_role(),
-            default_strength: default_alloc_strength(),
-            default_charisma: default_alloc_charisma(),
-            default_stealth: default_alloc_stealth(),
-            loadout_tiers: Vec::new(),
-            starter_weapons: Vec::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DungeonConfig {
     pub id: String,
     pub name: String,
@@ -1495,8 +1505,6 @@ pub struct DungeonConfig {
     pub goal_pos: [i32; 2],
     pub goal_pedestal_pos: [i32; 2],
     pub rooms: Vec<DungeonRoomDef>,
-    #[serde(default)]
-    pub ability_allocation: AbilityAllocationConfig,
     #[serde(default)]
     pub carved_rects: Vec<[i32; 4]>,
     #[serde(default)]
@@ -2393,73 +2401,6 @@ impl ContentRegistry {
             }
         }
 
-        let alloc = &d.ability_allocation;
-        if self.first_creature_by_role(&alloc.base_creature_role).is_none() {
-            return Err(format!(
-                "dungeon.toml: ability_allocation.base_creature_role '{}' not found in creatures.toml",
-                alloc.base_creature_role
-            ));
-        }
-        for wid in &alloc.starter_weapons {
-            if !self.weapons.contains_key(wid) {
-                return Err(format!(
-                    "dungeon.toml: ability_allocation.starter_weapons references unknown weapon '{}'",
-                    wid
-                ));
-            }
-        }
-        for tier in &alloc.loadout_tiers {
-            let tlabel = format!("{}@{}", tier.ability, tier.min_points);
-            if let Some(ref mh) = tier.main_hand {
-                if !self.weapons.contains_key(mh) {
-                    return Err(format!(
-                        "dungeon.toml: loadout_tier '{}' references unknown main_hand '{}'",
-                        tlabel, mh
-                    ));
-                }
-            }
-            if let Some(ref oh) = tier.off_hand {
-                if !self.weapons.contains_key(oh) {
-                    return Err(format!(
-                        "dungeon.toml: loadout_tier '{}' references unknown off_hand '{}'",
-                        tlabel, oh
-                    ));
-                }
-            }
-            for aid in &tier.armour {
-                if !self.armour.contains_key(aid) {
-                    return Err(format!(
-                        "dungeon.toml: loadout_tier '{}' references unknown armour '{}'",
-                        tlabel, aid
-                    ));
-                }
-            }
-            for acc in &tier.accessories {
-                if !self.accessories.contains_key(acc) {
-                    return Err(format!(
-                        "dungeon.toml: loadout_tier '{}' references unknown accessory '{}'",
-                        tlabel, acc
-                    ));
-                }
-            }
-            for iid in &tier.inventory_items {
-                if !self.has_item_def(iid) {
-                    return Err(format!(
-                        "dungeon.toml: loadout_tier '{}' references unknown inventory item '{}'",
-                        tlabel, iid
-                    ));
-                }
-            }
-            if let Some(ref st) = tier.stance_id {
-                if !self.stances.contains_key(st) {
-                    return Err(format!(
-                        "dungeon.toml: loadout_tier '{}' references unknown stance_id '{}'",
-                        tlabel, st
-                    ));
-                }
-            }
-        }
-
         Ok(())
     }
 
@@ -2847,67 +2788,133 @@ impl ContentRegistry {
                 }
             }
         }
-        let mut arch_ids = BTreeSet::new();
-        for arch in &m.starting_archetypes {
-            if !arch_ids.insert(arch.id.as_str()) {
+        // Validate unified character creation config in progression.toml
+        let prog = &self.progression;
+        if prog.max_starting_level < prog.starting_level {
+            return Err(format!(
+                "progression.toml: max_starting_level ({}) < starting_level ({})",
+                prog.max_starting_level, prog.starting_level
+            ));
+        }
+        if self.first_creature_by_role(&prog.base_creature_role).is_none() {
+            return Err(format!(
+                "progression.toml: base_creature_role '{}' not found in creatures.toml",
+                prog.base_creature_role
+            ));
+        }
+        for wid in &prog.starter_weapons {
+            if !self.weapons.contains_key(wid) {
                 return Err(format!(
-                    "magic.toml: duplicate starting_archetype id '{}'",
-                    arch.id
+                    "progression.toml: starter_weapons references unknown weapon '{}'",
+                    wid
                 ));
             }
-            if let Some(mh) = &arch.main_hand {
+        }
+        let mut kit_ids = BTreeSet::new();
+        for kit in &prog.starting_kits {
+            if !kit_ids.insert(kit.id.as_str()) {
+                return Err(format!(
+                    "progression.toml: duplicate starting_kit id '{}'",
+                    kit.id
+                ));
+            }
+            if let Some(ref mh) = kit.default_main_hand {
                 if !self.weapons.contains_key(mh) {
                     return Err(format!(
-                        "magic.toml: starting_archetype '{}' unknown main_hand '{}'",
-                        arch.id, mh
+                        "progression.toml: starting_kit '{}' unknown default_main_hand '{}'",
+                        kit.id, mh
                     ));
                 }
             }
-            if let Some(oh) = &arch.off_hand {
+            if let Some(ref oh) = kit.off_hand {
                 if !self.weapons.contains_key(oh) {
                     return Err(format!(
-                        "magic.toml: starting_archetype '{}' unknown off_hand '{}'",
-                        arch.id, oh
+                        "progression.toml: starting_kit '{}' unknown off_hand '{}'",
+                        kit.id, oh
                     ));
                 }
             }
-            for arm in &arch.equipped_armour {
+            for arm in &kit.armour {
                 if !self.armour.contains_key(arm) {
                     return Err(format!(
-                        "magic.toml: starting_archetype '{}' unknown armour '{}'",
-                        arch.id, arm
+                        "progression.toml: starting_kit '{}' unknown armour '{}'",
+                        kit.id, arm
                     ));
                 }
             }
-            for acc in &arch.equipped_accessories {
+            for acc in &kit.accessories {
                 if !self.accessories.contains_key(acc) {
                     return Err(format!(
-                        "magic.toml: starting_archetype '{}' unknown accessory '{}'",
-                        arch.id, acc
+                        "progression.toml: starting_kit '{}' unknown accessory '{}'",
+                        kit.id, acc
                     ));
                 }
             }
-            for it in &arch.inventory_items {
-                if !self.weapons.contains_key(it)
-                    && !self.armour.contains_key(it)
-                    && !self.accessories.contains_key(it)
-                    && !self.consumables.contains_key(it)
-                    && !self.ammo.contains_key(it)
-                {
+            for it in &kit.inventory_items {
+                if !self.has_item_def(it) {
                     return Err(format!(
-                        "magic.toml: starting_archetype '{}' unknown inventory_item '{}'",
-                        arch.id, it
+                        "progression.toml: starting_kit '{}' unknown inventory_item '{}'",
+                        kit.id, it
                     ));
                 }
             }
-            for sp in &arch.known_spells {
-                if !spell_ids.contains(sp.as_str()) {
+        }
+        if !kit_ids.is_empty() && !kit_ids.contains(prog.default_kit_id.as_str()) {
+            return Err(format!(
+                "progression.toml: default_kit_id '{}' not found in starting_kits",
+                prog.default_kit_id
+            ));
+        }
+        let mut preset_ids = BTreeSet::new();
+        for preset in &prog.character_presets {
+            if !preset_ids.insert(preset.id.as_str()) {
+                return Err(format!(
+                    "progression.toml: duplicate character_preset id '{}'",
+                    preset.id
+                ));
+            }
+            if !kit_ids.contains(preset.kit_id.as_str()) {
+                return Err(format!(
+                    "progression.toml: character_preset '{}' unknown kit_id '{}'",
+                    preset.id, preset.kit_id
+                ));
+            }
+            for sid in &preset.magic_schools {
+                if !school_ids.contains(sid.as_str()) {
                     return Err(format!(
-                        "magic.toml: starting_archetype '{}' unknown known_spell '{}'",
-                        arch.id, sp
+                        "progression.toml: character_preset '{}' unknown magic_school '{}'",
+                        preset.id, sid
                     ));
                 }
             }
+            if preset.starting_weapons.len() > 2 {
+                return Err(format!(
+                    "progression.toml: character_preset '{}' has more than 2 starting_weapons",
+                    preset.id
+                ));
+            }
+            for wid in &preset.starting_weapons {
+                if !self.weapons.contains_key(wid) {
+                    return Err(format!(
+                        "progression.toml: character_preset '{}' unknown starting_weapon '{}'",
+                        preset.id, wid
+                    ));
+                }
+            }
+            for (&sk, &lvl) in &preset.skills {
+                if lvl < 1 || lvl > prog.max_skill {
+                    return Err(format!(
+                        "progression.toml: character_preset '{}' skill {:?} level {} out of 1..={}",
+                        preset.id, sk, lvl, prog.max_skill
+                    ));
+                }
+            }
+        }
+        if !preset_ids.is_empty() && !preset_ids.contains(prog.default_preset_id.as_str()) {
+            return Err(format!(
+                "progression.toml: default_preset_id '{}' not found in character_presets",
+                prog.default_preset_id
+            ));
         }
         Ok(())
     }

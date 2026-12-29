@@ -7,8 +7,8 @@ use std::thread;
 use std::time::Duration;
 
 use rpg_core::{
-    preview_action, step_action, AbilityAllocation, ContentRegistry, GameEvent, GameState,
-    PlayerAction, ZoneId,
+    preview_action, preview_character_creation, step_action, CharacterCreationSpec,
+    ContentRegistry, GameEvent, GameState, PlayerAction, ZoneId,
 };
 use serde::Deserialize;
 
@@ -37,11 +37,9 @@ struct ServerState {
 struct ResetRequest {
     seed: Option<u64>,
     #[serde(default)]
-    archetype: Option<String>,
+    character: Option<CharacterCreationSpec>,
     #[serde(default)]
-    ability_allocation: Option<AbilityAllocation>,
-    #[serde(default)]
-    starting_weapons: Vec<String>,
+    preset: Option<String>,
     #[serde(default)]
     zone: Option<String>,
 }
@@ -964,13 +962,44 @@ fn handle_client(
             let json = serde_json::to_vec(&resp).unwrap();
             write_response(&mut stream, 200, "application/json", &json)
         }
+        ("POST", "/api/preview_character") => {
+            let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+            let spec: CharacterCreationSpec = if body.iter().all(|b| b.is_ascii_whitespace()) {
+                CharacterCreationSpec::level1_default(&guard.registry)
+            } else {
+                match serde_json::from_slice(&body) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let msg = serde_json::json!({
+                            "error": format!("Invalid character preview JSON: {e}")
+                        })
+                        .to_string();
+                        return write_response(
+                            &mut stream,
+                            400,
+                            "application/json",
+                            msg.as_bytes(),
+                        );
+                    }
+                }
+            };
+            match preview_character_creation(&spec, &guard.registry) {
+                Ok(prev) => {
+                    let json = serde_json::to_vec(&prev).unwrap();
+                    write_response(&mut stream, 200, "application/json", &json)
+                }
+                Err(e) => {
+                    let msg = serde_json::json!({ "error": e }).to_string();
+                    write_response(&mut stream, 400, "application/json", msg.as_bytes())
+                }
+            }
+        }
         ("POST", "/api/reset") => {
             let req: ResetRequest = if body.iter().all(|b| b.is_ascii_whitespace()) {
                 ResetRequest {
                     seed: None,
-                    archetype: None,
-                    ability_allocation: None,
-                    starting_weapons: Vec::new(),
+                    character: None,
+                    preset: None,
                     zone: None,
                 }
             } else {
@@ -1000,73 +1029,23 @@ fn handle_client(
                 Some("dungeon") => ZoneId::Dungeon,
                 _ => guard.initial_zone,
             };
-            let alloc_cfg = &guard.registry.dungeon.ability_allocation;
-            let next_alloc = if let Some(a) = req.ability_allocation {
-                if let Err(err) = a.validate(alloc_cfg) {
+            let spec_res = if let Some(spec) = req.character {
+                spec.normalized(&guard.registry)
+            } else if let Some(pid) = req.preset.as_deref().filter(|s| !s.is_empty()) {
+                CharacterCreationSpec::from_preset(pid, &guard.registry)
+            } else {
+                Ok(CharacterCreationSpec::level1_default(&guard.registry))
+            };
+            let spec = match spec_res {
+                Ok(s) => s,
+                Err(err) => {
                     let msg = serde_json::json!({ "error": err }).to_string();
                     return write_response(&mut stream, 400, "application/json", msg.as_bytes());
                 }
-                Some(a)
-            } else {
-                None
             };
-            if req.starting_weapons.len() > 2 {
-                let msg = serde_json::json!({
-                    "error": format!("At most 2 starting weapons allowed (got {})", req.starting_weapons.len())
-                })
-                .to_string();
-                return write_response(&mut stream, 400, "application/json", msg.as_bytes());
-            }
-            let explicit_archetype = req
-                .archetype
-                .clone()
-                .filter(|a| !a.is_empty() && !a.eq_ignore_ascii_case("level1"));
-            let next_archetype = next_alloc.map(|a| a.key()).or(explicit_archetype);
-            let new_game_res = match target_zone {
-                ZoneId::Keep => GameState::new_watchtower(new_seed, &guard.registry),
-                ZoneId::Village => {
-                    if let Some(alloc) = next_alloc {
-                        GameState::new_village_with_loadout(
-                            new_seed,
-                            alloc,
-                            &req.starting_weapons,
-                            &guard.registry,
-                        )
-                    } else if let Some(arch) = next_archetype.as_deref() {
-                        GameState::new_village_with_archetype(
-                            new_seed,
-                            Some(arch),
-                            &guard.registry,
-                        )
-                    } else {
-                        GameState::new_village_level1(
-                            new_seed,
-                            &req.starting_weapons,
-                            &guard.registry,
-                        )
-                    }
-                }
-                ZoneId::Frontier => GameState::new_frontier(new_seed, &guard.registry),
-                ZoneId::World => GameState::new_world(new_seed, &guard.registry),
-                ZoneId::Dungeon => {
-                    if let Some(alloc) = next_alloc {
-                        GameState::new_dungeon_with_loadout(
-                            new_seed,
-                            alloc,
-                            &req.starting_weapons,
-                            &guard.registry,
-                        )
-                    } else if let Some(arch) = next_archetype.as_deref() {
-                        GameState::new_dungeon(new_seed, Some(arch), &guard.registry)
-                    } else {
-                        GameState::new_dungeon_level1(
-                            new_seed,
-                            &req.starting_weapons,
-                            &guard.registry,
-                        )
-                    }
-                }
-            };
+            let next_archetype = Some(spec.label_id());
+            let new_game_res =
+                GameState::new_with_character(target_zone, new_seed, &spec, &guard.registry);
             match new_game_res {
                 Ok(new_game) => {
                     guard.logger.log_reset(new_seed, target_zone);
@@ -1564,7 +1543,7 @@ mod tests {
     fn test_filter_events_for_client_strips_offscreen_ai_leaks() {
         let dir = test_data_dir();
         let reg = ContentRegistry::load_from_dir(&dir).unwrap();
-        let mut state = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
+        let mut state = GameState::new_dungeon(42, Some("thief"), &reg).unwrap();
         let varek_id = state
             .actors
             .iter()

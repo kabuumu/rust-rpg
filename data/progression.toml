@@ -64,3 +64,182 @@ dodge_plate_penalty = 14
 graze_mult_base = 0.50
 graze_mult_min = 0.15
 graze_clean_evade_threshold = 65
+
+# =============================================================================
+# Unified Character Creation (Starting Kits, Weapons & Presets)
+# =============================================================================
+
+max_starting_level = 25
+base_creature_role = "player_base"
+default_kit_id = "traveller"
+default_preset_id = "traveller"
+starter_weapons = ["rondel_dagger", "arming_sword", "raven_warhammer", "battle_axe", "iron_spear", "hunting_bow"]
+
+[[starting_kits]]
+id = "traveller"
+name = "Traveller Light"
+short_label = "LIGHT"
+summary = "Light padded travel kit, cloak, bandages, and tonic."
+default_main_hand = "arming_sword"
+armour = ["padded_coif", "linen_gambeson", "padded_chausses", "leather_boots"]
+accessories = ["traveler_cloak"]
+inventory_items = ["linen_bandage", "linen_bandage", "apothecary_tonic"]
+starting_gold = 35
+
+[[starting_kits]]
+id = "arcane"
+name = "Arcane Robes"
+short_label = "ROBES"
+summary = "Zero-interference robes, Ember Rift Focus, and tonics."
+armour = ["hooded_mantle", "linen_gambeson", "leather_boots"]
+accessories = ["ember_rift_focus"]
+inventory_items = ["linen_bandage", "apothecary_tonic"]
+starting_gold = 30
+
+[[starting_kits]]
+id = "stealth"
+name = "Shadow Kit"
+short_label = "SHADOW"
+summary = "Quiet light armour, Shadow Cloak, and lockpicks."
+default_main_hand = "rondel_dagger"
+armour = ["hooded_mantle", "linen_gambeson", "padded_gloves", "padded_chausses", "leather_boots"]
+accessories = ["shadow_cloak", "thief_lockpicks"]
+inventory_items = ["linen_bandage"]
+starting_gold = 35
+
+[[starting_kits]]
+id = "diplomat"
+name = "Envoy Attire"
+short_label = "ENVOY"
+summary = "Heraldic Mantle, Envoy Signet, and Sun-Oath Reliquary."
+default_main_hand = "arming_sword"
+armour = ["linen_gambeson", "leather_boots"]
+accessories = ["heraldic_mantle", "envoy_signet", "oath_reliquary"]
+inventory_items = ["apothecary_tonic", "linen_bandage"]
+starting_gold = 60
+
+[[starting_kits]]
+id = "heavy"
+name = "Heavy Plate"
+short_label = "PLATE"
+summary = "Full steel plate, Heater Shield, and iron accessories."
+default_main_hand = "battle_axe"
+off_hand = "heater_shield"
+armour = ["kettle_helm", "steel_cuirass", "plate_gauntlets", "mail_chausses", "sabatons"]
+accessories = ["iron_girdle", "bloodstone_ring"]
+inventory_items = ["apothecary_tonic", "apothecary_tonic", "linen_bandage", "linen_bandage"]
+starting_gold = 40
+
+[[character_presets]]
+id = "traveller"
+name = "Traveller"
+short_label = "TRAVELLER"
+summary = "Balanced Level 1 wanderer with all skills at 20."
+kit_id = "traveller"
+magic_schools = []
+starting_weapons = ["arming_sword"]
+
+[character_presets.skills]
+Melee = 20
+Ranged = 20
+BlockArmour = 20
+Dodge = 20
+Stealth = 20
+Persuasion = 20
+Arcane = 20
+Force = 20
+
+[[character_presets]]
+id = "arcane_pyromancer"
+name = "Pyromancer"
+short_label = "PYRO LV1"
+summary = "Level 1 Fire & Force caster in light robes."
+kit_id = "arcane"
+magic_schools = ["fire", "force"]
+starting_weapons = []
+
+[character_presets.skills]
+Arcane = 25
+Force = 25
+Dodge = 22
+Persuasion = 20
+Stealth = 18
+Ranged = 12
+Melee = 10
+BlockArmour = 8
+
+[[character_presets]]
+id = "fighter"
+name = "Fighter"
+short_label = "FIGHTER"
+summary = "Level 10 heavy frontliner with Plate & Shield."
+kit_id = "heavy"
+magic_schools = []
+starting_weapons = ["battle_axe"]
+
+[character_presets.skills]
+Melee = 64
+BlockArmour = 64
+Dodge = 30
+Ranged = 24
+Persuasion = 18
+Stealth = 12
+Arcane = 10
+Force = 10
+
+[[character_presets]]
+id = "thief"
+name = "Thief"
+short_label = "THIEF"
+summary = "Level 10 shadow infiltrator with Dagger & Bow."
+kit_id = "stealth"
+magic_schools = []
+starting_weapons = ["rondel_dagger", "hunting_bow"]
+
+[character_presets.skills]
+Stealth = 68
+Dodge = 52
+Ranged = 48
+Melee = 24
+Persuasion = 14
+BlockArmour = 10
+Arcane = 8
+Force = 8
+
+[[character_presets]]
+id = "diplomat"
+name = "Diplomat"
+short_label = "DIPLOMAT"
+summary = "Level 10 silver-tongued envoy for parley & trade."
+kit_id = "diplomat"
+magic_schools = []
+starting_weapons = ["arming_sword"]
+
+[character_presets.skills]
+Persuasion = 74
+Dodge = 36
+Melee = 30
+BlockArmour = 24
+Stealth = 24
+Ranged = 20
+Arcane = 12
+Force = 12
+
+[[character_presets]]
+id = "archmage"
+name = "Archmage"
+short_label = "ARCHMAGE"
+summary = "Level 18 master of Fire & Force with max Reach & Tier 4 Containment."
+kit_id = "arcane"
+magic_schools = ["fire", "force"]
+starting_weapons = []
+
+[character_presets.skills]
+Arcane = 90
+Force = 90
+Dodge = 44
+Persuasion = 22
+Stealth = 20
+Ranged = 10
+Melee = 10
+BlockArmour = 10

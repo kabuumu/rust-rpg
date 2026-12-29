@@ -52,13 +52,36 @@ breakthrough_skill_per_tile = 25
 breakthrough_tiles_per_tier = 3
 
 [xp]
-# Use-based Arcane skill XP (strictly anti-cheese: empty-room casts grant 0 XP).
+# Use-based Arcane & Force Magic skill XP (strictly anti-cheese: empty-room casts grant 0 XP).
 xp_spell_hostile_hit = 16
 xp_spell_hostile_kill_bonus = 20
 xp_hazard_hostile_burn_tick = 6
 xp_hazard_obstacle_destroyed = 22
 xp_high_tier_cast_bonus = 18
 xp_overchannel_survive_bonus = 14
+xp_force_hostile_push = 14
+xp_force_slam_bonus = 16
+xp_force_hazard_shove_bonus = 18
+xp_force_flame_wave_hit = 16
+xp_force_smoke_cover_hostile = 14
+xp_force_door_forced = 16
+
+[kinetic]
+wall_slam_base_damage = 8
+wall_slam_per_tier_damage = 4
+wall_slam_stagger_ticks = 90
+actor_collision_damage = 10
+actor_collision_per_tier_damage = 3
+actor_collision_stagger_ticks = 80
+light_actor_push_bonus = 1
+large_actor_push_penalty = 2
+armour_weight_per_resist_g = 6000
+max_armour_push_resist = 2
+brazier_flame_damage = 12
+brazier_flame_damage_per_tier = 4
+brazier_flame_duration_ticks = 240
+brazier_flame_duration_per_tier_ticks = 60
+swept_fire_hazard_id = "fire"
 
 [[schools]]
 id = "fire"
@@ -71,14 +94,39 @@ channel_light_radius_base = 5.5
 channel_light_radius_per_tier = 1.5
 channel_noise_radius = 6
 channel_noise_volume = 55
+backlash_ignite_feet = true
+backlash_stagger_ticks = 0
+backlash_stamina_mult = 1.0
+backlash_damage_mult = 1.0
+detonation_is_kinetic = false
+
+[[schools]]
+id = "force"
+name = "Kinetic Force"
+power_source = "Arcane"
+skill = "Force"
+color_hex = "#4fd1e8"
+glow_color_hex = "#b8f4ff"
+channel_light_radius_base = 2.2
+channel_light_radius_per_tier = 0.6
+channel_noise_radius = 6
+channel_noise_volume = 50
+backlash_ignite_feet = false
+backlash_stagger_ticks = 45
+backlash_stamina_mult = 1.5
+backlash_damage_mult = 0.75
+detonation_is_kinetic = true
 
 [[spells]]
 id = "fire_rift"
 name = "Fire Rift"
 short_label = "FIRE"
+radial_label = "FIRE BLAST"
+directional_label = "FLAME CONE"
 description = "Click for a radial Fire Rift, or click-and-drag outward to push flames into a directional cone."
 school_id = "fire"
 shape = "ShapedRift"
+kinetic = false
 cone_half_angle_deg = 32.0
 requires_los = true
 open_ticks = 35
@@ -141,6 +189,94 @@ hazard_intensity = 4
 noise_radius = 24
 noise_volume = 130
 stagger_power = 30
+
+[[spells]]
+id = "force_pulse"
+name = "Force Pulse"
+short_label = "FORCE"
+radial_label = "FORCE PULSE"
+directional_label = "FORCE GUST"
+description = "Click for a radial Force Pulse pushing outward, or click-and-drag to sweep enemies, doors, smoke, and flames along a vector."
+school_id = "force"
+shape = "ShapedRift"
+kinetic = true
+cone_half_angle_deg = 34.0
+requires_los = true
+open_ticks = 30
+open_stamina = 8
+feed_ticks = 40
+feed_stamina = 6
+release_ticks = 25
+release_stamina = 0
+cancel_ticks = 18
+
+[[spells.tiers]]
+tier = 1
+range = 10
+radius = 1.8
+cone_length = 5
+base_damage = 3
+skill_damage_scale = 0.06
+push_tiles = 2
+flame_sweep_range = 3
+flame_sweep_width = 0
+smoke_push_tiles = 2
+door_smash_damage = 0
+can_smash_locked_doors = false
+noise_radius = 10
+noise_volume = 75
+stagger_power = 6
+
+[[spells.tiers]]
+tier = 2
+range = 12
+radius = 2.6
+cone_length = 7
+base_damage = 6
+skill_damage_scale = 0.10
+push_tiles = 3
+flame_sweep_range = 5
+flame_sweep_width = 1
+smoke_push_tiles = 3
+door_smash_damage = 16
+can_smash_locked_doors = false
+noise_radius = 14
+noise_volume = 92
+stagger_power = 14
+
+[[spells.tiers]]
+tier = 3
+range = 14
+radius = 3.5
+cone_length = 9
+base_damage = 10
+skill_damage_scale = 0.14
+push_tiles = 4
+flame_sweep_range = 7
+flame_sweep_width = 1
+smoke_push_tiles = 5
+door_smash_damage = 45
+can_smash_locked_doors = true
+noise_radius = 18
+noise_volume = 110
+stagger_power = 22
+
+[[spells.tiers]]
+tier = 4
+range = 16
+radius = 4.5
+cone_length = 11
+base_damage = 15
+skill_damage_scale = 0.18
+push_tiles = 6
+flame_sweep_range = 9
+flame_sweep_width = 2
+smoke_push_tiles = 7
+door_smash_damage = 75
+can_smash_locked_doors = true
+noise_radius = 22
+noise_volume = 128
+stagger_power = 32
 
 # =============================================================================
 # Environmental Tile Hazards
@@ -259,44 +395,3 @@ spread_eligible = true
 hp = 55
 burn_bonus_ticks = 320
 spread_eligible = true
-
-# =============================================================================
-# Data-Driven Starting Character Archetypes
-# =============================================================================
-
-[[starting_archetypes]]
-id = "blank_canvas"
-name = "Traveller (Blank Canvas)"
-short_label = "TRAVELLER"
-summary = "Balanced Level 1 wanderer with all skills at 20 and choice of martial weapons."
-use_level1_defaults = true
-allow_starter_weapons = true
-known_spells = []
-
-[[starting_archetypes]]
-id = "arcane_pyromancer"
-name = "Arcane Pyromancer"
-short_label = "PYROMANCER"
-summary = "Fragile rift-caster who channels Dimensional Fire from turn 1. Light robes, no heavy gear."
-use_level1_defaults = false
-allow_starter_weapons = false
-max_hp = 68
-max_stamina = 96
-base_speed = 98
-base_move_ticks = 56
-base_attack_ticks = 96
-perception = 48
-starting_gold = 30
-equipped_armour = ["hooded_mantle", "linen_gambeson", "leather_boots"]
-equipped_accessories = ["ember_rift_focus"]
-inventory_items = ["linen_bandage", "apothecary_tonic"]
-known_spells = ["fire_rift"]
-
-[starting_archetypes.skills]
-Arcane = 25
-Dodge = 22
-Persuasion = 20
-Stealth = 18
-Ranged = 12
-Melee = 10
-BlockArmour = 8

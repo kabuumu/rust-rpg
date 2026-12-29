@@ -117,6 +117,11 @@
       const body = init && typeof init.body === "string" ? init.body : "{}";
       return jsonResponse(callWithJsonBody("wasm_preview_action", body));
     }
+    if (urlPath === "/api/preview_character") {
+      await wasmReady;
+      const body = init && typeof init.body === "string" ? init.body : "{}";
+      return jsonResponse(callWithJsonBody("wasm_preview_character", body));
+    }
     if (urlPath === "/api/action") {
       await wasmReady;
       const body = init && typeof init.body === "string" ? init.body : "{}";

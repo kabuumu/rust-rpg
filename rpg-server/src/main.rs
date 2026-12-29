@@ -154,7 +154,7 @@ fn main() {
     let state = match zone_arg.as_str() {
         "keep" => GameState::new_watchtower(seed, &registry),
         "village" => {
-            GameState::new_village_with_archetype(seed, archetype_arg.as_deref(), &registry)
+            GameState::new_village_with_preset(seed, archetype_arg.as_deref(), &registry)
         }
         "frontier" => GameState::new_frontier(seed, &registry),
         "dungeon" => GameState::new_dungeon(seed, archetype_arg.as_deref(), &registry),

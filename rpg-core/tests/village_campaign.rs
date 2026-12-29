@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use rpg_core::actor::{AbilityAllocation, AlertState, Disposition};
+use rpg_core::actor::{AlertState, Disposition};
 use rpg_core::dialogue::QuestStatus;
 use rpg_core::equipment::PaperdollSlot;
 use rpg_core::grid::{Footprint, TileKind, ZoneId};
@@ -177,20 +177,16 @@ fn find_village_return_spawn(state: &GameState) -> (i32, i32) {
 fn test_village_dungeon_round_trip_persistence_hash_and_reset_loadout() {
     let reg = load_reg();
 
-    // 1. Village reset honors ability_allocation + starting_weapons
-    let alloc = AbilityAllocation::new(2, 6, 2);
-    let weapons = vec!["iron_spear".to_string(), "hunting_bow".to_string()];
-    let mut s1 = GameState::new_village_with_loadout(77, alloc, &weapons, &reg).unwrap();
-    let mut s2 = GameState::new_village_with_loadout(77, alloc, &weapons, &reg).unwrap();
+    // 1. Village reset honors CharacterCreationSpec + starting_weapons
+    let mut spec = rpg_core::CharacterCreationSpec::from_preset("diplomat", &reg).unwrap();
+    spec.starting_weapons = vec!["iron_spear".to_string(), "hunting_bow".to_string()];
+    let mut s1 = GameState::new_village_with_character(77, &spec, &reg).unwrap();
+    let mut s2 = GameState::new_village_with_character(77, &spec, &reg).unwrap();
     assert_eq!(state_hash(&s1), state_hash(&s2));
     assert_eq!(s1.zone_id, ZoneId::Village);
     assert_eq!(s1.run_origin, ZoneId::Village);
-    assert_eq!(s1.ability_allocation, Some(alloc));
-    assert_eq!(s1.player().unwrap().raw_strength, 2);
-    assert_eq!(
-        s1.player().unwrap().persuasion_skill,
-        alloc.derived_stats().persuasion_skill
-    );
+    assert!(s1.character_spec.is_some());
+    assert_eq!(s1.player().unwrap().persuasion_skill, 74);
     assert_eq!(
         s1.player()
             .unwrap()
@@ -207,10 +203,10 @@ fn test_village_dungeon_round_trip_persistence_hash_and_reset_loadout() {
         .iter_items()
         .any(|i| i.def_id() == "hunting_bow"));
 
-    // Archetype key helper matches explicit allocation
-    let s_arch = GameState::new_village_with_archetype(77, Some("alloc_2_6_2"), &reg).unwrap();
-    assert_eq!(s_arch.ability_allocation, Some(alloc));
-    assert_eq!(s_arch.player().unwrap().raw_strength, 2);
+    // Preset helper matches explicit spec
+    let s_arch = GameState::new_village_with_preset(77, Some("diplomat"), &reg).unwrap();
+    assert_eq!(s_arch.archetype_id, "diplomat");
+    assert_eq!(s_arch.player().unwrap().persuasion_skill, 74);
 
     // 2. Round-trip Village -> Ironcrown Keep -> Village preserves state in both zones & determinism
     let run_script = |state: &mut GameState| {
@@ -321,7 +317,7 @@ fn test_village_dungeon_round_trip_persistence_hash_and_reset_loadout() {
     );
 
     // 3. Standalone --zone dungeon (run_origin == Dungeon) still fires immediate Victory on Seal
-    let mut standalone = GameState::new_dungeon_with_allocation(77, alloc, &reg).unwrap();
+    let mut standalone = GameState::new_dungeon_with_character(77, &spec, &reg).unwrap();
     assert_eq!(standalone.run_origin, ZoneId::Dungeon);
     let seal_pos = standalone
         .ground_items
@@ -487,10 +483,11 @@ fn test_cha_pricing_exact_rounding_and_buy_sell_conservation() {
     assert_eq!(compute_sell_price(50, 92), 32);
 
     // Exercise BuyItem (physical display + back-stock) and SellItem at CHA 0 vs CHA 10
-    for (cha, expected_buy_pct, expected_sell_pct) in [(0u32, 100u32, 40u32), (10u32, 75u32, 65u32)]
+    for (persuasion, expected_buy_pct, expected_sell_pct) in [(2u32, 100u32, 40u32), (92u32, 75u32, 65u32)]
     {
-        let alloc = AbilityAllocation::new(10 - cha, cha, 0);
-        let mut state = GameState::new_village_with_allocation(42, alloc, &reg).unwrap();
+        let mut spec = rpg_core::CharacterCreationSpec::level1_default(&reg);
+        spec.skills.insert(SkillKind::Persuasion, persuasion);
+        let mut state = GameState::new_village_with_character(42, &spec, &reg).unwrap();
         let shop = state
             .actors
             .iter()
@@ -572,9 +569,10 @@ fn test_cha_pricing_exact_rounding_and_buy_sell_conservation() {
 fn test_paid_healer_cha_discount_and_insufficient_gold_rejection() {
     let reg = load_reg();
 
-    for (cha, expected_cost) in [(0u32, 20u32), (10u32, 15u32)] {
-        let alloc = AbilityAllocation::new(10 - cha, cha, 0);
-        let mut state = GameState::new_village_with_allocation(42, alloc, &reg).unwrap();
+    for (persuasion, expected_cost) in [(2u32, 20u32), (92u32, 15u32)] {
+        let mut spec = rpg_core::CharacterCreationSpec::level1_default(&reg);
+        spec.skills.insert(SkillKind::Persuasion, persuasion);
+        let mut state = GameState::new_village_with_character(42, &spec, &reg).unwrap();
         let healer = state
             .actors
             .iter()
@@ -650,42 +648,35 @@ fn test_paid_healer_cha_discount_and_insufficient_gold_rejection() {
 fn test_raw_strength_gating_both_equip_paths_and_starter_audit() {
     let reg = load_reg();
 
-    // 1. Audit EVERY starter loadout across STR 0..=10 (including 4/3/3) + all starter_weapons
-    for str_pts in 0..=10u32 {
-        let rem = 10 - str_pts;
-        let allocs = [
-            AbilityAllocation::new(str_pts, rem, 0),
-            AbilityAllocation::new(str_pts, 0, rem),
-            AbilityAllocation::new(str_pts, rem / 2, rem - rem / 2),
-        ];
-        for alloc in allocs {
-            for w in &reg.dungeon.ability_allocation.starter_weapons {
-                let s = GameState::new_village_with_loadout(42, alloc, &[w.clone()], &reg)
-                    .unwrap_or_else(|e| {
-                        panic!("Starter loadout failed for {:?} + {}: {e}", alloc, w)
-                    });
-                let p = s.player().unwrap();
-                assert_eq!(p.raw_strength, str_pts as u8);
-                for it in p
-                    .equipment
-                    .all_items()
-                    .into_iter()
-                    .chain(p.inventory.iter_items())
-                {
-                    assert!(
-                        p.raw_strength >= it.min_strength(&reg),
-                        "Starter item '{}' (min_strength {}) violates raw_strength {} for {:?}",
-                        it.def_id(),
-                        it.min_strength(&reg),
-                        p.raw_strength,
-                        alloc
-                    );
-                }
+    // 1. Audit EVERY starter preset + all starter_weapons
+    for preset in &reg.progression.character_presets {
+        for w in &reg.progression.starter_weapons {
+            let mut spec = rpg_core::CharacterCreationSpec::from_preset(&preset.id, &reg).unwrap();
+            spec.starting_weapons = vec![w.clone()];
+            let s = GameState::new_village_with_character(42, &spec, &reg)
+                .unwrap_or_else(|e| {
+                    panic!("Starter loadout failed for preset '{}' + {}: {e}", preset.id, w)
+                });
+            let p = s.player().unwrap();
+            for it in p
+                .equipment
+                .all_items()
+                .into_iter()
+                .chain(p.inventory.iter_items())
+            {
+                assert!(
+                    p.raw_strength >= it.min_strength(&reg),
+                    "Starter item '{}' (min_strength {}) violates raw_strength {} for preset '{}'",
+                    it.def_id(),
+                    it.min_strength(&reg),
+                    p.raw_strength,
+                    preset.id
+                );
             }
         }
     }
     // Explicit 4/3/3 check
-    let s_bal = GameState::new_village_with_allocation(42, AbilityAllocation::new(4, 3, 3), &reg)
+    let s_bal = GameState::new_village_with_preset(42, Some("traveller"), &reg)
         .unwrap();
     for it in s_bal
         .player()
@@ -774,7 +765,7 @@ fn test_raw_strength_gating_both_equip_paths_and_starter_audit() {
 
     // 3. High-STR (STR 7) player equips both cleanly
     let mut hi_str =
-        GameState::new_village_with_allocation(42, AbilityAllocation::new(7, 2, 1), &reg).unwrap();
+        GameState::new_village_with_preset(42, Some("fighter"), &reg).unwrap();
     let axe2_id = hi_str.next_item_id;
     hi_str.next_item_id += 1;
     let axe2 = reg
@@ -805,7 +796,7 @@ fn test_single_authority_shop_unseen_heist_noise_suspicion_and_witnessed_theft()
 
     // Part A: Unseen backroom lockpick (DC 42) + stealth theft removes items from shop catalog cleanly
     let mut thief =
-        GameState::new_village_with_allocation(42, AbilityAllocation::new(0, 0, 10), &reg).unwrap();
+        GameState::new_village_with_preset(42, Some("thief"), &reg).unwrap();
     let shop_id = thief
         .actors
         .iter()
@@ -892,7 +883,7 @@ fn test_single_authority_shop_unseen_heist_noise_suspicion_and_witnessed_theft()
 
     // Part B: Hearing-only noise raises Suspicious without catching theft or turning Hostile
     let mut noise_state =
-        GameState::new_village_with_allocation(42, AbilityAllocation::new(4, 3, 3), &reg).unwrap();
+        GameState::new_village_with_preset(42, Some("traveller"), &reg).unwrap();
     let w_idx = noise_state
         .actors
         .iter()
@@ -926,7 +917,7 @@ fn test_single_authority_shop_unseen_heist_noise_suspicion_and_witnessed_theft()
     // Part C: Visually witnessed theft flips Shopkeeper & Watchman Hostile -> TacticalSoldier combat,
     // revokes Shopkeeper service permanently, and keeps Healer & Quest-Giver available!
     let mut caught_state =
-        GameState::new_village_with_allocation(42, AbilityAllocation::new(4, 3, 3), &reg).unwrap();
+        GameState::new_village_with_preset(42, Some("traveller"), &reg).unwrap();
     let front_item = find_front_display_item(&caught_state, shop_id);
     // Player stands unstealthed next to a front display item (strict LOS in lit shop)
     caught_state.actors[0].footprint =
@@ -1024,7 +1015,7 @@ fn test_single_authority_shop_unseen_heist_noise_suspicion_and_witnessed_theft()
 
     // Also verify PickupNearby skips owned shop goods (never steals silently or auto-aggros)
     let mut nearby_state =
-        GameState::new_village_with_allocation(42, AbilityAllocation::new(4, 3, 3), &reg).unwrap();
+        GameState::new_village_with_preset(42, Some("traveller"), &reg).unwrap();
     nearby_state.actors[0].footprint =
         find_free_2x2_for_ground_tile(&nearby_state, front_item.0, front_item.1);
     let evs_nearby = step_action(&mut nearby_state, &reg, PlayerAction::PickupNearby);
@@ -1057,7 +1048,7 @@ fn test_campaign_turn_in_all_routes_precedence_pre_contract_and_cha_bounty() {
     // 1. CHA skill-threshold negotiation options on opening contract
     // CHA 0 (persuasion 2): only standard 100g
     {
-        let mut s = GameState::new_village_with_allocation(42, AbilityAllocation::new(10, 0, 0), &reg)
+        let mut s = GameState::new_village_with_preset(42, Some("fighter"), &reg)
             .unwrap();
         let qg = s
             .actors
@@ -1100,7 +1091,7 @@ fn test_campaign_turn_in_all_routes_precedence_pre_contract_and_cha_bounty() {
     }
     // CHA 8 (persuasion 74 >= 72): max bounty + upfront advance (+25g + Apothecary Tonic)
     {
-        let mut s = GameState::new_village_with_allocation(42, AbilityAllocation::new(2, 8, 0), &reg)
+        let mut s = GameState::new_village_with_preset(42, Some("diplomat"), &reg)
             .unwrap();
         let qg = s
             .actors
@@ -1173,8 +1164,9 @@ fn test_campaign_turn_in_all_routes_precedence_pre_contract_and_cha_bounty() {
 
     // 2. Multi-route precedence: Diplomacy beats Stealth (Varek pacified + Seal held -> Diplomacy)
     {
-        let mut s = GameState::new_village_with_allocation(42, AbilityAllocation::new(5, 5, 0), &reg)
-            .unwrap();
+        let mut spec = rpg_core::CharacterCreationSpec::level1_default(&reg);
+        spec.skills.insert(SkillKind::Persuasion, 47);
+        let mut s = GameState::new_village_with_character(42, &spec, &reg).unwrap();
         let qg = s
             .actors
             .iter()
@@ -1221,7 +1213,7 @@ fn test_campaign_turn_in_all_routes_precedence_pre_contract_and_cha_bounty() {
     // 3. Multi-route precedence: Combat beats Diplomacy & Stealth (Varek slain + pacified + Seal -> Combat)
     //    AND Pre-Contract turn-in offers CHA negotiation check without penalizing exploring first!
     {
-        let mut s = GameState::new_village_with_allocation(42, AbilityAllocation::new(2, 8, 0), &reg)
+        let mut s = GameState::new_village_with_preset(42, Some("diplomat"), &reg)
             .unwrap();
         let qg_id = s
             .actors

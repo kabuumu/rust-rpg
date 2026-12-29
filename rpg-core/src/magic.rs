@@ -121,6 +121,37 @@ pub struct MagicXpConfig {
     pub xp_hazard_obstacle_destroyed: u32,
     pub xp_high_tier_cast_bonus: u32,
     pub xp_overchannel_survive_bonus: u32,
+    #[serde(default = "default_xp_force_push")]
+    pub xp_force_hostile_push: u32,
+    #[serde(default = "default_xp_force_slam")]
+    pub xp_force_slam_bonus: u32,
+    #[serde(default = "default_xp_force_hazard")]
+    pub xp_force_hazard_shove_bonus: u32,
+    #[serde(default = "default_xp_force_flame")]
+    pub xp_force_flame_wave_hit: u32,
+    #[serde(default = "default_xp_force_smoke")]
+    pub xp_force_smoke_cover_hostile: u32,
+    #[serde(default = "default_xp_force_door")]
+    pub xp_force_door_forced: u32,
+}
+
+fn default_xp_force_push() -> u32 {
+    14
+}
+fn default_xp_force_slam() -> u32 {
+    16
+}
+fn default_xp_force_hazard() -> u32 {
+    18
+}
+fn default_xp_force_flame() -> u32 {
+    16
+}
+fn default_xp_force_smoke() -> u32 {
+    14
+}
+fn default_xp_force_door() -> u32 {
+    16
 }
 
 impl Default for MagicXpConfig {
@@ -132,6 +163,53 @@ impl Default for MagicXpConfig {
             xp_hazard_obstacle_destroyed: 22,
             xp_high_tier_cast_bonus: 18,
             xp_overchannel_survive_bonus: 14,
+            xp_force_hostile_push: 14,
+            xp_force_slam_bonus: 16,
+            xp_force_hazard_shove_bonus: 18,
+            xp_force_flame_wave_hit: 16,
+            xp_force_smoke_cover_hostile: 14,
+            xp_force_door_forced: 16,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KineticConfig {
+    pub wall_slam_base_damage: i32,
+    pub wall_slam_per_tier_damage: i32,
+    pub wall_slam_stagger_ticks: u64,
+    pub actor_collision_damage: i32,
+    pub actor_collision_per_tier_damage: i32,
+    pub actor_collision_stagger_ticks: u64,
+    pub light_actor_push_bonus: i32,
+    pub large_actor_push_penalty: i32,
+    pub armour_weight_per_resist_g: u32,
+    pub max_armour_push_resist: i32,
+    pub brazier_flame_damage: i32,
+    pub brazier_flame_damage_per_tier: i32,
+    pub brazier_flame_duration_ticks: u64,
+    pub brazier_flame_duration_per_tier_ticks: u64,
+    pub swept_fire_hazard_id: String,
+}
+
+impl Default for KineticConfig {
+    fn default() -> Self {
+        Self {
+            wall_slam_base_damage: 8,
+            wall_slam_per_tier_damage: 4,
+            wall_slam_stagger_ticks: 90,
+            actor_collision_damage: 10,
+            actor_collision_per_tier_damage: 3,
+            actor_collision_stagger_ticks: 80,
+            light_actor_push_bonus: 1,
+            large_actor_push_penalty: 2,
+            armour_weight_per_resist_g: 6000,
+            max_armour_push_resist: 2,
+            brazier_flame_damage: 12,
+            brazier_flame_damage_per_tier: 4,
+            brazier_flame_duration_ticks: 240,
+            brazier_flame_duration_per_tier_ticks: 60,
+            swept_fire_hazard_id: "fire".to_string(),
         }
     }
 }
@@ -152,6 +230,16 @@ pub struct MagicSchoolDef {
     pub channel_noise_radius: u32,
     #[serde(default)]
     pub channel_noise_volume: u32,
+    #[serde(default = "default_true")]
+    pub backlash_ignite_feet: bool,
+    #[serde(default)]
+    pub backlash_stagger_ticks: u64,
+    #[serde(default = "default_one_f32")]
+    pub backlash_stamina_mult: f32,
+    #[serde(default = "default_one_f32")]
+    pub backlash_damage_mult: f32,
+    #[serde(default)]
+    pub detonation_is_kinetic: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -174,6 +262,18 @@ pub struct SpellTierDef {
     pub noise_volume: u32,
     #[serde(default)]
     pub stagger_power: i32,
+    #[serde(default)]
+    pub push_tiles: u32,
+    #[serde(default)]
+    pub flame_sweep_range: u32,
+    #[serde(default)]
+    pub flame_sweep_width: u32,
+    #[serde(default)]
+    pub smoke_push_tiles: u32,
+    #[serde(default)]
+    pub door_smash_damage: i32,
+    #[serde(default)]
+    pub can_smash_locked_doors: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -182,9 +282,15 @@ pub struct SpellDef {
     pub name: String,
     pub short_label: String,
     #[serde(default)]
+    pub radial_label: String,
+    #[serde(default)]
+    pub directional_label: String,
+    #[serde(default)]
     pub description: String,
     pub school_id: String,
     pub shape: SpellShape,
+    #[serde(default)]
+    pub kinetic: bool,
     #[serde(default)]
     pub cone_half_angle_deg: f32,
     #[serde(default = "default_true")]
@@ -321,47 +427,6 @@ impl FlammabilityConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StartingArchetypeDef {
-    pub id: String,
-    pub name: String,
-    pub short_label: String,
-    #[serde(default)]
-    pub summary: String,
-    #[serde(default)]
-    pub use_level1_defaults: bool,
-    #[serde(default = "default_true")]
-    pub allow_starter_weapons: bool,
-    #[serde(default)]
-    pub max_hp: Option<i32>,
-    #[serde(default)]
-    pub max_stamina: Option<i32>,
-    #[serde(default)]
-    pub base_speed: Option<u32>,
-    #[serde(default)]
-    pub base_move_ticks: Option<u32>,
-    #[serde(default)]
-    pub base_attack_ticks: Option<u32>,
-    #[serde(default)]
-    pub perception: Option<u32>,
-    #[serde(default)]
-    pub starting_gold: Option<u32>,
-    #[serde(default)]
-    pub main_hand: Option<String>,
-    #[serde(default)]
-    pub off_hand: Option<String>,
-    #[serde(default)]
-    pub equipped_armour: Vec<String>,
-    #[serde(default)]
-    pub equipped_accessories: Vec<String>,
-    #[serde(default)]
-    pub inventory_items: Vec<String>,
-    #[serde(default)]
-    pub known_spells: Vec<String>,
-    #[serde(default)]
-    pub skills: BTreeMap<SkillKind, u32>,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MagicConfig {
     #[serde(default)]
@@ -371,6 +436,8 @@ pub struct MagicConfig {
     #[serde(default)]
     pub xp: MagicXpConfig,
     #[serde(default)]
+    pub kinetic: KineticConfig,
+    #[serde(default)]
     pub schools: Vec<MagicSchoolDef>,
     #[serde(default)]
     pub spells: Vec<SpellDef>,
@@ -378,8 +445,6 @@ pub struct MagicConfig {
     pub hazards: Vec<TileHazardDef>,
     #[serde(default)]
     pub flammability: FlammabilityConfig,
-    #[serde(default)]
-    pub starting_archetypes: Vec<StartingArchetypeDef>,
 }
 
 impl MagicConfig {
@@ -393,10 +458,6 @@ impl MagicConfig {
 
     pub fn hazard(&self, id: &str) -> Option<&TileHazardDef> {
         self.hazards.iter().find(|h| h.id == id)
-    }
-
-    pub fn starting_archetype(&self, id: &str) -> Option<&StartingArchetypeDef> {
-        self.starting_archetypes.iter().find(|a| a.id == id)
     }
 }
 
@@ -537,7 +598,7 @@ pub fn safe_containment_tier(effective_skill: u32, cfg: &ContainmentConfig) -> u
     safe.min(cfg.max_tier)
 }
 
-/// Returns `(self_burn_damage, extra_stamina_cost)` for holding/feeding at `tier`.
+/// Returns `(self_damage, extra_stamina_cost)` for holding/feeding at `tier`.
 /// Both are 0 when `tier <= safe_tier`.
 pub fn compute_backlash(tier: u8, safe_tier: u8, cfg: &ContainmentConfig) -> (i32, i32) {
     if tier <= safe_tier {
@@ -548,6 +609,227 @@ pub fn compute_backlash(tier: u8, safe_tier: u8, cfg: &ContainmentConfig) -> (i3
         excess * cfg.backlash_damage_per_excess_tier.max(0),
         excess * cfg.backlash_stamina_per_excess_tier.max(0),
     )
+}
+
+/// School-aware backlash returning `(self_damage, extra_stamina_cost, stagger_ticks)`.
+pub fn compute_school_backlash(
+    tier: u8,
+    safe_tier: u8,
+    school: Option<&MagicSchoolDef>,
+    cfg: &ContainmentConfig,
+) -> (i32, i32, u64) {
+    if tier <= safe_tier {
+        return (0, 0, 0);
+    }
+    let excess = (tier - safe_tier) as i32;
+    let (base_dmg, base_stm) = compute_backlash(tier, safe_tier, cfg);
+    let Some(sc) = school else {
+        return (base_dmg, base_stm, 0);
+    };
+    let dmg = ((base_dmg as f32) * sc.backlash_damage_mult.max(0.0)).round() as i32;
+    let stm = ((base_stm as f32) * sc.backlash_stamina_mult.max(0.0)).round() as i32;
+    let stag = sc.backlash_stagger_ticks.saturating_mul(excess as u64);
+    (dmg, stm, stag)
+}
+
+/// Deterministic 1-tile-at-a-time step sequence along vector `(dx, dy)` for `steps` tiles.
+/// Each returned `(sdx, sdy)` has `sdx.abs() <= 1 && sdy.abs() <= 1` and `(sdx, sdy) != (0, 0)`.
+pub fn kinetic_step_sequence(dx: f32, dy: f32, steps: u32) -> Vec<(i32, i32)> {
+    if steps == 0 {
+        return Vec::new();
+    }
+    let mag = (dx * dx + dy * dy).sqrt();
+    if mag < 1e-4 {
+        return Vec::new();
+    }
+    let nx = dx / mag;
+    let ny = dy / mag;
+    let mut out = Vec::with_capacity(steps as usize);
+    let mut cur_x = 0i32;
+    let mut cur_y = 0i32;
+    for k in 1..=steps {
+        let tx = (nx * k as f32).round() as i32;
+        let ty = (ny * k as f32).round() as i32;
+        let sdx = (tx - cur_x).clamp(-1, 1);
+        let sdy = (ty - cur_y).clamp(-1, 1);
+        if sdx == 0 && sdy == 0 {
+            let fx = if nx.abs() >= ny.abs() {
+                if nx >= 0.0 { 1 } else { -1 }
+            } else {
+                0
+            };
+            let fy = if ny.abs() > nx.abs() {
+                if ny >= 0.0 { 1 } else { -1 }
+            } else {
+                0
+            };
+            cur_x += fx;
+            cur_y += fy;
+            out.push((fx, fy));
+        } else {
+            cur_x += sdx;
+            cur_y += sdy;
+            out.push((sdx, sdy));
+        }
+    }
+    out
+}
+
+/// Computes deterministic knockback distance in tiles for an actor, accounting for
+/// distance attenuation, footprint mass (small vs large), and equipped armour weight.
+pub fn compute_effective_push_tiles(
+    base_push: u32,
+    dmg_mult: f32,
+    actor_fp: Footprint,
+    armour_weight_g: u32,
+    kinetic: &KineticConfig,
+) -> u32 {
+    if base_push == 0 {
+        return 0;
+    }
+    let attenuated = ((base_push as f32) * dmg_mult).round().max(1.0) as i32;
+    let area = actor_fp.w.saturating_mul(actor_fp.h);
+    let size_mod = if area <= 1 {
+        kinetic.light_actor_push_bonus
+    } else if area >= 9 {
+        -kinetic.large_actor_push_penalty
+    } else {
+        0
+    };
+    let weight_div = kinetic.armour_weight_per_resist_g.max(1);
+    let armour_resist = ((armour_weight_g / weight_div) as i32).min(kinetic.max_armour_push_resist);
+    (attenuated + size_mod - armour_resist).max(0) as u32
+}
+
+/// Computes the deterministic push vector `(dx, dy)` for a target at `(tx, ty)` given the spell
+/// origin `(origin_x, origin_y)`, optional directional `(force_dx, force_dy)`, and fallback `(fb_x, fb_y)`.
+pub fn kinetic_push_vector(
+    target_cx: f32,
+    target_cy: f32,
+    origin_cx: f32,
+    origin_cy: f32,
+    force_dx: i32,
+    force_dy: i32,
+    fallback: (f32, f32),
+) -> (f32, f32) {
+    if force_dx != 0 || force_dy != 0 {
+        return (force_dx as f32, force_dy as f32);
+    }
+    let vx = target_cx - origin_cx;
+    let vy = target_cy - origin_cy;
+    if vx * vx + vy * vy > 0.01 {
+        (vx, vy)
+    } else if fallback.0 * fallback.0 + fallback.1 * fallback.1 > 0.01 {
+        fallback
+    } else {
+        (0.0, -1.0)
+    }
+}
+
+/// Computes deterministic swept flame tiles propelled from fire/brazier sources along the force vector.
+/// Returns `(flame_tiles, hit_closed_doors)`.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_flame_sweep_tiles(
+    grid: &TileGrid,
+    sources: &[(i32, i32)],
+    origin_cx: f32,
+    origin_cy: f32,
+    force_dx: i32,
+    force_dy: i32,
+    fallback_dir: (f32, f32),
+    range: u32,
+    half_width: u32,
+    exclude_fp: Option<Footprint>,
+) -> (Vec<(i32, i32)>, BTreeSet<u32>) {
+    let mut out = BTreeSet::new();
+    let mut hit_doors = BTreeSet::new();
+    if sources.is_empty() || range == 0 {
+        return (Vec::new(), hit_doors);
+    }
+    for &(sx, sy) in sources {
+        let (vx, vy) = kinetic_push_vector(
+            sx as f32 + 0.5,
+            sy as f32 + 0.5,
+            origin_cx,
+            origin_cy,
+            force_dx,
+            force_dy,
+            fallback_dir,
+        );
+        let mag = (vx * vx + vy * vy).sqrt().max(1.0);
+        let nx = vx / mag;
+        let ny = vy / mag;
+        // Perpendicular unit vector for wave width
+        let px = -ny;
+        let py = nx;
+
+        let hw = half_width as i32;
+        for lat in -hw..=hw {
+            let start_x = sx + (px * lat as f32).round() as i32;
+            let start_y = sy + (py * lat as f32).round() as i32;
+            // Lateral offsets must have LOS from source so waves don't leak through walls
+            if lat != 0 && !tile_los_solid(grid, sx, sy, start_x, start_y) {
+                continue;
+            }
+            let steps = kinetic_step_sequence(nx, ny, range);
+            let mut cx = start_x;
+            let mut cy = start_y;
+            for (sdx, sdy) in steps {
+                cx += sdx;
+                cy += sdy;
+                let Some(tk) = grid.get(cx, cy) else {
+                    break;
+                };
+                match tk {
+                    crate::grid::TileKind::Wall | crate::grid::TileKind::Pillar => break,
+                    crate::grid::TileKind::LinkedDoor {
+                        door_id,
+                        open: false,
+                    } => {
+                        hit_doors.insert(door_id);
+                        break;
+                    }
+                    _ => {}
+                }
+                if exclude_fp.is_some_and(|fp| fp.contains(cx, cy)) {
+                    continue;
+                }
+                out.insert((cx, cy));
+            }
+        }
+    }
+    (out.into_iter().collect(), hit_doors)
+}
+
+/// Computes the deterministic landing tile for a smoke cloud pushed along `(vx, vy)` by `steps` tiles.
+pub fn compute_smoke_displacement(
+    grid: &TileGrid,
+    sx: i32,
+    sy: i32,
+    vx: f32,
+    vy: f32,
+    steps: u32,
+) -> (i32, i32) {
+    let mut cx = sx;
+    let mut cy = sy;
+    for (sdx, sdy) in kinetic_step_sequence(vx, vy, steps) {
+        let nx = cx + sdx;
+        let ny = cy + sdy;
+        let Some(tk) = grid.get(nx, ny) else {
+            break;
+        };
+        if matches!(
+            tk,
+            crate::grid::TileKind::Wall
+                | crate::grid::TileKind::Pillar
+                | crate::grid::TileKind::LinkedDoor { open: false, .. }
+        ) {
+            break;
+        }
+        cx = nx;
+        cy = ny;
+    }
+    (cx, cy)
 }
 
 /// Deterministic spell damage from tier base damage, effective school skill, and distance attenuation.

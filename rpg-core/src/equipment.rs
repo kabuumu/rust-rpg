@@ -685,6 +685,10 @@ impl Equipment {
         self.all_items().into_iter().map(|i| i.weight_g(reg)).sum()
     }
 
+    pub fn equipped_armour_weight_g(&self, reg: &ContentRegistry) -> u32 {
+        self.armour.values().map(|i| i.weight_g(reg)).sum()
+    }
+
     pub fn encumbrance_tier(&self, reg: &ContentRegistry) -> &'static str {
         let kg = self.total_weight_g(reg) as f32 / 1000.0;
         if kg < 8.0 {

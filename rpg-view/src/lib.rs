@@ -8,17 +8,17 @@ use rpg_core::items::{
 };
 use rpg_core::model_schema::DungeonPropPlacement;
 use rpg_core::magic::{
-    compute_backlash, compute_spell_damage, compute_spell_damage_at_distance,
+    compute_school_backlash, compute_spell_damage, compute_spell_damage_at_distance,
     compute_spell_tiles_scaled, distance_attenuation_multipliers,
 };
 use rpg_core::{
     can_backstab_target, cha_buy_pct, cha_sell_pct, compute_buy_price,
     compute_enemy_hearing_range, compute_enemy_vision_cone_with_props, compute_sell_price,
-    merchant_catalog_items, preview_action, state_hash, AbilityAllocation, AccessoryKind,
-    ActionPreview, AlertState, ContentRegistry, DeathInfo, DerivedAbilityStats, DialogueEffect,
-    Disposition, DoorState, GameEvent, GameState, InitiativeEntry, PaperdollSlot, PlayerAction,
-    PlaythroughTelemetry, QuestObjective, QuestStatus, SiteKind, SkillKind, VictorySummary,
-    ZoneId, ZonePortal, VILLAGE_HEALER_BASE_COST,
+    merchant_catalog_items, preview_action, state_hash, AccessoryKind, ActionPreview, AlertState,
+    CharacterCreationSpec, ContentRegistry, DeathInfo, DialogueEffect, Disposition, DoorState,
+    GameEvent, GameState, InitiativeEntry, PaperdollSlot, PlayerAction, PlaythroughTelemetry,
+    QuestObjective, QuestStatus, SiteKind, SkillKind, VictorySummary, ZoneId, ZonePortal,
+    VILLAGE_HEALER_BASE_COST,
 };
 use serde::Serialize;
 
@@ -401,6 +401,9 @@ pub struct SpellTierView {
     pub damage: i32,
     pub hazard_duration_ticks: u64,
     pub hazard_intensity: u8,
+    pub push_tiles: u32,
+    pub flame_sweep_range: u32,
+    pub can_smash_locked_doors: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -408,9 +411,16 @@ pub struct SpellView {
     pub id: String,
     pub name: String,
     pub short_label: String,
+    pub radial_label: String,
+    pub directional_label: String,
     pub description: String,
     pub school_id: String,
     pub shape: String,
+    pub kinetic: bool,
+    pub skill_label: String,
+    pub effective_skill: u32,
+    pub safe_tier: u8,
+    pub max_reach: u32,
     pub color_hex: String,
     pub glow_color_hex: String,
     pub open_ticks: u32,
@@ -428,6 +438,12 @@ pub struct ChannelingView {
     pub spell_id: String,
     pub spell_name: String,
     pub school_id: String,
+    pub radial_label: String,
+    pub directional_label: String,
+    pub kinetic: bool,
+    pub skill_label: String,
+    pub effective_skill: u32,
+    pub backlash_ignite_feet: bool,
     pub tier: u8,
     pub max_tier: u8,
     pub safe_tier: u8,
@@ -448,6 +464,7 @@ pub struct ChannelingView {
     pub next_tier_damage: i32,
     pub next_backlash_damage: i32,
     pub next_backlash_stamina: i32,
+    pub next_backlash_stagger_ticks: u64,
     pub next_is_rupture: bool,
     pub color_hex: String,
     pub glow_color_hex: String,
@@ -467,17 +484,53 @@ pub struct TileHazardView {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct StartingArchetypeView {
+pub struct SkillMetaView {
+    pub id: String,
+    pub label: String,
+    pub short_label: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StartingKitView {
     pub id: String,
     pub name: String,
     pub short_label: String,
     pub summary: String,
-    pub use_level1_defaults: bool,
-    pub allow_starter_weapons: bool,
-    pub max_hp: i32,
-    pub max_stamina: i32,
-    pub known_spells: Vec<String>,
-    pub skills: BTreeMap<String, u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MagicSchoolView {
+    pub id: String,
+    pub name: String,
+    pub short_label: String,
+    pub skill_id: String,
+    pub color_hex: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CharacterPresetView {
+    pub id: String,
+    pub name: String,
+    pub short_label: String,
+    pub summary: String,
+    pub level: u32,
+    pub spec: CharacterCreationSpec,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CharacterCreationConfigView {
+    pub starting_level: u32,
+    pub max_starting_level: u32,
+    pub starting_skill: u32,
+    pub max_skill: u32,
+    pub skill_ups_per_level: u32,
+    pub default_preset_id: String,
+    pub default_kit_id: String,
+    pub default_spec: CharacterCreationSpec,
+    pub skills: Vec<SkillMetaView>,
+    pub kits: Vec<StartingKitView>,
+    pub magic_schools: Vec<MagicSchoolView>,
+    pub presets: Vec<CharacterPresetView>,
 }
 
 #[derive(Serialize)]
@@ -520,14 +573,10 @@ pub struct GameView {
     pub region_name: String,
     pub can_rest: bool,
     pub archetype_id: String,
-    pub ability_allocation: Option<AbilityAllocation>,
+    pub character_spec: Option<CharacterCreationSpec>,
     pub starting_weapons: Vec<String>,
     pub starter_weapons: Vec<StarterWeaponView>,
-    pub ability_budget: u32,
-    pub ability_min: u32,
-    pub ability_max: u32,
-    pub default_ability_allocation: AbilityAllocation,
-    pub derived_stats: Option<DerivedAbilityStats>,
+    pub character_creation: CharacterCreationConfigView,
     pub player_level: u32,
     pub player_skill_ups_toward_level: u32,
     pub player_skill_ups_per_level: u32,
@@ -537,7 +586,6 @@ pub struct GameView {
     pub telemetry: PlaythroughTelemetry,
     pub victory: Option<VictorySummary>,
     pub archetypes: Vec<ArchetypeView>,
-    pub starting_archetypes: Vec<StartingArchetypeView>,
     pub needs_character_select: bool,
     pub block_preview: Option<ActionPreview>,
     pub known_spells: Vec<SpellView>,
@@ -547,6 +595,7 @@ pub struct GameView {
     pub safe_containment_tier: u8,
     pub max_spell_reach: u32,
     pub effective_arcane_skill: u32,
+    pub effective_force_skill: u32,
     pub arcane_interference: f32,
     pub tile_hazards: Vec<TileHazardView>,
 }
@@ -1759,6 +1808,10 @@ pub fn build_game_view(
         .player()
         .map(|p| p.effective_arcane_skill(reg))
         .unwrap_or(0);
+    let effective_force_skill = state
+        .player()
+        .map(|p| p.effective_magic_skill(SkillKind::Force, reg))
+        .unwrap_or(0);
     let arcane_interference = state
         .player()
         .map(|p| p.equipment.arcane_interference(reg))
@@ -1772,6 +1825,10 @@ pub fn build_game_view(
                 .filter_map(|sid| {
                     let sp = reg.magic.spell(sid)?;
                     let sc = reg.magic.school(&sp.school_id);
+                    let sk = sc.map(|s| s.skill).unwrap_or(SkillKind::Arcane);
+                    let eff_sk = p.effective_magic_skill(sk, reg);
+                    let sp_safe_tier = p.safe_containment_tier_for_skill(sk, 0, false, reg);
+                    let sp_max_reach = p.max_spell_reach_for_skill(sk, reg);
                     let color_hex = sc
                         .map(|s| s.color_hex.clone())
                         .unwrap_or_else(|| "#ff6b2b".to_string());
@@ -1786,18 +1843,36 @@ pub fn build_game_view(
                             tier: td.tier,
                             range: td.range,
                             radius: td.radius,
-                            damage: compute_spell_damage(td, effective_arcane_skill),
+                            damage: compute_spell_damage(td, eff_sk),
                             hazard_duration_ticks: td.hazard_duration_ticks,
                             hazard_intensity: td.hazard_intensity,
+                            push_tiles: td.push_tiles,
+                            flame_sweep_range: td.flame_sweep_range,
+                            can_smash_locked_doors: td.can_smash_locked_doors,
                         })
                         .collect();
                     Some(SpellView {
                         id: sp.id.clone(),
                         name: sp.name.clone(),
                         short_label: sp.short_label.clone(),
+                        radial_label: if sp.radial_label.is_empty() {
+                            sp.name.to_uppercase()
+                        } else {
+                            sp.radial_label.clone()
+                        },
+                        directional_label: if sp.directional_label.is_empty() {
+                            sp.name.to_uppercase()
+                        } else {
+                            sp.directional_label.clone()
+                        },
                         description: sp.description.clone(),
                         school_id: sp.school_id.clone(),
                         shape: format!("{:?}", sp.shape),
+                        kinetic: sp.kinetic,
+                        skill_label: sk.label().to_string(),
+                        effective_skill: eff_sk,
+                        safe_tier: sp_safe_tier,
+                        max_reach: sp_max_reach,
                         color_hex,
                         glow_color_hex,
                         open_ticks: sp.open_ticks,
@@ -1819,18 +1894,21 @@ pub fn build_game_view(
         let sp = reg.magic.spell(&ch.spell_id)?;
         let td = sp.tier_def(ch.tier)?;
         let sc = reg.magic.school(&sp.school_id);
+        let sk = sc.map(|s| s.skill).unwrap_or(SkillKind::Arcane);
+        let eff_sk = p.effective_magic_skill(sk, reg);
+        let base_sp_safe = p.safe_containment_tier_for_skill(sk, 0, false, reg);
         let max_tier = sp.max_tier().min(reg.magic.containment.max_tier);
         let origin_dist = p
             .footprint
             .edge_distance(rpg_core::grid::Footprint::new(ch.target_x, ch.target_y, 1, 1));
         let is_directional = ch.has_directional_force();
         let shaping_strain = p.shaping_strain_for(origin_dist, is_directional, reg);
-        let shaped_safe_tier = p.safe_containment_tier_for(origin_dist, is_directional, reg);
-        let min_breakthrough_tier = p.min_breakthrough_tier_for(origin_dist, max_tier, reg);
+        let shaped_safe_tier = p.safe_containment_tier_for_skill(sk, origin_dist, is_directional, reg);
+        let min_breakthrough_tier = p.min_breakthrough_tier_for_skill(sk, origin_dist, max_tier, reg);
         let is_unformed = ch.tier < min_breakthrough_tier;
         let (_, spread_mult) = distance_attenuation_multipliers(
             origin_dist,
-            effective_arcane_skill,
+            eff_sk,
             &reg.magic.attenuation,
         );
         let blast_tiles = compute_spell_tiles_scaled(
@@ -1869,7 +1947,7 @@ pub fn build_game_view(
         } else {
             compute_spell_damage_at_distance(
                 td,
-                effective_arcane_skill,
+                eff_sk,
                 origin_dist,
                 &reg.magic.attenuation,
             )
@@ -1881,30 +1959,49 @@ pub fn build_game_view(
                 } else {
                     compute_spell_damage_at_distance(
                         ntd,
-                        effective_arcane_skill,
+                        eff_sk,
                         origin_dist,
                         &reg.magic.attenuation,
                     )
                 }
             })
             .unwrap_or(current_damage);
-        let (next_backlash_damage, next_backlash_stamina) = if next_is_rupture {
-            (
-                ((current_damage as f32) * reg.magic.containment.rupture_detonation_self_mult)
-                    .round() as i32,
-                0,
-            )
-        } else {
-            compute_backlash(next_tier, shaped_safe_tier, &reg.magic.containment)
-        };
+        let (next_backlash_damage, next_backlash_stamina, next_backlash_stagger_ticks) =
+            if next_is_rupture {
+                let rup_dmg = if sc.is_some_and(|s| s.detonation_is_kinetic) || sp.kinetic {
+                    ((current_damage as f32) * reg.magic.containment.rupture_detonation_self_mult)
+                        .round()
+                        .max((8 + (ch.tier as i32) * 5) as f32) as i32
+                } else {
+                    ((current_damage as f32) * reg.magic.containment.rupture_detonation_self_mult)
+                        .round() as i32
+                };
+                (rup_dmg, 0, if sp.kinetic { 90 } else { 0 })
+            } else {
+                compute_school_backlash(next_tier, shaped_safe_tier, sc, &reg.magic.containment)
+            };
         Some(ChannelingView {
             spell_id: sp.id.clone(),
             spell_name: sp.name.clone(),
             school_id: sp.school_id.clone(),
+            radial_label: if sp.radial_label.is_empty() {
+                sp.name.to_uppercase()
+            } else {
+                sp.radial_label.clone()
+            },
+            directional_label: if sp.directional_label.is_empty() {
+                sp.name.to_uppercase()
+            } else {
+                sp.directional_label.clone()
+            },
+            kinetic: sp.kinetic,
+            skill_label: sk.label().to_string(),
+            effective_skill: eff_sk,
+            backlash_ignite_feet: sc.is_none_or(|s| s.backlash_ignite_feet),
             tier: ch.tier,
             max_tier,
             safe_tier: shaped_safe_tier,
-            base_safe_tier: safe_containment_tier,
+            base_safe_tier: base_sp_safe,
             overchanneling: ch.tier > shaped_safe_tier,
             target_x: ch.target_x,
             target_y: ch.target_y,
@@ -1921,6 +2018,7 @@ pub fn build_game_view(
             next_tier_damage,
             next_backlash_damage,
             next_backlash_stamina,
+            next_backlash_stagger_ticks,
             next_is_rupture,
             color_hex: sc
                 .map(|s| s.color_hex.clone())
@@ -1965,45 +2063,81 @@ pub fn build_game_view(
         }
     }
 
-    let starting_archetypes: Vec<StartingArchetypeView> = reg
-        .magic
-        .starting_archetypes
-        .iter()
-        .map(|a| {
-            let mut skills = BTreeMap::new();
-            for sk in SkillKind::ALL {
-                let lvl = if a.use_level1_defaults {
-                    reg.progression.starting_skill
-                } else {
-                    a.skills
-                        .get(&sk)
-                        .copied()
-                        .unwrap_or(reg.progression.starting_skill)
+    let character_creation = {
+        let p = &reg.progression;
+        let skills: Vec<SkillMetaView> = SkillKind::ALL
+            .iter()
+            .map(|&sk| {
+                let short_label = match sk {
+                    SkillKind::Stealth => "STL",
+                    SkillKind::Ranged => "RNG",
+                    SkillKind::Melee => "MEL",
+                    SkillKind::BlockArmour => "BLK",
+                    SkillKind::Dodge => "DDG",
+                    SkillKind::Persuasion => "PRS",
+                    SkillKind::Arcane => "ARC",
+                    SkillKind::Force => "FRC",
                 };
-                skills.insert(format!("{sk:?}"), lvl);
-            }
-            StartingArchetypeView {
-                id: a.id.clone(),
-                name: a.name.clone(),
-                short_label: a.short_label.clone(),
-                summary: a.summary.clone(),
-                use_level1_defaults: a.use_level1_defaults,
-                allow_starter_weapons: a.allow_starter_weapons,
-                max_hp: if a.use_level1_defaults {
-                    reg.progression.starting_max_hp
-                } else {
-                    a.max_hp.unwrap_or(reg.progression.starting_max_hp)
-                },
-                max_stamina: if a.use_level1_defaults {
-                    reg.progression.starting_max_stamina
-                } else {
-                    a.max_stamina.unwrap_or(reg.progression.starting_max_stamina)
-                },
-                known_spells: a.known_spells.clone(),
-                skills,
-            }
-        })
-        .collect();
+                SkillMetaView {
+                    id: format!("{sk:?}"),
+                    label: sk.label().to_string(),
+                    short_label: short_label.to_string(),
+                }
+            })
+            .collect();
+        let kits: Vec<StartingKitView> = p
+            .starting_kits
+            .iter()
+            .map(|k| StartingKitView {
+                id: k.id.clone(),
+                name: k.name.clone(),
+                short_label: k.short_label.clone(),
+                summary: k.summary.clone(),
+            })
+            .collect();
+        let magic_schools: Vec<MagicSchoolView> = reg
+            .magic
+            .schools
+            .iter()
+            .map(|s| MagicSchoolView {
+                id: s.id.clone(),
+                name: s.name.clone(),
+                short_label: s.id.to_ascii_uppercase(),
+                skill_id: format!("{:?}", s.skill),
+                color_hex: s.color_hex.clone(),
+            })
+            .collect();
+        let presets: Vec<CharacterPresetView> = p
+            .character_presets
+            .iter()
+            .filter_map(|pr| {
+                let spec = CharacterCreationSpec::from_preset(&pr.id, reg).ok()?;
+                let (level, _) = spec.derived_level_and_progress(reg);
+                Some(CharacterPresetView {
+                    id: pr.id.clone(),
+                    name: pr.name.clone(),
+                    short_label: pr.short_label.clone(),
+                    summary: pr.summary.clone(),
+                    level,
+                    spec,
+                })
+            })
+            .collect();
+        CharacterCreationConfigView {
+            starting_level: p.starting_level,
+            max_starting_level: p.max_starting_level,
+            starting_skill: p.starting_skill,
+            max_skill: p.max_skill,
+            skill_ups_per_level: p.skill_ups_per_level,
+            default_preset_id: p.default_preset_id.clone(),
+            default_kit_id: p.default_kit_id.clone(),
+            default_spec: CharacterCreationSpec::level1_default(reg),
+            skills,
+            kits,
+            magic_schools,
+            presets,
+        }
+    };
 
     GameView {
         seed: state.seed,
@@ -2044,11 +2178,10 @@ pub fn build_game_view(
         region_name: state.region.region_name.clone(),
         can_rest: state.can_player_rest(),
         archetype_id: state.archetype_id.clone(),
-        ability_allocation: state.ability_allocation,
+        character_spec: state.character_spec.clone(),
         starting_weapons: state.starting_weapons.clone(),
         starter_weapons: reg
-            .dungeon
-            .ability_allocation
+            .progression
             .starter_weapons
             .iter()
             .filter_map(|wid| {
@@ -2088,27 +2221,7 @@ pub fn build_game_view(
                 })
             })
             .collect(),
-        ability_budget: reg.dungeon.ability_allocation.budget,
-        ability_min: reg.dungeon.ability_allocation.min_per_ability,
-        ability_max: reg.dungeon.ability_allocation.max_per_ability,
-        default_ability_allocation: AbilityAllocation::new(
-            reg.dungeon.ability_allocation.default_strength,
-            reg.dungeon.ability_allocation.default_charisma,
-            reg.dungeon.ability_allocation.default_stealth,
-        ),
-        derived_stats: state.ability_allocation.map(|a| {
-            let mut stats = a.derived_stats();
-            if let Some(p) = state.player() {
-                stats.max_hp = p.max_hp;
-                stats.max_stamina = p.max_stamina;
-                stats.combat_skill = p.skill_value(SkillKind::Melee, reg);
-                stats.might_skill = p.skill_value(SkillKind::BlockArmour, reg);
-                stats.stealth_skill = p.skill_value(SkillKind::Stealth, reg);
-                stats.persuasion_skill = p.skill_value(SkillKind::Persuasion, reg);
-                stats.perception_skill = p.perception_skill;
-            }
-            stats
-        }),
+        character_creation,
         player_level: state.player().map(|p| p.character_level).unwrap_or(1),
         player_skill_ups_toward_level: state
             .player()
@@ -2170,7 +2283,6 @@ pub fn build_game_view(
                 persuasion_skill: c.persuasion_skill,
             })
             .collect(),
-        starting_archetypes,
         needs_character_select: false,
         block_preview,
         known_spells,
@@ -2180,6 +2292,7 @@ pub fn build_game_view(
         safe_containment_tier,
         max_spell_reach,
         effective_arcane_skill,
+        effective_force_skill,
         arcane_interference,
         tile_hazards,
     }
@@ -2202,7 +2315,7 @@ mod tests {
     #[test]
     fn test_pacified_npc_keeps_can_parley_until_gate_node_consumed() {
         let reg = load_reg();
-        let mut state = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+        let mut state = GameState::new_dungeon(42, Some("diplomat"), &reg).unwrap();
         let cap_idx = state
             .actors
             .iter()
@@ -2246,7 +2359,7 @@ mod tests {
     #[test]
     fn test_spotted_strips_shadow_bonus_in_view() {
         let reg = load_reg();
-        let mut state = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
+        let mut state = GameState::new_dungeon(42, Some("thief"), &reg).unwrap();
         // Put thief on shadow tile inside Watchpost west shadowed lane [16, 35, 6, 9]
         state.actors[0].footprint = Footprint::new(17, 37, 2, 2);
         let view_hidden = build_game_view(&state, &reg, Vec::new());
@@ -2278,16 +2391,13 @@ mod tests {
     #[test]
     fn test_game_view_cha_pricing_matches_buy_sell_1_to_1() {
         let reg = load_reg();
-        for (cha, exp_buy_pct, exp_sell_pct, exp_healer) in [
-            (0u32, 100u32, 40u32, 20u32),
-            (10u32, 75u32, 65u32, 15u32),
+        for (persuasion, exp_buy_pct, exp_sell_pct, exp_healer) in [
+            (2u32, 100u32, 40u32, 20u32),
+            (92u32, 75u32, 65u32, 15u32),
         ] {
-            let mut state = GameState::new_village_with_allocation(
-                42,
-                AbilityAllocation::new(10 - cha, cha, 0),
-                &reg,
-            )
-            .unwrap();
+            let mut spec = CharacterCreationSpec::level1_default(&reg);
+            spec.skills.insert(SkillKind::Persuasion, persuasion);
+            let mut state = GameState::new_village_with_character(42, &spec, &reg).unwrap();
             let shop_fp = state
                 .actors
                 .iter()
@@ -2376,12 +2486,9 @@ mod tests {
     #[test]
     fn test_derived_stats_skill_at_least_and_scoped_can_parley() {
         let reg = load_reg();
-        let mut state = GameState::new_village_with_allocation(
-            42,
-            AbilityAllocation::new(0, 10, 0),
-            &reg,
-        )
-        .unwrap();
+        let mut spec = CharacterCreationSpec::from_preset("diplomat", &reg).unwrap();
+        spec.skills.insert(SkillKind::Persuasion, 92);
+        let mut state = GameState::new_village_with_character(42, &spec, &reg).unwrap();
         // Unequip any starter persuasion accessory so we can verify both raw base (92) and equipped (+bonus)
         let starter_persuasion_ids: Vec<u64> = state
             .player()
@@ -2402,10 +2509,11 @@ mod tests {
 
         let view_before = build_game_view(&state, &reg, Vec::new());
         let base_persuasion = view_before
-            .derived_stats
-            .as_ref()
+            .player_skills
+            .iter()
+            .find(|s| s.id == "Persuasion")
             .unwrap()
-            .persuasion_skill;
+            .effective_level;
         assert_eq!(base_persuasion, 92);
 
         // Buy and equip a persuasion accessory from Greta's shop -> derived_stats must increase by +acc_bonus
@@ -2461,14 +2569,15 @@ mod tests {
         );
         let view_after = build_game_view(&state, &reg, Vec::new());
         let boosted_persuasion = view_after
-            .derived_stats
-            .as_ref()
+            .player_skills
+            .iter()
+            .find(|s| s.id == "Persuasion")
             .unwrap()
-            .persuasion_skill;
+            .effective_level;
         assert_eq!(
             boosted_persuasion,
             base_persuasion + acc_bonus,
-            "derived_stats.persuasion_skill must include equipped persuasion accessory bonus (+{acc_bonus})"
+            "player_skills persuasion effective must include equipped persuasion accessory bonus (+{acc_bonus})"
         );
 
         // Talk to Reeve Aldric -> SkillAtLeast choices expose skill_check_label & will_succeed
@@ -2509,7 +2618,7 @@ mod tests {
         assert_eq!(max_bounty.will_succeed, Some(true));
 
         // Scoped can_parley in Dungeon: alerting Skirmisher must not strip can_parley from Unaware Varek
-        let mut ds = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+        let mut ds = GameState::new_dungeon(42, Some("diplomat"), &reg).unwrap();
         let sk_idx = ds.actors.iter().position(|a| a.role == "skirmisher").unwrap();
         ds.actors[sk_idx].alert_state = AlertState::Alerted;
 
@@ -2561,7 +2670,7 @@ mod tests {
     #[test]
     fn test_game_view_fow_filtering_and_shadow_tiles_parity() {
         let reg = load_reg();
-        let mut state = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
+        let mut state = GameState::new_dungeon(42, Some("thief"), &reg).unwrap();
         let view = build_game_view(&state, &reg, Vec::new());
 
         // 1. FOW filtering: unseen actors and distant ground items (e.g. Ironcrown Seal) must not leak
@@ -2643,9 +2752,10 @@ mod tests {
     #[test]
     fn test_village_view_invariants_and_all_doors_present() {
         let reg = load_reg();
-        for cha in [0u32, 3u32, 10u32] {
-            let alloc = AbilityAllocation::new(10 - cha, cha, 0);
-            let mut state = GameState::new_village_with_allocation(42, alloc, &reg).unwrap();
+        for pers in [2u32, 30u32, 92u32] {
+            let mut spec = CharacterCreationSpec::level1_default(&reg);
+            spec.skills.insert(SkillKind::Persuasion, pers);
+            let mut state = GameState::new_village_with_character(42, &spec, &reg).unwrap();
             rpg_core::assert_village_invariants(&state, &reg);
 
             // At spawn (before exploring behind the shop), GameView.doors must already expose
@@ -2730,9 +2840,10 @@ mod tests {
     fn test_village_view_parity_50_seeds() {
         let reg = load_reg();
         for seed in 1..=50u64 {
-            let cha = (seed % 11) as u32;
-            let alloc = AbilityAllocation::new(10 - cha, cha, 0);
-            let mut state = GameState::new_village_with_allocation(seed, alloc, &reg)
+            let pers = 2 + ((seed % 11) as u32) * 9;
+            let mut spec = CharacterCreationSpec::level1_default(&reg);
+            spec.skills.insert(SkillKind::Persuasion, pers);
+            let mut state = GameState::new_village_with_character(seed, &spec, &reg)
                 .unwrap_or_else(|e| panic!("seed={seed} village generation failed: {e}"));
             rpg_core::assert_village_invariants(&state, &reg);
 
@@ -2825,12 +2936,8 @@ mod tests {
     #[test]
     fn test_dungeon_view_invariants_and_explored_doors_consistent() {
         let reg = load_reg();
-        let mut state = GameState::new_dungeon_with_allocation(
-            42,
-            AbilityAllocation::new(4, 3, 3),
-            &reg,
-        )
-        .expect("generate Ironcrown Keep seed 42");
+        let mut state = GameState::new_dungeon(42, None, &reg)
+            .expect("generate Ironcrown Keep seed 42");
         rpg_core::assert_dungeon_invariants(&state);
         rpg_core::assert_dungeon_invariants_with_registry(&state, &reg);
 

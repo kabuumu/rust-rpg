@@ -1,12 +1,26 @@
 use std::path::Path;
 
-use rpg_core::actor::{AbilityAllocation, AlertState, Disposition};
+use rpg_core::actor::{AlertState, Disposition};
 use rpg_core::dungeon::GroundItem;
 use rpg_core::equipment::PaperdollSlot;
 use rpg_core::game::{emit_noise, step_action, GameEvent, GameState, PlayerAction};
 use rpg_core::grid::Footprint;
 use rpg_core::items::{ContentRegistry, ItemInstance, ItemKind};
 use rpg_core::preview::preview_action;
+
+
+fn spec_for_preset(
+    reg: &ContentRegistry,
+    preset: &str,
+    weapons: &[String],
+) -> rpg_core::CharacterCreationSpec {
+    let mut spec = rpg_core::CharacterCreationSpec::from_preset(preset, reg)
+        .unwrap_or_else(|_| rpg_core::CharacterCreationSpec::level1_default(reg));
+    if !weapons.is_empty() {
+        spec.starting_weapons = weapons.to_vec();
+    }
+    spec
+}
 
 fn load_reg() -> ContentRegistry {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -75,12 +89,7 @@ fn test_starting_weapons_deduplicated_against_stat_tier_grants() {
     let reg = load_reg();
 
     // STR 8 grants raven_warhammer via stat tier; choosing it in starting_weapons must NOT duplicate it.
-    let s_str = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(8, 1, 1),
-        &["raven_warhammer".to_string(), "battle_axe".to_string()],
-        &reg,
-    )
+    let s_str = GameState::new_dungeon_with_character(42, &spec_for_preset(&reg, "fighter", &["raven_warhammer".to_string(), "battle_axe".to_string()]), &reg)
     .expect("str dungeon");
     assert_eq!(
         count_weapon_id(&s_str, "raven_warhammer"),
@@ -90,12 +99,7 @@ fn test_starting_weapons_deduplicated_against_stat_tier_grants() {
     assert_eq!(count_weapon_id(&s_str, "battle_axe"), 1);
 
     // STL 7 grants hunting_bow via stat tier; choosing it in starting_weapons must NOT duplicate it.
-    let s_stl = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(1, 2, 7),
-        &["rondel_dagger".to_string(), "hunting_bow".to_string()],
-        &reg,
-    )
+    let s_stl = GameState::new_dungeon_with_character(42, &spec_for_preset(&reg, "thief", &["rondel_dagger".to_string(), "hunting_bow".to_string()]), &reg)
     .expect("stl dungeon");
     assert_eq!(
         count_weapon_id(&s_stl, "hunting_bow"),
@@ -108,12 +112,7 @@ fn test_starting_weapons_deduplicated_against_stat_tier_grants() {
 #[test]
 fn test_packed_inventory_2h_and_1h_shield_swap_and_priority_quest_pickup() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(8, 1, 1),
-        &["arming_sword".to_string(), "raven_warhammer".to_string()],
-        &reg,
-    )
+    let mut state = GameState::new_dungeon_with_character(42, &spec_for_preset(&reg, "fighter", &["arming_sword".to_string(), "raven_warhammer".to_string()]), &reg)
     .expect("dungeon");
 
     // Equip arming_sword (1H) + heater_shield (off-hand), and keep raven_warhammer (2H) in backpack.
@@ -342,7 +341,7 @@ fn test_packed_inventory_2h_and_1h_shield_swap_and_priority_quest_pickup() {
 #[test]
 fn test_scoped_pacification_and_sentry_again_never_leaves_speaker_hostile() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("diplomat"), &reg).unwrap();
     state.world_flags.insert("learned_watchword".into());
 
     // 1. Pacify Gatehouse Warden (Outer Bailey: ironcrown_bailey)
@@ -458,7 +457,7 @@ fn test_scoped_pacification_and_sentry_again_never_leaves_speaker_hostile() {
 #[test]
 fn test_dialogue_blocks_wait_and_closes_talkto_exploits() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("diplomat"), &reg).unwrap();
 
     // 1. Wait / Move / Rest blocked while active_dialogue is open (0 ticks elapse)
     let hermit_id = state
@@ -534,12 +533,7 @@ fn test_dialogue_blocks_wait_and_closes_talkto_exploits() {
 #[test]
 fn test_witness_requires_real_los_across_y18_wall() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(0, 0, 10),
-        &["rondel_dagger".to_string()],
-        &reg,
-    )
+    let mut state = GameState::new_dungeon_with_character(42, &spec_for_preset(&reg, "thief", &["rondel_dagger".to_string()]), &reg)
     .unwrap();
 
     // Solid baffle wall at y=18: [11, 18], [12, 18], [13, 18], [14, 18].
@@ -596,7 +590,7 @@ fn test_witness_requires_real_los_across_y18_wall() {
 #[test]
 fn test_lockpicking_disabled_while_spotted() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("thief"), &reg).unwrap();
 
     // Place thief adjacent to locked Door #2 (15, 38..39) in shadow while sentry is Alerted (SPOTTED)
     state.actors[0].footprint = Footprint::new(16, 38, 2, 2);
@@ -627,12 +621,7 @@ fn test_lockpicking_disabled_while_spotted() {
 #[test]
 fn test_varek_does_not_spin_from_proximity_hail_when_hidden_dagger_sneaks_behind_back() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(0, 0, 10),
-        &["rondel_dagger".to_string()],
-        &reg,
-    )
+    let mut state = GameState::new_dungeon_with_character(42, &spec_for_preset(&reg, "thief", &["rondel_dagger".to_string()]), &reg)
     .expect("dagger thief");
 
     let boss_idx = state
@@ -683,7 +672,7 @@ fn test_varek_does_not_spin_from_proximity_hail_when_hidden_dagger_sneaks_behind
 #[test]
 fn test_smashing_gate_provokes_warden_and_friendly_neutral_never_stuck_suspicious() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon(42, Some("alloc_10_0_0"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
 
     // 1. Loud noise near Friendly (Corvus) & Neutral (Gatehouse Warden) must NEVER turn them Suspicious
     let hermit_idx = state
@@ -742,12 +731,7 @@ fn test_smashing_gate_provokes_warden_and_friendly_neutral_never_stuck_suspiciou
 #[test]
 fn test_extinguished_brazier_clears_light_radius() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(1, 2, 7),
-        &["hunting_bow".to_string()],
-        &reg,
-    )
+    let mut state = GameState::new_dungeon_with_character(42, &spec_for_preset(&reg, "thief", &["hunting_bow".to_string()]), &reg)
     .expect("archer");
 
     // Equip hunting_bow
@@ -840,12 +824,7 @@ fn test_extinguished_brazier_clears_light_radius() {
 #[test]
 fn test_cleave_clips_around_solid_wall_corner() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(8, 1, 1),
-        &["battle_axe".to_string()],
-        &reg,
-    )
+    let mut state = GameState::new_dungeon_with_character(42, &spec_for_preset(&reg, "fighter", &["battle_axe".to_string()]), &reg)
     .expect("axe fighter");
 
     // Equip battle_axe (cleave weapon)
@@ -930,12 +909,7 @@ fn test_cleave_clips_around_solid_wall_corner() {
 #[test]
 fn test_preview_does_not_show_push_dest_on_blocked_knockback_hit() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(8, 1, 1),
-        &["raven_warhammer".to_string()],
-        &reg,
-    )
+    let mut state = GameState::new_dungeon_with_character(42, &spec_for_preset(&reg, "fighter", &["raven_warhammer".to_string()]), &reg)
     .expect("warhammer fighter");
 
     // Equip raven_warhammer (has knockback_tiles > 0)
@@ -1033,7 +1007,7 @@ fn test_preview_does_not_show_push_dest_on_blocked_knockback_hit() {
 #[test]
 fn test_rest_zero_hp_emits_explicit_info_message() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon(42, Some("alloc_10_0_0"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
     // Safe Antechamber behind sealed doors — no hostiles can interrupt rest
     state.actors[0].footprint = Footprint::new(28, 50, 2, 2);
     let max_hp = state.player().unwrap().max_hp;
@@ -1078,7 +1052,7 @@ fn test_rest_zero_hp_emits_explicit_info_message() {
 fn test_balanced_4_3_3_vs_brawler_loadout_tiers_and_varek_guard_crush() {
     let reg = load_reg();
     // 1. Balanced 4/3/3 starts in light padded armour (no free mail_hauberk / heater_shield)
-    let bal = GameState::new_dungeon_with_allocation(42, AbilityAllocation::new(4, 3, 3), &reg)
+    let bal = GameState::new_dungeon(42, Some("traveller"), &reg)
         .expect("4/3/3 dungeon");
     let p_bal = bal.player().unwrap();
     assert!(
@@ -1095,7 +1069,7 @@ fn test_balanced_4_3_3_vs_brawler_loadout_tiers_and_varek_guard_crush() {
     );
 
     // 2. Dedicated STR 6 brawler earns mail_hauberk + heater_shield
-    let brw = GameState::new_dungeon_with_allocation(42, AbilityAllocation::new(6, 2, 2), &reg)
+    let brw = GameState::new_dungeon(42, Some("fighter"), &reg)
         .expect("6/2/2 brawler");
     let p_brw = brw.player().unwrap();
     assert!(
@@ -1107,12 +1081,12 @@ fn test_balanced_4_3_3_vs_brawler_loadout_tiers_and_varek_guard_crush() {
             .equipment
             .armour
             .values()
-            .any(|i| i.def_id() == "mail_hauberk"),
-        "STR 6 brawler should start with mail_hauberk"
+            .any(|i| i.def_id() == "mail_hauberk" || i.def_id() == "steel_cuirass"),
+        "Fighter preset should start with heavy torso armour"
     );
 
     // 3. Blocking Warlord Varek's crushing greatclub triggers Guard Crush (22 stamina cost + note)
-    let mut s = GameState::new_dungeon_with_allocation(42, AbilityAllocation::new(6, 2, 2), &reg)
+    let mut s = GameState::new_dungeon(42, Some("fighter"), &reg)
         .expect("brawler vs varek");
     let boss_idx = s
         .actors
@@ -1164,12 +1138,7 @@ fn test_starting_weapons_prune_unrequested_stat_tier_weapons_and_ammo() {
 
     // STR 8 tier grants battle_axe + raven_warhammer; explicitly choosing ["arming_sword", "iron_spear"]
     // must NOT leave an unrequested raven_warhammer or battle_axe behind.
-    let s_str = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(8, 1, 1),
-        &["arming_sword".to_string(), "iron_spear".to_string()],
-        &reg,
-    )
+    let s_str = GameState::new_dungeon_with_character(42, &spec_for_preset(&reg, "fighter", &["arming_sword".to_string(), "iron_spear".to_string()]), &reg)
     .expect("str custom weapons");
     assert_eq!(count_weapon_id(&s_str, "arming_sword"), 1);
     assert_eq!(count_weapon_id(&s_str, "iron_spear"), 1);
@@ -1197,12 +1166,7 @@ fn test_starting_weapons_prune_unrequested_stat_tier_weapons_and_ammo() {
 
     // STL 7 tier grants rondel_dagger + hunting_bow + iron_arrows; explicitly choosing ["rondel_dagger"]
     // must NOT leave an unrequested hunting_bow or unused iron_arrows behind.
-    let s_stl = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(1, 2, 7),
-        &["rondel_dagger".to_string()],
-        &reg,
-    )
+    let s_stl = GameState::new_dungeon_with_character(42, &spec_for_preset(&reg, "thief", &["rondel_dagger".to_string()]), &reg)
     .expect("stl dagger only");
     assert_eq!(count_weapon_id(&s_stl, "rondel_dagger"), 1);
     assert_eq!(
@@ -1224,7 +1188,7 @@ fn test_starting_weapons_prune_unrequested_stat_tier_weapons_and_ammo() {
 #[test]
 fn test_full_pack_grid_pickup_and_ground_equip_never_block_ironcrown_seal() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon(42, Some("alloc_4_3_3"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("traveller"), &reg).unwrap();
     // Fill every single pack cell with 1x1 junk rings AND fill Focus slot so ground-equip displaces it
     while state.actors[0].inventory.find_first_fit(1, 1).is_some() {
         let jid = state.next_item_id;
@@ -1320,7 +1284,7 @@ fn test_full_pack_grid_pickup_and_ground_equip_never_block_ironcrown_seal() {
 #[test]
 fn test_cloister_and_tribute_factions_are_strictly_scoped() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("diplomat"), &reg).unwrap();
     state.world_flags.insert("learned_watchword".into());
 
     // Persuading Quartermaster Hark (Tribute Chamber: ironcrown_tribute) must NOT pacify Shadow Cloister guards!
@@ -1402,8 +1366,9 @@ fn test_cloister_and_tribute_factions_are_strictly_scoped() {
 fn test_village_to_keep_hooks_enable_cha3_early_parley_while_keeping_varek_high_dc() {
     let reg = load_reg();
     // CHA 3 (persuasion = 29): talk to Reeve Aldric + Sister Maren in Oakhaven Village
-    let mut state =
-        GameState::new_village_with_allocation(42, AbilityAllocation::new(4, 3, 3), &reg).unwrap();
+    let mut spec = rpg_core::CharacterCreationSpec::level1_default(&reg);
+    spec.skills.insert(rpg_core::SkillKind::Persuasion, 29);
+    let mut state = GameState::new_village_with_character(42, &spec, &reg).unwrap();
     let reeve_id = state
         .actors
         .iter()
@@ -1599,8 +1564,8 @@ fn test_village_crime_resolution_fine_return_bluff_and_ironcrown_isolation() {
     let reg = load_reg();
 
     // Helper: get caught stealing a front display item in Greta's Shop
-    let setup_caught_theft = |alloc: AbilityAllocation, gold: u32| -> (GameState, u64, u64, u64) {
-        let mut s = GameState::new_village_with_allocation(42, alloc, &reg).unwrap();
+    let setup_caught_theft = |preset: &str, gold: u32| -> (GameState, u64, u64, u64) {
+        let mut s = GameState::new_village_with_preset(42, Some(preset), &reg).unwrap();
         s.actors[0].gold = gold;
         let shop_id = s
             .actors
@@ -1674,7 +1639,7 @@ fn test_village_crime_resolution_fine_return_bluff_and_ironcrown_isolation() {
     // 1. Return stolen goods + pay 25g fine: restores peace, returns item to Greta's stock, reopens shop!
     {
         let (mut s, shop_id, watch_id, stolen_id) =
-            setup_caught_theft(AbilityAllocation::new(4, 3, 3), 60);
+            setup_caught_theft("traveller", 60);
         let total_items = count_all_items(&s)
             + s.actors
                 .iter()
@@ -1733,7 +1698,7 @@ fn test_village_crime_resolution_fine_return_bluff_and_ironcrown_isolation() {
     // 2. Charisma bluff (CHA 5 -> persuasion 47 >= 45): watch stands down, player keeps item, Greta stays closed
     {
         let (mut s, shop_id, watch_id, stolen_id) =
-            setup_caught_theft(AbilityAllocation::new(3, 5, 2), 10);
+            setup_caught_theft("diplomat", 10);
         step_action(
             &mut s,
             &reg,
@@ -1765,7 +1730,7 @@ fn test_village_crime_resolution_fine_return_bluff_and_ironcrown_isolation() {
 
     // 3. Refusing/fighting Bram stays strictly scoped to Oakhaven: Ironcrown Keep is NOT bloodstained!
     {
-        let (mut s, _, watch_id, _) = setup_caught_theft(AbilityAllocation::new(8, 1, 1), 0);
+        let (mut s, _, watch_id, _) = setup_caught_theft("fighter", 0);
         step_action(
             &mut s,
             &reg,

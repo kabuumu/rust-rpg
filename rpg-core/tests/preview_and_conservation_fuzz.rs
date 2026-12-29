@@ -5,7 +5,7 @@ use rand::Rng;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 
-use rpg_core::actor::AbilityAllocation;
+use rpg_core::actor::CharacterCreationSpec;
 use rpg_core::grid::{Footprint, ZoneId};
 use rpg_core::{
     assert_village_invariants, merchant_catalog_items, preview_action, state_hash, step_action,
@@ -296,10 +296,10 @@ fn preview_and_execute(
 #[test]
 fn deterministic_preview_conservation_and_round_trip_stress() {
     let reg = ContentRegistry::load_from_dir(&data_dir()).expect("data/*.toml loads");
-    let alloc = AbilityAllocation::new(4, 2, 4);
-    let weapons = vec!["raven_warhammer".to_string(), "arming_sword".to_string()];
+    let mut spec = CharacterCreationSpec::level1_default(&reg);
+    spec.starting_weapons = vec!["raven_warhammer".to_string(), "arming_sword".to_string()];
 
-    let mut state = GameState::new_village_with_loadout(42, alloc, &weapons, &reg).unwrap();
+    let mut state = GameState::new_village_with_character(42, &spec, &reg).unwrap();
     assert_village_invariants(&state, &reg);
 
     // Give generous gold so buys/sells/restitution can all be exercised freely
@@ -789,7 +789,7 @@ fn deterministic_preview_conservation_and_round_trip_stress() {
     // -------------------------------------------------------------------------
     // Phase D: Exact deterministic replay from fresh seed = 42 state
     // -------------------------------------------------------------------------
-    let mut replay = GameState::new_village_with_loadout(42, alloc, &weapons, &reg).unwrap();
+    let mut replay = GameState::new_village_with_character(42, &spec, &reg).unwrap();
     replay.actors[0].gold = initial_gold;
     for step in &recorded {
         match step {

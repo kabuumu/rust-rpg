@@ -5,8 +5,8 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rpg_core::{
-    is_footprint_in_shadow_with_props, state_hash, step_action, AbilityAllocation, AlertState,
-    ContentRegistry, DerivedAbilityStats, Disposition, GameEvent, GameState, PlayerAction, ZoneId,
+    is_footprint_in_shadow_with_props, state_hash, step_action, AlertState, CharacterCreationSpec,
+    ContentRegistry, Disposition, GameEvent, GameState, PlayerAction, ZoneId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -48,9 +48,8 @@ struct SessionStartRecord<'a> {
     git_dirty: Option<bool>,
     seed: u64,
     zone: &'static str,
-    ability_allocation: Option<AbilityAllocation>,
+    character_spec: Option<&'a CharacterCreationSpec>,
     starting_weapons: &'a [String],
-    derived_stats: Option<DerivedAbilityStats>,
     player_spawn: (i32, i32),
     goal_pos: [i32; 2],
     log_path: String,
@@ -238,9 +237,8 @@ impl SessionLogger {
             git_dirty: self.git_dirty,
             seed: state.seed,
             zone: z,
-            ability_allocation: state.ability_allocation,
+            character_spec: state.character_spec.as_ref(),
             starting_weapons: &state.starting_weapons,
-            derived_stats: state.ability_allocation.map(|a| a.derived_stats()),
             player_spawn: spawn,
             goal_pos: reg.dungeon.goal_pos,
             log_path: self.current_path.display().to_string(),
@@ -327,7 +325,7 @@ struct ReplaySessionStart {
     seed: u64,
     zone: String,
     #[serde(default)]
-    ability_allocation: Option<AbilityAllocation>,
+    character_spec: Option<CharacterCreationSpec>,
     #[serde(default)]
     starting_weapons: Vec<String>,
 }
@@ -357,35 +355,17 @@ fn build_state_from_start(
     reg: &ContentRegistry,
 ) -> Result<GameState, String> {
     let zone = parse_zone_str(&start.zone)?;
-    let default_alloc = || {
-        let c = &reg.dungeon.ability_allocation;
-        AbilityAllocation::new(c.default_strength, c.default_charisma, c.default_stealth)
-    };
+    if let Some(ref spec) = start.character_spec {
+        return GameState::new_with_character(zone, start.seed, spec, reg);
+    }
+    if !start.starting_weapons.is_empty() {
+        let mut spec = CharacterCreationSpec::level1_default(reg);
+        spec.starting_weapons = start.starting_weapons.clone();
+        return GameState::new_with_character(zone, start.seed, &spec, reg);
+    }
     match zone {
-        ZoneId::Village => {
-            if start.ability_allocation.is_some() || !start.starting_weapons.is_empty() {
-                GameState::new_village_with_loadout(
-                    start.seed,
-                    start.ability_allocation.unwrap_or_else(default_alloc),
-                    &start.starting_weapons,
-                    reg,
-                )
-            } else {
-                GameState::new_village(start.seed, reg)
-            }
-        }
-        ZoneId::Dungeon => {
-            if start.ability_allocation.is_some() || !start.starting_weapons.is_empty() {
-                GameState::new_dungeon_with_loadout(
-                    start.seed,
-                    start.ability_allocation.unwrap_or_else(default_alloc),
-                    &start.starting_weapons,
-                    reg,
-                )
-            } else {
-                GameState::new_dungeon(start.seed, None, reg)
-            }
-        }
+        ZoneId::Village => GameState::new_village(start.seed, reg),
+        ZoneId::Dungeon => GameState::new_dungeon(start.seed, None, reg),
         ZoneId::Keep => GameState::new_watchtower(start.seed, reg),
         ZoneId::Frontier => GameState::new_frontier(start.seed, reg),
         ZoneId::World => GameState::new_world(start.seed, reg),
@@ -634,12 +614,7 @@ mod tests {
     #[test]
     fn test_session_logger_writes_valid_jsonl_with_ai_events() {
         let reg = load_test_reg();
-        let mut state = GameState::new_dungeon_with_allocation(
-            42,
-            AbilityAllocation::new(4, 3, 3),
-            &reg,
-        )
-        .expect("create dungeon");
+        let mut state = GameState::new_dungeon(42, None, &reg).expect("create dungeon");
 
         let tmp_dir = std::env::temp_dir().join(format!(
             "openrpg_session_log_test_{}",
@@ -679,12 +654,11 @@ mod tests {
     #[test]
     fn test_session_log_replay_village_dungeon_round_trip() {
         let reg = load_test_reg();
-        let alloc = AbilityAllocation::new(3, 4, 3);
-        let starting_weapons = vec!["arming_sword".to_string(), "hunting_bow".to_string()];
+        let mut spec = CharacterCreationSpec::level1_default(&reg);
+        spec.starting_weapons = vec!["arming_sword".to_string(), "hunting_bow".to_string()];
 
-        let mut state =
-            GameState::new_village_with_loadout(42, alloc, &starting_weapons, &reg)
-                .expect("create village with custom loadout");
+        let mut state = GameState::new_village_with_character(42, &spec, &reg)
+            .expect("create village with custom loadout");
 
         let tmp_dir = std::env::temp_dir().join(format!(
             "openrpg_session_replay_test_{}",

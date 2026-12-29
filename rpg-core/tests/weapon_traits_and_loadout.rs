@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use rpg_core::grid::Footprint;
 use rpg_core::{
-    state_hash, step_action, AbilityAllocation, AlertState, ContentRegistry, Disposition,
+    state_hash, step_action, AlertState, CharacterCreationSpec, ContentRegistry, Disposition,
     GameEvent, GameState, PlayerAction,
 };
 
@@ -46,29 +46,21 @@ fn spawn_test_enemy(
 #[test]
 fn test_starting_weapons_selection_ammo_and_validation() {
     let reg = load_reg();
-    let alloc = AbilityAllocation::new(4, 3, 3);
+    let mut bad = CharacterCreationSpec::level1_default(&reg);
+    bad.starting_weapons = vec![
+        "rondel_dagger".into(),
+        "arming_sword".into(),
+        "iron_spear".into(),
+    ];
 
     // Reject >2 starting weapons
-    assert!(GameState::new_dungeon_with_loadout(
-        42,
-        alloc,
-        &[
-            "rondel_dagger".into(),
-            "arming_sword".into(),
-            "iron_spear".into()
-        ],
-        &reg
-    )
-    .is_err());
+    assert!(GameState::new_dungeon_with_character(42, &bad, &reg).is_err());
 
     // Valid: iron_spear equipped in main_hand, hunting_bow in inventory + arrows
-    let s1 = GameState::new_dungeon_with_loadout(
-        42,
-        alloc,
-        &["iron_spear".into(), "hunting_bow".into()],
-        &reg,
-    )
-    .expect("valid 2-weapon loadout");
+    let mut spec1 = CharacterCreationSpec::level1_default(&reg);
+    spec1.starting_weapons = vec!["iron_spear".into(), "hunting_bow".into()];
+    let s1 = GameState::new_dungeon_with_character(42, &spec1, &reg)
+        .expect("valid 2-weapon loadout");
     let p = s1.player().unwrap();
     assert_eq!(
         p.equipment.main_hand.as_ref().map(|i| i.def_id()),
@@ -90,21 +82,18 @@ fn test_starting_weapons_selection_ammo_and_validation() {
     );
 
     // state_hash distinguishes starting_weapons
-    let s2 = GameState::new_dungeon_with_loadout(42, alloc, &["battle_axe".into()], &reg)
-        .expect("axe loadout");
+    let mut spec2 = CharacterCreationSpec::level1_default(&reg);
+    spec2.starting_weapons = vec!["battle_axe".into()];
+    let s2 = GameState::new_dungeon_with_character(42, &spec2, &reg).expect("axe loadout");
     assert_ne!(state_hash(&s1), state_hash(&s2));
 }
 
 #[test]
 fn test_battle_axe_cleaves_adjacent_hostile() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(10, 0, 0),
-        &["battle_axe".into()],
-        &reg,
-    )
-    .unwrap();
+    let mut spec = CharacterCreationSpec::from_preset("fighter", &reg).unwrap();
+    spec.starting_weapons = vec!["battle_axe".into()];
+    let mut state = GameState::new_dungeon_with_character(42, &spec, &reg).unwrap();
     // Open courtyard spot inside Outer Bailey
     state.actors[0].footprint = Footprint::new(28, 60, 2, 2);
     let e1 = spawn_test_enemy(&mut state, &reg, "vermin", 28, 59);
@@ -134,13 +123,9 @@ fn test_battle_axe_cleaves_adjacent_hostile() {
 #[test]
 fn test_warhammer_push_and_wall_slam() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(10, 0, 0),
-        &["raven_warhammer".into()],
-        &reg,
-    )
-    .unwrap();
+    let mut spec = CharacterCreationSpec::from_preset("fighter", &reg).unwrap();
+    spec.starting_weapons = vec!["raven_warhammer".into()];
+    let mut state = GameState::new_dungeon_with_character(42, &spec, &reg).unwrap();
     // 1. Open space push (2x2 target pushed north from y=58 to y=57)
     state.actors[0].footprint = Footprint::new(28, 60, 2, 2);
     let e_open = spawn_test_enemy(&mut state, &reg, "dungeon_sentry", 28, 58);
@@ -162,13 +147,7 @@ fn test_warhammer_push_and_wall_slam() {
     assert_eq!(after_open.y, 57, "warhammer must push 2x2 target 1 tile north");
 
     // 2. Wall slam against southern wall of Outer Bailey (y=65 is baffle wall)
-    let mut state2 = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(10, 0, 0),
-        &["raven_warhammer".into()],
-        &reg,
-    )
-    .unwrap();
+    let mut state2 = GameState::new_dungeon_with_character(42, &spec, &reg).unwrap();
     state2.actors[0].footprint = Footprint::new(22, 61, 2, 2);
     let e_wall = spawn_test_enemy(&mut state2, &reg, "dungeon_sentry", 22, 63);
     let w_idx = state2.actors.iter().position(|a| a.id == e_wall).unwrap();
@@ -199,13 +178,9 @@ fn test_warhammer_push_and_wall_slam() {
 #[test]
 fn test_iron_spear_hits_at_distance_3() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(7, 0, 3),
-        &["iron_spear".into()],
-        &reg,
-    )
-    .unwrap();
+    let mut spec = CharacterCreationSpec::from_preset("fighter", &reg).unwrap();
+    spec.starting_weapons = vec!["iron_spear".into()];
+    let mut state = GameState::new_dungeon_with_character(42, &spec, &reg).unwrap();
     state.actors[0].footprint = Footprint::new(28, 62, 2, 2);
     // Chebyshev edge distance between (28,62,2,2) and (28,59,1,1): y edge 62 - 59 = 3
     let target = spawn_test_enemy(&mut state, &reg, "vermin", 28, 59);

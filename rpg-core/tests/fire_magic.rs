@@ -20,17 +20,18 @@ fn test_arcane_pyromancer_starting_archetype_and_zero_empty_room_xp() {
         .expect("arcane_pyromancer dungeon should build");
     assert_eq!(state.archetype_id, "arcane_pyromancer");
     let p = state.player().unwrap();
-    assert_eq!(p.base_max_hp, 68);
+    assert_eq!(p.base_max_hp, reg.progression.starting_max_hp);
     assert_eq!(p.base_skill_level(SkillKind::Arcane), 25);
     assert_eq!(p.base_skill_level(SkillKind::Melee), 10);
     assert_eq!(p.base_skill_level(SkillKind::BlockArmour), 8);
     assert!(p.equipment.main_hand.is_none(), "pyromancer starts without martial blade");
     assert!(p.equipment.off_hand.is_none(), "pyromancer starts without shield");
-    assert_eq!(p.known_spells, vec!["fire_rift".to_string()]);
+    assert!(p.known_spells.contains(&"fire_rift".to_string()));
+    assert!(p.known_spells.contains(&"force_pulse".to_string()));
     assert_eq!(p.safe_containment_tier(&reg), 2);
 
     // Village start also works with arcane_pyromancer
-    let vstate = GameState::new_village_with_archetype(42, Some("arcane_pyromancer"), &reg)
+    let vstate = GameState::new_village_with_preset(42, Some("arcane_pyromancer"), &reg)
         .expect("arcane_pyromancer village should build");
     assert_eq!(vstate.archetype_id, "arcane_pyromancer");
     assert_eq!(vstate.player().unwrap().base_skill_level(SkillKind::Arcane), 25);
@@ -524,7 +525,7 @@ fn test_fire_spread_props_locked_door_and_smoke_los() {
 #[test]
 fn test_village_fire_triggers_town_hostility() {
     let reg = load_reg();
-    let mut state = GameState::new_village_with_archetype(42, Some("arcane_pyromancer"), &reg).unwrap();
+    let mut state = GameState::new_village_with_preset(42, Some("arcane_pyromancer"), &reg).unwrap();
 
     let target_prop = state
         .props

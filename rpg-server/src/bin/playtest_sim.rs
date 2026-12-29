@@ -7,7 +7,7 @@ use rpg_core::actor::Actor;
 use rpg_core::grid::{DoorState, Footprint, TileKind, TileSurface};
 use rpg_core::items::DungeonRoomDef;
 use rpg_core::{
-    state_hash, step_action, AbilityAllocation, AlertState, ContentRegistry, Disposition,
+    state_hash, step_action, AlertState, CharacterCreationSpec, ContentRegistry, Disposition,
     GameEvent, GameState, PlayerAction,
 };
 use serde::Serialize;
@@ -45,9 +45,8 @@ impl Policy {
 
 #[derive(Debug, Serialize)]
 struct BuildInfo {
-    strength: u32,
-    charisma: u32,
-    stealth: u32,
+    preset_id: String,
+    level: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -882,13 +881,13 @@ fn choose_locked_door_action(
 }
 
 fn run_sim(
-    alloc: AbilityAllocation,
+    spec: &CharacterCreationSpec,
     policy: Policy,
     seed: u64,
     max_steps: u32,
     reg: &ContentRegistry,
 ) -> PlaytestReport {
-    let mut state = match GameState::new_dungeon_with_allocation(seed, alloc, reg) {
+    let mut state = match GameState::new_dungeon_with_character(seed, spec, reg) {
         Ok(s) => s,
         Err(err) => {
             eprintln!("Failed to initialize dungeon: {err}");
@@ -1150,9 +1149,8 @@ fn run_sim(
 
     PlaytestReport {
         build: BuildInfo {
-            strength: alloc.strength,
-            charisma: alloc.charisma,
-            stealth: alloc.stealth,
+            preset_id: spec.label_id(),
+            level: state.player().map(|p| p.character_level).unwrap_or(1),
         },
         policy: policy.as_str().to_string(),
         seed,
@@ -1610,9 +1608,7 @@ fn record_events(
 }
 
 fn main() {
-    let mut strength: Option<u32> = None;
-    let mut charisma: Option<u32> = None;
-    let mut stealth: Option<u32> = None;
+    let mut preset_arg: Option<String> = None;
     let mut policy_arg = "hybrid".to_string();
     let mut seed: u64 = 42;
     let mut max_steps: u32 = 1200;
@@ -1622,16 +1618,8 @@ fn main() {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--strength" => {
-                strength = args.get(i + 1).and_then(|v| v.parse().ok());
-                i += 1;
-            }
-            "--charisma" => {
-                charisma = args.get(i + 1).and_then(|v| v.parse().ok());
-                i += 1;
-            }
-            "--stealth" => {
-                stealth = args.get(i + 1).and_then(|v| v.parse().ok());
+            "--preset" => {
+                preset_arg = args.get(i + 1).cloned();
                 i += 1;
             }
             "--policy" => {
@@ -1664,7 +1652,7 @@ fn main() {
             }
             other => {
                 eprintln!("Unknown argument: {other}");
-                eprintln!("Usage: playtest_sim --strength N --charisma N --stealth N --policy <brawler|stealth|pacifist|hybrid> --seed N [--max-steps N] [--data-dir path]");
+                eprintln!("Usage: playtest_sim [--preset <id>] --policy <brawler|stealth|pacifist|hybrid> --seed N [--max-steps N] [--data-dir path]");
                 process::exit(1);
             }
         }
@@ -1680,17 +1668,22 @@ fn main() {
         eprintln!("Failed to load data from {}: {e}", data_dir.display());
         process::exit(1);
     });
-    let cfg = &reg.dungeon.ability_allocation;
-    let alloc = AbilityAllocation::new(
-        strength.unwrap_or(cfg.default_strength),
-        charisma.unwrap_or(cfg.default_charisma),
-        stealth.unwrap_or(cfg.default_stealth),
-    );
-    if let Err(err) = alloc.validate(cfg) {
-        eprintln!("{err}");
-        process::exit(1);
-    }
+    let spec = if let Some(pid) = preset_arg.as_deref() {
+        CharacterCreationSpec::from_preset(pid, &reg).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            process::exit(1);
+        })
+    } else {
+        let default_pid = match policy {
+            Policy::Brawler => "fighter",
+            Policy::Stealth => "thief",
+            Policy::Pacifist => "diplomat",
+            Policy::Hybrid => reg.progression.default_preset_id.as_str(),
+        };
+        CharacterCreationSpec::from_preset(default_pid, &reg)
+            .unwrap_or_else(|_| CharacterCreationSpec::level1_default(&reg))
+    };
 
-    let report = run_sim(alloc, policy, seed, max_steps, &reg);
+    let report = run_sim(&spec, policy, seed, max_steps, &reg);
     println!("{}", serde_json::to_string(&report).unwrap());
 }

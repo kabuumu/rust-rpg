@@ -3,9 +3,23 @@ use std::path::Path;
 use rpg_core::actor::TelegraphedAttack;
 use rpg_core::combat::compute_weapon_telegraph_tiles;
 use rpg_core::{
-    preview_action, step_action, AbilityAllocation, ContentRegistry, GameEvent, GameState,
+    preview_action, step_action, ContentRegistry, GameEvent, GameState,
     PlayerAction,
 };
+
+
+fn spec_for_build(
+    reg: &ContentRegistry,
+    preset: &str,
+    weapons: &[String],
+) -> rpg_core::CharacterCreationSpec {
+    let mut spec = rpg_core::CharacterCreationSpec::from_preset(preset, reg)
+        .unwrap_or_else(|_| rpg_core::CharacterCreationSpec::level1_default(reg));
+    if !weapons.is_empty() {
+        spec.starting_weapons = weapons.to_vec();
+    }
+    spec
+}
 
 fn load_reg() -> ContentRegistry {
     let dir = if Path::new("data").is_dir() {
@@ -19,7 +33,7 @@ fn load_reg() -> ContentRegistry {
 #[test]
 fn test_weapon_telegraph_shapes_are_distinct() {
     let reg = load_reg();
-    let state = GameState::new_dungeon_with_allocation(42, AbilityAllocation::new(4, 3, 3), &reg)
+    let state = GameState::new_dungeon(42, None, &reg)
         .expect("dungeon");
     let att = rpg_core::grid::Footprint::new(26, 28, 2, 2);
     let tgt = rpg_core::grid::Footprint::new(26, 26, 2, 2);
@@ -36,12 +50,7 @@ fn test_weapon_telegraph_shapes_are_distinct() {
 #[test]
 fn test_telegraph_graze_friendly_fire_and_fixed_block() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(10, 0, 0),
-        &["battle_axe".to_string()],
-        &reg,
-    )
+    let mut state = GameState::new_dungeon_with_character(42, &spec_for_build(&reg, "fighter", &["battle_axe".to_string()]), &reg)
     .expect("dungeon");
 
     // Place player in open Garrison Hall area and two enemies nearby
@@ -119,12 +128,7 @@ fn test_telegraph_graze_friendly_fire_and_fixed_block() {
 #[test]
 fn test_preview_matches_actual_for_attack_and_knockback() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(10, 0, 0),
-        &["raven_warhammer".to_string()],
-        &reg,
-    )
+    let mut state = GameState::new_dungeon_with_character(42, &spec_for_build(&reg, "fighter", &["raven_warhammer".to_string()]), &reg)
     .expect("dungeon");
 
     let p_idx = state.actors.iter().position(|a| a.is_player).unwrap();
@@ -156,7 +160,7 @@ fn test_preview_matches_actual_for_attack_and_knockback() {
 #[test]
 fn test_8way_melee_telegraph_always_overlaps_target_footprint() {
     let reg = load_reg();
-    let state = GameState::new_dungeon_with_allocation(42, AbilityAllocation::new(4, 3, 3), &reg)
+    let state = GameState::new_dungeon(42, None, &reg)
         .expect("dungeon");
     // Open center of Garrison Hall
     let att = rpg_core::grid::Footprint::new(26, 26, 2, 2);
@@ -180,12 +184,7 @@ fn test_8way_melee_telegraph_always_overlaps_target_footprint() {
 #[test]
 fn test_warhammer_cannot_stunlock_boss_varek() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(10, 0, 0),
-        &["raven_warhammer".to_string()],
-        &reg,
-    )
+    let mut state = GameState::new_dungeon_with_character(42, &spec_for_build(&reg, "fighter", &["raven_warhammer".to_string()]), &reg)
     .expect("dungeon");
 
     let p_idx = state.actors.iter().position(|a| a.is_player).unwrap();
@@ -216,12 +215,7 @@ fn test_warhammer_cannot_stunlock_boss_varek() {
 #[test]
 fn test_hostile_gatehouse_warden_engages_in_combat() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(4, 3, 3),
-        &["arming_sword".to_string()],
-        &reg,
-    )
+    let mut state = GameState::new_dungeon_with_character(42, &spec_for_build(&reg, "traveller", &["arming_sword".to_string()]), &reg)
     .expect("dungeon");
 
     let p_idx = state.actors.iter().position(|a| a.is_player).unwrap();
@@ -273,12 +267,7 @@ fn test_hostile_gatehouse_warden_engages_in_combat() {
 #[test]
 fn test_warlord_takes_cover_when_sniped_through_narrow_doorway() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(0, 0, 10),
-        &["hunting_bow".to_string()],
-        &reg,
-    )
+    let mut state = GameState::new_dungeon_with_character(42, &spec_for_build(&reg, "thief", &["hunting_bow".to_string()]), &reg)
     .expect("dungeon");
 
     // Unlock Door #5 (Iron Garrison Gate at y=19), place player at [28, 20], and open it
@@ -331,12 +320,7 @@ fn test_warlord_takes_cover_when_sniped_through_narrow_doorway() {
 #[test]
 fn test_parry_consumes_stamina_and_respects_cooldown() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(4, 3, 3),
-        &["rondel_dagger".to_string()],
-        &reg,
-    )
+    let mut state = GameState::new_dungeon_with_character(42, &spec_for_build(&reg, "traveller", &["rondel_dagger".to_string()]), &reg)
     .expect("dungeon");
 
     let p_idx = state.actors.iter().position(|a| a.is_player).unwrap();
@@ -382,19 +366,9 @@ fn test_parry_consumes_stamina_and_respects_cooldown() {
 fn test_strength_scales_melee_and_captain_axe_uses_arc_telegraph() {
     let reg = load_reg();
     // 1. High Strength deals strictly more melee damage than 0 Strength with same weapon
-    let mut s_low = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(0, 0, 10),
-        &["arming_sword".to_string()],
-        &reg,
-    )
+    let mut s_low = GameState::new_dungeon_with_character(42, &spec_for_build(&reg, "thief", &["arming_sword".to_string()]), &reg)
     .expect("low str");
-    let mut s_hi = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(10, 0, 0),
-        &["arming_sword".to_string()],
-        &reg,
-    )
+    let mut s_hi = GameState::new_dungeon_with_character(42, &spec_for_build(&reg, "fighter", &["arming_sword".to_string()]), &reg)
     .expect("hi str");
     let sword = reg.weapons.get("arming_sword").unwrap();
     let stance = reg.stances.get("balanced");
@@ -416,12 +390,7 @@ fn test_strength_scales_melee_and_captain_axe_uses_arc_telegraph() {
     );
 
     // 2. Ironcrown Captain (battle_axe) now initiates an `arc` tile-locked telegraph
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(4, 3, 3),
-        &["arming_sword".to_string()],
-        &reg,
-    )
+    let mut state = GameState::new_dungeon_with_character(42, &spec_for_build(&reg, "traveller", &["arming_sword".to_string()]), &reg)
     .expect("dungeon");
     let p_idx = state.actors.iter().position(|a| a.is_player).unwrap();
     let c_idx = state
@@ -453,12 +422,7 @@ fn test_strength_scales_melee_and_captain_axe_uses_arc_telegraph() {
 #[test]
 fn test_cleave_secondary_hit_kills_low_hp_enemy_and_never_heals() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(10, 0, 0),
-        &["battle_axe".to_string()],
-        &reg,
-    )
+    let mut state = GameState::new_dungeon_with_character(42, &spec_for_build(&reg, "fighter", &["battle_axe".to_string()]), &reg)
     .expect("dungeon");
 
     let p_idx = state.actors.iter().position(|a| a.is_player).unwrap();
@@ -496,7 +460,7 @@ fn test_cleave_secondary_hit_kills_low_hp_enemy_and_never_heals() {
 #[test]
 fn test_telegraph_cannot_project_or_hit_through_wall_or_closed_door() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_allocation(42, AbilityAllocation::new(4, 3, 3), &reg)
+    let mut state = GameState::new_dungeon(42, None, &reg)
         .expect("dungeon");
 
     // Erect a 1-tile wall separating (26,28) attacker from (26,25) target
@@ -554,12 +518,7 @@ fn test_telegraph_cannot_project_or_hit_through_wall_or_closed_door() {
 #[test]
 fn test_telegraph_wall_slam_staggers_player_and_parry_grants_counter_window() {
     let reg = load_reg();
-    let mut state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(10, 0, 0),
-        &["arming_sword".to_string()],
-        &reg,
-    )
+    let mut state = GameState::new_dungeon_with_character(42, &spec_for_build(&reg, "fighter", &["arming_sword".to_string()]), &reg)
     .expect("dungeon");
 
     // 1. Telegraph wall-slam on player must enforce full +90 tick stagger in timeline
@@ -603,12 +562,7 @@ fn test_telegraph_wall_slam_staggers_player_and_parry_grants_counter_window() {
     );
 
     // 2. Parrying a sword telegraph must immediately return control at exec_tick + 1
-    let mut parry_state = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(10, 0, 0),
-        &["arming_sword".to_string()],
-        &reg,
-    )
+    let mut parry_state = GameState::new_dungeon_with_character(42, &spec_for_build(&reg, "fighter", &["arming_sword".to_string()]), &reg)
     .expect("dungeon");
     let pi = parry_state.actors.iter().position(|a| a.is_player).unwrap();
     let ei = parry_state
@@ -686,7 +640,7 @@ fn test_ammo_stacking_is_atomic_and_respects_quest_tags() {
 #[test]
 fn test_state_hash_sensitive_to_facing_action_and_telegraph_metadata() {
     let reg = load_reg();
-    let s1 = GameState::new_dungeon_with_allocation(42, AbilityAllocation::new(4, 3, 3), &reg)
+    let s1 = GameState::new_dungeon(42, None, &reg)
         .expect("dungeon");
     let base = rpg_core::state_hash(&s1);
 
@@ -725,7 +679,7 @@ fn test_state_hash_sensitive_to_facing_action_and_telegraph_metadata() {
 fn test_vision_cone_matches_detection_for_noisy_armoured_player_in_shadow() {
     let reg = load_reg();
     // Heavy STR build wears noisy plate armour -> negative raw lit stealth
-    let state = GameState::new_dungeon_with_allocation(42, AbilityAllocation::new(10, 0, 0), &reg)
+    let state = GameState::new_dungeon(42, Some("fighter"), &reg)
         .expect("dungeon");
     let p = state.player().expect("player");
     let raw_lit = p.raw_stealth_lit(&reg);

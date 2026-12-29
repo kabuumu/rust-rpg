@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 
-use rpg_core::actor::{AbilityAllocation, Disposition};
+use rpg_core::actor::Disposition;
 use rpg_core::dialogue::QuestStatus;
 use rpg_core::fov::has_line_of_sight;
 use rpg_core::grid::{Footprint, TileKind, ZoneId};
@@ -162,7 +162,7 @@ fn test_50_seed_generation_invariants_diversity_and_retry_histogram() {
     for seed in 1..=50u64 {
         let mut next_a = 1u64;
         let mut next_i = 1u64;
-        let generated = generate_campaign_village(seed, &reg, None, &[], &mut next_a, &mut next_i)
+        let generated = generate_campaign_village(seed, &reg, None, &mut next_a, &mut next_i)
             .unwrap_or_else(|e| panic!("Seed {seed} failed to generate village: {e}"));
         assert!(
             generated.attempts_used >= 1 && generated.attempts_used <= reg.village_gen.max_attempts,
@@ -285,7 +285,6 @@ fn test_procedural_village_determinism_and_clean_retry_failure() {
         42,
         &impossible_reg,
         None,
-        &[],
         &mut next_a,
         &mut next_i,
     )
@@ -476,12 +475,8 @@ fn test_multi_seed_gameplay_smoke_round_trip_and_unseen_heist() {
         //         travel to Ironcrown Keep, return to Village, verify safe gate landing
         //         and full state preservation (inventory, gold, quests, doors, ground items).
         // =====================================================================
-        let mut state = GameState::new_village_with_allocation(
-            seed,
-            AbilityAllocation::new(4, 3, 3),
-            &reg,
-        )
-        .unwrap_or_else(|e| panic!("seed={seed} init failed: {e}"));
+        let mut state = GameState::new_village(seed, &reg)
+            .unwrap_or_else(|e| panic!("seed={seed} init failed: {e}"));
         assert_village_invariants(&state, &reg);
 
         let gate_portal_fp = state
@@ -625,12 +620,7 @@ fn test_multi_seed_gameplay_smoke_round_trip_and_unseen_heist() {
         // =====================================================================
         // Part B: Unseen stealth backroom lockpick & theft on the same seed
         // =====================================================================
-        let mut thief = GameState::new_village_with_allocation(
-            seed,
-            AbilityAllocation::new(0, 0, 10),
-            &reg,
-        )
-        .unwrap();
+        let mut thief = GameState::new_village_with_preset(seed, Some("thief"), &reg).unwrap();
         let shop_id = thief
             .actors
             .iter()

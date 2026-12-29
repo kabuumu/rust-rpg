@@ -237,13 +237,13 @@
       let shopStockPage = 0;
       let shopPackPage = 0;
       let toastBanner = null; // { text, variant, color, startMs, durationMs }
-      let draftZone = null; // "village" | "dungeon" | null
+      let draftZone = "village"; // "village" | "dungeon" | "world"
 
       function getCurrentBuildSpec() {
         if (!state) return null;
-        if (state.ability_allocation) return state.ability_allocation;
-        if (state.archetype_id && state.archetype_id !== "level_1" && state.archetype_id !== "blank_canvas") {
-          return state.archetype_id;
+        if (state.character_spec) return state.character_spec;
+        if (state.character_creation && state.character_creation.default_spec) {
+          return state.character_creation.default_spec;
         }
         return null;
       }
@@ -252,6 +252,8 @@
         if (!state) return null;
         if (state.run_origin === "Village") return "village";
         if (state.run_origin === "Dungeon" || state.zone_id === "Dungeon") return "dungeon";
+        if (state.run_origin === "World" || state.zone_id === "World") return "world";
+        if (state.run_origin === "Frontier" || state.zone_id === "Frontier") return "frontier";
         if (state.zone_id === "Keep") return "keep";
         return null;
       }
@@ -1106,16 +1108,37 @@
           case "ActorPacified":
             return `${ev.actor_name || "FOE"} STANDS DOWN PEACEFULLY.`;
           case "SpellOpened":
-            return `OPENED ${String(ev.spell_name || "FIRE RIFT").toUpperCase()} (TIER ${ev.tier || 1})${ev.overchanneling ? " — OVERCHANNELING!" : ""}`;
+            return `OPENED ${String(ev.spell_name || "RIFT").toUpperCase()} (TIER ${ev.tier || 1})${ev.overchanneling ? " — OVERCHANNELING!" : ""}`;
           case "SpellFed":
-            return `CHARGED ${String(ev.spell_name || "FIRE RIFT").toUpperCase()} TO TIER ${ev.tier || 1}${ev.backlash_damage > 0 ? ` (SELF-BURN -${ev.backlash_damage} HP)` : ""}`;
+            return `CHARGED ${String(ev.spell_name || "RIFT").toUpperCase()} TO TIER ${ev.tier || 1}${ev.backlash_damage > 0 ? ` (BACKLASH -${ev.backlash_damage} HP)` : ""}`;
           case "SpellReleased":
-            return `RELEASED ${String(ev.spell_name || "FIRE RIFT").toUpperCase()} (TIER ${ev.tier || 1}): ${ev.hits || 0} HIT, ${ev.total_damage || 0} DAMAGE`;
+            return `RELEASED ${String(ev.spell_name || "RIFT").toUpperCase()} (TIER ${ev.tier || 1}): ${ev.hits || 0} HIT, ${ev.total_damage || 0} DAMAGE`;
           case "SpellCanceled":
-            return `CLOSED ${String(ev.spell_name || "FIRE RIFT").toUpperCase()} SAFELY.`;
+            return `CLOSED ${String(ev.spell_name || "RIFT").toUpperCase()} SAFELY.`;
           case "SpellDetonated": {
             const why = ev.reason === "rupture" ? "MAX CHARGE RUPTURE" : "INTERRUPTED BY HIT";
-            return `RIFT EXPLODED (${why})! YOU TOOK -${ev.self_damage || 0} HP (${ev.hits || 0} NEARBY HIT)`;
+            return `RIFT DETONATED (${why})! YOU TOOK -${ev.self_damage || 0} HP (${ev.hits || 0} NEARBY HIT)`;
+          }
+          case "ForceActorPushed": {
+            const bits = [];
+            if (ev.wall_slam) bits.push(`WALL SLAM -${ev.wall_slam_damage || 0} HP`);
+            if (ev.collided_with_actor_id) bits.push(`COLLISION -${ev.collision_damage || 0} HP`);
+            if (ev.shoved_into_hazard) bits.push("SHOVED INTO FIRE");
+            if (ev.interrupted) bits.push("INTERRUPTED");
+            return bits.length > 0 ? `KINETIC IMPACT: ${bits.join(" · ")}` : "";
+          }
+          case "ForceWorldEffect": {
+            const bits = [];
+            if (Array.isArray(ev.swept_flame_tiles) && ev.swept_flame_tiles.length > 0) {
+              bits.push(`FLAME WAVE (${ev.swept_flame_tiles.length} TILES)`);
+            }
+            if (Array.isArray(ev.displaced_smoke_tiles) && ev.displaced_smoke_tiles.length > 0) {
+              bits.push(`SMOKE PUSHED (${ev.displaced_smoke_tiles.length} TILES)`);
+            }
+            if (Array.isArray(ev.affected_door_ids) && ev.affected_door_ids.length > 0) {
+              bits.push(`DOOR FORCED`);
+            }
+            return bits.length > 0 ? `FORCE WAVE: ${bits.join(" · ")}` : "";
           }
           case "HazardBurnTick":
             return `${String(ev.actor_name || "ACTOR").toUpperCase()} BURNS (-${ev.damage || 0} HP)`;
@@ -1547,10 +1570,7 @@
                   ? "SEAL CLAIMED UNSEEN"
                   : "VAULT CONQUERED");
             drawText(heading, 214, my + 10, UI_PAL.bone, "#07080c", "center");
-            const curAlloc = state.ability_allocation || null;
-            const buildTag = curAlloc
-              ? `STR ${curAlloc.strength} CHA ${curAlloc.charisma} STL ${curAlloc.stealth}`
-              : `LV ${state.player_level || 1} BLANK CANVAS`;
+            const buildTag = `LV ${state.player_level || 1} ${fitLabel(String(state.archetype_id || "CUSTOM").toUpperCase(), 14)}`;
             const sub = `${buildTag} \u00b7 ${fitLabel(v.goal_item_name || "", 18)}`;
             drawText(sub, 214, my + 20, UI_PAL.muted, "#07080c", "center");
             drawDivider(mx + 14, my + 31, mw - 28);
@@ -1582,13 +1602,13 @@
               variant: "active",
               bg: "#2d2618",
               color: UI_PAL.bone,
-              onClick: () => resetGame(state.seed, victoryRetryZone, getCurrentBuildSpec(), state.starting_weapons || null),
+              onClick: () => resetGame(state.seed, victoryRetryZone, getCurrentBuildSpec()),
             });
             drawButton("victory-new-build", mx + mw - 126, my + 132, 106, 19, "NEW BUILD", {
               variant: "iron",
-              onClick: () => openCharacterCreator(curAlloc, state.starting_weapons || null),
+              onClick: () => openCharacterCreator(getCurrentBuildSpec()),
             });
-            drawText("TRY A DIFFERENT ALLOCATION", 214, my + 160, UI_PAL.muted, "#07080c", "center");
+            drawText("TRY A DIFFERENT BUILD", 214, my + 160, UI_PAL.muted, "#07080c", "center");
           }
 
           // --- DEATH BANNER ---
@@ -1607,18 +1627,17 @@
             }
             drawText(cause, 214, dy + 26, UI_PAL.muted, "#07080c", "center");
             drawDivider(dx + 16, dy + 41, dw - 32);
-            const curAlloc = state.ability_allocation || null;
             const retryZone = getRetryZone();
             drawButton("restart", dx + 16, dy + 51, 98, 19, "RETRY", {
               active: true,
               variant: "alert",
               bg: "#381818",
               color: UI_PAL.bone,
-              onClick: () => resetGame(state.seed, retryZone, getCurrentBuildSpec(), state.starting_weapons || null),
+              onClick: () => resetGame(state.seed, retryZone, getCurrentBuildSpec()),
             });
             drawButton("death-new-build", dx + dw - 114, dy + 51, 98, 19, "NEW BUILD", {
               variant: "iron",
-              onClick: () => openCharacterCreator(curAlloc, state.starting_weapons || null),
+              onClick: () => openCharacterCreator(getCurrentBuildSpec()),
             });
           }
 
@@ -1844,6 +1863,19 @@
         ".#BRBWBRB#.",
         "..##BRB##..",
         "....###....",
+      ];
+      const GLYPH_SPELL_FORCE = [
+        "...#####...",
+        ".##BWWWB##.",
+        "#BR#...#RB#",
+        "#B.#BBB#.B#",
+        "#W.#BWB#.W#",
+        "#W.#WWW#.W#",
+        "#W.#BWB#.W#",
+        "#B.#BBB#.B#",
+        "#BR#...#RB#",
+        ".##BWWWB##.",
+        "...#####...",
       ];
       const GLYPH_SPELL_NOVA = [
         "...#####...",
@@ -3555,29 +3587,62 @@
           else if (relHov) hoveredSpellAction = "release";
           else if (canHov) hoveredSpellAction = "cancel";
 
-          const shapeName = ch.is_directional ? "FLAME CONE" : "FIRE BLAST";
+          const shapeName = ch.is_directional
+            ? (ch.directional_label || "DIRECTIONAL WAVE")
+            : (ch.radial_label || "RADIAL PULSE");
           const fmtSec = (ticks) => `${((ticks || 0) / 100).toFixed(2)}S`;
+          const summarizeKineticPreview = (prev) => {
+            if (!prev) return "";
+            const parts = [];
+            const tgts = Array.isArray(prev.spell_projected_targets) && prev.spell_projected_targets.length > 0
+              ? prev.spell_projected_targets
+              : (Array.isArray(prev.targets) ? prev.targets : []);
+            const pushed = tgts.filter((t) => t.push_dest).length;
+            const slams = tgts.filter((t) => t.wall_slam).length;
+            const colls = tgts.filter((t) => t.actor_collision).length;
+            const haz = tgts.filter((t) => t.shoved_into_hazard).length;
+            if (slams > 0) parts.push(`${slams} WALL SLAM`);
+            if (colls > 0) parts.push("COLLISION");
+            if (haz > 0) parts.push("INTO FIRE");
+            if (pushed > 0 && slams === 0 && colls === 0) parts.push(`PUSH ${pushed}`);
+            if (Array.isArray(prev.spell_swept_flame_tiles) && prev.spell_swept_flame_tiles.length > 0) {
+              parts.push(`FLAME WAVE (${prev.spell_swept_flame_tiles.length})`);
+            }
+            if (Array.isArray(prev.spell_displaced_smoke_tiles) && prev.spell_displaced_smoke_tiles.length > 0) {
+              parts.push("SMOKE PUSH");
+            }
+            if (Array.isArray(prev.spell_affected_doors) && prev.spell_affected_doors.length > 0) {
+              parts.push("DOOR");
+            }
+            return parts.join(" · ");
+          };
           if (feedHov) {
             const isRupture = ch.next_is_rupture || (detDanger && fPrev.spell_detonation_reason === "rupture");
             const isInterrupt = detDanger && !isRupture;
+            const blastWord = ch.kinetic ? "SHOCKWAVE" : "EXPLOSION";
             const l1 = isInterrupt
-              ? "DANGER: ENEMY HIT WILL EXPLODE RIFT!"
+              ? `DANGER: ENEMY HIT TRIGGERS ${blastWord}!`
               : (isRupture
-                ? "MAX CHARGE: FEEDING EXPLODES ON YOU!"
+                ? `MAX CHARGE: FEEDING TRIGGERS ${blastWord}!`
                 : (nextIsOver
                   ? `OVERCHANNEL TO TIER ${ch.tier + 1} (UNSAFE)`
                   : `CHARGE TO TIER ${ch.tier + 1} (SAFE)`));
+            const backlashStr = ch.backlash_ignite_feet
+              ? `SELF-BURN -${ch.next_backlash_damage} HP + IGNITES FEET`
+              : `KINETIC BACKLASH -${ch.next_backlash_damage} HP · -${ch.next_backlash_stamina || 0} STM${ch.next_backlash_stagger_ticks > 0 ? " · STAGGER" : ""}`;
             const l2 = isInterrupt
               ? `YOU TAKE -${fPrev.player_hp_loss || 0} HP · ${(fPrev.targets || []).length} NEARBY HIT`
               : (isRupture
-                ? `RELEASE OR CANCEL · EXPLOSION DEALS -${ch.next_backlash_damage} HP`
-                : (ch.next_backlash_damage > 0
-                  ? `SELF-BURN -${ch.next_backlash_damage} HP + IGNITES FEET · ${fmtSec(fPrev ? fPrev.ticks_elapsed : 45)}`
-                  : `GROWS TO ${ch.next_tier_damage} DAMAGE · TAKES ${fmtSec(fPrev ? fPrev.ticks_elapsed : 45)}`));
+                ? `RELEASE OR CANCEL · ${blastWord} DEALS -${ch.next_backlash_damage} HP`
+                : (ch.next_backlash_damage > 0 || ch.next_backlash_stamina > 0
+                  ? `${backlashStr} · ${fmtSec(fPrev ? fPrev.ticks_elapsed : 45)}`
+                  : (ch.kinetic
+                    ? `STRONGER PUSH & SWEEP · -${fPrev ? (fPrev.spell_stamina_cost || 6) : 6} STM · ${fmtSec(fPrev ? fPrev.ticks_elapsed : 40)}`
+                    : `GROWS TO ${ch.next_tier_damage} DAMAGE · TAKES ${fmtSec(fPrev ? fPrev.ticks_elapsed : 45)}`)));
             drawTwoTierTooltip(l1, l2, VIRTUAL_W * 0.5, dockY - 3, {
               align: "center",
               variant: detDanger || isRupture || nextIsOver ? "alert" : "active",
-              line1Color: detDanger || isRupture ? "#ff7a6e" : (nextIsOver ? "#ffaa66" : UI_PAL.amber),
+              line1Color: detDanger || isRupture ? "#ff7a6e" : (nextIsOver ? "#ffaa66" : (ch.glow_color_hex || UI_PAL.amber)),
             });
           } else if (relHov) {
             if (ch.is_unformed) {
@@ -3591,15 +3656,20 @@
             } else {
               const relHits = rPrev && Array.isArray(rPrev.targets) ? rPrev.targets.length : 0;
               const relKills = rPrev && Array.isArray(rPrev.targets) ? rPrev.targets.filter((t) => t.is_kill).length : 0;
-              const hitStr = relHits === 0
-                ? "NO TARGETS"
-                : (relKills > 0 ? `HITS ${relHits} (${relKills} KILL)` : `HITS ${relHits}`);
+              const kinSummary = ch.kinetic ? summarizeKineticPreview(rPrev) : "";
+              const hitStr = kinSummary
+                ? kinSummary
+                : (relHits === 0
+                  ? "NO TARGETS"
+                  : (relKills > 0 ? `HITS ${relHits} (${relKills} KILL)` : `HITS ${relHits}`));
               drawTwoTierTooltip(
                 `RELEASE ${shapeName} (TIER ${ch.tier})`,
-                `${ch.current_damage} DAMAGE · ${hitStr} · ${fmtSec(rPrev ? rPrev.ticks_elapsed : 30)}`,
+                ch.kinetic
+                  ? `${hitStr} · ${fmtSec(rPrev ? rPrev.ticks_elapsed : 25)}`
+                  : `${ch.current_damage} DAMAGE · ${hitStr} · ${fmtSec(rPrev ? rPrev.ticks_elapsed : 30)}`,
                 VIRTUAL_W * 0.5,
                 dockY - 3,
-                { align: "center", variant: "active", line1Color: "#ffd98a" }
+                { align: "center", variant: "active", line1Color: ch.glow_color_hex || "#ffd98a" }
               );
             }
           } else if (canHov) {
@@ -3614,22 +3684,25 @@
             const strainTag = ch.shaping_strain > 0 ? " · DISTANCE/SHAPING REDUCED LIMIT" : "";
             drawTwoTierTooltip(
               `CHARGE TIER ${ch.tier} OF ${maxT} · SAFE LIMIT: TIER ${ch.safe_tier}`,
-              `ARCANE SKILL ${state.effective_arcane_skill || 0}${strainTag}`,
+              `${String(ch.skill_label || "ARCANE").toUpperCase()} ${ch.effective_skill || 0}${strainTag}`,
               VIRTUAL_W * 0.5,
               dockY - 3,
               { align: "center", variant: isOver ? "alert" : "active" }
             );
           } else {
             const isInterruptRisk = detDanger && fPrev.spell_detonation_reason !== "rupture";
+            const kinPill = ch.kinetic && !ch.is_unformed ? summarizeKineticPreview(rPrev) : "";
             const pillTxt = isInterruptRisk
-              ? `WARNING: ENEMY HIT WILL EXPLODE RIFT (-${fPrev.player_hp_loss || 0} HP)`
+              ? `WARNING: ENEMY HIT TRIGGERS ${ch.kinetic ? "SHOCKWAVE" : "DETONATION"} (-${fPrev.player_hp_loss || 0} HP)`
               : (ch.is_unformed
                 ? `FAINT LINK (TIER ${ch.tier} OF ${maxT}) · CHARGE TO TIER ${ch.min_breakthrough_tier} TO ERUPT`
                 : (ch.next_is_rupture
                   ? `${shapeName} · MAX TIER ${ch.tier} OF ${maxT} · RELEASE OR CANCEL`
                   : (isOver
-                    ? `OVERCHANNELING TIER ${ch.tier} OF ${maxT} · ENEMY HIT EXPLODES`
-                    : `${shapeName} · TIER ${ch.tier} OF ${maxT} · SAFE LIMIT: TIER ${ch.safe_tier}`)));
+                    ? `OVERCHANNELING TIER ${ch.tier} OF ${maxT} · ENEMY HIT ${ch.kinetic ? "SHOCKWAVES" : "EXPLODES"}`
+                    : (kinPill
+                      ? `${shapeName} T${ch.tier} · ${kinPill}`
+                      : `${shapeName} · TIER ${ch.tier} OF ${maxT} · SAFE LIMIT: TIER ${ch.safe_tier}`))));
             const aw = Math.max(dockW, measureText(pillTxt) + 12);
             const ax = Math.round(VIRTUAL_W * 0.5 - aw * 0.5);
             drawNineSliceFrame(ax, dockY - 14, aw, 12, {
@@ -3638,7 +3711,7 @@
               rivets: false,
               thin: true,
             });
-            drawText(pillTxt, VIRTUAL_W * 0.5, dockY - 11, isInterruptRisk ? "#ff7a6e" : (isOver ? "#ffaa66" : UI_PAL.amber), "#07080c", "center");
+            drawText(pillTxt, VIRTUAL_W * 0.5, dockY - 11, isInterruptRisk ? "#ff7a6e" : (isOver ? "#ffaa66" : (ch.glow_color_hex || UI_PAL.amber)), "#07080c", "center");
           }
 
           if (hoveredSpellAction !== prevHover) {
@@ -3647,11 +3720,13 @@
           return;
         }
 
-        // 2. COMPACT FIXED-SLOT BOTTOM ACTION DOCK: [Stealth] [Attack] [Fire] [Interact] | [Containment Pips]
-        const primarySpell = spells.length > 0 ? spells[0] : null;
+        // 2. COMPACT SINGLE-ROW BOTTOM ACTION DOCK: [Stealth] [Attack] [Fire] [Force] [Interact] | [Containment Pips]
+        const activeAimSpell = spellAimId ? spells.find((s) => s.id === spellAimId) : null;
+        const primarySpell = activeAimSpell || (spells.length > 0 ? spells[0] : null);
+        const spellSlotCount = Math.max(1, Math.min(2, spells.length));
         const maxT = primarySpell ? (primarySpell.max_tier || 4) : 4;
         const pipsW = primarySpell ? (maxT * 5 + Math.max(0, maxT - 1) * 2) : 0;
-        const fixedSlotCount = 4;
+        const fixedSlotCount = 3 + spellSlotCount;
         const slotsW = fixedSlotCount * slotW + (fixedSlotCount - 1) * slotGap;
         const dockW = 5 + slotsW + (primarySpell ? (7 + pipsW) : 0) + 5;
         const dockX = Math.round(VIRTUAL_W * 0.5 - dockW * 0.5);
@@ -3738,53 +3813,59 @@
           tip = { l1: "FORCE ATTACK", l2: atkAct ? "ACTIVE · CLICK TO CLEAR" : "STRIKE OR SMASH", cx: s1x + slotW * 0.5, col: UI_PAL.bone, variant: atkAct ? "alert" : "iron" };
         }
 
-        // Slot 2: [1] Single Fire Magic Entry Point (dimmed with reason if character has no spells)
-        const s2x = s1x + slotW + slotGap;
-        const isFireAim = Boolean(primarySpell && spellAimId === primarySpell.id);
-        const firePal = {
-          "#": "#07080c",
-          "W": "#fff4d8",
-          "B": (primarySpell && primarySpell.glow_color_hex) || "#ffbe55",
-          "R": (primarySpell && primarySpell.color_hex) || "#ff6b2b",
-        };
-        if (drawAbilitySlotButton({
-          id: primarySpell ? `spell-btn-${primarySpell.id}` : "spell-btn-none",
-          x: s2x,
-          y: btnY,
-          w: slotW,
-          h: slotH,
-          glyph: GLYPH_SPELL_BURST,
-          palette: firePal,
-          hotkey: "1",
-          active: isFireAim,
-          disabled: !primarySpell,
-          variant: "active",
-          bg: "#3a2212",
-          onClick: primarySpell ? () => {
-            spellDrag = null;
-            spellAimId = spellAimId === primarySpell.id ? null : primarySpell.id;
-            cursorActionMode = "auto";
-            refreshMouseIntent(true);
-            renderScene();
-            renderHud();
-          } : null,
-        })) {
-          if (primarySpell) {
-            const t1 = Array.isArray(primarySpell.tiers) && primarySpell.tiers[0] ? primarySpell.tiers[0] : null;
-            tip = {
-              l1: "FIRE MAGIC",
-              l2: t1 ? `CLICK: BLAST · DRAG: CONE · ${t1.damage} DAMAGE` : "CLICK: BLAST · DRAG: FLAME CONE",
-              cx: VIRTUAL_W * 0.5,
-              col: primarySpell.glow_color_hex || UI_PAL.amber,
-              variant: "active",
-            };
-          } else {
-            tip = { l1: "FIRE MAGIC", l2: "NO FIRE SPELLS LEARNED", cx: s2x + slotW * 0.5, col: UI_PAL.muted, variant: "iron" };
+        // Magic Slots: [1] Fire, [2] Force (clean compact pair on the same single row)
+        let nextSlotX = s1x + slotW + slotGap;
+        for (let si = 0; si < spellSlotCount; si++) {
+          const sp = spells[si] || null;
+          const isSpAim = Boolean(sp && spellAimId === sp.id);
+          const spPal = {
+            "#": "#07080c",
+            "W": sp && sp.kinetic ? "#e8fbff" : "#fff4d8",
+            "B": (sp && sp.glow_color_hex) || "#ffbe55",
+            "R": (sp && sp.color_hex) || "#ff6b2b",
+          };
+          if (drawAbilitySlotButton({
+            id: sp ? `spell-btn-${sp.id}` : "spell-btn-none",
+            x: nextSlotX,
+            y: btnY,
+            w: slotW,
+            h: slotH,
+            glyph: sp && sp.kinetic ? GLYPH_SPELL_FORCE : GLYPH_SPELL_BURST,
+            palette: spPal,
+            hotkey: String(si + 1),
+            active: isSpAim,
+            disabled: !sp,
+            variant: "active",
+            bg: sp && sp.kinetic ? "#122b38" : "#3a2212",
+            onClick: sp ? () => {
+              spellDrag = null;
+              spellAimId = spellAimId === sp.id ? null : sp.id;
+              cursorActionMode = "auto";
+              refreshMouseIntent(true);
+              renderScene();
+              renderHud();
+            } : null,
+          })) {
+            if (sp) {
+              const t1 = Array.isArray(sp.tiers) && sp.tiers[0] ? sp.tiers[0] : null;
+              tip = {
+                l1: `${String(sp.short_label || sp.name).toUpperCase()} MAGIC [${si + 1}]`,
+                l2: sp.kinetic
+                  ? `CLICK: ${sp.radial_label} · DRAG: ${sp.directional_label} · -${sp.open_stamina} STM`
+                  : (t1 ? `CLICK: ${sp.radial_label} · DRAG: ${sp.directional_label} · ${t1.damage} DMG` : "CLICK: PULSE · DRAG: CONE"),
+                cx: VIRTUAL_W * 0.5,
+                col: sp.glow_color_hex || UI_PAL.amber,
+                variant: "active",
+              };
+            } else {
+              tip = { l1: "MAGIC", l2: "NO SPELLS LEARNED", cx: nextSlotX + slotW * 0.5, col: UI_PAL.muted, variant: "iron" };
+            }
           }
+          nextSlotX += slotW + slotGap;
         }
 
-        // Slot 3: [E] Dedicated Contextual Interact Slot (always anchored; dims when nothing nearby)
-        const s3x = s2x + slotW + slotGap;
+        // Dedicated Contextual Interact Slot [E]
+        const s3x = nextSlotX;
         const ctxAct = resolveContextualInteraction(p);
         if (drawAbilitySlotButton({
           id: "ctx-interact",
@@ -3808,7 +3889,9 @@
 
         // Optional divider + 4-pip Containment Meter for casters
         let pipHov = false;
-        let pipCx = 0;
+        const activeSafeTier = primarySpell && typeof primarySpell.safe_tier === "number"
+          ? primarySpell.safe_tier
+          : safeTier;
         if (primarySpell) {
           const divX = dockX + 5 + slotsW + 3;
           hudCtx.fillStyle = "#0b0c10";
@@ -3820,49 +3903,77 @@
           const pipY = dockY + 6;
           const previewSafe = (spellAimId && hoverPreview && typeof hoverPreview.spell_safe_tier === "number" && hoverPreview.spell_safe_tier > 0)
             ? hoverPreview.spell_safe_tier
-            : safeTier;
+            : activeSafeTier;
           drawContainmentPips(pipX, pipY, maxT, previewSafe, spellAimId ? 1 : 0, false);
           pipHov = Boolean(mouseVirtual && vxInRect(mouseVirtual.vx, mouseVirtual.vy, { x: pipX, y: pipY, w: pipsW, h: 14 }));
-          pipCx = pipX + pipsW * 0.5;
         }
 
         if (tip) {
           drawTwoTierTooltip(tip.l1, tip.l2, tip.cx, dockY - 3, { align: "center", variant: tip.variant, line1Color: tip.col });
         } else if (pipHov) {
+          const skLbl = primarySpell ? String(primarySpell.skill_label || "ARCANE").toUpperCase() : "ARCANE";
+          const skVal = primarySpell ? (primarySpell.effective_skill || 0) : (state.effective_arcane_skill || 0);
           drawTwoTierTooltip(
-            `SAFE LIMIT: TIER ${safeTier} · ARCANE SKILL ${state.effective_arcane_skill || 0}`,
-            "HIGHER TIERS BURN YOU · ENEMY HITS DETONATE",
+            `SAFE LIMIT: TIER ${activeSafeTier} · ${skLbl} ${skVal}`,
+            primarySpell && primarySpell.kinetic
+              ? "HIGHER TIERS CAUSE KINETIC BACKLASH · ENEMY HITS TRIGGER SHOCKWAVE"
+              : "HIGHER TIERS BURN YOU · ENEMY HITS DETONATE",
             VIRTUAL_W * 0.5,
             dockY - 3,
-            { align: "center", variant: "iron", line1Color: UI_PAL.amber }
+            { align: "center", variant: "iron", line1Color: (primarySpell && primarySpell.glow_color_hex) || UI_PAL.amber }
           );
-        } else if (spellAimId) {
+        } else if (spellAimId && activeAimSpell) {
           const isDrag = Boolean(spellDrag && spellDrag.dragged);
           const prev = hoverPreview && hoverPreview.action_kind === "spell_open" ? hoverPreview : null;
-          const modeLbl = isDrag ? "FLAME CONE" : "FIRE BLAST";
-          const maxReach = state.max_spell_reach || 5;
+          const modeLbl = isDrag ? activeAimSpell.directional_label : activeAimSpell.radial_label;
+          const maxReach = activeAimSpell.max_reach || state.max_spell_reach || 5;
+          const skLbl = String(activeAimSpell.skill_label || "ARCANE").toUpperCase();
+          const skVal = activeAimSpell.effective_skill || 0;
           let aimTxt;
           let isAlertAim = false;
           if (prev && prev.spell_out_of_reach) {
-            aimTxt = `OUT OF REACH (MAX ${maxReach} TILES · ARCANE SKILL ${state.effective_arcane_skill || 0})`;
+            aimTxt = `OUT OF REACH (MAX ${maxReach} TILES · ${skLbl} ${skVal})`;
             isAlertAim = true;
           } else if (prev && prev.spell_is_unformed) {
             aimTxt = `DISTANT LINK · NEEDS TIER ${prev.spell_min_breakthrough_tier} TO ERUPT · SAFE LIMIT: TIER ${prev.spell_safe_tier}`;
+          } else if (prev && activeAimSpell.kinetic) {
+            const kinBits = [];
+            const ptgts = Array.isArray(prev.spell_projected_targets) ? prev.spell_projected_targets : [];
+            const slams = ptgts.filter((t) => t.wall_slam).length;
+            const colls = ptgts.filter((t) => t.actor_collision).length;
+            const haz = ptgts.filter((t) => t.shoved_into_hazard).length;
+            const pushed = ptgts.filter((t) => t.push_dest).length;
+            if (slams > 0) kinBits.push(`${slams} WALL SLAM`);
+            if (colls > 0) kinBits.push("COLLISION");
+            if (haz > 0) kinBits.push("INTO FIRE");
+            if (pushed > 0 && slams === 0 && colls === 0) kinBits.push(`PUSH ${pushed}`);
+            if (Array.isArray(prev.spell_swept_flame_tiles) && prev.spell_swept_flame_tiles.length > 0) {
+              kinBits.push(`FLAME WAVE (${prev.spell_swept_flame_tiles.length})`);
+            }
+            if (Array.isArray(prev.spell_displaced_smoke_tiles) && prev.spell_displaced_smoke_tiles.length > 0) {
+              kinBits.push("SMOKE PUSH");
+            }
+            if (Array.isArray(prev.spell_affected_doors) && prev.spell_affected_doors.length > 0) {
+              kinBits.push("DOOR");
+            }
+            const effStr = kinBits.length > 0 ? ` · ${kinBits.join(" · ")}` : "";
+            aimTxt = `${modeLbl}${effStr} · -${prev.spell_stamina_cost || activeAimSpell.open_stamina} STM · SAFE T${prev.spell_safe_tier}`;
+            isAlertAim = Boolean(prev.spell_overchanneling);
           } else if (prev) {
-            aimTxt = `${modeLbl} · ${prev.spell_direct_damage || 0} DAMAGE · SAFE LIMIT: TIER ${prev.spell_safe_tier}`;
+            aimTxt = `${modeLbl} · ${prev.spell_direct_damage || 0} DAMAGE · -${prev.spell_stamina_cost || activeAimSpell.open_stamina} STM · SAFE T${prev.spell_safe_tier}`;
             isAlertAim = Boolean(prev.spell_overchanneling);
           } else {
-            aimTxt = `FIRE MAGIC (REACH ${maxReach} TILES) · CLICK: BLAST · DRAG: CONE`;
+            aimTxt = `${String(activeAimSpell.short_label || activeAimSpell.name).toUpperCase()} (REACH ${maxReach}) · CLICK: ${activeAimSpell.radial_label} · DRAG: ${activeAimSpell.directional_label}`;
           }
           const aw = Math.max(dockW, measureText(aimTxt) + 12);
           const ax = Math.round(VIRTUAL_W * 0.5 - aw * 0.5);
           drawNineSliceFrame(ax, dockY - 14, aw, 12, {
             variant: isAlertAim ? "alert" : "active",
-            bg: isAlertAim ? "rgba(48, 12, 12, 0.95)" : "rgba(28, 20, 14, 0.95)",
+            bg: isAlertAim ? "rgba(48, 12, 12, 0.95)" : (activeAimSpell.kinetic ? "rgba(12, 26, 36, 0.95)" : "rgba(28, 20, 14, 0.95)"),
             rivets: false,
             thin: true,
           });
-          drawText(aimTxt, VIRTUAL_W * 0.5, dockY - 11, isAlertAim ? "#ff8a7a" : UI_PAL.amber, "#07080c", "center");
+          drawText(aimTxt, VIRTUAL_W * 0.5, dockY - 11, isAlertAim ? "#ff8a7a" : (activeAimSpell.glow_color_hex || UI_PAL.amber), "#07080c", "center");
         }
         if (prevHover !== null) renderScene();
       }
@@ -3968,14 +4079,18 @@
           let label = "";
           let variant = "alert";
           let col = UI_PAL.bone;
+          const isKinPrev = Boolean(activePrev.spell_is_kinetic || (state.channeling && state.channeling.kinetic));
           if (activePrev.spell_detonated) {
+            const blastWord = isKinPrev ? "SHOCKWAVE" : "EXPLOSION";
             label = activePrev.spell_detonation_reason === "rupture"
-              ? `MAX-CHARGE EXPLOSION -${activePrev.player_hp_loss} HP!`
-              : `INTERRUPT EXPLOSION -${activePrev.player_hp_loss} HP!`;
+              ? `MAX-CHARGE ${blastWord} -${activePrev.player_hp_loss} HP!`
+              : `INTERRUPT ${blastWord} -${activePrev.player_hp_loss} HP!`;
             variant = "alert";
             col = "#ff7266";
           } else if (activePrev.spell_backlash_damage > 0 && activePrev.player_hp_loss <= activePrev.spell_backlash_damage) {
-            label = `SELF-BURN -${activePrev.player_hp_loss} HP`;
+            label = isKinPrev
+              ? `KINETIC BACKLASH -${activePrev.player_hp_loss} HP`
+              : `SELF-BURN -${activePrev.player_hp_loss} HP`;
             variant = "alert";
             col = "#ff9a5c";
           } else if (activePrev.player_parried) {
@@ -4049,10 +4164,15 @@
           }
         }
 
-        // 2. Unified world impact cards (enemy damage, KILL badges, segmented HP delta bars) for combat AND spells
-        if (activePrev && Array.isArray(activePrev.targets) && window.SceneRenderer && window.SceneRenderer.worldToVirtual) {
+        // 2. Unified world impact cards (enemy damage, KILL badges, kinetic slam/collision/fire callouts)
+        const previewTargetList = activePrev
+          ? (Array.isArray(activePrev.spell_projected_targets) && activePrev.spell_projected_targets.length > 0
+            ? activePrev.spell_projected_targets
+            : (Array.isArray(activePrev.targets) ? activePrev.targets : []))
+          : [];
+        if (previewTargetList.length > 0 && window.SceneRenderer && window.SceneRenderer.worldToVirtual) {
           const hoveredId = mouseIntent && mouseIntent.target ? mouseIntent.target.id : null;
-          for (const t of activePrev.targets) {
+          for (const t of previewTargetList) {
             if (hoveredId !== null && t.actor_id === hoveredId) continue;
             const act = (state.actors || []).find((a) => a.id === t.actor_id);
             const fw = act ? act.w : 2;
@@ -4068,7 +4188,9 @@
             let tag = t.is_kill ? `KILL -${hitDmg}${zoneTag}` : `-${hitDmg}${zoneTag}`;
             if (t.bleed_damage > 0) tag += ` +${t.bleed_damage} BLD`;
             if (t.wall_slam) tag += ` +${t.wall_slam_damage || 8} SLAM`;
+            else if (t.actor_collision) tag += " COLLIDE";
             else if (t.push_dest) tag += " PUSH";
+            if (t.shoved_into_hazard) tag += " FIRE!";
             if (t.interrupted) tag += " INT!";
             if (t.is_cleave) tag += " CLV";
             if (t.friendly_fire) tag += " FF";
@@ -4418,81 +4540,152 @@
         }
       }
 
-      let draftAlloc = null;
-      let draftWeapons = [];
+      let draftCharSpec = null;
+      let draftCharPreview = null;
+      let charPreviewSeq = 0;
       let lastToggledWeaponId = null;
-      let draftCharMode = "new"; // "new" (Level 1 starting origins) | "preset" (testing presets / point allocation)
-      let draftStartArchId = "blank_canvas";
+
+      function getCharCreationConfig() {
+        return (state && state.character_creation) ? state.character_creation : {
+          starting_level: 1,
+          max_starting_level: 25,
+          starting_skill: 20,
+          max_skill: 100,
+          skill_ups_per_level: 8,
+          default_preset_id: "traveller",
+          default_kit_id: "traveller",
+          default_spec: {
+            preset_id: "traveller",
+            skills: { Melee: 20, Ranged: 20, BlockArmour: 20, Dodge: 20, Stealth: 20, Persuasion: 20, Arcane: 20, Force: 20 },
+            kit_id: "traveller",
+            magic_schools: [],
+            starting_weapons: ["arming_sword"],
+          },
+          skills: [],
+          kits: [],
+          magic_schools: [],
+          presets: [],
+        };
+      }
 
       function getStarterWeapons() {
         return (state && Array.isArray(state.starter_weapons)) ? state.starter_weapons : [];
       }
 
-      function normalizeDraftWeapons(list) {
-        const avail = getStarterWeapons();
-        const validIds = new Set(avail.map((w) => w.id));
-        const out = [];
-        if (Array.isArray(list)) {
-          for (const id of list) {
-            if (typeof id === "string" && (avail.length === 0 || validIds.has(id)) && !out.includes(id)) {
-              out.push(id);
-              if (out.length >= 2) break;
+      function cloneCharSpec(src) {
+        const cfg = getCharCreationConfig();
+        const base = src || cfg.default_spec;
+        const skills = {};
+        const skillList = (cfg.skills && cfg.skills.length > 0)
+          ? cfg.skills.map((s) => s.id)
+          : ["Stealth", "Ranged", "Melee", "BlockArmour", "Dodge", "Persuasion", "Arcane", "Force"];
+        for (const sid of skillList) {
+          const raw = base && base.skills && typeof base.skills[sid] === "number"
+            ? base.skills[sid]
+            : cfg.starting_skill;
+          skills[sid] = Math.max(1, Math.min(cfg.max_skill, raw | 0));
+        }
+        return {
+          preset_id: (base && base.preset_id) ? String(base.preset_id) : null,
+          skills,
+          kit_id: (base && base.kit_id) ? String(base.kit_id) : cfg.default_kit_id,
+          magic_schools: Array.isArray(base && base.magic_schools) ? base.magic_schools.slice() : [],
+          starting_weapons: Array.isArray(base && base.starting_weapons) ? base.starting_weapons.slice(0, 2) : [],
+        };
+      }
+
+      function ensureDraftCharSpec() {
+        if (!draftCharSpec) {
+          draftCharSpec = cloneCharSpec(getCurrentBuildSpec());
+        }
+        return draftCharSpec;
+      }
+
+      function adjustDraftLevel(deltaLevels) {
+        const cfg = getCharCreationConfig();
+        const spec = ensureDraftCharSpec();
+        const skillIds = (cfg.skills && cfg.skills.length > 0)
+          ? cfg.skills.map((s) => s.id)
+          : Object.keys(spec.skills);
+        const baselineSum = skillIds.length * cfg.starting_skill;
+        const curSum = skillIds.reduce((acc, sid) => acc + (spec.skills[sid] || cfg.starting_skill), 0);
+        const perLvl = Math.max(1, cfg.skill_ups_per_level || 8);
+        const curLvl = Math.min(
+          cfg.max_starting_level,
+          cfg.starting_level + Math.floor(Math.max(0, curSum - baselineSum) / perLvl)
+        );
+        const targetLvl = Math.max(cfg.starting_level, Math.min(cfg.max_starting_level, curLvl + deltaLevels));
+        const targetSum = baselineSum + (targetLvl - cfg.starting_level) * perLvl;
+        if (targetSum > curSum) {
+          let rem = targetSum - curSum;
+          let progressed = true;
+          while (rem > 0 && progressed) {
+            progressed = false;
+            for (const sid of skillIds) {
+              if (rem <= 0) break;
+              if (spec.skills[sid] < cfg.max_skill) {
+                spec.skills[sid] += 1;
+                rem -= 1;
+                progressed = true;
+              }
+            }
+          }
+        } else if (targetSum < curSum) {
+          let rem = curSum - targetSum;
+          let progressed = true;
+          while (rem > 0 && progressed) {
+            progressed = false;
+            for (let i = skillIds.length - 1; i >= 0; i--) {
+              if (rem <= 0) break;
+              const sid = skillIds[i];
+              if (spec.skills[sid] > 1) {
+                spec.skills[sid] -= 1;
+                rem -= 1;
+                progressed = true;
+              }
             }
           }
         }
-        return out;
+        spec.preset_id = null;
+        refreshCharacterPreview();
       }
 
-      function getAbilityConfig() {
-        const budget = (state && typeof state.ability_budget === "number") ? state.ability_budget : 10;
-        const min = (state && typeof state.ability_min === "number") ? state.ability_min : 0;
-        const max = (state && typeof state.ability_max === "number") ? state.ability_max : 10;
-        const rawDef = (state && state.default_ability_allocation) || { strength: 4, charisma: 3, stealth: 3 };
-        return {
-          budget,
-          min,
-          max,
-          defaults: {
-            strength: Math.max(min, Math.min(max, rawDef.strength | 0)),
-            charisma: Math.max(min, Math.min(max, rawDef.charisma | 0)),
-            stealth: Math.max(min, Math.min(max, rawDef.stealth | 0)),
-          },
-        };
+      async function refreshCharacterPreview() {
+        const spec = ensureDraftCharSpec();
+        const seq = ++charPreviewSeq;
+        try {
+          const res = await fetch("/api/preview_character", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(spec),
+          });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (seq !== charPreviewSeq) return;
+          if (data && typeof data === "object" && !data.error) {
+            draftCharPreview = data;
+            if (data.spec) {
+              draftCharSpec = cloneCharSpec(data.spec);
+            }
+            if (modalMode === "archetypes") {
+              renderHud();
+            }
+          }
+        } catch (_) {}
       }
 
-      function cloneAlloc(src, cfg) {
-        const base = src || cfg.defaults;
-        return {
-          strength: Math.max(cfg.min, Math.min(cfg.max, base.strength | 0)),
-          charisma: Math.max(cfg.min, Math.min(cfg.max, base.charisma | 0)),
-          stealth: Math.max(cfg.min, Math.min(cfg.max, base.stealth | 0)),
-        };
-      }
-
-      function ensureDraftAlloc() {
-        const cfg = getAbilityConfig();
-        if (!draftAlloc) {
-          draftAlloc = cloneAlloc((state && state.ability_allocation) || cfg.defaults, cfg);
-        }
-        return draftAlloc;
-      }
-
-      function openCharacterCreator(seedAlloc = null, seedWeapons = null) {
-        const cfg = getAbilityConfig();
-        const activeAlloc = seedAlloc || (state && state.ability_allocation) || null;
-        draftCharMode = activeAlloc ? "preset" : "new";
-        if (state && state.archetype_id && Array.isArray(state.starting_archetypes) && state.starting_archetypes.some((a) => a.id === state.archetype_id)) {
-          draftStartArchId = state.archetype_id;
-        } else {
-          draftStartArchId = "blank_canvas";
-        }
-        draftAlloc = cloneAlloc(activeAlloc || cfg.defaults, cfg);
-        draftWeapons = normalizeDraftWeapons(seedWeapons !== null ? seedWeapons : (state && state.starting_weapons));
-        lastToggledWeaponId = draftWeapons.length > 0 ? draftWeapons[draftWeapons.length - 1] : null;
+      function openCharacterCreator(seedSpec = null) {
+        draftCharSpec = cloneCharSpec(seedSpec || getCurrentBuildSpec());
+        draftCharPreview = null;
+        lastToggledWeaponId = draftCharSpec.starting_weapons.length > 0
+          ? draftCharSpec.starting_weapons[draftCharSpec.starting_weapons.length - 1]
+          : null;
         if (state && (state.run_origin === "Village" || state.zone_id === "Village")) {
           draftZone = "village";
         } else if (state && (state.run_origin === "Dungeon" || state.zone_id === "Dungeon")) {
           draftZone = "dungeon";
+        } else if (state && (state.run_origin === "World" || state.zone_id === "World" || state.zone_id === "Frontier")) {
+          draftZone = "world";
         } else {
           draftZone = "village";
         }
@@ -4500,57 +4693,7 @@
         syncCursorVisibility();
         renderScene();
         renderHud();
-      }
-
-      function computeDerivedStats(alloc) {
-        const S = alloc.strength | 0;
-        const C = alloc.charisma | 0;
-        const T = alloc.stealth | 0;
-        return {
-          max_hp: 70 + 8 * S + 2 * C,
-          max_stamina: 70 + 2 * S + 2 * T + C,
-          base_speed: 92 + 2 * T + C,
-          base_move_ticks: Math.max(46, 58 - T),
-          base_attack_ticks: Math.max(68, 98 - 2 * T - Math.floor(S / 2)),
-          combat_skill: Math.min(100, 10 + 7 * S + 3 * T),
-          might_skill: Math.min(100, 10 + 8 * S),
-          stealth_skill: Math.min(100, 2 + 9 * T),
-          persuasion_skill: Math.min(100, 2 + 9 * C),
-          perception_skill: Math.min(100, 40 + 2 * T + 2 * C),
-        };
-      }
-
-      function summarizeStartingGear(alloc, selectedWeaponIds, starterWeapons) {
-        const lines = [];
-        const picked = Array.isArray(selectedWeaponIds) ? selectedWeaponIds : [];
-        if (picked.length > 0 && Array.isArray(starterWeapons)) {
-          const names = picked.map((wid) => {
-            const w = starterWeapons.find((sw) => sw.id === wid);
-            return w ? String(w.short_label || w.name || wid).toUpperCase() : String(wid).toUpperCase();
-          });
-          lines.push(`WEAPONS: ${names.join(" + ")}`);
-        }
-        if (alloc.strength >= 7) {
-          lines.push(picked.length > 0 ? "SHIELD, PLATE ARMOUR" : "BATTLE AXE, SHIELD, PLATE");
-        } else if (alloc.strength >= 6) {
-          lines.push(picked.length > 0 ? "SHIELD, MAIL ARMOUR" : "ARMING SWORD, SHIELD, MAIL");
-        } else if (alloc.strength >= 4) {
-          lines.push(picked.length > 0 ? "PADDED ARMOUR, BANDAGE" : "SHORTSWORD, PADDED KIT");
-        }
-        if (alloc.stealth >= 7) {
-          lines.push(picked.length > 0 ? "SHADOW CLOAK, LIGHT KIT" : "DAGGER, BOW, SHADOW CLOAK");
-        } else if (alloc.stealth >= 4) {
-          lines.push(picked.length > 0 ? "HOODED MANTLE, LIGHT KIT" : "DAGGER, BOW, HOODED MANTLE");
-        }
-        if (alloc.charisma >= 7) {
-          lines.push("HERALDIC MANTLE, RELIQUARY");
-        } else if (alloc.charisma >= 4) {
-          lines.push("ENVOY SIGNET, BANDAGE");
-        }
-        if (lines.length === 0) {
-          lines.push("BASIC TRAVELLER KIT");
-        }
-        return lines;
+        refreshCharacterPreview();
       }
 
       function drawPauseModal() {
@@ -4560,10 +4703,7 @@
         drawButton("close-pause", mx + mw - 24, my + 8, 16, 12, "X", {
           onClick: () => { modalMode = null; syncCursorVisibility(); renderHud(); },
         });
-        const curAlloc = state.ability_allocation || null;
-        const sub = curAlloc
-          ? `PRESET · STR ${curAlloc.strength} / CHA ${curAlloc.charisma} / STL ${curAlloc.stealth}`
-          : `LEVEL ${state.player_level || 1} · ${fitLabel(state.region_name || "FRONTIER", 26)}`;
+        const sub = `LEVEL ${state.player_level || 1} \u00b7 ${fitLabel(state.region_name || "FRONTIER", 26)}`;
         drawText(sub, 214, my + 24, UI_PAL.muted, "#07080c", "center");
         drawDivider(mx + 14, my + 35, mw - 28);
 
@@ -4577,11 +4717,11 @@
         const retryZone = getRetryZone();
         drawButton("pause-retry", mx + 44, my + 72, mw - 88, 19, "RETRY", {
           variant: "iron",
-          onClick: () => resetGame(state.seed, retryZone, getCurrentBuildSpec(), state.starting_weapons || null),
+          onClick: () => resetGame(state.seed, retryZone, getCurrentBuildSpec()),
         });
         drawButton("pause-new-build", mx + 44, my + 98, mw - 88, 19, "NEW BUILD", {
           variant: "iron",
-          onClick: () => openCharacterCreator(curAlloc, state.starting_weapons || null),
+          onClick: () => openCharacterCreator(getCurrentBuildSpec()),
         });
 
         drawDivider(mx + 14, my + 126, mw - 28);
@@ -4612,364 +4752,380 @@
       }
 
       function drawArchetypeModal() {
-        const cfg = getAbilityConfig();
-        const draft = ensureDraftAlloc();
-        const isPreset = draftCharMode === "preset";
-        const spent = draft.strength + draft.charisma + draft.stealth;
-        const remaining = cfg.budget - spent;
-        const derived = computeDerivedStats(draft);
-        const ready = !isPreset || remaining === 0;
+        const cfg = getCharCreationConfig();
+        const spec = ensureDraftCharSpec();
+        const prev = draftCharPreview;
         const starterWeapons = getStarterWeapons();
-        draftWeapons = normalizeDraftWeapons(draftWeapons);
-        const gearLines = isPreset
-          ? summarizeStartingGear(draft, draftWeapons, starterWeapons)
-          : (() => {
-              const lines = [];
-              if (draftWeapons.length > 0 && Array.isArray(starterWeapons)) {
-                const names = draftWeapons.map((wid) => {
-                  const w = starterWeapons.find((sw) => sw.id === wid);
-                  return w ? String(w.short_label || w.name || wid).toUpperCase() : String(wid).toUpperCase();
-                });
-                lines.push(`WEAPONS: ${names.join(" + ")}`);
-              } else {
-                lines.push("WEAPON: ARMING SWORD");
-              }
-              lines.push("LIGHT TRAVELLER KIT");
-              lines.push("HEAVY GEAR UN-GATED");
-              return lines;
-            })();
+        const activeStartZone = draftZone || "village";
+        const skillIds = (cfg.skills && cfg.skills.length > 0)
+          ? cfg.skills.map((s) => s.id)
+          : ["Melee", "Ranged", "BlockArmour", "Dodge", "Stealth", "Persuasion", "Arcane", "Force"];
+        const baselineSum = skillIds.length * cfg.starting_skill;
+        const curSkillSum = skillIds.reduce((acc, sid) => acc + (spec.skills[sid] || cfg.starting_skill), 0);
+        const perLvl = Math.max(1, cfg.skill_ups_per_level || 8);
+        const derivedLvl = prev
+          ? prev.level
+          : Math.min(cfg.max_starting_level, cfg.starting_level + Math.floor(Math.max(0, curSkillSum - baselineSum) / perLvl));
+        const isCustom = prev ? prev.is_custom : !spec.preset_id;
 
-        const activeStartZone = draftZone || (state && state.run_origin === "Village" ? "village" : "dungeon");
         window.__CHARACTER_CREATOR = {
           open: true,
-          charMode: draftCharMode,
-          draft: isPreset ? { ...draft } : null,
-          startingWeapons: [...draftWeapons],
+          spec: cloneCharSpec(spec),
+          preview: prev ? { ...prev } : null,
           startZone: activeStartZone,
-          budget: cfg.budget,
-          spent,
-          remaining,
-          derived,
-          ready,
+          isCustom,
+          level: derivedLvl,
+          ready: true,
         };
 
-        drawNineSliceFrame(18, 6, 392, 228, { variant: "iron", bg: "rgba(14, 16, 22, 0.98)", rivets: true });
-        drawText(
-          activeStartZone === "village" ? "OAKHAVEN CAMPAIGN - CHARACTER CREATOR" : "IRONCROWN KEEP - CHARACTER CREATOR",
-          214,
-          13,
-          UI_PAL.bone,
-          "#07080c",
-          "center"
-        );
-        drawButton("close-archetypes", 386, 10, 16, 12, "X", {
+        // Main modal frame
+        drawNineSliceFrame(12, 4, 404, 232, { variant: "iron", bg: "rgba(14, 16, 22, 0.98)", rivets: true });
+        drawText("CHARACTER CREATOR", 214, 9, UI_PAL.bone, "#07080c", "center");
+        drawButton("close-archetypes", 396, 7, 16, 11, "X", {
           onClick: () => { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); },
         });
-        drawDivider(28, 24, 372);
+        drawDivider(20, 20, 388);
 
-        // Mode tabs: New Character (Level 1 Blank Canvas) vs Testing Presets
-        drawButton("char-mode-new", 26, 27, 184, 14, "NEW CHARACTER (LV 1)", {
-          active: !isPreset,
-          variant: !isPreset ? "active" : "iron",
-          bg: !isPreset ? "#2d2618" : "#161820",
-          color: !isPreset ? UI_PAL.bone : UI_PAL.muted,
+        // =====================================================================
+        // SECTION 1: CHARACTER — Presets row + Reset Lv1
+        // =====================================================================
+        const presets = Array.isArray(cfg.presets) ? cfg.presets.slice(0, 6) : [];
+        const pBtnW = 54;
+        for (let i = 0; i < presets.length; i++) {
+          const pr = presets[i];
+          const px = 18 + i * (pBtnW + 2);
+          const isMatch = !isCustom && spec.preset_id === pr.id;
+          drawButton(`preset-${pr.id}`, px, 23, pBtnW, 13, fitLabel(pr.short_label || pr.name, 9), {
+            active: isMatch,
+            variant: isMatch ? "active" : "iron",
+            bg: isMatch ? "#2d2618" : "#181a22",
+            color: isMatch ? UI_PAL.bone : UI_PAL.muted,
+            onClick: () => {
+              draftCharSpec = cloneCharSpec(pr.spec);
+              lastToggledWeaponId = draftCharSpec.starting_weapons.length > 0
+                ? draftCharSpec.starting_weapons[draftCharSpec.starting_weapons.length - 1]
+                : null;
+              renderHud();
+              refreshCharacterPreview();
+            },
+          });
+        }
+        drawButton("char-reset-lv1", 356, 23, 54, 13, "RESET LV1", {
+          variant: "iron",
+          color: UI_PAL.amber,
           onClick: () => {
-            draftCharMode = "new";
+            draftCharSpec = cloneCharSpec(cfg.default_spec);
+            lastToggledWeaponId = draftCharSpec.starting_weapons.length > 0
+              ? draftCharSpec.starting_weapons[draftCharSpec.starting_weapons.length - 1]
+              : null;
             renderHud();
+            refreshCharacterPreview();
           },
         });
-        drawButton("char-mode-preset", 216, 27, 186, 14, "TESTING PRESETS", {
-          active: isPreset,
-          variant: isPreset ? "active" : "iron",
-          bg: isPreset ? "#2d2618" : "#161820",
-          color: isPreset ? UI_PAL.bone : UI_PAL.muted,
-          onClick: () => {
-            draftCharMode = "preset";
-            renderHud();
-          },
+
+        // Left Column: Starting Level, 8 Active Skills, Kit, Magic, Weapons
+        drawNineSliceFrame(18, 39, 236, 156, { variant: "recessed", bg: "rgba(18, 20, 28, 0.92)", rivets: false });
+
+        // 1A. Starting Level control row (y = 43..55)
+        drawText("LEVEL", 24, 46, UI_PAL.amber, "#07080c", "left");
+        drawButton("lvl-dec-5", 62, 43, 18, 12, "-5", {
+          disabled: derivedLvl <= cfg.starting_level,
+          variant: "iron",
+          onClick: () => adjustDraftLevel(-5),
         });
+        drawButton("lvl-dec-1", 82, 43, 13, 12, "-", {
+          disabled: derivedLvl <= cfg.starting_level,
+          variant: "iron",
+          onClick: () => adjustDraftLevel(-1),
+        });
+        drawText(`LV ${derivedLvl}`, 114, 46, UI_PAL.bone, "#07080c", "center");
+        drawButton("lvl-inc-1", 132, 43, 13, 12, "+", {
+          disabled: derivedLvl >= cfg.max_starting_level,
+          variant: "iron",
+          onClick: () => adjustDraftLevel(1),
+        });
+        drawButton("lvl-inc-5", 147, 43, 18, 12, "+5", {
+          disabled: derivedLvl >= cfg.max_starting_level,
+          variant: "iron",
+          onClick: () => adjustDraftLevel(5),
+        });
+        drawText(`${perLvl} UP = +1 LV`, 248, 46, UI_PAL.dim, "#07080c", "right");
 
-        if (!isPreset) {
-          const startArchs = (state && Array.isArray(state.starting_archetypes) && state.starting_archetypes.length > 0)
-            ? state.starting_archetypes
-            : [{ id: "blank_canvas", name: "Traveller (Blank Canvas)", short_label: "TRAVELLER", use_level1_defaults: true, allow_starter_weapons: true, max_hp: 92, max_stamina: 85, known_spells: [], skills: {} }];
-          const selArch = startArchs.find((a) => a.id === draftStartArchId) || startArchs[0];
-          draftStartArchId = selArch.id;
+        // 1B. Direct Skill Adjustments (2 columns x 4 rows, y = 58..114)
+        const skillColor = {
+          Melee: UI_PAL.crimson,
+          Ranged: UI_PAL.sage,
+          BlockArmour: UI_PAL.amber,
+          Dodge: UI_PAL.sage,
+          Stealth: UI_PAL.indigo,
+          Persuasion: UI_PAL.bone,
+          Arcane: "#ff944d",
+          Force: "#5fd7ee",
+        };
+        const orderedSkillIds = [
+          "Melee", "Ranged", "BlockArmour", "Dodge",
+          "Stealth", "Persuasion", "Arcane", "Force",
+        ];
+        const skillMetaById = {};
+        for (const sm of (cfg.skills || [])) skillMetaById[sm.id] = sm;
+        for (let i = 0; i < orderedSkillIds.length; i++) {
+          const sid = orderedSkillIds[i];
+          const sm = skillMetaById[sid] || { id: sid, short_label: sid.slice(0, 3).toUpperCase() };
+          const col = i < 4 ? 0 : 1;
+          const row = i % 4;
+          const sx = col === 0 ? 24 : 140;
+          const sy = 59 + row * 14;
+          const val = spec.skills[sid] ?? cfg.starting_skill;
+          drawText(sm.short_label, sx, sy + 3, skillColor[sid] || UI_PAL.bone, "#07080c", "left");
 
-          // Left column: Origin selector + 7-skill overview
-          drawNineSliceFrame(26, 44, 198, 100, { variant: "recessed", bg: "rgba(18, 20, 28, 0.92)", rivets: false });
-          const archBtnW = Math.floor(188 / Math.max(1, startArchs.length)) - 2;
-          for (let i = 0; i < startArchs.length; i++) {
-            const sa = startArchs[i];
-            const isSel = sa.id === selArch.id;
-            const ax = 31 + i * (archBtnW + 3);
-            drawButton(`start-arch-${sa.id}`, ax, 47, archBtnW, 12, fitLabel(sa.short_label || sa.name, 12), {
-              active: isSel,
-              variant: isSel ? "active" : "iron",
-              bg: isSel ? "#2d2618" : "#181a22",
-              color: isSel ? UI_PAL.bone : UI_PAL.muted,
-              onClick: () => {
-                draftStartArchId = sa.id;
-                if (!sa.allow_starter_weapons) draftWeapons = [];
-                renderHud();
-              },
-            });
-          }
-
-          const skMap = selArch.skills || {};
-          const lv1Skills = [
-            ["ARCANE", String(skMap.Arcane ?? 20), "#ff944d", "FIRE RIFTS"],
-            ["STEALTH", String(skMap.Stealth ?? 20), UI_PAL.indigo, "SNEAK / LOCKS"],
-            ["RANGED", String(skMap.Ranged ?? 20), UI_PAL.sage, "BOWS / ARROWS"],
-            ["MELEE", String(skMap.Melee ?? 20), UI_PAL.crimson, "SWORDS / AXES"],
-            ["BLOCK/ARM", String(skMap.BlockArmour ?? 20), UI_PAL.amber, "SHIELDS / PLATE"],
-            ["DODGE", String(skMap.Dodge ?? 20), UI_PAL.sage, "GRAZE / EVADE"],
-            ["PERSUASION", String(skMap.Persuasion ?? 20), UI_PAL.bone, "PARLEY / TRADE"],
-          ];
-          for (let i = 0; i < lv1Skills.length; i++) {
-            const [label, val, col, hint] = lv1Skills[i];
-            const sy = 62 + i * 10;
-            drawText(label, 34, sy, col, "#07080c", "left");
-            drawText(val, 114, sy, UI_PAL.bone, "#07080c", "right");
-            drawText(hint, 216, sy, UI_PAL.dim, "#07080c", "right");
-          }
-          drawText("SKILLS LEVEL BY USE · 8 UP = +1 LV", 125, 134, UI_PAL.muted, "#07080c", "center");
-
-          // Right column: Origin stats & starting kit preview
-          drawNineSliceFrame(232, 44, 170, 100, { variant: "recessed", bg: "rgba(18, 20, 28, 0.92)", rivets: false });
-          drawText(fitLabel(String(selArch.name || "LEVEL 1").toUpperCase(), 24), 317, 49, UI_PAL.amber, "#07080c", "center");
-          drawDivider(240, 58, 154);
-
-          const lv1Stats = [
-            ["LVL", "1", UI_PAL.amber, "HP", String(selArch.max_hp || 92), UI_PAL.bone],
-            ["STA", String(selArch.max_stamina || 85), UI_PAL.bone, "ARC", String(skMap.Arcane ?? 20), "#ff944d"],
-            ["SPD", "98", UI_PAL.bone, "SPELLS", String((selArch.known_spells || []).length), "#ffbe55"],
-            ["MOV", "56T", UI_PAL.muted, "KIT", selArch.allow_starter_weapons ? "MARTIAL" : "CASTER", UI_PAL.amber],
-          ];
-          for (let i = 0; i < lv1Stats.length; i++) {
-            const [l1, v1, c1, l2, v2, c2] = lv1Stats[i];
-            const sy = 62 + i * 10;
-            drawText(l1, 240, sy, UI_PAL.muted, "#07080c", "left");
-            drawText(v1, 310, sy, c1, "#07080c", "right");
-            drawText(l2, 324, sy, UI_PAL.muted, "#07080c", "left");
-            drawText(v2, 394, sy, c2, "#07080c", "right");
-          }
-
-          drawDivider(240, 104, 154);
-          drawText("STARTING KIT", 317, 109, UI_PAL.amber, "#07080c", "center");
-          const archKitLines = selArch.allow_starter_weapons
-            ? gearLines
-            : ["FIRE RIFT (CLICK=RIFT/DRAG=CONE)", "EMBER FOCUS + LIGHT ROBES", "NO HEAVY ARMOUR OR BLADE"];
-          for (let i = 0; i < Math.min(3, archKitLines.length); i++) {
-            drawText(fitLabel(archKitLines[i], 26), 317, 118 + i * 8, i === 0 ? UI_PAL.bone : UI_PAL.muted, "#07080c", "center");
-          }
-        } else {
-          // Left column: Testing preset buttons + ability allocators
-          drawNineSliceFrame(26, 44, 198, 100, { variant: "recessed", bg: "rgba(18, 20, 28, 0.92)", rivets: false });
-          const presets = [
-            { id: "fighter", label: "FIGHTER", alloc: { strength: 7, charisma: 1, stealth: 2 } },
-            { id: "diplomat", label: "DIPLOMAT", alloc: { strength: 1, charisma: 8, stealth: 1 } },
-            { id: "thief", label: "THIEF", alloc: { strength: 1, charisma: 1, stealth: 8 } },
-          ];
-          for (let i = 0; i < presets.length; i++) {
-            const pr = presets[i];
-            const px = 31 + i * 63;
-            const isMatch = draft.strength === pr.alloc.strength && draft.charisma === pr.alloc.charisma && draft.stealth === pr.alloc.stealth;
-            drawButton(`preset-${pr.id}`, px, 47, 60, 12, pr.label, {
-              active: isMatch,
-              variant: isMatch ? "active" : "iron",
-              bg: isMatch ? "#2d2618" : "#181a22",
-              color: isMatch ? UI_PAL.bone : UI_PAL.muted,
-              onClick: () => {
-                draftAlloc = cloneAlloc(pr.alloc, cfg);
-                renderHud();
-              },
-            });
-          }
-
-          const rows = [
-            { key: "strength", label: "STR", col: UI_PAL.crimson },
-            { key: "charisma", label: "CHA", col: UI_PAL.sage },
-            { key: "stealth", label: "STL", col: UI_PAL.indigo },
-          ];
-          const pipCount = Math.max(1, cfg.max - cfg.min);
-          const pipAreaW = 102;
-          const pipGap = 2;
-          const pipW = Math.max(4, Math.floor((pipAreaW - pipGap * (pipCount - 1)) / pipCount));
-          for (let i = 0; i < rows.length; i++) {
-            const r = rows[i];
-            const ry = 65 + i * 25;
-            const val = draft[r.key];
-            drawText(r.label, 31, ry + 3, r.col, "#07080c", "left");
-
-            const canDec = val > cfg.min;
-            const canInc = val < cfg.max && remaining > 0;
-            drawButton(`alloc-dec-${r.key}`, 52, ry, 14, 13, "-", {
-              disabled: !canDec,
-              variant: "iron",
-              onClick: () => {
-                if (draft[r.key] > cfg.min) {
-                  draft[r.key] -= 1;
-                  renderHud();
-                }
-              },
-            });
-
-            const pipStartX = 70;
-            const pipY = ry + 3;
-            const filled = val - cfg.min;
-            for (let pIdx = 0; pIdx < pipCount; pIdx++) {
-              const px = pipStartX + pIdx * (pipW + pipGap);
-              hudCtx.fillStyle = "#080a0f";
-              hudCtx.fillRect(px, pipY, pipW, 7);
-              hudCtx.fillStyle = pIdx < filled ? r.col : "#1f232e";
-              hudCtx.fillRect(px + 1, pipY + 1, Math.max(1, pipW - 2), 5);
-            }
-
-            drawText(String(val), 186, ry + 3, UI_PAL.bone, "#07080c", "center");
-
-            drawButton(`alloc-inc-${r.key}`, 202, ry, 14, 13, "+", {
-              disabled: !canInc,
-              variant: "iron",
-              onClick: () => {
-                if (draft[r.key] < cfg.max && (cfg.budget - (draft.strength + draft.charisma + draft.stealth)) > 0) {
-                  draft[r.key] += 1;
-                  renderHud();
-                }
-              },
-            });
-          }
-
-          // Right column: derived stats & starting gear preview
-          drawNineSliceFrame(232, 44, 170, 100, { variant: "recessed", bg: "rgba(18, 20, 28, 0.92)", rivets: false });
-          const ptsTxt = ready ? `PRESET READY (${spent}/${cfg.budget})` : `POINTS LEFT: ${remaining}/${cfg.budget}`;
-          drawText(ptsTxt, 317, 49, ready ? UI_PAL.sage : UI_PAL.amber, "#07080c", "center");
-          drawDivider(240, 58, 154);
-
-          const statPairs = [
-            ["HP", String(derived.max_hp), UI_PAL.bone, "STA", String(derived.max_stamina), UI_PAL.bone],
-            ["MEL", String(derived.combat_skill), UI_PAL.crimson, "BLK", String(derived.might_skill), UI_PAL.amber],
-            ["STL", String(derived.stealth_skill), UI_PAL.indigo, "PRS", String(derived.persuasion_skill), UI_PAL.sage],
-            ["PER", String(derived.perception_skill), UI_PAL.bone, "SPD", String(derived.base_speed), UI_PAL.bone],
-          ];
-          for (let i = 0; i < statPairs.length; i++) {
-            const [l1, v1, c1, l2, v2, c2] = statPairs[i];
-            const sy = 62 + i * 10;
-            drawText(l1, 240, sy, UI_PAL.muted, "#07080c", "left");
-            drawText(v1, 310, sy, c1, "#07080c", "right");
-            drawText(l2, 324, sy, UI_PAL.muted, "#07080c", "left");
-            drawText(v2, 394, sy, c2, "#07080c", "right");
-          }
-
-          drawDivider(240, 104, 154);
-          drawText("STARTING GEAR", 317, 109, UI_PAL.amber, "#07080c", "center");
-          for (let i = 0; i < Math.min(3, gearLines.length); i++) {
-            drawText(fitLabel(gearLines[i], 26), 317, 118 + i * 8, i === 0 ? UI_PAL.bone : UI_PAL.muted, "#07080c", "center");
-          }
+          drawButton(`skill-dec5-${sid}`, sx + 22, sy, 15, 12, "-5", {
+            disabled: val <= 1,
+            variant: "iron",
+            onClick: () => {
+              spec.skills[sid] = Math.max(1, val - 5);
+              spec.preset_id = null;
+              renderHud();
+              refreshCharacterPreview();
+            },
+          });
+          drawButton(`skill-dec1-${sid}`, sx + 38, sy, 11, 12, "-", {
+            disabled: val <= 1,
+            variant: "iron",
+            onClick: () => {
+              spec.skills[sid] = Math.max(1, val - 1);
+              spec.preset_id = null;
+              renderHud();
+              refreshCharacterPreview();
+            },
+          });
+          drawText(String(val), sx + 59, sy + 3, UI_PAL.bone, "#07080c", "center");
+          drawButton(`skill-inc1-${sid}`, sx + 69, sy, 11, 12, "+", {
+            disabled: val >= cfg.max_skill,
+            variant: "iron",
+            onClick: () => {
+              spec.skills[sid] = Math.min(cfg.max_skill, val + 1);
+              spec.preset_id = null;
+              renderHud();
+              refreshCharacterPreview();
+            },
+          });
+          drawButton(`skill-inc5-${sid}`, sx + 81, sy, 15, 12, "+5", {
+            disabled: val >= cfg.max_skill,
+            variant: "iron",
+            onClick: () => {
+              spec.skills[sid] = Math.min(cfg.max_skill, val + 5);
+              spec.preset_id = null;
+              renderHud();
+              refreshCharacterPreview();
+            },
+          });
         }
 
-        // Compact 1-row starting weapons toggle strip (up to 2)
+        drawDivider(24, 117, 224);
+
+        // 1C. Starting Kit / Armour Tier selector (y = 120..132)
+        drawText("KIT", 24, 123, UI_PAL.amber, "#07080c", "left");
+        const kits = Array.isArray(cfg.kits) ? cfg.kits.slice(0, 5) : [];
+        const kitW = 39;
+        for (let i = 0; i < kits.length; i++) {
+          const k = kits[i];
+          const kx = 46 + i * (kitW + 2);
+          const isSel = spec.kit_id === k.id;
+          drawButton(`kit-${k.id}`, kx, 120, kitW, 12, fitLabel(k.short_label || k.name, 6), {
+            active: isSel,
+            variant: isSel ? "active" : "iron",
+            bg: isSel ? "#2d2618" : "#181a22",
+            color: isSel ? UI_PAL.bone : UI_PAL.muted,
+            onClick: () => {
+              spec.kit_id = k.id;
+              spec.preset_id = null;
+              renderHud();
+              refreshCharacterPreview();
+            },
+          });
+        }
+
+        // 1D. Starting Magic Access selector (y = 135..147)
+        drawText("MAGIC", 24, 138, UI_PAL.amber, "#07080c", "left");
+        const hasNoMagic = spec.magic_schools.length === 0;
+        drawButton("magic-none", 60, 135, 38, 12, "NONE", {
+          active: hasNoMagic,
+          variant: hasNoMagic ? "active" : "iron",
+          bg: hasNoMagic ? "#2d2618" : "#181a22",
+          color: hasNoMagic ? UI_PAL.bone : UI_PAL.muted,
+          onClick: () => {
+            spec.magic_schools = [];
+            spec.preset_id = null;
+            renderHud();
+            refreshCharacterPreview();
+          },
+        });
+        const schools = Array.isArray(cfg.magic_schools) ? cfg.magic_schools : [];
+        for (let i = 0; i < schools.length; i++) {
+          const sc = schools[i];
+          const mx = 102 + i * 50;
+          const isOn = spec.magic_schools.includes(sc.id);
+          drawButton(`magic-${sc.id}`, mx, 135, 46, 12, fitLabel(sc.short_label || sc.name, 7), {
+            active: isOn,
+            variant: isOn ? "active" : "iron",
+            bg: isOn ? "#2d2618" : "#181a22",
+            color: isOn ? (sc.color_hex || UI_PAL.bone) : UI_PAL.muted,
+            onClick: () => {
+              const idx = spec.magic_schools.indexOf(sc.id);
+              if (idx >= 0) {
+                spec.magic_schools.splice(idx, 1);
+              } else {
+                spec.magic_schools.push(sc.id);
+              }
+              spec.preset_id = null;
+              renderHud();
+              refreshCharacterPreview();
+            },
+          });
+        }
+
+        drawDivider(24, 150, 224);
+
+        // 1E. Starting Weapons selector (up to 2, slot 1 equipped, with Clear)
         const wList = starterWeapons.slice(0, 6);
-        let hoveredWep = null;
-        if (mouseVirtual && wList.length > 0) {
-          for (let i = 0; i < wList.length; i++) {
-            const wx = 26 + i * 63;
-            if (mouseVirtual.vx >= wx && mouseVirtual.vx < wx + 60 && mouseVirtual.vy >= 160 && mouseVirtual.vy < 175) {
-              hoveredWep = wList[i];
-              break;
-            }
-          }
+        drawText(`WEAPONS (${spec.starting_weapons.length}/2)`, 24, 154, UI_PAL.amber, "#07080c", "left");
+        const hintWep = wList.find((w) => w.id === lastToggledWeaponId) || null;
+        if (hintWep) {
+          drawText(fitLabel(String(hintWep.trait_hint || ""), 22), 212, 154, UI_PAL.dim, "#07080c", "right");
         }
-        const hintWep = hoveredWep || wList.find((w) => w.id === lastToggledWeaponId) || null;
-        drawText(`WEAPONS (${draftWeapons.length}/2)`, 28, 150, UI_PAL.amber, "#07080c", "left");
-        const wepHint = hintWep
-          ? `${hintWep.short_label}: ${fitLabel(hintWep.trait_hint || "", 34)}`
-          : "PICK UP TO 2 (SLOT 1 EQUIPPED)";
-        drawText(wepHint, 400, 150, hintWep ? UI_PAL.bone : UI_PAL.dim, "#07080c", "right");
-
-        if (wList.length > 0) {
-          for (let i = 0; i < wList.length; i++) {
-            const w = wList[i];
-            const selIdx = draftWeapons.indexOf(w.id);
-            const isSel = selIdx >= 0;
-            const wx = 26 + i * 63;
-            drawButton(`starter-weapon-${w.id}`, wx, 160, 60, 15, fitLabel(w.short_label || w.name, 9), {
-              active: isSel,
-              variant: isSel ? "active" : "iron",
-              bg: isSel ? "#2d2618" : "#181a22",
-              color: isSel ? UI_PAL.bone : UI_PAL.muted,
-              onClick: () => {
-                const idx = draftWeapons.indexOf(w.id);
-                if (idx >= 0) {
-                  draftWeapons.splice(idx, 1);
-                } else if (draftWeapons.length < 2) {
-                  draftWeapons.push(w.id);
-                } else {
-                  draftWeapons.shift();
-                  draftWeapons.push(w.id);
-                }
-                lastToggledWeaponId = w.id;
-                renderHud();
-              },
-            });
-          }
-        } else {
-          drawText("DEFAULT LOADOUT WEAPONS", 214, 164, UI_PAL.dim, "#07080c", "center");
-        }
-
-        // Action row
-        if (isPreset) {
-          drawButton("alloc-reset", 26, 184, 58, 17, "DEFAULT", {
-            variant: "iron",
-            onClick: () => {
-              draftAlloc = cloneAlloc(cfg.defaults, cfg);
-              draftWeapons = [];
-              lastToggledWeaponId = null;
-              renderHud();
-            },
-          });
-          drawButton("alloc-clear", 90, 184, 52, 17, "CLEAR", {
-            variant: "iron",
-            onClick: () => {
-              draftAlloc = { strength: cfg.min, charisma: cfg.min, stealth: cfg.min };
-              draftWeapons = [];
-              lastToggledWeaponId = null;
-              renderHud();
-            },
-          });
-        } else {
-          drawButton("alloc-clear", 26, 184, 88, 17, "CLEAR WEAPONS", {
-            variant: "iron",
-            onClick: () => {
-              draftWeapons = [];
-              lastToggledWeaponId = null;
-              renderHud();
-            },
-          });
-        }
-        const beginLabel = !isPreset
-          ? (activeStartZone === "village" ? "BEGIN CAMPAIGN" : "BEGIN IRONCROWN")
-          : (ready ? (activeStartZone === "village" ? "BEGIN PRESET CAMPAIGN" : "BEGIN PRESET DUNGEON") : `ALLOCATE ${remaining} MORE`);
-        drawButton("begin-run", 232, 184, 170, 17, beginLabel, {
-          disabled: !ready,
-          active: ready,
-          variant: ready ? "active" : "recessed",
-          bg: ready ? "#2d2618" : "#12141a",
-          color: ready ? UI_PAL.bone : "#545966",
+        drawButton("weapons-clear", 216, 152, 32, 11, "CLEAR", {
+          disabled: spec.starting_weapons.length === 0,
+          variant: "iron",
           onClick: () => {
-            if (!ready) return;
-            const startArchs = (state && Array.isArray(state.starting_archetypes)) ? state.starting_archetypes : [];
-            const selArch = startArchs.find((a) => a.id === draftStartArchId) || null;
-            const archArg = isPreset
-              ? { ...draft }
-              : (selArch && !selArch.use_level1_defaults ? selArch.id : null);
-            const wepsArg = (!isPreset && selArch && !selArch.allow_starter_weapons) ? [] : draftWeapons.slice();
-            resetGame(state.seed, activeStartZone, archArg, wepsArg);
+            spec.starting_weapons = [];
+            spec.preset_id = null;
+            lastToggledWeaponId = null;
+            renderHud();
+            refreshCharacterPreview();
           },
         });
+        for (let i = 0; i < wList.length; i++) {
+          const w = wList[i];
+          const selIdx = spec.starting_weapons.indexOf(w.id);
+          const isSel = selIdx >= 0;
+          const wx = 24 + (i % 3) * 76;
+          const wy = 165 + Math.floor(i / 3) * 14;
+          const tag = isSel ? `${selIdx + 1}:${fitLabel(w.short_label || w.name, 8)}` : fitLabel(w.short_label || w.name, 10);
+          drawButton(`starter-weapon-${w.id}`, wx, wy, 72, 12, tag, {
+            active: isSel,
+            variant: isSel ? "active" : "iron",
+            bg: isSel ? "#2d2618" : "#181a22",
+            color: isSel ? UI_PAL.bone : UI_PAL.muted,
+            onClick: () => {
+              const idx = spec.starting_weapons.indexOf(w.id);
+              if (idx >= 0) {
+                spec.starting_weapons.splice(idx, 1);
+              } else if (spec.starting_weapons.length < 2) {
+                spec.starting_weapons.push(w.id);
+              } else {
+                spec.starting_weapons.shift();
+                spec.starting_weapons.push(w.id);
+              }
+              spec.preset_id = null;
+              lastToggledWeaponId = w.id;
+              renderHud();
+              refreshCharacterPreview();
+            },
+          });
+        }
 
-        // Start Mode Selector (Village Campaign vs Ironcrown Keep Dungeon Only + Frontier)
-        drawButton("start-mode-village", 26, 205, 130, 15, "VILLAGE CAMPAIGN", {
+        // =====================================================================
+        // Right Column: LIVE CHARACTER SUMMARY (1:1 from core preview)
+        // =====================================================================
+        drawNineSliceFrame(258, 39, 152, 156, { variant: "recessed", bg: "rgba(18, 20, 28, 0.92)", rivets: false });
+        const summaryTitle = prev
+          ? `${String(prev.preset_name || "CUSTOM").toUpperCase()} \u00b7 LV ${prev.level}`
+          : `${isCustom ? "CUSTOM" : String(spec.preset_id || "BUILD").toUpperCase()} \u00b7 LV ${derivedLvl}`;
+        drawText(fitLabel(summaryTitle, 22), 334, 44, isCustom ? UI_PAL.amber : UI_PAL.bone, "#07080c", "center");
+        drawDivider(264, 53, 140);
+
+        const hpStr = prev ? String(prev.max_hp) : "...";
+        const staStr = prev ? String(prev.max_stamina) : "...";
+        const spdStr = prev ? String(prev.effective_speed) : "...";
+        const movStr = prev ? `${prev.move_ticks}T` : "...";
+        const perStr = prev ? String(prev.perception) : "...";
+        const gldStr = prev ? `${prev.starting_gold}G` : "...";
+
+        const vitalsRows = [
+          ["HP", hpStr, UI_PAL.crimson, "STA", staStr, UI_PAL.sage],
+          ["SPD", spdStr, UI_PAL.bone, "MOV", movStr, UI_PAL.muted],
+          ["PER", perStr, UI_PAL.bone, "GOLD", gldStr, UI_PAL.amber],
+        ];
+        for (let i = 0; i < vitalsRows.length; i++) {
+          const [l1, v1, c1, l2, v2, c2] = vitalsRows[i];
+          const vy = 57 + i * 10;
+          drawText(l1, 265, vy, UI_PAL.muted, "#07080c", "left");
+          drawText(v1, 326, vy, c1, "#07080c", "right");
+          drawText(l2, 338, vy, UI_PAL.muted, "#07080c", "left");
+          drawText(v2, 403, vy, c2, "#07080c", "right");
+        }
+
+        drawDivider(264, 88, 140);
+
+        // Magic & Reach info
+        const unlockedSchools = prev ? (prev.magic_schools || []) : spec.magic_schools;
+        if (unlockedSchools.length > 0) {
+          const mNames = unlockedSchools.map((s) => s.toUpperCase()).join(" + ");
+          drawText(fitLabel(`MAGIC: ${mNames}`, 22), 334, 92, "#ffbe55", "#07080c", "center");
+          const reachTxt = prev
+            ? `REACH ${prev.max_spell_reach}T \u00b7 SAFE T${prev.safe_containment_tier}`
+            : "COMPUTING REACH...";
+          drawText(fitLabel(reachTxt, 22), 334, 102, UI_PAL.bone, "#07080c", "center");
+        } else {
+          drawText("MAGIC: NONE (MARTIAL)", 334, 92, UI_PAL.muted, "#07080c", "center");
+          drawText("NO SPELLS UNLOCKED", 334, 102, UI_PAL.dim, "#07080c", "center");
+        }
+
+        drawDivider(264, 113, 140);
+
+        // Effective Skills readout (4 rows x 2 cols)
+        const effSk = (prev && prev.effective_skills) ? prev.effective_skills : spec.skills;
+        const skPairs = [
+          ["MEL", "Melee", "STL", "Stealth"],
+          ["RNG", "Ranged", "PRS", "Persuasion"],
+          ["BLK", "BlockArmour", "ARC", "Arcane"],
+          ["DDG", "Dodge", "FRC", "Force"],
+        ];
+        for (let i = 0; i < skPairs.length; i++) {
+          const [l1, k1, l2, k2] = skPairs[i];
+          const sy = 117 + i * 9;
+          drawText(l1, 265, sy, skillColor[k1] || UI_PAL.muted, "#07080c", "left");
+          drawText(String(effSk[k1] ?? cfg.starting_skill), 326, sy, UI_PAL.bone, "#07080c", "right");
+          drawText(l2, 338, sy, skillColor[k2] || UI_PAL.muted, "#07080c", "left");
+          drawText(String(effSk[k2] ?? cfg.starting_skill), 403, sy, UI_PAL.bone, "#07080c", "right");
+        }
+
+        drawDivider(264, 154, 140);
+
+        // Equipped Kit summary
+        drawText("EQUIPPED KIT", 334, 158, UI_PAL.amber, "#07080c", "center");
+        const kitLines = (prev && Array.isArray(prev.equipped_summary) && prev.equipped_summary.length > 0)
+          ? prev.equipped_summary
+          : [String(spec.kit_id || "TRAVELLER").toUpperCase()];
+        for (let i = 0; i < Math.min(3, kitLines.length); i++) {
+          drawText(
+            fitLabel(String(kitLines[i]).toUpperCase(), 22),
+            334,
+            167 + i * 8,
+            i === 0 ? UI_PAL.bone : UI_PAL.muted,
+            "#07080c",
+            "center"
+          );
+        }
+
+        // =====================================================================
+        // SECTION 2: STARTING AREA & SINGLE BEGIN ACTION
+        // =====================================================================
+        drawDivider(20, 198, 388);
+        drawText("STARTING AREA", 20, 202, UI_PAL.amber, "#07080c", "left");
+        drawText("ESC TO CLOSE", 280, 202, UI_PAL.dim, "#07080c", "right");
+
+        drawButton("start-mode-village", 18, 212, 96, 17, "VILLAGE CAMPAIGN", {
           active: activeStartZone === "village",
           variant: activeStartZone === "village" ? "active" : "iron",
           bg: activeStartZone === "village" ? "#2d2618" : "#181a22",
@@ -4979,7 +5135,7 @@
             renderHud();
           },
         });
-        drawButton("start-mode-dungeon", 162, 205, 134, 15, "IRONCROWN KEEP", {
+        drawButton("start-mode-dungeon", 118, 212, 92, 17, "IRONCROWN KEEP", {
           active: activeStartZone === "dungeon",
           variant: activeStartZone === "dungeon" ? "active" : "iron",
           bg: activeStartZone === "dungeon" ? "#2d2618" : "#181a22",
@@ -4989,21 +5145,26 @@
             renderHud();
           },
         });
-        drawButton("launch-frontier", 302, 205, 100, 15, "FRONTIER", {
-          variant: "iron",
-          color: UI_PAL.muted,
+        drawButton("start-mode-frontier", 214, 212, 68, 17, "FRONTIER", {
+          active: activeStartZone === "world",
+          variant: activeStartZone === "world" ? "active" : "iron",
+          bg: activeStartZone === "world" ? "#2d2618" : "#181a22",
+          color: activeStartZone === "world" ? UI_PAL.bone : UI_PAL.muted,
           onClick: () => {
-            if (state.zone_id === "Frontier" || state.zone_id === "World") {
-              modalMode = null;
-              syncCursorVisibility();
-              renderScene();
-              renderHud();
-            } else {
-              resetGame(state.seed, null, null);
-            }
+            draftZone = "world";
+            renderHud();
           },
         });
-        drawText("ESC TO CLOSE", 214, 224, UI_PAL.dim, "#07080c", "center");
+
+        drawButton("begin-run", 288, 204, 122, 25, "BEGIN", {
+          active: true,
+          variant: "active",
+          bg: "#342a18",
+          color: UI_PAL.bone,
+          onClick: () => {
+            resetGame(state.seed, activeStartZone, cloneCharSpec(spec));
+          },
+        });
       }
 
       function drawDialogueBox(dlg) {
@@ -6227,9 +6388,47 @@
           spellForce: (spellDrag && spellDrag.dragged)
             ? { dx: spellDrag.forceDx, dy: spellDrag.forceDy }
             : null,
-          spellMaxReach: (spellAimId && !state.channeling) ? (state.max_spell_reach || 0) : 0,
+          spellMaxReach: (() => {
+            if (!spellAimId || state.channeling) return 0;
+            const sp = (state.known_spells || []).find((s) => s.id === spellAimId);
+            return (sp && sp.max_reach) ? sp.max_reach : (state.max_spell_reach || 0);
+          })(),
           spellOutOfReach: Boolean(spellAimId && hoverPreview && hoverPreview.spell_out_of_reach),
           spellUnformed: Boolean(spellAimId && hoverPreview && hoverPreview.spell_is_unformed),
+          spellKineticPreview: (() => {
+            const ch = state.channeling || null;
+            const activeSp = spellAimId ? (state.known_spells || []).find((s) => s.id === spellAimId) : null;
+            const isKin = Boolean((ch && ch.kinetic) || (activeSp && activeSp.kinetic));
+            const srcPrev = ch
+              ? (hoveredSpellAction === "feed" ? state.feed_preview : state.release_preview)
+              : (spellAimId ? hoverPreview : null);
+            if (!isKin && !srcPrev) return null;
+            const rawTgts = srcPrev
+              ? (Array.isArray(srcPrev.spell_projected_targets) && srcPrev.spell_projected_targets.length > 0
+                ? srcPrev.spell_projected_targets
+                : (Array.isArray(srcPrev.targets) ? srcPrev.targets : []))
+              : [];
+            const projectedTargets = rawTgts.map((t) => {
+              const a = (state.actors || []).find((x) => x.id === t.actor_id);
+              return {
+                actor_id: t.actor_id,
+                from_pos: t.from_pos,
+                push_dest: t.push_dest,
+                wall_slam: Boolean(t.wall_slam),
+                actor_collision: Boolean(t.actor_collision),
+                shoved_into_hazard: Boolean(t.shoved_into_hazard),
+                w: a ? a.w : 2,
+                h: a ? a.h : 2,
+              };
+            });
+            return {
+              isKinetic: isKin,
+              sweptFlameTiles: (srcPrev && Array.isArray(srcPrev.spell_swept_flame_tiles)) ? srcPrev.spell_swept_flame_tiles : [],
+              displacedSmokeTiles: (srcPrev && Array.isArray(srcPrev.spell_displaced_smoke_tiles)) ? srcPrev.spell_displaced_smoke_tiles : [],
+              affectedDoors: (srcPrev && Array.isArray(srcPrev.spell_affected_doors)) ? srcPrev.spell_affected_doors : [],
+              projectedTargets,
+            };
+          })(),
           nowMs,
         });
         updateAnimStatus();
@@ -6310,7 +6509,12 @@
         const px = p.x + p.w * 0.5;
         const pz = p.y + p.h * 0.5;
 
-        // -1. Active spell aiming mode: click for radial Fire Rift, click-and-drag outward for directional Flame Cone
+        // While channeling, movement is stance-locked: suppress green move cursor on the canvas.
+        if (state.channeling) {
+          return { kind: "ui", dx: 0, dy: 0, screenDir: "", action: null, label: "" };
+        }
+
+        // -1. Active spell aiming mode: click for radial pulse/blast, click-and-drag outward for directional wave/cone
         if (spellAimId && !state.channeling) {
           const sp = (state.known_spells || []).find((s) => s.id === spellAimId);
           const ox = spellDrag ? spellDrag.originX : tx;
@@ -6918,9 +7122,6 @@
 
       async function sendAction(action) {
         if (busy) return;
-        if (action && action.type === "OpenSpell") {
-          spellAimId = null;
-        }
         busy = true;
         const preSnapshot = {};
         const preActors = state ? (state.actors || []) : [];
@@ -6977,6 +7178,9 @@
           const prevMacro = state && state.world_map ? `${state.world_map.current_x},${state.world_map.current_y}` : null;
           if (data.state && Array.isArray(data.state.actors)) {
             state = data.state;
+            if (state.channeling) {
+              spellAimId = null;
+            }
             clearHoverPreview(true);
           }
           if (data.events) ingestEvents(data.events, wasInStealth, preSnapshot);
@@ -7166,23 +7370,16 @@
         }
       }
 
-      async function resetGame(seed, zone = null, abilityAllocation = null, startingWeapons = null) {
+      async function resetGame(seed, zone = null, characterSpec = null) {
         if (busy) return;
         busy = true;
         try {
           const payload = { seed };
           if (zone) payload.zone = zone;
-          if (abilityAllocation && typeof abilityAllocation === "object") {
-            payload.ability_allocation = {
-              strength: abilityAllocation.strength | 0,
-              charisma: abilityAllocation.charisma | 0,
-              stealth: abilityAllocation.stealth | 0,
-            };
-          } else if (typeof abilityAllocation === "string" && abilityAllocation) {
-            payload.archetype = abilityAllocation;
-          }
-          if (Array.isArray(startingWeapons) && startingWeapons.length > 0) {
-            payload.starting_weapons = startingWeapons.slice(0, 2);
+          if (characterSpec && typeof characterSpec === "object") {
+            payload.character = characterSpec;
+          } else if (typeof characterSpec === "string" && characterSpec) {
+            payload.preset = characterSpec;
           }
           const res = await fetch("/api/reset", {
             method: "POST",
@@ -7356,7 +7553,6 @@
         if (e.button === 0 && spellDrag && state) {
           const d = spellDrag;
           spellDrag = null;
-          spellAimId = null;
           suppressNextStageClick = true;
           sendAction({
             type: "OpenSpell",
@@ -7560,16 +7756,20 @@
           }
         }
         if (!modalMode && state && state.player_alive && !state.channeling) {
-          if (e.code === "Digit1" && Array.isArray(state.known_spells) && state.known_spells.length > 0) {
-            const sp = state.known_spells[0];
-            e.preventDefault();
-            spellDrag = null;
-            spellAimId = spellAimId === sp.id ? null : sp.id;
-            cursorActionMode = "auto";
-            refreshMouseIntent(true);
-            renderScene();
-            renderHud();
-            return;
+          const digitMatch = /^Digit([1-4])$/.exec(e.code || "");
+          if (digitMatch && Array.isArray(state.known_spells)) {
+            const spIdx = Number(digitMatch[1]) - 1;
+            if (spIdx >= 0 && spIdx < state.known_spells.length) {
+              const sp = state.known_spells[spIdx];
+              e.preventDefault();
+              spellDrag = null;
+              spellAimId = spellAimId === sp.id ? null : sp.id;
+              cursorActionMode = "auto";
+              refreshMouseIntent(true);
+              renderScene();
+              renderHud();
+              return;
+            }
           }
           if (k === "e" || k === "E") {
             const ctxAct = resolveContextualInteraction(getPlayer());
@@ -7626,7 +7826,7 @@
         }
         if ((k === "r" || k === "R") && shouldShowDeathBanner()) {
           const retryZone = getRetryZone();
-          resetGame(state.seed, retryZone, getCurrentBuildSpec(), state.starting_weapons || null);
+          resetGame(state.seed, retryZone, getCurrentBuildSpec());
           return;
         }
         if (modalMode) return;

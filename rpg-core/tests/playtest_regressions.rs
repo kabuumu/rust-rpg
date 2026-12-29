@@ -1,9 +1,23 @@
 use rpg_core::grid::Footprint;
 use rpg_core::{
-    step_action, AbilityAllocation, AlertState, ContentRegistry, Disposition, GameEvent, GameState,
+    step_action, AlertState, ContentRegistry, Disposition, GameEvent, GameState,
     PlayerAction, ZoneId,
 };
 use std::path::Path;
+
+
+fn spec_for_build(
+    reg: &ContentRegistry,
+    preset: &str,
+    weapons: &[String],
+) -> rpg_core::CharacterCreationSpec {
+    let mut spec = rpg_core::CharacterCreationSpec::from_preset(preset, reg)
+        .unwrap_or_else(|_| rpg_core::CharacterCreationSpec::level1_default(reg));
+    if !weapons.is_empty() {
+        spec.starting_weapons = weapons.to_vec();
+    }
+    spec
+}
 
 fn setup(role: &str, foe: &str) -> (ContentRegistry, GameState, usize, usize) {
     let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
@@ -16,7 +30,7 @@ fn setup(role: &str, foe: &str) -> (ContentRegistry, GameState, usize, usize) {
 #[test]
 fn melee_cannot_hit_through_walls_or_closed_doors() {
     for x in [28, 24] {
-        let (reg, mut s, p, e) = setup("alloc_10_0_0", "dungeon_sentry");
+        let (reg, mut s, p, e) = setup("fighter", "dungeon_sentry");
         s.actors[p].footprint = Footprint::new(x, 45, 2, 2);
         s.actors[e].footprint = Footprint::new(x, 42, 2, 2);
         s.actors[e].alert_state = AlertState::Alerted;
@@ -35,7 +49,7 @@ fn melee_cannot_hit_through_walls_or_closed_doors() {
 
 #[test]
 fn alerted_guard_calms_down_after_losing_the_player() {
-    let (reg, mut s, _p, e) = setup("alloc_0_0_10", "dungeon_sentry");
+    let (reg, mut s, _p, e) = setup("thief", "dungeon_sentry");
     s.actors[e].alert_state = AlertState::Alerted;
     for _ in 0..20 {
         step_action(&mut s, &reg, PlayerAction::Wait);
@@ -45,7 +59,7 @@ fn alerted_guard_calms_down_after_losing_the_player() {
 
 #[test]
 fn captain_opens_gate_after_faction_was_already_pacified() {
-    let (reg, mut s, p, e) = setup("alloc_0_10_0", "dungeon_captain");
+    let (reg, mut s, p, e) = setup("diplomat", "dungeon_captain");
     s.world_flags.insert("learned_watchword".into());
     s.actors[e].disposition = Disposition::Pacified;
     let f = s.actors[e].footprint;
@@ -74,7 +88,7 @@ fn talking_again_after_success_does_not_replay_the_opening() {
         ("dungeon_captain", "cap_persuade_watchword", "cap_parley"),
         ("dungeon_warlord", "varek_invoke_oath", "varek_parley"),
     ] {
-        let (reg, mut s, p, e) = setup("alloc_0_10_0", foe);
+        let (reg, mut s, p, e) = setup("diplomat", foe);
         s.world_flags.insert("learned_watchword".into());
         s.world_flags.insert("learned_boss_secret".into());
         let f = s.actors[e].footprint;
@@ -112,7 +126,7 @@ fn warlord_has_innate_interrupt_resistance() {
 
 #[test]
 fn guard_investigates_each_corpse_only_once() {
-    let (reg, mut s, p, e) = setup("alloc_0_0_10", "dungeon_sentry");
+    let (reg, mut s, p, e) = setup("thief", "dungeon_sentry");
     // Move player far away so guard never spots them
     s.actors[p].footprint = Footprint::new(5, 48, 2, 2);
     // Find a second Ironcrown actor to serve as the corpse in the guard's view
@@ -162,7 +176,7 @@ fn guard_investigates_each_corpse_only_once() {
 
 #[test]
 fn hailed_guard_recovers_and_alerted_guard_is_not_demoted_by_hail() {
-    let (reg, mut s, p, e) = setup("alloc_0_10_0", "dungeon_sentry");
+    let (reg, mut s, p, e) = setup("diplomat", "dungeon_sentry");
     let e_fp = s.actors[e].footprint;
     // Alerted guard who has not yet challenged player must NOT drop back to Suspicious to hail
     s.actors[e].alert_state = AlertState::Alerted;
@@ -177,7 +191,7 @@ fn hailed_guard_recovers_and_alerted_guard_is_not_demoted_by_hail() {
     );
 
     // Suspicious guard with no target (post-hail dead end) must return to Unaware cleanly
-    let (reg, mut s, _p, e) = setup("alloc_0_10_0", "dungeon_sentry");
+    let (reg, mut s, _p, e) = setup("diplomat", "dungeon_sentry");
     s.actors[e].alert_state = AlertState::Suspicious;
     s.actors[e].challenged_player = true;
     s.actors[e].suspicious_target = None;
@@ -189,7 +203,7 @@ fn hailed_guard_recovers_and_alerted_guard_is_not_demoted_by_hail() {
 
 #[test]
 fn patrolling_guard_completes_round_trip_over_500_waits() {
-    let (reg, mut s, p, _e) = setup("alloc_0_0_10", "dungeon_sentry");
+    let (reg, mut s, p, _e) = setup("thief", "dungeon_sentry");
     let pat_idx = s
         .actors
         .iter()
@@ -227,7 +241,7 @@ fn patrolling_guard_completes_round_trip_over_500_waits() {
 
 #[test]
 fn interrupted_rest_does_not_grant_full_recovery() {
-    let (reg, mut s, _p, e) = setup("alloc_10_0_0", "dungeon_sentry");
+    let (reg, mut s, _p, e) = setup("fighter", "dungeon_sentry");
     let e_id = s.actors[e].id;
     s.actors.retain(|a| a.is_player || a.id == e_id);
     let p = s.player_idx().unwrap();
@@ -271,7 +285,7 @@ fn interrupted_rest_does_not_grant_full_recovery() {
 
 #[test]
 fn dialogue_reply_rejects_dead_speaker_and_attack_clears_dialogue() {
-    let (reg, mut s, p, _) = setup("alloc_0_10_0", "dungeon_sentry");
+    let (reg, mut s, p, _) = setup("diplomat", "dungeon_sentry");
     let h_idx = s
         .actors
         .iter()
@@ -302,7 +316,7 @@ fn dialogue_reply_rejects_dead_speaker_and_attack_clears_dialogue() {
 
 #[test]
 fn toggle_door_requires_adjacency() {
-    let (reg, mut s, p, _e) = setup("alloc_10_0_0", "dungeon_sentry");
+    let (reg, mut s, p, _e) = setup("fighter", "dungeon_sentry");
     let door_id = *s.doors.keys().next().unwrap();
     let door_tiles = s.grid.door_tiles(door_id);
     // Ensure player is far from this door
@@ -336,7 +350,7 @@ fn toggle_door_requires_adjacency() {
 
 #[test]
 fn unlocking_door_via_dialogue_recomputes_fov() {
-    let (reg, mut s, p, e) = setup("alloc_0_10_0", "dungeon_captain");
+    let (reg, mut s, p, e) = setup("diplomat", "dungeon_captain");
     s.world_flags.insert("learned_watchword".into());
     let f = s.actors[e].footprint;
     s.actors[p].footprint = Footprint::new(f.x, f.y + 3, 2, 2);
@@ -460,7 +474,7 @@ fn duplicate_content_id_fails_registry_load() {
 #[test]
 fn scoped_combat_parley_lockout_and_squadmate_challenge_grace() {
     let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
-    let mut s = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("diplomat"), &reg).unwrap();
     let p_idx = s.player_idx().unwrap();
 
     // 1. Alerting an enemy in one faction (ironcrown_garrison Skirmisher) must NOT block TalkTo
@@ -487,7 +501,7 @@ fn scoped_combat_parley_lockout_and_squadmate_challenge_grace() {
 
     // 2. Non-parleyable Garrison Skirmisher defers to Ironcrown Captain's challenge grace
     //    when an unstealthed, non-bloodstained envoy enters Garrison Hall.
-    let mut s2 = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+    let mut s2 = GameState::new_dungeon(42, Some("diplomat"), &reg).unwrap();
     let p2 = s2.player_idx().unwrap();
     let sk2 = s2.actors.iter().position(|a| a.role == "skirmisher").unwrap();
     let cap2 = s2
@@ -567,7 +581,7 @@ fn find_free_2x2_for_ground_item(state: &GameState, gx: i32, gy: i32) -> Footpri
 #[test]
 fn watchman_bram_honest_greeting_and_off_axis_doorway_npc_yield() {
     let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
-    let mut s = GameState::new_village_with_allocation(42, AbilityAllocation::new(4, 3, 3), &reg)
+    let mut s = GameState::new_village_with_preset(42, Some("traveller"), &reg)
         .unwrap();
     let p_idx = s.player_idx().unwrap();
     let watch_idx = s
@@ -695,7 +709,7 @@ fn watchman_bram_honest_greeting_and_off_axis_doorway_npc_yield() {
 #[test]
 fn zone_exit_and_reentry_deescalates_aggro_and_clears_spawn() {
     let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
-    let mut s = GameState::new_village_with_allocation(42, AbilityAllocation::new(0, 0, 10), &reg)
+    let mut s = GameState::new_village_with_preset(42, Some("thief"), &reg)
         .unwrap();
     let dungeon_spawn = (reg.dungeon.player_spawn[0], reg.dungeon.player_spawn[1]);
     s.transition_to_zone(ZoneId::Dungeon, dungeon_spawn, &reg)
@@ -745,7 +759,7 @@ fn zone_exit_and_reentry_deescalates_aggro_and_clears_spawn() {
 #[test]
 fn corvus_heal_persists_after_boss_secret_and_emits_feedback() {
     let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
-    let mut s = GameState::new_dungeon(42, Some("alloc_4_3_3"), &reg).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("traveller"), &reg).unwrap();
     let p_idx = s.player_idx().unwrap();
     let h_idx = s
         .actors
@@ -806,7 +820,7 @@ fn corvus_heal_persists_after_boss_secret_and_emits_feedback() {
 #[test]
 fn returned_stolen_shop_item_restored_physically_to_rack() {
     let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
-    let mut s = GameState::new_village_with_allocation(42, AbilityAllocation::new(5, 2, 3), &reg)
+    let mut s = GameState::new_village_with_preset(42, Some("traveller"), &reg)
         .unwrap();
     let shop_id = s
         .actors
@@ -892,12 +906,7 @@ fn ranged_move_never_bump_attacks_and_persuasion_telemetry_and_cleave_witness() 
     let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
 
     // 1. Wielding hunting_bow and moving into an adjacent hostile must NOT bump-attack
-    let mut s = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(0, 0, 10),
-        &["hunting_bow".into(), "rondel_dagger".into()],
-        &reg,
-    )
+    let mut s = GameState::new_dungeon_with_character(42, &spec_for_build(&reg, "thief", &["hunting_bow".into(), "rondel_dagger".into()]), &reg)
     .unwrap();
     let p_idx = s.player_idx().unwrap();
     let e_idx = s
@@ -920,7 +929,7 @@ fn ranged_move_never_bump_attacks_and_persuasion_telemetry_and_cleave_witness() 
 
     // 2. accept_max_bounty & watch_bluff_crime both increment persuasions_succeeded;
     //    reeve_keep_intel exposes intel_discuss_terms back to intro
-    let mut sv = GameState::new_village_with_allocation(42, AbilityAllocation::new(0, 10, 0), &reg)
+    let mut sv = GameState::new_village_with_preset(42, Some("diplomat"), &reg)
         .unwrap();
     let qg_id = sv
         .actors
@@ -1012,12 +1021,7 @@ fn ranged_move_never_bump_attacks_and_persuasion_telemetry_and_cleave_witness() 
     );
 
     // 3. Already-Alerted enemy must NOT fire a duplicate PlayerSpotted when an adjacent foe dies in a cleave
-    let mut sc = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(10, 0, 0),
-        &["battle_axe".into()],
-        &reg,
-    )
+    let mut sc = GameState::new_dungeon_with_character(42, &spec_for_build(&reg, "fighter", &["battle_axe".into()]), &reg)
     .unwrap();
     let sentry_idx = sc
         .actors
@@ -1052,7 +1056,7 @@ fn ranged_move_never_bump_attacks_and_persuasion_telemetry_and_cleave_witness() 
 #[test]
 fn rest_full_stamina_message_and_enemy_perception_shadow_parity() {
     let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
-    let mut s = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("thief"), &reg).unwrap();
     // Safe Antechamber at full HP & full stamina -> message must NOT falsely say "stamina restored"
     s.actors[0].footprint = Footprint::new(28, 50, 2, 2);
     s.actors[0].hp = s.actors[0].max_hp;
@@ -1072,7 +1076,7 @@ fn rest_full_stamina_message_and_enemy_perception_shadow_parity() {
 
     // Shadow parity: when SPOTTED in a shadow tile, EnemyPerceptionEvaluated.player_in_shadow
     // must match state.is_player_in_shadow() (false)
-    let mut sp = GameState::new_dungeon(42, Some("alloc_0_0_10"), &reg).unwrap();
+    let mut sp = GameState::new_dungeon(42, Some("thief"), &reg).unwrap();
     sp.actors[0].footprint = Footprint::new(17, 37, 2, 2);
     let sentry_idx = sp
         .actors
@@ -1098,12 +1102,7 @@ fn rest_full_stamina_message_and_enemy_perception_shadow_parity() {
 #[test]
 fn varek_turns_to_face_rear_attacker_on_telegraph_windup() {
     let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
-    let mut s = GameState::new_dungeon_with_loadout(
-        42,
-        AbilityAllocation::new(2, 0, 8),
-        &["rondel_dagger".into()],
-        &reg,
-    )
+    let mut s = GameState::new_dungeon_with_character(42, &spec_for_build(&reg, "thief", &["rondel_dagger".into()]), &reg)
     .unwrap();
     let p_idx = s.player_idx().unwrap();
     let v_idx = s
@@ -1143,7 +1142,7 @@ fn varek_turns_to_face_rear_attacker_on_telegraph_windup() {
 #[test]
 fn unaware_captain_stays_parleyable_and_cooled_guard_reissues_challenge_grace() {
     let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
-    let mut s = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("diplomat"), &reg).unwrap();
     let p_idx = s.player_idx().unwrap();
     let sk_idx = s.actors.iter().position(|a| a.role == "skirmisher").unwrap();
     let cap_idx = s
@@ -1175,7 +1174,7 @@ fn unaware_captain_stays_parleyable_and_cooled_guard_reissues_challenge_grace() 
 
     // 2. When a previously-challenged guard cools down to patrol (e.g. closed door breaks LOS),
     //    challenged_player resets so re-entering LOS grants a fresh challenge grace window.
-    let mut s2 = GameState::new_dungeon(42, Some("alloc_0_10_0"), &reg).unwrap();
+    let mut s2 = GameState::new_dungeon(42, Some("diplomat"), &reg).unwrap();
     let sen_idx = s2
         .actors
         .iter()
@@ -1224,7 +1223,7 @@ fn unaware_captain_stays_parleyable_and_cooled_guard_reissues_challenge_grace() 
 #[test]
 fn village_heavy_armour_footsteps_do_not_alert_friendly_npcs_and_merchant_stays_at_post() {
     let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
-    let mut s = GameState::new_village_with_allocation(42, AbilityAllocation::new(8, 2, 0), &reg)
+    let mut s = GameState::new_village_with_preset(42, Some("fighter"), &reg)
         .unwrap();
     let shop_idx = s.actors.iter().position(|a| a.is_merchant).unwrap();
     let shop_id = s.actors[shop_idx].id;

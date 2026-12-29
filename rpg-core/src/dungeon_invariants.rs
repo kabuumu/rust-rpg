@@ -1,8 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::actor::{AbilityAllocation, Actor, Disposition};
+use crate::actor::{Actor, CharacterCreationSpec, Disposition};
 use crate::dialogue::{DialogueDef, DialogueEffect};
-use crate::dungeon::apply_ability_allocation_to_actor;
 use crate::fov::has_line_of_sight;
 use crate::game::{
     is_footprint_in_shadow_with_props, is_in_vision_cone, GameState,
@@ -231,18 +230,20 @@ fn validate_boss_dialogue_dc(
 }
 
 fn max_cha_effective_persuasion(reg: &ContentRegistry) -> Result<u32, String> {
-    let cfg = &reg.dungeon.ability_allocation;
-    let alloc = AbilityAllocation::new(0, cfg.max_per_ability, 0);
-    let base_role = cfg.base_creature_role.as_str();
+    let base_role = reg.progression.base_creature_role.as_str();
     let player_def = reg
         .first_creature_by_role(base_role)
         .or_else(|| reg.first_creature_by_role("player"))
         .ok_or_else(|| {
             format!("Missing playable base creature with role '{base_role}' or 'player'")
         })?;
+    let mut spec = CharacterCreationSpec::from_preset("diplomat", reg)
+        .unwrap_or_else(|_| CharacterCreationSpec::level1_default(reg));
+    spec.skills
+        .insert(SkillKind::Persuasion, reg.progression.max_skill);
     let mut next_item_id = 1u64;
     let mut actor = Actor::from_creature_def(1, player_def, 0, 0, &mut next_item_id, reg)?;
-    apply_ability_allocation_to_actor(&mut actor, alloc, &mut next_item_id, reg)?;
+    actor.apply_character_creation_spec(&spec, &mut next_item_id, reg)?;
     Ok(actor.skill_value(SkillKind::Persuasion, reg))
 }
 
@@ -613,10 +614,7 @@ pub fn validate_dungeon_invariants(state: &GameState) -> Result<(), Vec<String>>
             )),
             Some(did) => {
                 if let Some(def) = state.dynamic_dialogues.get(did) {
-                    let base_max_cha = AbilityAllocation::new(0, 10, 0)
-                        .derived_stats()
-                        .persuasion_skill;
-                    let _ = validate_boss_dialogue_dc(&boss_actor.name, def, base_max_cha, &mut errors);
+                    let _ = validate_boss_dialogue_dc(&boss_actor.name, def, 100, &mut errors);
                 }
             }
         }
@@ -895,13 +893,9 @@ mod tests {
     #[test]
     fn test_ironcrown_keep_seed42_passes_all_3_pillar_invariants() {
         let reg = load_reg();
-        for alloc in [
-            AbilityAllocation::new(10, 0, 0),
-            AbilityAllocation::new(0, 10, 0),
-            AbilityAllocation::new(0, 0, 10),
-            AbilityAllocation::new(4, 3, 3),
-        ] {
-            let state = GameState::new_dungeon_with_allocation(42, alloc, &reg)
+        for preset in &reg.progression.character_presets {
+            let spec = CharacterCreationSpec::from_preset(&preset.id, &reg).unwrap();
+            let state = GameState::new_dungeon_with_character(42, &spec, &reg)
                 .expect("generate Ironcrown Keep seed 42");
             assert_dungeon_invariants(&state);
             assert_dungeon_invariants_with_registry(&state, &reg);
@@ -911,8 +905,7 @@ mod tests {
     #[test]
     fn test_dungeon_validator_catches_broken_invariants() {
         let reg = load_reg();
-        let base = GameState::new_dungeon_with_allocation(42, AbilityAllocation::new(4, 3, 3), &reg)
-            .expect("generate Ironcrown Keep");
+        let base = GameState::new_dungeon(42, None, &reg).expect("generate Ironcrown Keep");
         assert!(validate_dungeon_invariants(&base).is_ok());
 
         // 1. Extinguished prop with non-zero light_radius must fail

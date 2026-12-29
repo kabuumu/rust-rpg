@@ -3,8 +3,8 @@ use std::cell::RefCell;
 use std::slice;
 
 use rpg_core::{
-    preview_action, step_action, AbilityAllocation, ContentRegistry, GameEvent, GameState,
-    PlayerAction, ZoneId,
+    preview_action, preview_character_creation, step_action, CharacterCreationSpec,
+    ContentRegistry, GameEvent, GameState, PlayerAction, ZoneId,
 };
 use rpg_view::{build_game_view, ActionResponse};
 use serde::Deserialize;
@@ -55,11 +55,9 @@ impl WasmApp {
 struct ResetRequest {
     seed: Option<u64>,
     #[serde(default)]
-    archetype: Option<String>,
+    character: Option<CharacterCreationSpec>,
     #[serde(default)]
-    ability_allocation: Option<AbilityAllocation>,
-    #[serde(default)]
-    starting_weapons: Vec<String>,
+    preset: Option<String>,
     #[serde(default)]
     zone: Option<String>,
 }
@@ -176,6 +174,30 @@ pub unsafe extern "C" fn wasm_step_action(ptr: *const u8, len: usize) -> u64 {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn wasm_preview_character(ptr: *const u8, len: usize) -> u64 {
+    let Some(input) = input_slice(ptr, len) else {
+        return ensure_app(|app| app.set_error("Invalid input slice length".to_string()));
+    };
+    ensure_app(|app| {
+        let spec: CharacterCreationSpec = if input.iter().all(|b| b.is_ascii_whitespace()) {
+            CharacterCreationSpec::level1_default(&app.registry)
+        } else {
+            match serde_json::from_slice(input) {
+                Ok(s) => s,
+                Err(e) => return app.set_error(format!("Invalid character preview JSON: {e}")),
+            }
+        };
+        match preview_character_creation(&spec, &app.registry) {
+            Ok(prev) => match serde_json::to_vec(&prev) {
+                Ok(bytes) => app.set_output_bytes(bytes),
+                Err(e) => app.set_error(format!("Failed serializing character preview: {e}")),
+            },
+            Err(e) => app.set_error(e),
+        }
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn wasm_reset(ptr: *const u8, len: usize) -> u64 {
     let Some(input) = input_slice(ptr, len) else {
         return ensure_app(|app| app.set_error("Invalid input slice length".to_string()));
@@ -184,9 +206,8 @@ pub unsafe extern "C" fn wasm_reset(ptr: *const u8, len: usize) -> u64 {
         let req: ResetRequest = if input.iter().all(|b| b.is_ascii_whitespace()) {
             ResetRequest {
                 seed: None,
-                archetype: None,
-                ability_allocation: None,
-                starting_weapons: Vec::new(),
+                character: None,
+                preset: None,
                 zone: None,
             }
         } else {
@@ -204,59 +225,19 @@ pub unsafe extern "C" fn wasm_reset(ptr: *const u8, len: usize) -> u64 {
             Some("dungeon") => ZoneId::Dungeon,
             _ => app.initial_zone,
         };
-        let alloc_cfg = &app.registry.dungeon.ability_allocation;
-        let next_alloc = if let Some(a) = req.ability_allocation {
-            if let Err(err) = a.validate(alloc_cfg) {
-                return app.set_error(err);
-            }
-            Some(a)
+        let spec_res = if let Some(spec) = req.character {
+            spec.normalized(&app.registry)
+        } else if let Some(pid) = req.preset.as_deref().filter(|s| !s.is_empty()) {
+            CharacterCreationSpec::from_preset(pid, &app.registry)
         } else {
-            None
+            Ok(CharacterCreationSpec::level1_default(&app.registry))
         };
-        if req.starting_weapons.len() > 2 {
-            return app.set_error(format!(
-                "At most 2 starting weapons allowed (got {})",
-                req.starting_weapons.len()
-            ));
-        }
-        let explicit_archetype = req
-            .archetype
-            .clone()
-            .filter(|a| !a.is_empty() && !a.eq_ignore_ascii_case("level1"));
-        let next_archetype = next_alloc.map(|a| a.key()).or(explicit_archetype);
-        let new_game_res = match target_zone {
-            ZoneId::Keep => GameState::new_watchtower(new_seed, &app.registry),
-            ZoneId::Village => {
-                if let Some(alloc) = next_alloc {
-                    GameState::new_village_with_loadout(
-                        new_seed,
-                        alloc,
-                        &req.starting_weapons,
-                        &app.registry,
-                    )
-                } else if let Some(arch) = next_archetype.as_deref() {
-                    GameState::new_village_with_archetype(new_seed, Some(arch), &app.registry)
-                } else {
-                    GameState::new_village_level1(new_seed, &req.starting_weapons, &app.registry)
-                }
-            }
-            ZoneId::Frontier => GameState::new_frontier(new_seed, &app.registry),
-            ZoneId::World => GameState::new_world(new_seed, &app.registry),
-            ZoneId::Dungeon => {
-                if let Some(alloc) = next_alloc {
-                    GameState::new_dungeon_with_loadout(
-                        new_seed,
-                        alloc,
-                        &req.starting_weapons,
-                        &app.registry,
-                    )
-                } else if let Some(arch) = next_archetype.as_deref() {
-                    GameState::new_dungeon(new_seed, Some(arch), &app.registry)
-                } else {
-                    GameState::new_dungeon_level1(new_seed, &req.starting_weapons, &app.registry)
-                }
-            }
+        let spec = match spec_res {
+            Ok(s) => s,
+            Err(e) => return app.set_error(e),
         };
+        let next_archetype = Some(spec.label_id());
+        let new_game_res = GameState::new_with_character(target_zone, new_seed, &spec, &app.registry);
         match new_game_res {
             Ok(new_game) => {
                 app.initial_zone = target_zone;

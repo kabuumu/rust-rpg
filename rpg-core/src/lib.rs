@@ -19,7 +19,8 @@ pub mod world;
 pub mod world_gen;
 
 pub use actor::{
-    AbilityAllocation, AlertState, DeathInfo, DerivedAbilityStats, Disposition, SkillProgress,
+    preview_character_creation, AlertState, CharacterCreationPreview, CharacterCreationSpec,
+    DeathInfo, Disposition, SkillProgress,
 };
 pub use dialogue::{
     ActiveDialogue, DialogueChoiceDef, DialogueCondition, DialogueDef, DialogueEffect,
@@ -38,10 +39,9 @@ pub use game::{
 pub use grid::{DoorState, TileSurface, ZoneId, ZonePortal};
 pub use hash::state_hash;
 pub use items::{
-    cha_buy_pct, cha_sell_pct, compute_buy_price, compute_sell_price, AbilityAllocationConfig,
-    AccessoryKind, ArmourClass, AttackStyle, CampaignVillageConfig, ContentRegistry,
-    ContentSources, DungeonConfig, EquipSocket, HitZone, LoadoutTierDef, ProgressionConfig,
-    SkillKind,
+    cha_buy_pct, cha_sell_pct, compute_buy_price, compute_sell_price, AccessoryKind, ArmourClass,
+    AttackStyle, CampaignVillageConfig, CharacterPresetDef, ContentRegistry, ContentSources,
+    DungeonConfig, EquipSocket, HitZone, ProgressionConfig, SkillKind, StartingKitDef,
 };
 pub use magic::{
     compute_backlash, compute_detonation_tiles, compute_shaping_strain, compute_spell_damage,
@@ -50,8 +50,8 @@ pub use magic::{
     effective_shaped_containment_skill, max_cast_reach, min_breakthrough_tier,
     safe_containment_tier, ActiveTileHazard, AttenuationConfig, ChannelingState,
     ContainmentConfig, FlammabilityConfig, MagicConfig, MagicSchoolDef, MagicXpConfig,
-    PropFlammabilityDef, SpellDef, SpellShape, SpellTierDef, StartingArchetypeDef,
-    SurfaceFlammabilityDef, TileHazardDef,
+    PropFlammabilityDef, SpellDef, SpellShape, SpellTierDef, SurfaceFlammabilityDef,
+    TileHazardDef,
 };
 pub use preview::{preview_action, ActionPreview, TargetOutcomePreview};
 pub use dungeon_invariants::{
