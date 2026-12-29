@@ -2,7 +2,6 @@ mod export_web;
 mod forge_bridge;
 mod models;
 mod server;
-mod session_log;
 
 use std::path::PathBuf;
 use std::process;

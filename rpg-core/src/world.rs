@@ -1273,6 +1273,7 @@ pub fn generate_world_quests_and_dialogues(
             DialogueDef {
                 id: format!("world_npc_{}_npc_elder", v.id),
                 speaker_title: format!("Elder {} - {} Reeve", v.elder_name, v.name),
+                on_open_flag: None,
                 nodes: elder_nodes,
             },
         );
@@ -1289,6 +1290,7 @@ pub fn generate_world_quests_and_dialogues(
             DialogueDef {
                 id: format!("world_npc_{}_npc_smith", v.id),
                 speaker_title: format!("{} - {} Blacksmith", v.smith_name, v.name),
+                on_open_flag: None,
                 nodes: vec![
                     DialogueNodeDef {
                         id: "smith_intro".to_string(),
@@ -1447,6 +1449,7 @@ pub fn generate_world_quests_and_dialogues(
             DialogueDef {
                 id: format!("world_npc_{}_npc_warden", v.id),
                 speaker_title: format!("Warden {} - {} Watch", v.warden_name, v.name),
+                on_open_flag: None,
                 nodes: warden_nodes,
             },
         );

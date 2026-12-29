@@ -5,7 +5,7 @@ use rpg_core::fov::has_line_of_sight;
 use rpg_core::grid::{Footprint, TileGrid, TileKind, ZoneId};
 use rpg_core::{
     actor_hearing_radius, compute_enemy_hearing_range, compute_noise_tiles, emit_noise,
-    emit_noise_with_volume, move_noise_profile, move_noise_radius, noise_turn_threshold,
+    emit_noise_with_volume, move_noise_profile, noise_turn_threshold,
     state_hash, step_action, AlertState, ContentRegistry, Disposition, GameEvent, GameState,
     PlayerAction, SkillKind, VictorySummary,
 };
@@ -119,8 +119,8 @@ fn test_dungeon_spatial_safe_room_and_multi_path_invariants() {
     let reg = load_reg();
     let state = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
     assert_eq!(state.zone_id, ZoneId::Dungeon);
-    assert_eq!(state.sub_regions.len(), 11);
-    assert_eq!(state.region.region_name, "Approach Camp");
+    assert_eq!(state.sub_regions.len(), 12);
+    assert_eq!(state.region.region_name, "Ironcrown Approach Road");
     assert!(!state.doors.is_empty());
 
     let player = state.player().unwrap();
@@ -1277,8 +1277,14 @@ fn test_hearing_range_matches_noise_and_perception() {
         envoy_vol > thief_vol && envoy_vol < brute_vol,
         "sneak volume must order Thief ({thief_vol}) < Envoy ({envoy_vol}) < Marauder ({brute_vol})"
     );
-    assert!(brute_r >= 4 && brute_vol >= 90, "plate armour is loud even crouched");
-    assert!(brute_stand.0 > brute_r && brute_stand.1 >= brute_vol, "standing is louder/wider than sneaking");
+    assert!(
+        brute_r >= 3 && brute_vol >= 38 && brute_vol < 60,
+        "plate armour is meaningfully louder than light kits even crouched, without reaching blast volume (r={brute_r}, vol={brute_vol})"
+    );
+    assert!(
+        brute_stand.0 > brute_r && brute_stand.1 > brute_vol && brute_stand.1 < 60,
+        "standing is louder/wider than sneaking while staying below blast volume (stand={brute_stand:?}, sneak=({brute_r},{brute_vol}))"
+    );
     assert!(compute_noise_tiles(&thief.grid, thief.actors[0].footprint, 0).is_empty());
 
     // 2. Perception governs both hearing circle radius and volume turn threshold
@@ -1392,19 +1398,25 @@ fn test_hearing_range_matches_noise_and_perception() {
     assert_eq!(open_state.actors[si].alert_state, AlertState::Suspicious);
     assert_eq!(open_state.actors[si].facing, (-1, 0));
 
-    // Close loud plate bang (dist 4 with volume = 100) turns immediately in a single step
+    // Close heavy-plate standing step (dist 2 with rebalanced standing profile) turns immediately in a single step
     open_state.actors[si].alert_state = AlertState::Unaware;
     open_state.actors[si].facing = (1, 0);
     open_state.actors[si].noise_awareness = 0;
     let mut evs_bang = Vec::new();
-    emit_noise_with_volume(&mut open_state, Footprint::new(10, 14, 2, 2), brute_r, brute_vol, &mut evs_bang);
+    emit_noise_with_volume(
+        &mut open_state,
+        Footprint::new(13, 14, 2, 2),
+        brute_stand.0,
+        brute_stand.1,
+        &mut evs_bang,
+    );
     assert!(evs_bang.iter().any(|e| matches!(
         e,
         GameEvent::NoiseEmitted { heard_by, .. } if heard_by == &vec![sentry_id]
     )));
     assert_eq!(open_state.actors[si].alert_state, AlertState::Suspicious);
     assert_eq!(open_state.actors[si].facing, (-1, 0));
-    assert!(move_noise_radius(brute.player().unwrap(), &reg) >= 4);
+    assert!(brute_stand.0 >= 4 && brute_stand.1 < 60);
 }
 
 #[test]
@@ -2818,7 +2830,7 @@ fn test_outdoor_keep_three_entry_paths() {
 
     // 1. Strength entry: smash Ironcrown Outer Gate (#14)
     let mut brawler = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
-    assert_eq!(brawler.region.region_name, "Approach Camp");
+    assert_eq!(brawler.region.region_name, "Ironcrown Approach Road");
     assert!(brawler.doors[&14].locked);
     brawler.actors[0].footprint = Footprint::new(28, 56, 2, 2);
     for _ in 0..8 {

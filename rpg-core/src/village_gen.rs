@@ -313,6 +313,14 @@ fn build_validation_state(
         cached_zones: BTreeMap::new(),
         cached_chunks: BTreeMap::new(),
         world: None,
+        overworld_active: false,
+        overworld_location_id: reg
+            .overworld
+            .location_for_zone(ZoneId::Village)
+            .map(|l| l.id.clone())
+            .unwrap_or_default(),
+        overworld_visited: BTreeSet::new(),
+        overworld_travel_count: 0,
         dynamic_quests: BTreeMap::new(),
         dynamic_dialogues: BTreeMap::new(),
         quests: BTreeMap::new(),
@@ -392,21 +400,43 @@ fn try_generate_village_candidate(
     }
 
     // =========================================================================
-    // 1. Ironcrown Keep Gate along northern approach
+    // 1. Ashwater River & Oakhaven Toll Bridge along northern approach
     // =========================================================================
     let gate_x = rng.gen_range(cfg.gate_x_min..=cfg.gate_x_max);
-    for x in (gate_x - 2)..=(gate_x + 3) {
+    // Flowing Ashwater River along the northern edge (y = 1..=2)
+    for x in 1..(w - 1) {
         grid.set(x, 1, TileKind::Wall);
-        grid.set_surface(x, 1, TileSurface::KeepStone);
-    }
-    for x in [gate_x - 2, gate_x - 1, gate_x + 2, gate_x + 3] {
+        grid.set_surface(x, 1, TileSurface::Water);
         grid.set(x, 2, TileKind::Wall);
-        grid.set_surface(x, 2, TileSurface::KeepStone);
+        grid.set_surface(x, 2, TileSurface::Water);
     }
-    for y in 2..=4 {
-        for x in gate_x..=(gate_x + 1) {
+    // Stone bridge piers flanking the wide 4-tile timber bridge span
+    for x in [gate_x - 2, gate_x + 3] {
+        if x >= 1 && x <= w - 2 {
+            grid.set(x, 1, TileKind::Wall);
+            grid.set_surface(x, 1, TileSurface::KeepStone);
+            grid.set(x, 2, TileKind::Wall);
+            grid.set_surface(x, 2, TileSurface::KeepStone);
+        }
+    }
+    // Wide 4-tile timber bridge deck spanning the Ashwater River (allows 2x2 defenders & player to maneuver freely)
+    for y in 1..=3 {
+        for x in (gate_x - 1).max(1)..=(gate_x + 2).min(w - 2) {
             grid.set(x, y, TileKind::Floor);
-            grid.set_surface(x, y, TileSurface::KeepStone);
+            grid.set_surface(x, y, TileSurface::WoodFloor);
+        }
+    }
+    // Generous south bridgehead dirt approach (y = 4..=6)
+    for y in 4..=6 {
+        for x in (gate_x - 3).max(1)..=(gate_x + 4).min(w - 2) {
+            grid.set(x, y, TileKind::Floor);
+            grid.set_surface(x, y, TileSurface::Dirt);
+        }
+    }
+    // Shadowed reed/willow riverbank flank west of the bridge for stealth/smoke crossing
+    for y in 3..=4 {
+        for x in (gate_x - 5).max(1)..=(gate_x - 2).max(1) {
+            grid.set_shadow(x, y, true);
         }
     }
     push_prop(
@@ -420,20 +450,38 @@ fn try_generate_village_candidate(
         None,
         0.0,
     );
+    if gate_x + 3 <= w - 2 {
+        push_prop(
+            &mut props,
+            &mut next_prop_id,
+            gate_x + 3,
+            3,
+            &cfg.lamp_model,
+            0.0,
+            None,
+            None,
+            4.5,
+        );
+    }
 
+    let portal_x0 = (gate_x - 1).max(1);
+    let portal_x1 = (gate_x + 2).min(w - 2);
     let gate_portal = ZonePortal {
-        x: gate_x,
+        x: portal_x0,
         y: 2,
-        w: 2,
+        w: (portal_x1 - portal_x0 + 1) as u32,
         h: 2,
         target_zone: ZoneId::Dungeon,
         target_spawn: (reg.dungeon.player_spawn[0], reg.dungeon.player_spawn[1]),
         target_macro: None,
+        opens_overworld: true,
         label: cfg.gate_label.clone(),
     };
-    let gate_return_spawn = (gate_x, 4);
+    let gate_return_spawn = (gate_x, 5);
     let gate_return_fp = Footprint::new(gate_return_spawn.0, gate_return_spawn.1, 2, 2);
-    let gate_reserved = Rect::new(gate_x - 2, 1, 6, 5);
+    let gate_res_x0 = (gate_x - 4).max(1);
+    let gate_res_x1 = (gate_x + 5).min(w - 2);
+    let gate_reserved = Rect::new(gate_res_x0, 1, gate_res_x1 - gate_res_x0 + 1, 6);
 
     // =========================================================================
     // 2. Central Cobbled Square & Walkable Road Spine (with bends/junctions)
@@ -471,7 +519,7 @@ fn try_generate_village_candidate(
         }
     };
 
-    // North spine from Keep Gate return landing (gate_x, 4) with an elbow bend into square
+    // North spine from Keep Gate return landing (gate_x, 5) with an elbow bend into square
     let bend_y_min = 5;
     let bend_y_max = (square_rect.y - 2).max(bend_y_min);
     let bend_y = rng.gen_range(bend_y_min..=bend_y_max);
@@ -479,9 +527,9 @@ fn try_generate_village_candidate(
     let entry_x_max = (square_rect.x + square_rect.w - 3).max(entry_x_min);
     let entry_x = rng.gen_range(entry_x_min..=entry_x_max);
 
-    // Leg 1: south from gate_return_spawn to bend_y
+    // Leg 1: south from gate_return_spawn to bend_y (3 tiles wide for snag-free 2x2 traversal)
     for y in 4..=(bend_y + 1) {
-        for x in gate_x..=(gate_x + 1) {
+        for x in (gate_x - 1).max(1)..=(gate_x + 1).min(w - 2) {
             paint_road_tile(&mut grid, &mut road_tiles, x, y);
             spine_reserved.insert((x, y));
         }
@@ -589,7 +637,7 @@ fn try_generate_village_candidate(
             CardinalDir::South | CardinalDir::North => (smithy_lw, smithy_lh),
             CardinalDir::East | CardinalDir::West => (smithy_lh, smithy_lw),
         };
-        for oy in 2..=(h - 2 - wh) {
+        for oy in 3..=(h - 2 - wh) {
             for ox in 2..=(w - 2 - ww) {
                 let tf = BuildingTransform {
                     origin_x: ox,
@@ -874,7 +922,7 @@ fn try_generate_village_candidate(
                 CardinalDir::South | CardinalDir::North => (local_w, local_h),
                 CardinalDir::East | CardinalDir::West => (local_h, local_w),
             };
-            for oy in 2..=(h - 2 - wh) {
+            for oy in 3..=(h - 2 - wh) {
                 for ox in 2..=(w - 2 - ww) {
                     let tf = BuildingTransform {
                         origin_x: ox,
@@ -1454,12 +1502,16 @@ fn try_generate_village_candidate(
         }
     }
 
-    // Decorative crates / barrels near buildings
+    // Decorative crates / barrels near buildings (kept clear of roads & bridgehead)
     let decor_target = rng.gen_range(cfg.decor_prop_count_min..=cfg.decor_prop_count_max);
     let mut decor_candidates: Vec<(i32, i32)> = Vec::new();
     for y in 2..(h - 2) {
         for x in 2..(w - 2) {
-            if !can_place_decor(&grid, x, y) || road_tiles.contains(&(x, y)) {
+            if !can_place_decor(&grid, x, y)
+                || road_tiles.contains(&(x, y))
+                || final_dist_to_road(x, y) < 2
+                || gate_reserved.overlaps(Rect::new(x, y, 1, 1))
+            {
                 continue;
             }
             let adjacent_to_wall = [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().any(|(dx, dy)| {
@@ -1506,6 +1558,7 @@ fn try_generate_village_candidate(
             if !can_place_decor(&grid, x, y)
                 || road_tiles.contains(&(x, y))
                 || grid.get_surface(x, y) != TileSurface::Grass as u8
+                || gate_reserved.overlaps(Rect::new(x, y, 1, 1))
             {
                 continue;
             }
@@ -1780,6 +1833,131 @@ fn try_generate_village_candidate(
     watch.patrol_wait_until_tick = 0;
     watch.patrol_scan_step = 0;
     actors.push(watch);
+
+    // --- Ironcrown Bridge Tollmen guarding the Ashwater Bridge ---
+    let place_bridge_bandit = |role_opt: Option<&str>,
+                               pref_positions: &[(i32, i32)],
+                               facing: (i32, i32),
+                               actors: &mut Vec<Actor>,
+                               next_actor_id: &mut u64,
+                               next_item_id: &mut u64|
+     -> Result<(), String> {
+        let Some(role) = role_opt else {
+            return Ok(());
+        };
+        let cdef = reg
+            .first_creature_by_role(role)
+            .ok_or_else(|| format!("Missing creature role '{role}'"))?;
+        let keeps_village_connected = |cand_fp: Footprint| -> bool {
+            let mut visited = BTreeSet::new();
+            let mut q = VecDeque::new();
+            visited.insert((player_spawn.0, player_spawn.1));
+            q.push_back(player_spawn);
+            while let Some((cx, cy)) = q.pop_front() {
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let nx = cx + dx;
+                    let ny = cy + dy;
+                    if visited.contains(&(nx, ny)) {
+                        continue;
+                    }
+                    let nfp = Footprint::new(nx, ny, 2, 2);
+                    if nfp.overlaps(cand_fp)
+                        || nfp.overlaps(gate_portal.footprint())
+                        || !grid.can_place_footprint(nfp)
+                        || actors.iter().any(|a| !a.is_player && a.patrol_waypoints.is_empty() && a.footprint.overlaps(nfp))
+                    {
+                        continue;
+                    }
+                    visited.insert((nx, ny));
+                    q.push_back((nx, ny));
+                }
+            }
+            visited.contains(&(gate_return_spawn.0, gate_return_spawn.1))
+                && visited.contains(&(smithy_approach_fp.x, smithy_approach_fp.y))
+                && placed_buildings
+                    .iter()
+                    .all(|b| visited.contains(&(b.front_apron.x, b.front_apron.y)))
+        };
+        let is_valid_bandit_spot = |bx: i32, by: i32| -> bool {
+            let fp = Footprint::new(bx, by, cdef.footprint_w, cdef.footprint_h);
+            grid.can_place_footprint(fp)
+                && !fp.overlaps(gate_portal.footprint())
+                && !fp.overlaps(gate_return_fp)
+                && fp.tiles().into_iter().all(|(tx, ty)| {
+                    grid.get_building_id(tx, ty).is_none()
+                        && !spine_reserved.contains(&(tx, ty))
+                        && !grid.is_shadow(tx, ty)
+                })
+                && !placed_buildings.iter().any(|b| {
+                    b.front_apron.overlaps(fp)
+                        || b.door_tiles
+                            .iter()
+                            .any(|&(dx, dy)| fp.edge_distance(Footprint::new(dx, dy, 1, 1)) < 2)
+                })
+                && !actors.iter().any(|a| {
+                    a.footprint.overlaps(fp)
+                        || a.patrol_waypoints
+                            .iter()
+                            .any(|&(wx, wy)| Footprint::new(wx, wy, a.footprint.w, a.footprint.h).overlaps(fp))
+                })
+                && keeps_village_connected(fp)
+        };
+        let mut chosen = pref_positions
+            .iter()
+            .copied()
+            .find(|&(bx, by)| is_valid_bandit_spot(bx, by));
+        if chosen.is_none() {
+            let mut best: Option<(i32, (i32, i32))> = None;
+            for by in 4..=5 {
+                for bx in (gate_x - 4).max(1)..=(gate_x + 4).min(w - 3) {
+                    if is_valid_bandit_spot(bx, by) {
+                        let d = (bx - gate_x).abs() + (by - 4).abs();
+                        if best.is_none_or(|(bd, _)| d < bd) {
+                            best = Some((d, (bx, by)));
+                        }
+                    }
+                }
+            }
+            chosen = best.map(|(_, pos)| pos);
+        }
+        if let Some((bx, by)) = chosen {
+            let bid = *next_actor_id;
+            *next_actor_id += 1;
+            let mut bandit = Actor::from_creature_def(bid, cdef, bx, by, next_item_id, reg)?;
+            bandit.facing = facing;
+            bandit.disposition = Disposition::Neutral;
+            bandit.alert_state = AlertState::Unaware;
+            actors.push(bandit);
+        }
+        Ok(())
+    };
+
+    place_bridge_bandit(
+        cfg.bridge_tollkeeper_role.as_deref(),
+        &[
+            (gate_x - 2, 4),
+            (gate_x - 2, 5),
+            (gate_x - 3, 4),
+            (gate_x + 2, 4),
+        ],
+        (0, 1),
+        &mut actors,
+        next_actor_id,
+        next_item_id,
+    )?;
+    place_bridge_bandit(
+        cfg.bridge_guard_role.as_deref(),
+        &[
+            (gate_x + 2, 4),
+            (gate_x + 2, 5),
+            (gate_x + 3, 4),
+            (gate_x - 2, 5),
+        ],
+        (0, 1),
+        &mut actors,
+        next_actor_id,
+        next_item_id,
+    )?;
 
     Ok(GeneratedVillage {
         slice: GeneratedSlice {

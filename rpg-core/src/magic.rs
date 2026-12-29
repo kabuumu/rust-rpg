@@ -402,6 +402,7 @@ impl FlammabilityConfig {
             TileSurface::WoodFloor => "WoodFloor",
             TileSurface::KeepStone => "KeepStone",
             TileSurface::PlasterWall => "PlasterWall",
+            TileSurface::Water => "Water",
         }
     }
 
@@ -413,6 +414,7 @@ impl FlammabilityConfig {
             4 => TileSurface::WoodFloor,
             5 => TileSurface::KeepStone,
             6 => TileSurface::PlasterWall,
+            7 => TileSurface::Water,
             _ => TileSurface::Default,
         }
     }

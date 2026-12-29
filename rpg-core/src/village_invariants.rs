@@ -351,14 +351,14 @@ pub fn validate_village_invariants(state: &GameState, reg: &ContentRegistry) -> 
     let return_fp = Footprint::new(state.default_spawn.0, state.default_spawn.1, 2, 2);
     if !state.grid.can_place_footprint(return_fp)
         || return_fp.overlaps(portal_fp)
-        || return_fp.edge_distance(portal_fp) != 1
+        || !(2..=3).contains(&return_fp.edge_distance(portal_fp))
         || return_fp
             .tiles()
             .into_iter()
             .any(|(tx, ty)| state.grid.get_building_id(tx, ty).is_some())
     {
         return Err(format!(
-            "Village return spawn ({},{}) must be a walkable outdoor 2x2 tile immediately adjacent to Keep Gate portal ({},{})",
+            "Village return spawn ({},{}) must be a walkable outdoor 2x2 tile cleanly south of Keep Gate portal ({},{})",
             return_fp.x, return_fp.y, portal_fp.x, portal_fp.y
         ));
     }

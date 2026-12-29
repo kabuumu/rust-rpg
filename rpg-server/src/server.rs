@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 use crate::forge_bridge::ForgeRuntime;
 use crate::models;
-use crate::session_log::SessionLogger;
+use rpg_server::session_log::SessionLogger;
 
 const CLIENT_HTML: &str = include_str!("client.html");
 const MODEL_LAB_HTML: &str = include_str!("model_lab.html");
@@ -42,6 +42,42 @@ struct ResetRequest {
     preset: Option<String>,
     #[serde(default)]
     zone: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct BugPinRequest {
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    screenshot_png_base64: Option<String>,
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let trimmed = input
+        .strip_prefix("data:image/png;base64,")
+        .unwrap_or(input);
+    let mut out = Vec::with_capacity((trimmed.len() * 3) / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in trimmed.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return Err("Invalid base64 byte in PNG payload".to_string()),
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    Ok(out)
 }
 
 use rpg_view::{
@@ -506,7 +542,7 @@ pub fn serve(
 }
 
 const MAX_CONCURRENT_CONNECTIONS: usize = 64;
-const MAX_REQUEST_BODY_BYTES: usize = 1024 * 1024;
+const MAX_REQUEST_BODY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_HEADER_LINE_BYTES: usize = 8192;
 const MAX_HEADERS: usize = 64;
 const SOCKET_READ_TIMEOUT: Duration = Duration::from_secs(5);
@@ -993,6 +1029,68 @@ fn handle_client(
                     write_response(&mut stream, 400, "application/json", msg.as_bytes())
                 }
             }
+        }
+        ("POST", "/api/bug_pin") => {
+            let req: BugPinRequest = if body.iter().all(|b| b.is_ascii_whitespace()) {
+                BugPinRequest {
+                    note: String::new(),
+                    screenshot_png_base64: None,
+                }
+            } else {
+                match serde_json::from_slice(&body) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        let msg = serde_json::json!({
+                            "error": format!("Invalid bug_pin JSON: {e}")
+                        })
+                        .to_string();
+                        return write_response(
+                            &mut stream,
+                            400,
+                            "application/json",
+                            msg.as_bytes(),
+                        );
+                    }
+                }
+            };
+            let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+            let ServerState { game, logger, .. } = &mut *guard;
+            let session_id = logger.session_id().to_string();
+            let seq = logger.turn_seq();
+            let screenshot_name = if let Some(ref b64) = req.screenshot_png_base64 {
+                match decode_base64(b64) {
+                    Ok(bytes) if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => {
+                        let snap_dir = logger.log_dir().join("snapshots");
+                        let _ = std::fs::create_dir_all(&snap_dir);
+                        let fname = format!("{session_id}_turn_{seq}.png");
+                        let snap_path = snap_dir.join(&fname);
+                        if std::fs::write(&snap_path, &bytes).is_ok() {
+                            eprintln!(
+                                "[bug-pin] saved snapshot {}",
+                                snap_path.display()
+                            );
+                            Some(fname)
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let (logged_session_id, logged_seq) =
+                logger.log_bug_pin(game, req.note.trim(), screenshot_name.as_deref());
+            let resp = serde_json::json!({
+                "ok": true,
+                "session_id": logged_session_id,
+                "seq": logged_seq,
+                "world_tick": game.world_tick,
+                "area": game.region.region_name,
+                "screenshot_file": screenshot_name,
+            });
+            let json = serde_json::to_vec(&resp).unwrap();
+            write_response(&mut stream, 200, "application/json", &json)
         }
         ("POST", "/api/reset") => {
             let req: ResetRequest = if body.iter().all(|b| b.is_ascii_whitespace()) {

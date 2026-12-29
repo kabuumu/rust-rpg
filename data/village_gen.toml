@@ -6,26 +6,29 @@ height = 26
 max_attempts = 24
 
 region_id = "oakhaven_village"
-region_name = "Oakhaven Village Square"
-gate_label = "Ironcrown Keep Gate"
-return_portal_label = "Oakhaven Village Gate"
+region_name = "Oakhaven Square"
+gate_label = "Ashwater Bridge"
+return_portal_label = "Ironcrown Road"
 
 quest_giver_role = "npc_quest_giver"
 shopkeeper_role = "npc_shopkeeper"
 healer_role = "npc_healer"
 watchman_role = "npc_watchman"
+bridge_tollkeeper_role = "village_bridge_tollkeeper"
+bridge_guard_role = "village_bridge_guard"
+bridge_toll_flag = "bridge_toll_resolved"
 
-quest_hall_name = "Reeve's Hall"
+quest_hall_name = "Mayor Aldric's Hall"
 smithy_front_name = "Greta's Smithy & Shop"
 smithy_backroom_name = "Smithy Backroom"
 smithy_alley_name = "Smithy Shadow Alley"
 apothecary_name = "Sister Maren's Apothecary"
 filler_names = [
-  "Woodcutter's Shed",
-  "Grain Store",
-  "Tanner's Cottage",
-  "Cooper's Loft",
-  "Village Storehall"
+  "Boarded Cottage",
+  "Empty Granary",
+  "Weathered Shed",
+  "Patched Cooperage",
+  "Lean-to Storehall"
 ]
 
 gate_x_min = 6

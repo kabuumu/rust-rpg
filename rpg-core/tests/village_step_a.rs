@@ -237,7 +237,10 @@ fn test_village_keep_portal_round_trip() {
         .as_ref()
         .map(|i| i.instance_id);
 
-    // Semantically locate the Ironcrown Keep Gate portal and walk into it via 2x2 BFS
+    // Resolve the bridge toll so crossing Ashwater Bridge opens the Overworld Map
+    state.world_flags.insert("bridge_toll_resolved".to_string());
+
+    // Semantically locate the Ashwater Bridge Overworld exit portal and walk into it via 2x2 BFS
     let keep_portal = state
         .portals
         .iter()
@@ -250,10 +253,18 @@ fn test_village_keep_portal_round_trip() {
     .expect("2x2 path from Village spawn to Keep Gate portal");
     for (dx, dy) in path_to_portal {
         step_action(&mut state, &reg, PlayerAction::Move { dx, dy });
-        if state.zone_id == ZoneId::Dungeon {
+        if state.overworld_active {
             break;
         }
     }
+    assert!(state.overworld_active, "Crossing Ashwater Bridge must open Overworld Map");
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::TravelOverworld {
+            destination_id: "ironcrown_keep".to_string(),
+        },
+    );
     assert_eq!(state.zone_id, ZoneId::Dungeon);
     assert_eq!(state.run_origin, ZoneId::Village);
     assert_eq!(
@@ -277,7 +288,7 @@ fn test_village_keep_portal_round_trip() {
         initial_mh
     );
 
-    // Semantically locate the return portal to Village in Approach Camp and walk into it
+    // Semantically locate the return portal to Overworld in Ironcrown Approach Road and walk into it
     let return_portal = state
         .portals
         .iter()
@@ -291,10 +302,18 @@ fn test_village_keep_portal_round_trip() {
     .expect("2x2 path from Dungeon spawn to Village return portal");
     for (dx, dy) in path_back {
         step_action(&mut state, &reg, PlayerAction::Move { dx, dy });
-        if state.zone_id == ZoneId::Village {
+        if state.overworld_active {
             break;
         }
     }
+    assert!(state.overworld_active, "Stepping onto Ironcrown return road must open Overworld Map");
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::TravelOverworld {
+            destination_id: "oakhaven".to_string(),
+        },
+    );
     assert_eq!(state.zone_id, ZoneId::Village);
     assert_eq!(
         state.player().unwrap().footprint,

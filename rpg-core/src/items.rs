@@ -1346,6 +1346,12 @@ pub struct CampaignVillageConfig {
     pub shopkeeper_role: String,
     pub healer_role: String,
     pub watchman_role: String,
+    #[serde(default)]
+    pub bridge_tollkeeper_role: Option<String>,
+    #[serde(default)]
+    pub bridge_guard_role: Option<String>,
+    #[serde(default)]
+    pub bridge_toll_flag: Option<String>,
     pub quest_hall_name: String,
     pub smithy_front_name: String,
     pub smithy_backroom_name: String,
@@ -1399,6 +1405,212 @@ pub struct CampaignVillageConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OverworldLocationDef {
+    pub id: String,
+    pub name: String,
+    pub subtitle: String,
+    pub kind: String,
+    pub zone_id: crate::grid::ZoneId,
+    pub x: f32,
+    pub y: f32,
+    pub landmark_style: String,
+    pub description: String,
+    #[serde(default)]
+    pub danger_label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OverworldRouteDef {
+    pub from: String,
+    pub to: String,
+    pub road_name: String,
+    pub distance_leagues: u32,
+    pub travel_ticks: u64,
+    pub travel_hours_label: String,
+    #[serde(default)]
+    pub waypoints: Vec<[f32; 2]>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OverworldFeatureDef {
+    pub kind: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub label_pos: Option<[f32; 2]>,
+    #[serde(default)]
+    pub points: Vec<[f32; 2]>,
+}
+
+fn default_ticks_per_hour() -> u64 {
+    100
+}
+
+fn default_start_hour() -> u32 {
+    8
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OverworldConfig {
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub parchment_seed: u64,
+    #[serde(default = "default_ticks_per_hour")]
+    pub ticks_per_hour: u64,
+    #[serde(default = "default_start_hour")]
+    pub start_hour: u32,
+    pub locations: Vec<OverworldLocationDef>,
+    #[serde(default)]
+    pub routes: Vec<OverworldRouteDef>,
+    #[serde(default)]
+    pub features: Vec<OverworldFeatureDef>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverworldResolvedRoute {
+    pub travel_ticks: u64,
+    pub distance_leagues: u32,
+    pub road_name: String,
+    pub travel_hours_label: String,
+    pub waypoints: Vec<[f32; 2]>,
+}
+
+impl OverworldConfig {
+    pub fn find_location(&self, id: &str) -> Option<&OverworldLocationDef> {
+        self.locations.iter().find(|loc| loc.id == id)
+    }
+
+    pub fn location_for_zone(&self, zone: crate::grid::ZoneId) -> Option<&OverworldLocationDef> {
+        self.locations.iter().find(|loc| loc.zone_id == zone)
+    }
+
+    /// Deterministically resolves the shortest route between `from_id` and `to_id`
+    /// over the undirected `routes` graph (scales cleanly from 2 to N locations).
+    pub fn find_route(&self, from_id: &str, to_id: &str) -> Option<OverworldResolvedRoute> {
+        if from_id == to_id {
+            let loc = self.find_location(from_id)?;
+            return Some(OverworldResolvedRoute {
+                travel_ticks: 0,
+                distance_leagues: 0,
+                road_name: String::new(),
+                travel_hours_label: "0m".to_string(),
+                waypoints: vec![[loc.x, loc.y]],
+            });
+        }
+        // Direct route check first (fast path + preserves exact road_name/label/waypoints)
+        for r in &self.routes {
+            if r.from == from_id && r.to == to_id {
+                return Some(OverworldResolvedRoute {
+                    travel_ticks: r.travel_ticks,
+                    distance_leagues: r.distance_leagues,
+                    road_name: r.road_name.clone(),
+                    travel_hours_label: r.travel_hours_label.clone(),
+                    waypoints: r.waypoints.clone(),
+                });
+            }
+            if r.to == from_id && r.from == to_id {
+                let mut rev = r.waypoints.clone();
+                rev.reverse();
+                return Some(OverworldResolvedRoute {
+                    travel_ticks: r.travel_ticks,
+                    distance_leagues: r.distance_leagues,
+                    road_name: r.road_name.clone(),
+                    travel_hours_label: r.travel_hours_label.clone(),
+                    waypoints: rev,
+                });
+            }
+        }
+        // General deterministic Dijkstra for multi-hop future overworlds
+        let mut best_cost: BTreeMap<String, u64> = BTreeMap::new();
+        let mut prev: BTreeMap<String, (String, usize, bool)> = BTreeMap::new();
+        let mut unvisited: BTreeMap<String, u64> = BTreeMap::new();
+        best_cost.insert(from_id.to_string(), 0);
+        unvisited.insert(from_id.to_string(), 0);
+
+        while !unvisited.is_empty() {
+            let cur = unvisited
+                .iter()
+                .min_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(b.0)))
+                .map(|(k, &v)| (k.clone(), v))?;
+            unvisited.remove(&cur.0);
+            if cur.0 == to_id {
+                break;
+            }
+            for (idx, r) in self.routes.iter().enumerate() {
+                let (next_id, reversed) = if r.from == cur.0 {
+                    (&r.to, false)
+                } else if r.to == cur.0 {
+                    (&r.from, true)
+                } else {
+                    continue;
+                };
+                let cand = cur.1.saturating_add(r.travel_ticks);
+                if cand < *best_cost.get(next_id).unwrap_or(&u64::MAX) {
+                    best_cost.insert(next_id.clone(), cand);
+                    prev.insert(next_id.clone(), (cur.0.clone(), idx, reversed));
+                    unvisited.insert(next_id.clone(), cand);
+                }
+            }
+        }
+        let total_ticks = *best_cost.get(to_id)?;
+        let mut hops: Vec<(usize, bool)> = Vec::new();
+        let mut cur = to_id.to_string();
+        while cur != from_id {
+            let (p, idx, rev) = prev.get(&cur)?.clone();
+            hops.push((idx, rev));
+            cur = p;
+        }
+        hops.reverse();
+        let mut total_leagues = 0u32;
+        let mut waypoints: Vec<[f32; 2]> = Vec::new();
+        let mut road_names: Vec<String> = Vec::new();
+        for (idx, rev) in hops {
+            let r = &self.routes[idx];
+            total_leagues = total_leagues.saturating_add(r.distance_leagues);
+            if !road_names.contains(&r.road_name) {
+                road_names.push(r.road_name.clone());
+            }
+            let mut pts = r.waypoints.clone();
+            if rev {
+                pts.reverse();
+            }
+            for pt in pts {
+                if waypoints.last() != Some(&pt) {
+                    waypoints.push(pt);
+                }
+            }
+        }
+        let tph = self.ticks_per_hour.max(1);
+        let mins = (total_ticks * 60) / tph;
+        let hrs = mins / 60;
+        let rem_m = mins % 60;
+        let travel_hours_label = if rem_m == 0 {
+            format!("{hrs}h")
+        } else {
+            format!("{hrs}h {rem_m:02}m")
+        };
+        Some(OverworldResolvedRoute {
+            travel_ticks: total_ticks,
+            distance_leagues: total_leagues,
+            road_name: road_names.join(" -> "),
+            travel_hours_label,
+            waypoints,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DungeonSurfaceRectDef {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub surface: crate::grid::TileSurface,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DungeonRoomDef {
     pub id: String,
     pub name: String,
@@ -1408,6 +1620,8 @@ pub struct DungeonRoomDef {
     pub h: u32,
     #[serde(default)]
     pub is_safe_room: bool,
+    #[serde(default)]
+    pub outdoor: bool,
 }
 
 impl DungeonRoomDef {
@@ -1518,6 +1732,8 @@ pub struct DungeonConfig {
     #[serde(default)]
     pub shadow_rects: Vec<[i32; 4]>,
     #[serde(default)]
+    pub surface_rects: Vec<DungeonSurfaceRectDef>,
+    #[serde(default)]
     pub doors: Vec<DungeonDoorDef>,
     #[serde(default)]
     pub actor_spawns: Vec<DungeonActorSpawnDef>,
@@ -1544,6 +1760,7 @@ pub struct ContentRegistry {
     pub tile_theme: TileThemeDef,
     pub combat: CombatRules,
     pub worldgen: WorldgenConfig,
+    pub overworld: OverworldConfig,
     pub dungeon: DungeonConfig,
     pub village_gen: CampaignVillageConfig,
     pub progression: ProgressionConfig,
@@ -1564,6 +1781,7 @@ pub struct ContentSources<'a> {
     pub dialogues: &'a str,
     pub combat: &'a str,
     pub worldgen: &'a str,
+    pub overworld: &'a str,
     pub dungeon: &'a str,
     pub village_gen: &'a str,
     pub progression: &'a str,
@@ -1599,6 +1817,8 @@ impl ContentRegistry {
             .map_err(|e| format!("Failed reading combat.toml: {e}"))?;
         let worldgen_txt = fs::read_to_string(dir.join("worldgen.toml"))
             .map_err(|e| format!("Failed reading worldgen.toml: {e}"))?;
+        let overworld_txt = fs::read_to_string(dir.join("overworld.toml"))
+            .map_err(|e| format!("Failed reading overworld.toml: {e}"))?;
         let dungeon_txt = fs::read_to_string(dir.join("dungeon.toml"))
             .map_err(|e| format!("Failed reading dungeon.toml: {e}"))?;
         let village_gen_txt = fs::read_to_string(dir.join("village_gen.toml"))
@@ -1646,6 +1866,7 @@ impl ContentRegistry {
             dialogues: &dialogues_txt,
             combat: &combat_txt,
             worldgen: &worldgen_txt,
+            overworld: &overworld_txt,
             dungeon: &dungeon_txt,
             village_gen: &village_gen_txt,
             progression: &progression_txt,
@@ -1681,6 +1902,8 @@ impl ContentRegistry {
             toml::from_str(src.combat).map_err(|e| format!("Invalid combat.toml: {e}"))?;
         let worldgen: WorldgenConfig =
             toml::from_str(src.worldgen).map_err(|e| format!("Invalid worldgen.toml: {e}"))?;
+        let overworld: OverworldConfig =
+            toml::from_str(src.overworld).map_err(|e| format!("Invalid overworld.toml: {e}"))?;
         let dungeon: DungeonConfig =
             toml::from_str(src.dungeon).map_err(|e| format!("Invalid dungeon.toml: {e}"))?;
         let village_gen: CampaignVillageConfig = toml::from_str(src.village_gen)
@@ -1767,6 +1990,7 @@ impl ContentRegistry {
             tile_theme,
             combat,
             worldgen,
+            overworld,
             dungeon,
             village_gen,
             progression,
@@ -1804,6 +2028,41 @@ impl ContentRegistry {
             );
         }
         self.validate_magic()?;
+        if self.overworld.locations.is_empty() {
+            return Err("overworld.toml must define at least one location".into());
+        }
+        let mut ow_ids = std::collections::BTreeSet::new();
+        for loc in &self.overworld.locations {
+            if !ow_ids.insert(loc.id.as_str()) {
+                return Err(format!("overworld.toml: duplicate location id '{}'", loc.id));
+            }
+            if !(0.0..=1.0).contains(&loc.x) || !(0.0..=1.0).contains(&loc.y) {
+                return Err(format!(
+                    "overworld.toml: location '{}' coords ({}, {}) must be in 0..=1",
+                    loc.id, loc.x, loc.y
+                ));
+            }
+        }
+        for route in &self.overworld.routes {
+            if !ow_ids.contains(route.from.as_str()) {
+                return Err(format!(
+                    "overworld.toml: route references unknown from location '{}'",
+                    route.from
+                ));
+            }
+            if !ow_ids.contains(route.to.as_str()) {
+                return Err(format!(
+                    "overworld.toml: route references unknown to location '{}'",
+                    route.to
+                ));
+            }
+            if route.travel_ticks == 0 {
+                return Err(format!(
+                    "overworld.toml: route '{}' -> '{}' must have travel_ticks > 0",
+                    route.from, route.to
+                ));
+            }
+        }
         for a in self.armour.values() {
             if !self.materials.contains_key(&a.default_material) {
                 return Err(format!(
@@ -2452,10 +2711,16 @@ impl ContentRegistry {
                     ));
                 }
             }
+            DialogueCondition::All { conditions } => {
+                for sub in conditions {
+                    self.validate_dialogue_condition(dialogue_id, sub)?;
+                }
+            }
             DialogueCondition::FlagSet { .. }
             | DialogueCondition::FlagNotSet { .. }
             | DialogueCondition::SkillAtLeast { .. }
-            | DialogueCondition::SpeakerPacified => {}
+            | DialogueCondition::SpeakerPacified
+            | DialogueCondition::IroncrownResolutionIs { .. } => {}
         }
         Ok(())
     }
@@ -2511,12 +2776,30 @@ impl ContentRegistry {
                     }
                 }
             }
+            DialogueEffect::PayGold {
+                fail_node, on_paid, ..
+            } => {
+                if let Some(ref fid) = fail_node {
+                    if let Some(dlg) = self.dialogues.get(dialogue_id) {
+                        if dlg.find_node(fid).is_none() {
+                            return Err(format!(
+                                "Dialogue '{}' choice '{}' references unknown fail_node '{}'",
+                                dialogue_id, choice_id, fid
+                            ));
+                        }
+                    }
+                }
+                for sub in on_paid {
+                    self.validate_dialogue_effect(dialogue_id, choice_id, sub)?;
+                }
+            }
             DialogueEffect::HealPlayer
             | DialogueEffect::GiveGold { .. }
             | DialogueEffect::PacifySpeaker
             | DialogueEffect::ProvokeSpeaker
             | DialogueEffect::PacifySpeakerFaction
             | DialogueEffect::ProvokeSpeakerFaction
+            | DialogueEffect::DismissSpeakerFaction
             | DialogueEffect::SetFlag { .. } => {}
         }
         Ok(())

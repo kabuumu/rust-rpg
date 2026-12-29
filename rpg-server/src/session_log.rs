@@ -30,6 +30,7 @@ struct EnemySnapshot {
     id: u64,
     name: String,
     role: String,
+    faction: String,
     pos: (i32, i32),
     facing: (i32, i32),
     hp: i32,
@@ -37,6 +38,20 @@ struct EnemySnapshot {
     alert_state: AlertState,
     disposition: Disposition,
     action_kind: String,
+}
+
+#[derive(Serialize)]
+struct BugPinRecord<'a> {
+    record_type: &'static str,
+    session_id: &'a str,
+    seq: u64,
+    world_tick: u64,
+    timestamp_unix_secs: u64,
+    zone: &'static str,
+    area: &'a str,
+    player_pos: (i32, i32),
+    note: &'a str,
+    screenshot_file: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -147,6 +162,7 @@ fn enemy_snapshots(state: &GameState) -> Vec<EnemySnapshot> {
             id: a.id,
             name: a.name.clone(),
             role: a.role.clone(),
+            faction: a.faction.clone(),
             pos: (a.footprint.x, a.footprint.y),
             facing: a.facing,
             hp: a.hp,
@@ -265,6 +281,44 @@ impl SessionLogger {
             next_zone: zone_str(next_zone),
         };
         let _ = write_json_line(&mut self.session_file, &mut self.latest_file, &rec);
+    }
+
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    pub fn turn_seq(&self) -> u64 {
+        self.turn_seq
+    }
+
+    pub fn log_dir(&self) -> &Path {
+        &self.log_dir
+    }
+
+    pub fn log_bug_pin(
+        &mut self,
+        state: &GameState,
+        note: &str,
+        screenshot_file: Option<&str>,
+    ) -> (String, u64) {
+        let player_pos = state
+            .player()
+            .map(|p| (p.footprint.x, p.footprint.y))
+            .unwrap_or((0, 0));
+        let rec = BugPinRecord {
+            record_type: "bug_pin",
+            session_id: &self.session_id,
+            seq: self.turn_seq,
+            world_tick: state.world_tick,
+            timestamp_unix_secs: unix_secs(),
+            zone: zone_str(state.zone_id),
+            area: &state.region.region_name,
+            player_pos,
+            note,
+            screenshot_file,
+        };
+        let _ = write_json_line(&mut self.session_file, &mut self.latest_file, &rec);
+        (self.session_id.clone(), self.turn_seq)
     }
 
     pub fn log_turn(
@@ -405,6 +459,9 @@ pub fn replay_session_jsonl(jsonl: &str, reg: &ContentRegistry) -> Result<Replay
             }
             "session_reset" => {
                 state = None;
+            }
+            "bug_pin" => {
+                // Non-sim bookmark record; skip during deterministic state replay.
             }
             "turn" => {
                 let st = state.as_mut().ok_or_else(|| {
@@ -603,9 +660,21 @@ mod tests {
                 step_and_log(logger, state, reg, PlayerAction::ToggleDoor { door_id: Some(did) });
             }
             let zone_before = state.zone_id;
+            let ow_before = state.overworld_active;
             step_and_log(logger, state, reg, PlayerAction::Move { dx, dy });
-            if state.zone_id != zone_before {
+            if state.zone_id != zone_before || (state.overworld_active && !ow_before) {
                 return;
+            }
+            if state.active_dialogue.is_some() {
+                step_and_log(
+                    logger,
+                    state,
+                    reg,
+                    PlayerAction::DialogueReply {
+                        choice_id: "toll_pay".to_string(),
+                    },
+                );
+                step_and_log(logger, state, reg, PlayerAction::CloseDialogue);
             }
         }
         panic!("walk_until exceeded step budget");
@@ -761,7 +830,7 @@ mod tests {
             "BuyItem must spend player gold"
         );
 
-        // 3. Stealth toggle + Zone transition: Village -> Ironcrown Keep
+        // 3. Stealth toggle + Overworld travel: Village -> Ashwater Bridge -> Overworld -> Ironcrown Keep
         step_and_log(&mut logger, &mut state, &reg, PlayerAction::ToggleStealth);
         assert!(state.player().unwrap().stealth_active);
         let dungeon_portal = state
@@ -770,18 +839,30 @@ mod tests {
             .find(|p| p.target_zone == ZoneId::Dungeon)
             .expect("Keep Road Gate portal")
             .footprint();
-        walk_until(&mut logger, &mut state, &reg, |_st, fp| {
-            fp.overlaps(dungeon_portal)
+        walk_until(&mut logger, &mut state, &reg, |st, fp| {
+            st.overworld_active || fp.overlaps(dungeon_portal)
         });
+        assert!(
+            state.overworld_active,
+            "crossing Ashwater Bridge must open Overworld Map"
+        );
+        step_and_log(
+            &mut logger,
+            &mut state,
+            &reg,
+            PlayerAction::TravelOverworld {
+                destination_id: "ironcrown_keep".to_string(),
+            },
+        );
         assert_eq!(
             state.zone_id,
             ZoneId::Dungeon,
-            "stepping onto Keep Road Gate must transition into Ironcrown Keep"
+            "travelling via Overworld must transition into Ironcrown Keep"
         );
         assert_dungeon_invariants(&state);
         assert_dungeon_invariants_with_registry(&state, &reg);
 
-        // 4. Stealth movement & wait in Ironcrown Keep, then transition back to Village
+        // 4. Stealth movement & wait in Ironcrown Keep, then return via Overworld to Village
         step_and_log(&mut logger, &mut state, &reg, PlayerAction::Move { dx: 0, dy: -1 });
         step_and_log(&mut logger, &mut state, &reg, PlayerAction::Wait);
         step_and_log(&mut logger, &mut state, &reg, PlayerAction::ToggleStealth);
@@ -791,13 +872,25 @@ mod tests {
             .find(|p| p.target_zone == ZoneId::Village)
             .expect("Oakhaven Village Gate return portal")
             .footprint();
-        walk_until(&mut logger, &mut state, &reg, |_st, fp| {
-            fp.overlaps(return_portal)
+        walk_until(&mut logger, &mut state, &reg, |st, fp| {
+            st.overworld_active || fp.overlaps(return_portal)
         });
+        assert!(
+            state.overworld_active,
+            "stepping onto exterior return road must open Overworld Map"
+        );
+        step_and_log(
+            &mut logger,
+            &mut state,
+            &reg,
+            PlayerAction::TravelOverworld {
+                destination_id: "oakhaven".to_string(),
+            },
+        );
         assert_eq!(
             state.zone_id,
             ZoneId::Village,
-            "stepping onto return portal must transition back to Oakhaven Village"
+            "travelling via Overworld must transition back to Oakhaven Village"
         );
 
         // 5. Parse JSONL log from scratch and replay against a fresh GameState

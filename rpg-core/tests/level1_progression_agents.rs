@@ -736,6 +736,12 @@ fn test_agent_level1_ranged_dodge_skirmisher_clears_ironcrown() {
         if use_healing_if_needed(&mut state, &reg, 0.50) {
             continue;
         }
+        if state.can_player_rest()
+            && state.player().unwrap().hp * 10 < state.player().unwrap().max_hp * 7
+        {
+            step_action(&mut state, &reg, PlayerAction::Rest);
+            continue;
+        }
 
         if let Some((dx, dy)) = find_safe_sidestep(&state) {
             step_action(&mut state, &reg, PlayerAction::Move { dx, dy });
@@ -791,12 +797,21 @@ fn test_agent_level1_ranged_dodge_skirmisher_clears_ironcrown() {
                 if dist <= 1 {
                     let dx = (p_fp.x - tfp.x).signum();
                     let dy = (p_fp.y - tfp.y).signum();
-                    let retreat_fp = p_fp.shifted(dx, dy);
-                    if (dx != 0 || dy != 0)
-                        && state.grid.can_place_footprint(retreat_fp)
-                        && state.is_footprint_free(retreat_fp, Some(state.actors[0].id))
-                    {
-                        step_action(&mut state, &reg, PlayerAction::Move { dx, dy });
+                    let mut retreated = false;
+                    for (rx, ry) in [(dx, dy), (0, dy), (dx, 0), (0, 1)] {
+                        if rx == 0 && ry == 0 {
+                            continue;
+                        }
+                        let retreat_fp = p_fp.shifted(rx, ry);
+                        if state.grid.can_place_footprint(retreat_fp)
+                            && state.is_footprint_free(retreat_fp, Some(state.actors[0].id))
+                        {
+                            step_action(&mut state, &reg, PlayerAction::Move { dx: rx, dy: ry });
+                            retreated = true;
+                            break;
+                        }
+                    }
+                    if retreated {
                         continue;
                     }
                 }
@@ -1051,14 +1066,41 @@ fn test_agent_level1_persuasion_diplomat_village_to_ironcrown() {
     }
     step_action(&mut state, &reg, PlayerAction::CloseDialogue);
 
-    // 3. Walk onto the Ironcrown Keep gate portal to enter Ironcrown Keep
-    let portal = state
-        .portals
-        .iter()
-        .find(|p| p.target_zone == ZoneId::Dungeon)
-        .expect("Ironcrown Keep portal")
-        .clone();
-    assert!(walk_toward(&mut state, &reg, (portal.x, portal.y), 150, None));
+    // 3. Walk to the south bridgehead (state.default_spawn), then step onto Ashwater Bridge;
+    //    when Toll-Sergeant Dren halts the diplomat, flash Mayor Aldric's Transit Letter,
+    //    then cross onto the Overworld Map and travel to Ironcrown Keep.
+    let bridgehead = state.default_spawn;
+    let _ = walk_toward(&mut state, &reg, bridgehead, 150, None);
+    for _ in 0..20 {
+        if state.overworld_active {
+            break;
+        }
+        if state.active_dialogue.is_some() {
+            step_action(
+                &mut state,
+                &reg,
+                PlayerAction::DialogueReply {
+                    choice_id: "toll_persuade_transit".into(),
+                },
+            );
+            step_action(&mut state, &reg, PlayerAction::CloseDialogue);
+            continue;
+        }
+        step_action(&mut state, &reg, PlayerAction::Move { dx: 0, dy: -1 });
+    }
+    assert!(
+        state.overworld_active,
+        "Crossing Ashwater Bridge should open Overworld Map (flags={:?}, p_fp={:?})",
+        state.world_flags,
+        state.player().map(|p| p.footprint)
+    );
+    step_action(
+        &mut state,
+        &reg,
+        PlayerAction::TravelOverworld {
+            destination_id: "ironcrown_keep".into(),
+        },
+    );
     assert_eq!(state.zone_id, ZoneId::Dungeon);
 
     // 4. Parley Gatehouse Warden

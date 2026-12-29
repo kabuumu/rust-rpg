@@ -429,6 +429,7 @@ fn mix_portals(h: &mut u64, portals: &[ZonePortal]) {
         } else {
             mix_bytes(h, &[0]);
         }
+        mix_bytes(h, &[u8::from(pt.opens_overworld)]);
         mix_str(h, &pt.label);
     }
 }
@@ -605,6 +606,14 @@ pub fn state_hash(state: &GameState) -> u64 {
         mix_str(&mut h, &dlg.node_id);
     } else {
         mix_bytes(&mut h, &[0]);
+    }
+
+    mix_bytes(&mut h, &[u8::from(state.overworld_active)]);
+    mix_str(&mut h, &state.overworld_location_id);
+    mix_u64(&mut h, state.overworld_travel_count as u64);
+    mix_u64(&mut h, state.overworld_visited.len() as u64);
+    for loc_id in &state.overworld_visited {
+        mix_str(&mut h, loc_id);
     }
 
     if let Some(world) = &state.world {

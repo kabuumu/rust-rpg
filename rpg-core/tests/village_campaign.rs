@@ -820,7 +820,10 @@ fn test_single_authority_shop_unseen_heist_noise_suspicion_and_witnessed_theft()
     thief.actors[0].stealth_active = true;
     assert!(thief.is_footprint_in_shadow(thief.actors[0].footprint));
     assert!(thief.doors.get(&backroom_door_id).unwrap().locked);
-    assert!((38..=48).contains(&thief.doors.get(&backroom_door_id).unwrap().lock_dc));
+    assert!(
+        (reg.village_gen.smithy_backroom_lock_dc_min..=reg.village_gen.smithy_backroom_lock_dc_max)
+            .contains(&thief.doors.get(&backroom_door_id).unwrap().lock_dc)
+    );
 
     let evs_pick = step_action(
         &mut thief,
@@ -1144,7 +1147,7 @@ fn test_campaign_turn_in_all_routes_precedence_pre_contract_and_cha_bounty() {
         step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: qg_id });
         assert_eq!(
             s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
-            Some("turn_in_active")
+            Some("turn_in_active_stealth")
         );
         let evs = step_action(
             &mut s,
@@ -1245,8 +1248,8 @@ fn test_campaign_turn_in_all_routes_precedence_pre_contract_and_cha_bounty() {
         step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: qg_id });
         assert_eq!(
             s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
-            Some("turn_in_pre_contract"),
-            "Resolving Ironcrown before accepting contract must enter turn_in_pre_contract"
+            Some("turn_in_stranger_combat"),
+            "Resolving Ironcrown via combat before meeting Mayor Aldric must enter turn_in_stranger_combat"
         );
         let choices: Vec<String> = s
             .visible_choices_for_active_dialogue(&reg)
@@ -1278,4 +1281,332 @@ fn test_campaign_turn_in_all_routes_precedence_pre_contract_and_cha_bounty() {
             .iter()
             .any(|e| matches!(e, GameEvent::DungeonCompleted { .. })));
     }
+}
+
+#[test]
+fn test_mayor_aldric_met_flag_and_method_aware_turn_in_dialogues() {
+    let reg = load_reg();
+
+    // 0. Audit Persuasion threshold labels against actual SkillAtLeast conditions
+    let mayor_dlg = reg
+        .dialogues
+        .get("village_quest_giver")
+        .expect("village_quest_giver dialogue exists");
+    for node in &mayor_dlg.nodes {
+        for choice in &node.choices {
+            if let Some(rpg_core::dialogue::DialogueCondition::SkillAtLeast {
+                skill: SkillKind::Persuasion,
+                min,
+            }) = &choice.condition
+            {
+                let expected = format!("[Persuasion {min}+]");
+                assert!(
+                    choice.label.contains(&expected),
+                    "Choice '{}' in node '{}' must display '{}' (label='{}')",
+                    choice.id,
+                    node.id,
+                    expected,
+                    choice.label
+                );
+            }
+        }
+    }
+
+    // 1. Unmet stranger walking in with stolen Seal gets startled stealth turn-in + sets met_mayor
+    {
+        let mut s = GameState::new_village_with_preset(42, Some("thief"), &reg).unwrap();
+        assert!(!s.world_flags.contains("met_mayor"));
+        let qg = s
+            .actors
+            .iter()
+            .find(|a| a.role == "npc_quest_giver")
+            .unwrap();
+        let qg_id = qg.id;
+        let qg_fp = qg.footprint;
+        let seal_id = s.next_item_id;
+        s.next_item_id += 1;
+        let mut seal = reg
+            .instantiate_by_id(seal_id, &reg.dungeon.goal_item_id, None)
+            .unwrap();
+        seal.quest_tag = Some(reg.dungeon.goal_tag.clone());
+        s.actors[0].inventory.auto_place_item(seal, &reg).unwrap();
+        s.actors[0].footprint = find_free_2x2_near(&s, qg_fp, 2);
+
+        step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: qg_id });
+        assert_eq!(
+            s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+            Some("turn_in_stranger_stealth")
+        );
+        assert!(
+            s.world_flags.contains("met_mayor"),
+            "Speaking to Mayor Aldric must set met_mayor flag"
+        );
+        // Declining turn-in and speaking again now enters known pre-contract stealth node
+        step_action(
+            &mut s,
+            &reg,
+            PlayerAction::DialogueReply {
+                choice_id: "pre_turn_in_later".into(),
+            },
+        );
+        step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: qg_id });
+        assert_eq!(
+            s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+            Some("turn_in_pre_contract_stealth")
+        );
+    }
+
+    // 2. Active contract distinguishes Combat vs Diplomacy turn-in nodes
+    for (flag, expected_node) in [
+        ("varek_slain", "turn_in_active_combat"),
+        ("boss_persuaded", "turn_in_active_diplomacy"),
+    ] {
+        let mut s = GameState::new_village_with_preset(42, Some("fighter"), &reg).unwrap();
+        let qg = s
+            .actors
+            .iter()
+            .find(|a| a.role == "npc_quest_giver")
+            .unwrap();
+        let qg_id = qg.id;
+        let qg_fp = qg.footprint;
+        s.actors[0].footprint = find_free_2x2_near(&s, qg_fp, 2);
+        step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: qg_id });
+        step_action(
+            &mut s,
+            &reg,
+            PlayerAction::DialogueReply {
+                choice_id: "accept_standard".into(),
+            },
+        );
+        step_action(&mut s, &reg, PlayerAction::CloseDialogue);
+
+        s.world_flags.insert(flag.into());
+        step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: qg_id });
+        assert_eq!(
+            s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+            Some(expected_node),
+            "Active contract turn-in with flag '{flag}' must enter '{expected_node}'"
+        );
+    }
+}
+
+#[test]
+fn test_toll_sergeant_dren_post_varek_death_and_bridge_abandonment_persists() {
+    let reg = load_reg();
+    let mut s = GameState::new_village_with_preset(42, Some("fighter"), &reg).unwrap();
+
+    // Simulate having already resolved the bridge toll earlier, then killing Varek
+    s.world_flags.insert("bridge_toll_resolved".into());
+    s.world_flags.insert("varek_slain".into());
+
+    let dren = s
+        .actors
+        .iter()
+        .find(|a| a.role == "village_bridge_tollkeeper")
+        .expect("Toll-Sergeant Dren present");
+    let dren_id = dren.id;
+    let dren_fp = dren.footprint;
+    assert!(
+        s.actors.iter().any(|a| a.faction == "ironcrown_bridge"),
+        "Bridge bandits start present"
+    );
+
+    s.actors[0].footprint = find_free_2x2_near(&s, dren_fp, 2);
+    step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: dren_id });
+    assert_eq!(
+        s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("toll_varek_dead"),
+        "Varek's death must take priority over toll_already_resolved"
+    );
+
+    step_action(
+        &mut s,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "toll_varek_dead_dismiss".into(),
+        },
+    );
+    assert_eq!(
+        s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("toll_varek_dead_fled")
+    );
+    assert!(s.world_flags.contains("bridge_bandits_abandoned"));
+    assert!(
+        !s.actors.iter().any(|a| a.faction == "ironcrown_bridge"),
+        "Dren and his Footpad must pack up and leave Ashwater Bridge"
+    );
+    step_action(
+        &mut s,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "toll_varek_dead_fled_bye".into(),
+        },
+    );
+
+    // Travel to Ironcrown Keep and back to Oakhaven — bridge must remain abandoned
+    s.overworld_active = true;
+    s.overworld_location_id = "oakhaven".into();
+    step_action(
+        &mut s,
+        &reg,
+        PlayerAction::TravelOverworld {
+            destination_id: "ironcrown_keep".into(),
+        },
+    );
+    assert_eq!(s.zone_id, ZoneId::Dungeon);
+    s.overworld_active = true;
+    step_action(
+        &mut s,
+        &reg,
+        PlayerAction::TravelOverworld {
+            destination_id: "oakhaven".into(),
+        },
+    );
+    assert_eq!(s.zone_id, ZoneId::Village);
+    assert!(
+        !s.actors.iter().any(|a| a.faction == "ironcrown_bridge"),
+        "Bridge bandits must stay permanently gone on subsequent visits to Oakhaven"
+    );
+}
+
+#[test]
+fn test_brother_corvus_abbey_keeper_dialogue_flow() {
+    let reg = load_reg();
+    let mut s = GameState::new_dungeon(42, Some("diplomat"), &reg).unwrap();
+    let corvus = s
+        .actors
+        .iter()
+        .find(|a| a.role == "dungeon_hermit")
+        .expect("Brother Corvus present");
+    let corvus_id = corvus.id;
+    let corvus_fp = corvus.footprint;
+    s.actors[0].footprint = find_free_2x2_near(&s, corvus_fp, 2);
+
+    step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: corvus_id });
+    assert_eq!(
+        s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("hermit_intro")
+    );
+    let intro_text = &reg
+        .dialogues
+        .get("dungeon_hermit")
+        .unwrap()
+        .find_node("hermit_intro")
+        .unwrap()
+        .text;
+    assert!(
+        intro_text.contains("Sun-Oath Abbey") && intro_text.contains("short leash"),
+        "Brother Corvus intro must explain his abbey keeper role and short leash"
+    );
+
+    step_action(
+        &mut s,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "ask_watchword".into(),
+        },
+    );
+    assert!(s.world_flags.contains("learned_watchword"));
+    step_action(
+        &mut s,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "watchword_ask_secret".into(),
+        },
+    );
+    assert!(s.world_flags.contains("learned_boss_secret"));
+}
+
+#[test]
+fn test_challenge_wait_breaks_immediately_when_faction_ally_fights() {
+    let reg = load_reg();
+    let mut s = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
+
+    let cap_idx = s
+        .actors
+        .iter()
+        .position(|a| a.role == "dungeon_captain")
+        .expect("Ironcrown Captain present");
+    let cap_id = s.actors[cap_idx].id;
+    let cap_faction = s.actors[cap_idx].faction.clone();
+    let ally_idx = s
+        .actors
+        .iter()
+        .position(|a| a.id != cap_id && !a.is_player && a.faction == cap_faction)
+        .expect("Same-faction ally present");
+
+    // Put player in Garrison Hall, Captain in active challenge_wait, and ally in active combat
+    s.actors[0].footprint = Footprint::new(28, 30, 2, 2);
+    s.actors[cap_idx].alert_state = AlertState::Suspicious;
+    s.actors[cap_idx].challenged_player = true;
+    s.actors[cap_idx].challenge_until_tick = s.world_tick + 500;
+    s.actors[cap_idx].next_act_tick = s.world_tick;
+    s.actors[ally_idx].alert_state = AlertState::Alerted;
+    s.actors[ally_idx].challenge_until_tick = 0;
+
+    let evs = step_action(&mut s, &reg, PlayerAction::Wait);
+    let cap = s.actors.iter().find(|a| a.id == cap_id).unwrap();
+    assert_eq!(
+        cap.challenge_until_tick, 0,
+        "Captain must immediately break challenge grace when a same-faction ally fights"
+    );
+    assert_eq!(
+        cap.alert_state,
+        AlertState::Alerted,
+        "Captain must transition into Alerted combat state"
+    );
+    let stalled_in_challenge = evs.iter().any(|e| {
+        matches!(
+            e,
+            GameEvent::EnemyDecisionMade {
+                actor_id,
+                decision,
+                ..
+            } if *actor_id == cap_id && decision == "challenge_wait"
+        )
+    });
+    assert!(
+        !stalled_in_challenge,
+        "Captain must not emit challenge_wait while ally is actively fighting"
+    );
+}
+
+#[test]
+fn test_overworld_return_to_oakhaven_does_not_retrigger_exit_on_first_north_step() {
+    let reg = load_reg();
+    let mut s = GameState::new_village_with_preset(42, Some("thief"), &reg).unwrap();
+    s.world_flags.insert("bridge_toll_resolved".into());
+
+    // Travel to Ironcrown Keep and back to Oakhaven
+    s.overworld_active = true;
+    s.overworld_location_id = "oakhaven".into();
+    step_action(
+        &mut s,
+        &reg,
+        PlayerAction::TravelOverworld {
+            destination_id: "ironcrown_keep".into(),
+        },
+    );
+    s.overworld_active = true;
+    step_action(
+        &mut s,
+        &reg,
+        PlayerAction::TravelOverworld {
+            destination_id: "oakhaven".into(),
+        },
+    );
+    assert_eq!(s.zone_id, ZoneId::Village);
+    assert!(!s.overworld_active);
+
+    // Stepping north once from the return spawn must NOT accidentally re-open the Overworld Map
+    let evs = step_action(&mut s, &reg, PlayerAction::Move { dx: 0, dy: -1 });
+    assert!(
+        !s.overworld_active,
+        "First north step after returning to Oakhaven must not immediately re-open Overworld"
+    );
+    assert!(
+        !evs.iter()
+            .any(|e| matches!(e, GameEvent::OverworldOpened { .. })),
+        "OverworldOpened must not fire on first step north from return spawn"
+    );
 }

@@ -493,7 +493,7 @@ poise = 14
 stealth_skill = 18
 persuasion_skill = 45
 perception_skill = 30
-aggression = 0.2
+aggression = 0.75
 default_stance = "balanced"
 main_hand = "arming_sword"
 equipped_armour = ["kettle_helm", "linen_gambeson", "padded_chausses", "leather_boots"]
@@ -739,7 +739,7 @@ eye = [245, 178, 56]
 
 [[creatures]]
 id = "village_quest_giver"
-name = "Reeve Aldric"
+name = "Mayor Aldric"
 role = "npc_quest_giver"
 faction = "village"
 footprint_w = 2
@@ -874,3 +874,80 @@ mass_kg = 84.0
 tunic = [58, 108, 128]
 skin = [198, 156, 126]
 eye = [232, 224, 188]
+
+[[creatures]]
+id = "village_bridge_tollkeeper"
+name = "Toll-Sergeant Dren"
+role = "village_bridge_tollkeeper"
+faction = "ironcrown_bridge"
+dialogue_id = "village_bridge_toll"
+footprint_w = 2
+footprint_h = 2
+max_hp = 36
+max_stamina = 56
+base_speed = 92
+base_move_ticks = 58
+base_attack_ticks = 94
+vision_radius = 9
+ai_archetype = "TacticalSoldier"
+attackable_by_player = true
+combat_skill = 30
+might_skill = 32
+poise = 12
+stealth_skill = 16
+persuasion_skill = 28
+perception_skill = 28
+aggression = 0.72
+default_stance = "balanced"
+main_hand = "bandit_shortsword"
+off_hand = "heater_shield"
+equipped_armour = ["padded_coif", "linen_gambeson", "padded_chausses", "leather_boots"]
+inventory_items = ["linen_bandage"]
+gold_drop = 15
+color_hex = "#c45642"
+model_id = "human"
+model_scale = 1.02
+mass_kg = 78.0
+
+[creatures.palette_overrides]
+tunic = [138, 46, 42]
+skin = [190, 146, 118]
+eye = [232, 212, 168]
+
+[[creatures]]
+id = "village_bridge_guard"
+name = "Ironcrown Footpad"
+role = "village_bridge_guard"
+faction = "ironcrown_bridge"
+dialogue_id = "village_bridge_toll"
+footprint_w = 2
+footprint_h = 2
+max_hp = 30
+max_stamina = 52
+base_speed = 94
+base_move_ticks = 56
+base_attack_ticks = 92
+vision_radius = 8
+ai_archetype = "TacticalSoldier"
+attackable_by_player = true
+combat_skill = 26
+might_skill = 28
+poise = 10
+stealth_skill = 18
+persuasion_skill = 20
+perception_skill = 24
+aggression = 0.70
+default_stance = "balanced"
+main_hand = "bandit_shortsword"
+equipped_armour = ["linen_gambeson", "padded_chausses", "leather_boots"]
+inventory_items = ["linen_bandage"]
+gold_drop = 10
+color_hex = "#b05240"
+model_id = "human"
+model_scale = 0.98
+mass_kg = 74.0
+
+[creatures.palette_overrides]
+tunic = [118, 44, 40]
+skin = [184, 142, 116]
+eye = [226, 206, 166]

@@ -1,0 +1,116 @@
+title = "The Frontier Marches"
+subtitle = "Ashwater Valley & Ironcrown Ridge"
+parchment_seed = 1894
+ticks_per_hour = 100
+start_hour = 8
+
+[[locations]]
+id = "oakhaven"
+name = "Oakhaven"
+subtitle = "Impoverished River Village"
+kind = "Village"
+zone_id = "Village"
+x = 0.25
+y = 0.56
+landmark_style = "village_bridge"
+description = "Weathered cottages beside the Ashwater crossing, squeezed hard by Ironcrown's bridge toll."
+danger_label = "TENSE — TOLL BRIDGE"
+
+[[locations]]
+id = "ironcrown_keep"
+name = "Ironcrown Keep"
+subtitle = "Fortified Hilltop Stronghold"
+kind = "Keep"
+zone_id = "Dungeon"
+x = 0.72
+y = 0.30
+landmark_style = "fortified_keep"
+description = "Warlord Varek's stone fortress on Iron Ridge, with a guarded main gate and shadowed flank trails."
+danger_label = "HOSTILE — FORTIFIED"
+
+[[routes]]
+from = "oakhaven"
+to = "ironcrown_keep"
+road_name = "Old Ironcrown Road"
+distance_leagues = 7
+travel_ticks = 350
+travel_hours_label = "3h 30m"
+waypoints = [
+  [0.25, 0.56],
+  [0.29, 0.49],
+  [0.38, 0.47],
+  [0.48, 0.45],
+  [0.57, 0.40],
+  [0.66, 0.36],
+  [0.72, 0.30],
+]
+
+[[features]]
+kind = "river"
+label = "Ashwater River"
+label_pos = [0.54, 0.69]
+points = [
+  [0.06, 0.48],
+  [0.16, 0.50],
+  [0.26, 0.51],
+  [0.37, 0.56],
+  [0.50, 0.62],
+  [0.64, 0.68],
+  [0.77, 0.72],
+]
+
+[[features]]
+kind = "hills"
+label = "Iron Ridge"
+label_pos = [0.54, 0.14]
+points = [
+  [0.50, 0.22],
+  [0.58, 0.19],
+  [0.65, 0.17],
+  [0.79, 0.21],
+  [0.86, 0.28],
+]
+
+[[features]]
+kind = "hills"
+label = "Greycrag Downs"
+label_pos = [0.18, 0.38]
+points = [
+  [0.11, 0.32],
+  [0.18, 0.28],
+  [0.25, 0.31],
+  [0.31, 0.27],
+]
+
+[[features]]
+kind = "woods"
+label = "Bramblewood"
+label_pos = [0.43, 0.38]
+points = [
+  [0.37, 0.32],
+  [0.41, 0.28],
+  [0.46, 0.33],
+  [0.49, 0.27],
+]
+
+[[features]]
+kind = "woods"
+label = "South Timberline"
+label_pos = [0.55, 0.87]
+points = [
+  [0.46, 0.82],
+  [0.52, 0.80],
+  [0.59, 0.83],
+  [0.65, 0.80],
+]
+
+[[features]]
+kind = "woods"
+label = "East Pines"
+label_pos = [0.83, 0.60]
+points = [
+  [0.78, 0.50],
+  [0.84, 0.52],
+  [0.88, 0.54],
+  [0.82, 0.55],
+]

@@ -988,10 +988,18 @@ fn ranged_move_never_bump_attacks_and_persuasion_telemetry_and_cleave_witness() 
         .find(|a| a.role == "npc_watchman")
         .unwrap()
         .id;
+    let shop_fp = sv.actors.iter().find(|a| a.id == shop_id).unwrap().footprint;
     let (ox, oy, sid) = sv
         .ground_items
         .iter()
-        .find(|g| g.item.owner_id == Some(shop_id) && g.y >= 9)
+        .find(|g| {
+            g.item.owner_id == Some(shop_id)
+                && rpg_core::fov::has_line_of_sight(
+                    &sv.grid,
+                    shop_fp,
+                    Footprint::new(g.x, g.y, 1, 1),
+                )
+        })
         .map(|g| (g.x, g.y, g.item.instance_id))
         .unwrap();
     sv.actors[0].footprint = Footprint::new(ox, oy, 2, 2);

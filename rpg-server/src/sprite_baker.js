@@ -2157,6 +2157,21 @@
         const surf = surfaces[idx] || 0;
 
         if (tile === "Wall") {
+          if (surf === 7) {
+            // Flowing river / water channel (impassable tile rendered as recessed water surface)
+            mb.visState = visVal;
+            mb.surfaceClass = SURF_ENV;
+            mb.texId = TEX_NONE;
+            const wave = Math.round(Math.sin(x * 1.15 + y * 0.7) * 8 + (th - 0.5) * 10);
+            const waterCol = [48 + wave, 82 + wave, 102 + wave];
+            mb.addFlatRect(x, -0.14, y, x + 1, y + 1, waterCol);
+            // Subtle sunlit current streak
+            if (((x + y) & 1) === 0) {
+              const streakCol = [74 + wave, 114 + wave, 134 + wave];
+              mb.addFlatRect(x + 0.14, -0.12, y + 0.42, x + 0.86, y + 0.56, streakCol);
+            }
+            continue;
+          }
           const stName = wallStateAt(x, y);
           const usePlaster = surf === 6 && plasterWallBp;
           const activeWallBp = usePlaster ? plasterWallBp : wallBp;
@@ -2188,7 +2203,8 @@
           && state.shadow_tiles.length > idx
           && state.shadow_tiles[idx]
         );
-        if (isFrontier && surf !== 0 && surf !== 5) {
+        const hasCustomSurface = surf !== 0 && surf !== 5 && surf !== 6;
+        if (hasCustomSurface) {
           mb.visState = visVal;
           mb.surfaceClass = SURF_ENV;
           const jit = Math.round((th - 0.5) * 10);
@@ -2202,6 +2218,9 @@
           } else if (surf === 4) {
             mb.texId = TEX_WOOD;
             baseCol = [126 + jit, 90 + jit, 58 + jit];
+          } else if (surf === 7) {
+            mb.texId = TEX_NONE;
+            baseCol = [50 + jit, 84 + jit, 104 + jit];
           } else {
             mb.texId = TEX_GRASS;
             baseCol = [74 + jit, 102 + jit, 58 + jit];
@@ -2224,8 +2243,8 @@
           });
         }
 
-        // Doorway-flank & room-corner torch braziers (min spacing 5 tiles; dungeon interior only, disabled in Village)
-        const allowAutoBrazier = state.zone_id !== "Village" && (!isFrontier || surf === 0 || surf === 5);
+        // Doorway-flank & room-corner torch braziers (min spacing 5 tiles; indoor stone only)
+        const allowAutoBrazier = state.zone_id !== "Village" && !hasCustomSurface && (!isFrontier || surf === 0 || surf === 5);
         const nearDoorJamb =
           (isDoorTile(tileAt(x - 1, y)) || isDoorTile(tileAt(x + 1, y)) || isDoorTile(tileAt(x, y - 1)) || isDoorTile(tileAt(x, y + 1))) &&
           wallNeighbors >= 1;
@@ -2833,9 +2852,34 @@
       }
     }
 
+    // Foreground roof cutaway set: hides the roof of any building the player is inside
+    // OR any foreground building roof occluding the player or active combat behind it.
+    const cutawayRoofIds = new Set();
+    if (activeBuildingId !== null) cutawayRoofIds.add(activeBuildingId);
+    const focusActors = [];
+    if (p && p.alive) focusActors.push(p);
+    for (const a of (state.actors || [])) {
+      if (!a.is_player && a.alive && a.disposition === "Hostile" && a.alert_state === "Alerted") {
+        focusActors.push(a);
+      }
+    }
+    for (const dp of ((envData && envData.dynamicProps) || [])) {
+      if (dp.cutawayRole !== "roof" || dp.buildingId === null || dp.buildingId === undefined) continue;
+      for (const fa of focusActors) {
+        const fcx = fa.x + fa.w * 0.5;
+        const fcz = fa.y + fa.h * 0.5;
+        const dist = Math.hypot(dp.x - fcx, dp.z - fcz);
+        // Isometric camera sits at (+X, +Z), so roofs with dp.x/dp.z >= actor sit in foreground
+        if (dist <= 7.0 && dp.x + 2.5 >= fcx && dp.z + 2.5 >= fcz) {
+          cutawayRoofIds.add(dp.buildingId);
+          break;
+        }
+      }
+    }
+
     // 1. Dynamic / Oscillating / Building-Cutaway Procedural Props
     for (const dp of ((envData && envData.dynamicProps) || [])) {
-      if (activeBuildingId !== null && dp.buildingId === activeBuildingId && dp.cutawayRole === "roof") {
+      if (dp.cutawayRole === "roof" && dp.buildingId !== null && cutawayRoofIds.has(dp.buildingId)) {
         continue;
       }
       const bp = TileModelEngine.get(dp.tileModelId);

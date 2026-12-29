@@ -53,6 +53,8 @@ rubble_tiles = [
 carved_rects = [
   # Shadowed West Garden opening into Outer Bailey (4 tiles tall for 2x2 passage)
   [15, 58, 1, 4],
+  # East Crag Approach opening into Outer Bailey (4 tiles tall for 2x2 passage)
+  [42, 58, 1, 4],
 ]
 
 shadow_rects = [
@@ -64,6 +66,8 @@ shadow_rects = [
   [16, 7, 5, 12],
   # Outdoor Shadowed West Garden approach to West Postern Gate
   [2, 44, 6, 22],
+  # Outdoor East Crag shadowed flank approach to East Cellar Postern
+  [51, 55, 5, 11],
 ]
 
 # =============================================================================
@@ -137,12 +141,13 @@ h = 10
 
 [[rooms]]
 id = "outer_approach_camp"
-name = "Approach Camp"
+name = "Ironcrown Approach Road"
 x = 20
 y = 66
 w = 18
 h = 8
 is_safe_room = true
+outdoor = true
 
 [[rooms]]
 id = "outer_bailey"
@@ -151,6 +156,7 @@ x = 16
 y = 56
 w = 26
 h = 10
+outdoor = true
 
 [[rooms]]
 id = "west_garden_approach"
@@ -159,6 +165,52 @@ x = 2
 y = 44
 w = 13
 h = 24
+outdoor = true
+
+[[rooms]]
+id = "east_crag_approach"
+name = "East Crag Approach"
+x = 43
+y = 55
+w = 13
+h = 11
+outdoor = true
+
+# Outdoor ground surfaces (Approach Road, Bailey Cobbles, Flank Dirt Trails)
+[[surface_rects]]
+x = 27
+y = 63
+w = 4
+h = 11
+surface = "Dirt"
+
+[[surface_rects]]
+x = 25
+y = 56
+w = 8
+h = 8
+surface = "Cobble"
+
+[[surface_rects]]
+x = 10
+y = 59
+w = 15
+h = 2
+surface = "Dirt"
+
+[[surface_rects]]
+x = 33
+y = 59
+w = 15
+h = 2
+surface = "Dirt"
+
+[[surface_rects]]
+x = 47
+y = 55
+w = 4
+h = 5
+surface = "Dirt"
 
 # =============================================================================
 # Linked Doors (all 2-tile wide for 2x2 actors; locked doors smashable or pickable)
@@ -293,6 +345,15 @@ locked = true
 lock_dc = 30
 hp = 35
 label = "West Postern Gate"
+
+[[doors]]
+door_id = 16
+tiles = [[48, 54], [49, 54]]
+open = false
+locked = true
+lock_dc = 26
+hp = 28
+label = "East Cellar Postern"
 
 # =============================================================================
 # Actor Spawns (resolved exclusively by structural role)
@@ -463,6 +524,22 @@ extinguishable = true
 distraction_noise_radius = 12
 distraction_volume = 100
 distraction_label = "Iron Brazier"
+
+[[prop_spawns]]
+pos = [22, 48]
+tile_model_id = "relic_pedestal"
+yaw_deg = 90.0
+solid = false
+light_radius = 0.0
+distractible = false
+
+[[prop_spawns]]
+pos = [23, 51]
+tile_model_id = "brazier_iron"
+yaw_deg = 0.0
+solid = false
+light_radius = 3.0
+distractible = false
 
 [[prop_spawns]]
 pos = [34, 46]
@@ -726,5 +803,28 @@ distractible = true
 distraction_noise_radius = 12
 distraction_volume = 100
 distraction_label = "Garden Crate"
+
+# East Crag Approach outdoor trees & rocky cover
+[[prop_spawns]]
+pos = [53, 63]
+tile_model_id = "village_pine"
+yaw_deg = 30.0
+solid = true
+
+[[prop_spawns]]
+pos = [45, 63]
+tile_model_id = "village_tree"
+yaw_deg = 120.0
+solid = true
+
+[[prop_spawns]]
+pos = [53, 57]
+tile_model_id = "wood_crate"
+yaw_deg = 0.0
+solid = false
+distractible = true
+distraction_noise_radius = 10
+distraction_volume = 95
+distraction_label = "Crag Crate"
 
 

@@ -119,6 +119,7 @@ fn build_road_portals(world: &WorldMap, cell: &MacroCell, size: i32) -> Vec<Zone
             target_zone: ZoneId::World,
             target_spawn: spawn,
             target_macro: Some((next.x, next.y)),
+            opens_overworld: false,
             label: portal_label_for_neighbor(world, cell.coord, dir),
         });
     }

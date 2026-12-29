@@ -70,6 +70,59 @@
     .retro-stage.custom-cursor * {
       cursor: none !important;
     }
+    #bugPinOverlay {
+      position: fixed;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 9999;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      background: rgba(12, 16, 24, 0.94);
+      border: 1px solid #d9a84e;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.75);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: #e8e2d0;
+    }
+    #bugPinOverlay.open {
+      display: flex;
+    }
+    #bugPinOverlay .pin-badge {
+      color: #d9a84e;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+    #bugPinInput {
+      width: min(320px, 60vw);
+      padding: 4px 7px;
+      background: #070a10;
+      border: 1px solid #3c485e;
+      color: #f4efe0;
+      font-family: inherit;
+      font-size: 12px;
+      user-select: text;
+      outline: none;
+    }
+    #bugPinInput:focus {
+      border-color: #d9a84e;
+    }
+    #bugPinOverlay button {
+      padding: 4px 8px;
+      background: #1b2434;
+      border: 1px solid #4c5b75;
+      color: #e8e2d0;
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    #bugPinOverlay button.pin-submit {
+      border-color: #d9a84e;
+      color: #ffd57a;
+    }
   </style>
 </head>
 <body>
@@ -77,6 +130,12 @@
     <canvas id="gameCanvas"></canvas>
     <canvas id="hudCanvas" width="856" height="480"></canvas>
     <div id="hitLayer"></div>
+  </div>
+  <div id="bugPinOverlay" role="dialog" aria-label="Bug Pin">
+    <span class="pin-badge">F9 PIN</span>
+    <input id="bugPinInput" type="text" maxlength="240" placeholder="Bug note (optional) — Enter to pin" />
+    <button type="button" id="bugPinSubmit" class="pin-submit">Pin</button>
+    <button type="button" id="bugPinCancel">Esc</button>
   </div>
 
   <script src="/cannon-es.js"></script>
@@ -233,6 +292,164 @@
         shakeMag = Math.max(shakeMag, magnitude);
       }
       let modalMode = null; // null | "pause" | "paperdoll" | "log" | "journal" | "map" | "archetypes" | "shop"
+      let overworldBaseCanvas = null;
+      let overworldBaseKey = "";
+      let overworldTravelAnim = null; // { fromLoc, toLoc, waypoints, startMs, durationMs, sent }
+      let overworldHoverLocId = null;
+      let autoWalkQueue = [];
+      let autoWalkTimer = null;
+      let autoWalkLastHp = null;
+      let autoWalkWasSpotted = false;
+
+      function cancelAutoWalk() {
+        autoWalkQueue = [];
+        if (autoWalkTimer !== null) {
+          clearTimeout(autoWalkTimer);
+          autoWalkTimer = null;
+        }
+      }
+
+      function computeClickToWalkPath(goalTx, goalTy) {
+        const p = getPlayer();
+        if (!p || !p.alive || !state) return [];
+        const w = state.width, h = state.height;
+        const fireSet = new Set();
+        for (const hz of (state.tile_hazards || [])) {
+          if (hz && hz.hazard_id === "fire") fireSet.add(`${hz.x},${hz.y}`);
+        }
+        const occSet = new Set();
+        for (const a of (state.actors || [])) {
+          if (a.is_player || !a.alive) continue;
+          for (let dy = 0; dy < a.h; dy++) {
+            for (let dx = 0; dx < a.w; dx++) occSet.add(`${a.x + dx},${a.y + dy}`);
+          }
+        }
+        const canStand = (fx, fy) => {
+          if (fx < 0 || fy < 0 || fx + p.w > w || fy + p.h > h) return false;
+          for (let dy = 0; dy < p.h; dy++) {
+            for (let dx = 0; dx < p.w; dx++) {
+              const tx = fx + dx, ty = fy + dy;
+              const t = state.tiles[ty * w + tx];
+              const ok = t === "Floor" || t === "Rubble" || (typeof t === "object" && t && t.LinkedDoor && t.LinkedDoor.open);
+              if (!ok || occSet.has(`${tx},${ty}`) || fireSet.has(`${tx},${ty}`)) return false;
+            }
+          }
+          return true;
+        };
+        const goalContains = (fx, fy) =>
+          goalTx >= fx && goalTx < fx + p.w && goalTy >= fy && goalTy < fy + p.h;
+        if (goalContains(p.x, p.y)) return [];
+        const minGx = goalTx - (p.w - 1);
+        const maxGx = goalTx;
+        const minGy = goalTy - (p.h - 1);
+        const maxGy = goalTy;
+        const hOctile = (fx, fy) => {
+          const dx = fx < minGx ? minGx - fx : fx > maxGx ? fx - maxGx : 0;
+          const dy = fy < minGy ? minGy - fy : fy > maxGy ? fy - maxGy : 0;
+          return 10 * Math.max(dx, dy) + 4 * Math.min(dx, dy);
+        };
+        const startKey = `${p.x},${p.y}`;
+        const gScore = new Map([[startKey, 0]]);
+        const parent = new Map([[startKey, null]]);
+        const closed = new Set();
+        // Deterministic 8-way A* with octile heuristic, diagonal corner-cutting prevention,
+        // and a light (+1) turn penalty so multi-tile click paths stay direct instead of jagged.
+        const dirs = [
+          [0, -1, 10], [0, 1, 10], [-1, 0, 10], [1, 0, 10],
+          [-1, -1, 14], [1, -1, 14], [-1, 1, 14], [1, 1, 14],
+        ];
+        const open = [{ x: p.x, y: p.y, key: startKey, g: 0, h: hOctile(p.x, p.y), f: hOctile(p.x, p.y), pdx: 0, pdy: 0 }];
+        let foundKey = null;
+        let expanded = 0;
+        while (open.length > 0 && expanded < 1200) {
+          let bestIdx = 0;
+          for (let i = 1; i < open.length; i++) {
+            const a = open[i], b = open[bestIdx];
+            if (
+              a.f < b.f ||
+              (a.f === b.f && (a.h < b.h || (a.h === b.h && (a.y < b.y || (a.y === b.y && a.x < b.x)))))
+            ) {
+              bestIdx = i;
+            }
+          }
+          const cur = open.splice(bestIdx, 1)[0];
+          if (closed.has(cur.key)) continue;
+          if (goalContains(cur.x, cur.y)) {
+            foundKey = cur.key;
+            break;
+          }
+          closed.add(cur.key);
+          expanded++;
+          for (const [dx, dy, stepCost] of dirs) {
+            const nx = cur.x + dx, ny = cur.y + dy;
+            const nk = `${nx},${ny}`;
+            if (closed.has(nk) || !canStand(nx, ny)) continue;
+            // Match rpg-core corner-cutting rules: disallow diagonal squeeze past blocked corners
+            if (dx !== 0 && dy !== 0) {
+              if (!canStand(cur.x + dx, cur.y) || !canStand(cur.x, cur.y + dy)) continue;
+            }
+            const turnPenalty = (cur.pdx !== 0 || cur.pdy !== 0) && (dx !== cur.pdx || dy !== cur.pdy) ? 1 : 0;
+            const tentativeG = cur.g + stepCost + turnPenalty;
+            if (tentativeG < (gScore.get(nk) ?? Infinity)) {
+              gScore.set(nk, tentativeG);
+              parent.set(nk, { prev: cur.key, dx, dy });
+              const h = hOctile(nx, ny);
+              open.push({ x: nx, y: ny, key: nk, g: tentativeG, h, f: tentativeG + h, pdx: dx, pdy: dy });
+            }
+          }
+        }
+        if (!foundKey) return [];
+        const steps = [];
+        let cur = foundKey;
+        while (cur && cur !== startKey) {
+          const rec = parent.get(cur);
+          if (!rec) break;
+          steps.push({ dx: rec.dx, dy: rec.dy });
+          cur = rec.prev;
+        }
+        steps.reverse();
+        return steps.slice(0, 40);
+      }
+
+      function scheduleNextAutoWalkStep() {
+        if (autoWalkQueue.length === 0) return;
+        const p = getPlayer();
+        if (
+          !state || !p || !p.alive || isAnyModalOpen() ||
+          state.active_dialogue || (state.overworld && state.overworld.active) ||
+          state.channeling || spellAimId
+        ) {
+          cancelAutoWalk();
+          return;
+        }
+        if (autoWalkLastHp !== null && p.hp < autoWalkLastHp) {
+          cancelAutoWalk();
+          return;
+        }
+        if (!autoWalkWasSpotted && state.stealth_status === "SPOTTED") {
+          cancelAutoWalk();
+          return;
+        }
+        const next = autoWalkQueue.shift();
+        const fireSet = new Set();
+        for (const hz of (state.tile_hazards || [])) {
+          if (hz && hz.hazard_id === "fire") fireSet.add(`${hz.x},${hz.y}`);
+        }
+        for (let dy = 0; dy < p.h; dy++) {
+          for (let dx = 0; dx < p.w; dx++) {
+            if (fireSet.has(`${p.x + next.dx + dx},${p.y + next.dy + dy}`)) {
+              cancelAutoWalk();
+              return;
+            }
+          }
+        }
+        autoWalkLastHp = p.hp;
+        autoWalkWasSpotted = state.stealth_status === "SPOTTED";
+        autoWalkTimer = setTimeout(() => {
+          autoWalkTimer = null;
+          sendAction({ type: "Move", dx: next.dx, dy: next.dy });
+        }, 90);
+      }
       let shopMerchantId = null;
       let shopStockPage = 0;
       let shopPackPage = 0;
@@ -437,6 +654,15 @@
 
         if (shadow) drawPass(1, 1, shadow);
         drawPass(0, 0, color);
+        if (window.__UI_LAYOUT_AUDIT_ENABLED && window.__uiLayoutTelemetry && str.length > 0) {
+          window.__uiLayoutTelemetry.texts.push({
+            text: str,
+            x: sx,
+            y: sy,
+            w: totalW,
+            h: 6,
+          });
+        }
       }
 
       function inferFrameVariant(border, opts) {
@@ -455,6 +681,14 @@
         const ny = Math.round(vy * HUD_SCALE);
         const nw = Math.max(8, Math.round(vw * HUD_SCALE));
         const nh = Math.max(8, Math.round(vh * HUD_SCALE));
+        if (window.__UI_LAYOUT_AUDIT_ENABLED && window.__uiLayoutTelemetry) {
+          window.__uiLayoutTelemetry.frames.push({
+            x: Math.round(vx),
+            y: Math.round(vy),
+            w: Math.round(vw),
+            h: Math.round(vh),
+          });
+        }
         const variant = opts.variant || "iron";
         const rivets = opts.rivets !== false && nw >= 22 && nh >= 22;
 
@@ -1146,6 +1380,10 @@
             return ev.destroyed ? `FLAMES DESTROYED ${String(ev.tile_model_id || "PROP").replace(/_/g, " ").toUpperCase()}!` : "";
           case "SkillCheckResolved":
             return `${String(ev.skill || "").toUpperCase()} ${ev.player_value}/${ev.dc} - ${ev.succeeded ? "PASS" : "FAIL"}`;
+          case "OverworldOpened":
+            return "STEPPED ONTO THE FRONTIER ROAD.";
+          case "OverworldTraveled":
+            return `TRAVELLED VIA ${String(ev.road_name || "THE ROAD").toUpperCase()} TO ${String(ev.to_id || "DESTINATION").replace(/_/g, " ").toUpperCase()}.`;
           case "EnemyPerceptionEvaluated":
           case "EnemyDecisionMade":
             return "";
@@ -1392,6 +1630,17 @@
       }
 
       function renderHud() {
+        if (window.__UI_LAYOUT_AUDIT_ENABLED) {
+          window.__uiLayoutTelemetry = {
+            virtualW: VIRTUAL_W,
+            virtualH: VIRTUAL_H,
+            frames: [],
+            texts: [],
+            signs: [],
+            overworldLabels: [],
+            overworldCards: [],
+          };
+        }
         hudCtx.setTransform(HUD_SCALE, 0, 0, HUD_SCALE, 0, 0);
         hudCtx.imageSmoothingEnabled = false;
         hudCtx.clearRect(0, 0, VIRTUAL_W, VIRTUAL_H);
@@ -4530,12 +4779,24 @@
             if (!isVis) continue;
             const pt = window.SceneRenderer.worldToVirtual(ptInfo.x + ptInfo.w * 0.5, 1.35, ptInfo.y + ptInfo.h * 0.5);
             if (!pt) continue;
-            const lbl = fitLabel(ptInfo.label || "ROAD EXIT", 22);
+            const rawLbl = String(ptInfo.label || "ROAD EXIT");
+            const lbl = fitLabel(rawLbl, 38);
             const tw = measureText(lbl) + 10;
             const tx = Math.max(4, Math.min(VIRTUAL_W - tw - 4, Math.round(pt.vx - tw * 0.5)));
             const ty = Math.max(24, Math.min(VIRTUAL_H - 18, Math.round(pt.vy - 6)));
             drawNineSliceFrame(tx, ty, tw, 11, { variant: "active", bg: "#1c160e", rivets: false, thin: true });
             drawText(lbl, tx + Math.floor(tw * 0.5), ty + 3, UI_PAL.amber, "#07080c", "center");
+            if (window.__UI_LAYOUT_AUDIT_ENABLED && window.__uiLayoutTelemetry) {
+              window.__uiLayoutTelemetry.signs.push({
+                raw: rawLbl,
+                rendered: lbl,
+                truncated: lbl.endsWith("...") || lbl.length < rawLbl.length,
+                x: tx,
+                y: ty,
+                w: tw,
+                h: 11,
+              });
+            }
           }
         }
       }
@@ -5498,15 +5759,15 @@
           const qTitle = q ? q.title : "The Ironcrown Contract";
           const stTxt = state.victory
             ? "COMPLETED"
-            : (ironcrownResolved ? "RETURN TO REEVE" : (q && q.status === "Active" ? "ACTIVE" : "AVAILABLE"));
+            : (ironcrownResolved ? "RETURN TO MAYOR" : (q && q.status === "Active" ? "ACTIVE" : "AVAILABLE"));
           const stCol = state.victory || ironcrownResolved ? UI_PAL.sage : UI_PAL.amber;
           drawText(fitLabel(qTitle, 34).toUpperCase(), 56, y, UI_PAL.bone);
           drawText(stTxt, 372, y, stCol, "#07080c", "right");
           y += 9;
           const objLine = state.victory
-            ? "Contract settled with Reeve Aldric in Oakhaven."
+            ? "Contract settled with Mayor Aldric in Oakhaven."
             : (ironcrownResolved
-              ? "Return to Reeve Aldric in Oakhaven Village to collect your bounty."
+              ? "Return to Mayor Aldric in Oakhaven Village to collect your bounty."
               : (q && q.summary ? q.summary : "Take the Keep Road Gate north to Ironcrown Keep."));
           for (const ln of wrapText(objLine, 60).slice(0, 2)) {
             drawText(ln, 60, y, ironcrownResolved && !state.victory ? UI_PAL.sage : UI_PAL.muted);
@@ -5636,6 +5897,10 @@
       }
 
       function drawWorldMapModal() {
+        if (state && state.overworld && Array.isArray(state.overworld.locations) && state.overworld.locations.length > 0) {
+          drawParchmentOverworldMap(state.overworld);
+          return;
+        }
         const wm = state.world_map;
         if (!wm) {
           const isVillage = state.zone_id === "Village";
@@ -5805,6 +6070,970 @@
         });
       }
 
+      function owSeededRand(seed) {
+        let s = (seed >>> 0) || 1;
+        return function () {
+          s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+          return s / 4294967296;
+        };
+      }
+
+      function drawMiniatureVillageLandmark(ctx, cx, cy) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        // Subtle warm ground wash for village square & meadow clearing
+        ctx.fillStyle = "rgba(182, 152, 104, 0.35)";
+        ctx.beginPath();
+        ctx.ellipse(0, 6, 36, 22, -0.08, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Miniature cobbled village square in center
+        ctx.fillStyle = "rgba(156, 134, 102, 0.55)";
+        ctx.strokeStyle = "rgba(62, 43, 25, 0.55)";
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.rect(-9, 2, 18, 11);
+        ctx.fill();
+        ctx.stroke();
+
+        // Tiny village well in square
+        ctx.fillStyle = "#5c452d";
+        ctx.beginPath();
+        ctx.arc(0, 7, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Helper for weathered pitched-roof cottage
+        const drawCottage = (x, y, w, h, roofTint, hasChimney) => {
+          ctx.save();
+          ctx.translate(x, y);
+          // Ground shadow
+          ctx.fillStyle = "rgba(56, 38, 22, 0.24)";
+          ctx.fillRect(-w * 0.5 + 2, 1, w, h * 0.55);
+          // Plaster walls
+          ctx.fillStyle = "#d9c59e";
+          ctx.strokeStyle = "#3a2716";
+          ctx.lineWidth = 1.05;
+          ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
+          ctx.strokeRect(-w * 0.5, -h * 0.5, w, h);
+          // Pitched thatched/shingled roof
+          ctx.fillStyle = roofTint;
+          ctx.beginPath();
+          ctx.moveTo(-w * 0.62, -h * 0.42);
+          ctx.lineTo(0, -h * 1.15);
+          ctx.lineTo(w * 0.62, -h * 0.42);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          // Tiny doorway
+          ctx.fillStyle = "#4a321d";
+          ctx.fillRect(-1.5, h * 0.05, 3, h * 0.45);
+          if (hasChimney) {
+            ctx.fillStyle = "#6e5540";
+            ctx.fillRect(w * 0.18, -h * 1.05, 2.5, 4.5);
+            ctx.strokeRect(w * 0.18, -h * 1.05, 2.5, 4.5);
+          }
+          ctx.restore();
+        };
+
+        // Cluster of weathered cottages around the square (Hall, Smithy, Apothecary, Sheds)
+        drawCottage(-20, 1, 13, 8, "#8c613e", true);   // Mayor's Hall (NW)
+        drawCottage(20, 2, 12, 8, "#7e5539", true);    // Greta's Smithy (E)
+        drawCottage(16, 15, 10, 7, "#8f6b47", false);  // Apothecary (SE)
+        drawCottage(-17, 14, 10, 6.5, "#7c5e3f", false); // Boarded Cottage (SW)
+        drawCottage(-2, 19, 9, 6, "#876745", false);   // Weathered Granary (S)
+
+        // Miniature stone-and-timber Toll Bridge spanning the Ashwater River just north of the square
+        ctx.save();
+        ctx.translate(4, -18);
+        ctx.rotate(-0.22);
+        // Stone piers
+        ctx.fillStyle = "#8a7d6a";
+        ctx.strokeStyle = "#352414";
+        ctx.lineWidth = 1.1;
+        ctx.fillRect(-9, -7, 3.5, 14);
+        ctx.strokeRect(-9, -7, 3.5, 14);
+        ctx.fillRect(5.5, -7, 3.5, 14);
+        ctx.strokeRect(5.5, -7, 3.5, 14);
+        // Timber bridge deck planks
+        ctx.fillStyle = "#b08452";
+        ctx.fillRect(-6, -6.5, 12, 13);
+        ctx.strokeRect(-6, -6.5, 12, 13);
+        ctx.strokeStyle = "rgba(53, 36, 20, 0.55)";
+        ctx.lineWidth = 0.7;
+        for (let py = -4; py <= 4; py += 2.6) {
+          ctx.beginPath();
+          ctx.moveTo(-5.5, py);
+          ctx.lineTo(5.5, py);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Tiny dirt lane linking square to bridge
+        ctx.strokeStyle = "rgba(116, 84, 52, 0.75)";
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(0, 2);
+        ctx.lineTo(3, -11);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawMiniatureKeepLandmark(ctx, cx, cy) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        // Subtle hill plinth under Ironcrown Keep
+        ctx.fillStyle = "rgba(128, 108, 82, 0.34)";
+        ctx.beginPath();
+        ctx.ellipse(0, 10, 42, 22, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Inked rocky hill contour lines beneath the fortress
+        ctx.strokeStyle = "rgba(74, 54, 34, 0.48)";
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.arc(0, 15, 36, Math.PI * 1.06, Math.PI * 1.94);
+        ctx.stroke();
+
+        // West shadowed garden wall wing
+        ctx.fillStyle = "#9c9180";
+        ctx.strokeStyle = "#2f2014";
+        ctx.lineWidth = 1.1;
+        ctx.fillRect(-33, -4, 13, 18);
+        ctx.strokeRect(-33, -4, 13, 18);
+        // Tiny garden trees behind west wall
+        ctx.fillStyle = "#5b6d47";
+        ctx.beginPath();
+        ctx.arc(-28, 3, 3.2, 0, Math.PI * 2);
+        ctx.arc(-24, 7, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Outer fortified perimeter curtain walls (bailey)
+        ctx.fillStyle = "#b5a894";
+        ctx.fillRect(-21, -8, 42, 24);
+        ctx.strokeRect(-21, -8, 42, 24);
+        // Inner bailey courtyard shadow
+        ctx.fillStyle = "#8a7e6c";
+        ctx.fillRect(-17, -4, 34, 16);
+
+        // Tall central stone keep rising in the rear
+        ctx.fillStyle = "#c4b69f";
+        ctx.fillRect(-13, -24, 26, 22);
+        ctx.strokeRect(-13, -24, 26, 22);
+        // Central keep crenellations
+        for (let bx = -13; bx <= 9; bx += 5.5) {
+          ctx.fillStyle = "#c4b69f";
+          ctx.fillRect(bx, -27, 3.5, 3);
+          ctx.strokeRect(bx, -27, 3.5, 3);
+        }
+        // Central keep dark arrow slits & iron crown crest
+        ctx.fillStyle = "#332215";
+        ctx.fillRect(-6, -18, 2, 5);
+        ctx.fillRect(4, -18, 2, 5);
+
+        // Corner watchtowers (NW & NE)
+        for (const tx of [-22, 16]) {
+          ctx.fillStyle = "#b8ab95";
+          ctx.fillRect(tx, -19, 8, 24);
+          ctx.strokeRect(tx, -19, 8, 24);
+          // Conical dark slate spire cap
+          ctx.fillStyle = "#5b4a3e";
+          ctx.beginPath();
+          ctx.moveTo(tx - 1, -19);
+          ctx.lineTo(tx + 4, -28);
+          ctx.lineTo(tx + 9, -19);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Southern twin-tower Gatehouse & dark arched entrance
+        ctx.fillStyle = "#c0b29b";
+        ctx.fillRect(-9, 6, 18, 13);
+        ctx.strokeRect(-9, 6, 18, 13);
+        // Gatehouse archway
+        ctx.fillStyle = "#2b1d12";
+        ctx.beginPath();
+        ctx.arc(0, 14, 4.2, Math.PI, 0);
+        ctx.lineTo(4.2, 19);
+        ctx.lineTo(-4.2, 19);
+        ctx.closePath();
+        ctx.fill();
+        // Gatehouse battlements
+        for (let bx = -9; bx <= 6; bx += 5) {
+          ctx.fillStyle = "#c0b29b";
+          ctx.fillRect(bx, 3.5, 3.2, 2.5);
+          ctx.strokeRect(bx, 3.5, 3.2, 2.5);
+        }
+
+        // Tiny Ironcrown crimson pennant on central tower
+        ctx.strokeStyle = "#352414";
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(0, -27);
+        ctx.lineTo(0, -35);
+        ctx.stroke();
+        ctx.fillStyle = "#8f2c22";
+        ctx.beginPath();
+        ctx.moveTo(0, -35);
+        ctx.lineTo(9, -32.5);
+        ctx.lineTo(0, -30);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawCompassRose(ctx, cx, cy, r) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        // Outer degree rings
+        ctx.strokeStyle = "rgba(62, 43, 25, 0.55)";
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Diagonal minor points (NE, SE, SW, NW)
+        for (let i = 0; i < 4; i++) {
+          ctx.save();
+          ctx.rotate((Math.PI / 4) + i * (Math.PI / 2));
+          ctx.fillStyle = "#a68557";
+          ctx.strokeStyle = "#3b2817";
+          ctx.lineWidth = 0.8;
+          ctx.beginPath();
+          ctx.moveTo(0, -r * 0.74);
+          ctx.lineTo(r * 0.14, 0);
+          ctx.lineTo(0, r * 0.74);
+          ctx.lineTo(-r * 0.14, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+        // Cardinal major points (N, E, S, W) split light/dark ink
+        for (let i = 0; i < 4; i++) {
+          ctx.save();
+          ctx.rotate(i * (Math.PI / 2));
+          // Dark half
+          ctx.fillStyle = "#3a2615";
+          ctx.beginPath();
+          ctx.moveTo(0, -r * 1.06);
+          ctx.lineTo(r * 0.18, 0);
+          ctx.lineTo(0, 0);
+          ctx.closePath();
+          ctx.fill();
+          // Warm parchment half
+          ctx.fillStyle = "#e6d2aa";
+          ctx.strokeStyle = "#3a2615";
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.moveTo(0, -r * 1.06);
+          ctx.lineTo(-r * 0.18, 0);
+          ctx.lineTo(0, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+        // Center pin
+        ctx.fillStyle = "#8a2e22";
+        ctx.beginPath();
+        ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Cardinal letters
+        ctx.fillStyle = "#2f1e10";
+        ctx.font = 'bold 11px Georgia, "Palatino Linotype", serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("N", 0, -r - 9);
+        ctx.font = '9px Georgia, "Palatino Linotype", serif';
+        ctx.fillText("S", 0, r + 9);
+        ctx.fillText("E", r + 9, 0);
+        ctx.fillText("W", -r - 9, 0);
+        ctx.restore();
+      }
+
+      function buildParchmentOverworldBase(ow) {
+        const W = hudCanvas.width;   // 856
+        const H = hudCanvas.height;  // 480
+        const key = `${ow.parchment_seed}|${ow.title}|${(ow.locations || []).length}|${(ow.routes || []).length}|${(ow.features || []).length}`;
+        if (overworldBaseCanvas && overworldBaseKey === key) return overworldBaseCanvas;
+
+        const c = document.createElement("canvas");
+        c.width = W;
+        c.height = H;
+        const ctx = c.getContext("2d");
+        const rng = owSeededRand(ow.parchment_seed || 1894);
+
+        // 1. Aged Vellum / Parchment Base Gradient
+        const bgGrad = ctx.createRadialGradient(W * 0.48, H * 0.46, 40, W * 0.5, H * 0.5, W * 0.62);
+        bgGrad.addColorStop(0, "#ebdcb9");
+        bgGrad.addColorStop(0.55, "#dfc89d");
+        bgGrad.addColorStop(0.86, "#cbb081");
+        bgGrad.addColorStop(1, "#ad8e5c");
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, W, H);
+
+        // 2. Subtle organic parchment foxing spots & paper grain
+        for (let i = 0; i < 65; i++) {
+          const sx = rng() * W;
+          const sy = rng() * H;
+          const sr = 12 + rng() * 58;
+          const alpha = 0.025 + rng() * 0.045;
+          const g = ctx.createRadialGradient(sx, sy, 1, sx, sy, sr);
+          g.addColorStop(0, `rgba(128, 92, 48, ${alpha.toFixed(3)})`);
+          g.addColorStop(1, "rgba(128, 92, 48, 0)");
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        for (let i = 0; i < 420; i++) {
+          const gx = rng() * W;
+          const gy = rng() * H;
+          ctx.fillStyle = rng() > 0.5 ? "rgba(92, 66, 36, 0.06)" : "rgba(255, 248, 230, 0.08)";
+          ctx.fillRect(gx, gy, 1.5, 1.5);
+        }
+
+        // Subtle antique map fold creases
+        ctx.strokeStyle = "rgba(88, 62, 34, 0.11)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(W * 0.5, 16);
+        ctx.lineTo(W * 0.5, H - 16);
+        ctx.moveTo(16, H * 0.5);
+        ctx.lineTo(W - 16, H * 0.5);
+        ctx.stroke();
+
+        // Map interior bounds
+        const padX = 28, padY = 24;
+        const mapW = W - padX * 2;
+        const mapH = H - padY * 2;
+        const toPx = (nx, ny) => [padX + nx * mapW, padY + ny * mapH];
+
+        // 3. Hand-inked geographic features (rivers, hills, tree clusters)
+        for (const feat of (ow.features || [])) {
+          const pts = (feat.points || []).map(([nx, ny]) => toPx(nx, ny));
+          if (feat.kind === "river" && pts.length >= 2) {
+            ctx.save();
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+            // Outer pale bank wash
+            ctx.strokeStyle = "rgba(116, 138, 132, 0.42)";
+            ctx.lineWidth = 19;
+            ctx.beginPath();
+            ctx.moveTo(pts[0][0], pts[0][1]);
+            for (let i = 1; i < pts.length - 1; i++) {
+              const mx = (pts[i][0] + pts[i + 1][0]) * 0.5;
+              const my = (pts[i][1] + pts[i + 1][1]) * 0.5;
+              ctx.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
+            }
+            ctx.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+            ctx.stroke();
+
+            // Inner watercolor river stream
+            ctx.strokeStyle = "rgba(104, 136, 136, 0.62)";
+            ctx.lineWidth = 11;
+            ctx.stroke();
+
+            // Crisp dark-sepia ink riverbanks
+            ctx.strokeStyle = "rgba(56, 42, 28, 0.68)";
+            ctx.lineWidth = 1.15;
+            for (const off of [-6.2, 6.2]) {
+              ctx.beginPath();
+              ctx.moveTo(pts[0][0], pts[0][1] + off);
+              for (let i = 1; i < pts.length - 1; i++) {
+                const mx = (pts[i][0] + pts[i + 1][0]) * 0.5;
+                const my = (pts[i][1] + pts[i + 1][1]) * 0.5;
+                ctx.quadraticCurveTo(pts[i][0], pts[i][1] + off, mx, my + off);
+              }
+              ctx.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1] + off);
+              ctx.stroke();
+            }
+            // Fine water-flow ripple dashes
+            ctx.strokeStyle = "rgba(235, 240, 232, 0.48)";
+            ctx.lineWidth = 0.9;
+            ctx.setLineDash([7, 11]);
+            ctx.beginPath();
+            ctx.moveTo(pts[0][0], pts[0][1]);
+            for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.restore();
+          } else if (feat.kind === "hills") {
+            ctx.save();
+            for (const [hx, hy] of pts) {
+              const hw = 24 + rng() * 14;
+              const hh = 11 + rng() * 7;
+              // Soft ochre hill shadow wash
+              ctx.fillStyle = "rgba(138, 108, 72, 0.20)";
+              ctx.beginPath();
+              ctx.moveTo(hx - hw, hy);
+              ctx.quadraticCurveTo(hx, hy - hh * 1.7, hx + hw, hy);
+              ctx.closePath();
+              ctx.fill();
+              // Ink ridge arch
+              ctx.strokeStyle = "rgba(62, 44, 26, 0.72)";
+              ctx.lineWidth = 1.15;
+              ctx.beginPath();
+              ctx.moveTo(hx - hw, hy);
+              ctx.quadraticCurveTo(hx, hy - hh * 1.7, hx + hw, hy);
+              ctx.stroke();
+              // Traditional right-side cartographic hachures
+              ctx.strokeStyle = "rgba(62, 44, 26, 0.42)";
+              ctx.lineWidth = 0.75;
+              for (let k = 0; k < 4; k++) {
+                const t = 0.54 + k * 0.11;
+                const rx = hx - hw + hw * 2 * t;
+                const ry = hy - Math.sin(t * Math.PI) * hh * 1.15;
+                ctx.beginPath();
+                ctx.moveTo(rx, ry);
+                ctx.lineTo(rx + 4.5, ry + 5.5);
+                ctx.stroke();
+              }
+            }
+            ctx.restore();
+          } else if (feat.kind === "woods") {
+            ctx.save();
+            for (const [tx, ty] of pts) {
+              const count = 4 + Math.floor(rng() * 3);
+              for (let k = 0; k < count; k++) {
+                const ox = (rng() - 0.5) * 28;
+                const oy = (rng() - 0.5) * 18;
+                const x = tx + ox;
+                const y = ty + oy;
+                const r = 4.5 + rng() * 3.2;
+                // Muted olive-sage canopy wash
+                ctx.fillStyle = "rgba(104, 118, 78, 0.34)";
+                ctx.beginPath();
+                ctx.arc(x, y - r * 0.5, r, 0, Math.PI * 2);
+                ctx.fill();
+                // Hand-inked canopy outline + tiny trunk
+                ctx.strokeStyle = "rgba(56, 42, 26, 0.65)";
+                ctx.lineWidth = 0.9;
+                ctx.beginPath();
+                ctx.arc(x, y - r * 0.5, r, Math.PI * 0.85, Math.PI * 2.15);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(x, y + r * 0.25);
+                ctx.lineTo(x, y + r * 0.75);
+                ctx.stroke();
+              }
+            }
+            ctx.restore();
+          }
+
+          if (feat.label && Array.isArray(feat.label_pos)) {
+            const [lx, ly] = toPx(feat.label_pos[0], feat.label_pos[1]);
+            ctx.save();
+            ctx.font = 'italic 12px Georgia, "Palatino Linotype", serif';
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.strokeStyle = "rgba(232, 216, 184, 0.88)";
+            ctx.lineWidth = 3.2;
+            ctx.strokeText(feat.label, lx, ly);
+            ctx.fillStyle = feat.kind === "river" ? "rgba(46, 62, 66, 0.88)" : "rgba(62, 42, 22, 0.82)";
+            ctx.fillText(feat.label, lx, ly);
+            ctx.restore();
+          }
+        }
+
+        // 4. Winding dirt roads from data-driven routes
+        for (const route of (ow.routes || [])) {
+          const rpts = (route.waypoints || []).map(([nx, ny]) => toPx(nx, ny));
+          if (rpts.length < 2) continue;
+          ctx.save();
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          // Warm worn-track road bed
+          ctx.strokeStyle = "rgba(154, 118, 74, 0.42)";
+          ctx.lineWidth = 6.5;
+          ctx.beginPath();
+          ctx.moveTo(rpts[0][0], rpts[0][1]);
+          for (let i = 1; i < rpts.length - 1; i++) {
+            const mx = (rpts[i][0] + rpts[i + 1][0]) * 0.5;
+            const my = (rpts[i][1] + rpts[i + 1][1]) * 0.5;
+            ctx.quadraticCurveTo(rpts[i][0], rpts[i][1], mx, my);
+          }
+          ctx.lineTo(rpts[rpts.length - 1][0], rpts[rpts.length - 1][1]);
+          ctx.stroke();
+
+          // Inked dashed cart track along road
+          ctx.strokeStyle = "rgba(74, 50, 28, 0.78)";
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([6, 5]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Road name along midpoint
+          const mid = rpts[Math.floor(rpts.length / 2)];
+          if (route.road_name && mid) {
+            ctx.save();
+            ctx.translate(mid[0] + 10, mid[1] + 16);
+            ctx.rotate(-0.32);
+            ctx.fillStyle = "rgba(72, 48, 26, 0.78)";
+            ctx.font = 'italic 11px Georgia, "Palatino Linotype", serif';
+            ctx.textAlign = "center";
+            ctx.fillText(route.road_name, 0, 0);
+            ctx.restore();
+          }
+          ctx.restore();
+        }
+
+        // 5. Miniaturised Location Landmarks (drawn directly from landmark_style)
+        for (const loc of (ow.locations || [])) {
+          const [lx, ly] = toPx(loc.x, loc.y);
+          if (loc.landmark_style === "village_bridge") {
+            drawMiniatureVillageLandmark(ctx, lx, ly);
+          } else if (loc.landmark_style === "fortified_keep") {
+            drawMiniatureKeepLandmark(ctx, lx, ly);
+          } else {
+            // Extensible fallback miniature hamlet marker
+            drawMiniatureVillageLandmark(ctx, lx, ly);
+          }
+          // Understated cartographic lettering beneath each landmark
+          ctx.save();
+          ctx.fillStyle = "#2b1b0e";
+          ctx.font = 'bold 15px Georgia, "Palatino Linotype", serif';
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          ctx.fillText(loc.name, lx, ly + 28);
+          if (loc.subtitle) {
+            ctx.fillStyle = "rgba(74, 52, 30, 0.82)";
+            ctx.font = 'italic 11px Georgia, "Palatino Linotype", serif';
+            ctx.fillText(loc.subtitle, lx, ly + 46);
+          }
+          ctx.restore();
+        }
+
+        // 6. Classic Cartographic Double-Rule Border with alternating latitude/longitude scale ticks
+        ctx.save();
+        ctx.strokeStyle = "#3a2614";
+        ctx.lineWidth = 2.4;
+        ctx.strokeRect(14, 12, W - 28, H - 24);
+        ctx.lineWidth = 1.1;
+        ctx.strokeRect(21, 19, W - 42, H - 38);
+
+        // Alternating border scale segments
+        const seg = 32;
+        ctx.fillStyle = "#4b331c";
+        for (let x = 21; x < W - 21; x += seg * 2) {
+          const bw = Math.min(seg, W - 21 - x);
+          ctx.fillRect(x, 12, bw, 7);
+          ctx.fillRect(x, H - 19, bw, 7);
+        }
+        for (let y = 19; y < H - 19; y += seg * 2) {
+          const bh = Math.min(seg, H - 19 - y);
+          ctx.fillRect(14, y, 7, bh);
+          ctx.fillRect(W - 21, y, 7, bh);
+        }
+
+        // Corner rosette squares
+        for (const [rx, ry] of [[14, 12], [W - 21, 12], [14, H - 19], [W - 21, H - 19]]) {
+          ctx.fillStyle = "#3a2614";
+          ctx.fillRect(rx, ry, 7, 7);
+          ctx.fillStyle = "#e6d2aa";
+          ctx.fillRect(rx + 2, ry + 2, 3, 3);
+        }
+        ctx.restore();
+
+        // 7. Top-Left Title Cartouche Banner
+        ctx.save();
+        const cx = 36, cy = 32, cw = 248, ch = 54;
+        ctx.fillStyle = "rgba(235, 220, 186, 0.90)";
+        ctx.strokeStyle = "#3d2917";
+        ctx.lineWidth = 1.4;
+        ctx.fillRect(cx, cy, cw, ch);
+        ctx.strokeRect(cx, cy, cw, ch);
+        ctx.strokeStyle = "rgba(61, 41, 23, 0.45)";
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(cx + 3, cy + 3, cw - 6, ch - 6);
+        ctx.fillStyle = "#2a1a0d";
+        ctx.font = 'bold 16px Georgia, "Palatino Linotype", serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText((ow.title || "THE FRONTIER MARCHES").toUpperCase(), cx + cw * 0.5, cy + 10);
+        if (ow.subtitle) {
+          ctx.fillStyle = "#5c4125";
+          ctx.font = 'italic 11px Georgia, "Palatino Linotype", serif';
+          ctx.fillText(ow.subtitle, cx + cw * 0.5, cy + 31);
+        }
+        ctx.restore();
+
+        // 8. Detailed Inked Compass Rose in bottom-right
+        drawCompassRose(ctx, W - 74, H - 78, 30);
+
+        overworldBaseCanvas = c;
+        overworldBaseKey = key;
+        return c;
+      }
+
+      function samplePolylinePoint(pts, t) {
+        if (!pts || pts.length === 0) return [0, 0];
+        if (pts.length === 1 || t <= 0) return pts[0];
+        if (t >= 1) return pts[pts.length - 1];
+        const segLens = [];
+        let total = 0;
+        for (let i = 1; i < pts.length; i++) {
+          const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+          segLens.push(d);
+          total += d;
+        }
+        if (total <= 0.001) return pts[0];
+        let target = t * total;
+        for (let i = 0; i < segLens.length; i++) {
+          if (target <= segLens[i] || i === segLens.length - 1) {
+            const frac = segLens[i] > 0.001 ? Math.max(0, Math.min(1, target / segLens[i])) : 0;
+            return [
+              pts[i][0] + (pts[i + 1][0] - pts[i][0]) * frac,
+              pts[i][1] + (pts[i + 1][1] - pts[i][1]) * frac,
+            ];
+          }
+          target -= segLens[i];
+        }
+        return pts[pts.length - 1];
+      }
+
+      function drawParchmentOverworldMap(ow) {
+        const W = hudCanvas.width;   // 856
+        const H = hudCanvas.height;  // 480
+        const padX = 28, padY = 24;
+        const mapW = W - padX * 2;
+        const mapH = H - padY * 2;
+        const toPx = (nx, ny) => [padX + nx * mapW, padY + ny * mapH];
+
+        const base = buildParchmentOverworldBase(ow);
+
+        hudCtx.save();
+        hudCtx.setTransform(1, 0, 0, 1, 0, 0);
+        hudCtx.imageSmoothingEnabled = true;
+        hudCtx.drawImage(base, 0, 0);
+
+        const mousePx = mouseVirtual ? { x: mouseVirtual.vx * 2, y: mouseVirtual.vy * 2 } : null;
+        let hoveredLoc = null;
+        const curLoc = (ow.locations || []).find((l) => l.is_current) || (ow.locations || [])[0];
+
+        // Hit-test landmarks & register clickable regions in hitButtons (virtual 428x240 coords)
+        for (const loc of (ow.locations || [])) {
+          const [lx, ly] = toPx(loc.x, loc.y);
+          const hitW = 104, hitH = 88;
+          const hx = lx - hitW * 0.5;
+          const hy = ly - 38;
+          if (
+            !overworldTravelAnim &&
+            mousePx &&
+            mousePx.x >= hx && mousePx.x <= hx + hitW &&
+            mousePx.y >= hy && mousePx.y <= hy + hitH
+          ) {
+            hoveredLoc = loc;
+          }
+
+          hitButtons.push({
+            id: `overworld-loc-${loc.id}`,
+            x: Math.round(hx / 2),
+            y: Math.round(hy / 2),
+            w: Math.round(hitW / 2),
+            h: Math.round(hitH / 2),
+            disabled: Boolean(overworldTravelAnim) || (!ow.active && !loc.is_current),
+            onClick: () => {
+              if (overworldTravelAnim) return;
+              if (!ow.active) {
+                // Chart View mode (opened via [M] indoors/in town)
+                if (loc.is_current) {
+                  modalMode = null;
+                  syncCursorVisibility();
+                  renderScene();
+                  renderHud();
+                } else {
+                  showToast("REACH OAKHAVEN BRIDGE OR IRONCROWN APPROACH ROAD TO TRAVEL.", UI_PAL.amber, 2400);
+                  renderHud();
+                }
+                return;
+              }
+              if (loc.is_current) {
+                modalMode = null;
+                sendAction({ type: "CloseOverworld" });
+                syncCursorVisibility();
+                renderScene();
+                renderHud();
+                return;
+              }
+              const wp = (loc.route_waypoints && loc.route_waypoints.length >= 2)
+                ? loc.route_waypoints.map(([nx, ny]) => toPx(nx, ny))
+                : [toPx(curLoc.x, curLoc.y), [lx, ly]];
+              overworldTravelAnim = {
+                fromLoc: curLoc,
+                toLoc: loc,
+                waypoints: wp,
+                startMs: performance.now(),
+                durationMs: 1100,
+                sent: false,
+              };
+              renderHud();
+            },
+          });
+        }
+        overworldHoverLocId = hoveredLoc ? hoveredLoc.id : null;
+
+        // Subtle inked hover preview trail along route
+        if (hoveredLoc && !hoveredLoc.is_current && !overworldTravelAnim && hoveredLoc.route_waypoints && hoveredLoc.route_waypoints.length >= 2) {
+          const pts = hoveredLoc.route_waypoints.map(([nx, ny]) => toPx(nx, ny));
+          hudCtx.save();
+          hudCtx.strokeStyle = "rgba(138, 42, 28, 0.65)";
+          hudCtx.lineWidth = 2.4;
+          hudCtx.setLineDash([4, 6]);
+          hudCtx.beginPath();
+          hudCtx.moveTo(pts[0][0], pts[0][1]);
+          for (let i = 1; i < pts.length; i++) hudCtx.lineTo(pts[i][0], pts[i][1]);
+          hudCtx.stroke();
+          hudCtx.setLineDash([]);
+          hudCtx.restore();
+        }
+
+        // Hover inked double-circle highlight around landmark
+        if (hoveredLoc && !overworldTravelAnim) {
+          const [lx, ly] = toPx(hoveredLoc.x, hoveredLoc.y);
+          hudCtx.save();
+          hudCtx.strokeStyle = "rgba(138, 42, 28, 0.80)";
+          hudCtx.lineWidth = 1.8;
+          hudCtx.beginPath();
+          hudCtx.ellipse(lx, ly + 4, 48, 34, 0, 0, Math.PI * 2);
+          hudCtx.stroke();
+          hudCtx.strokeStyle = "rgba(138, 42, 28, 0.35)";
+          hudCtx.lineWidth = 1.0;
+          hudCtx.beginPath();
+          hudCtx.ellipse(lx, ly + 4, 52, 38, 0, 0, Math.PI * 2);
+          hudCtx.stroke();
+          hudCtx.restore();
+        }
+
+        // Current location marker (or animated traveller marker + progressive dotted ink trail)
+        if (overworldTravelAnim) {
+          const t = Math.max(0, Math.min(1, (performance.now() - overworldTravelAnim.startMs) / overworldTravelAnim.durationMs));
+          const pts = overworldTravelAnim.waypoints;
+          // Draw progressive inked dots along traveled portion of the road
+          const dotCount = Math.max(2, Math.floor(t * 26));
+          hudCtx.save();
+          for (let i = 0; i <= dotCount; i++) {
+            const frac = Math.min(t, i / 26);
+            const [dx, dy] = samplePolylinePoint(pts, frac);
+            hudCtx.fillStyle = "#8a261c";
+            hudCtx.beginPath();
+            hudCtx.arc(dx, dy, 2.6, 0, Math.PI * 2);
+            hudCtx.fill();
+          }
+          // Moving brass & crimson traveller medallion
+          const [mx, my] = samplePolylinePoint(pts, t);
+          hudCtx.fillStyle = "#8a261c";
+          hudCtx.strokeStyle = "#f2e2bc";
+          hudCtx.lineWidth = 2.0;
+          hudCtx.beginPath();
+          hudCtx.arc(mx, my, 7.5, 0, Math.PI * 2);
+          hudCtx.fill();
+          hudCtx.stroke();
+          hudCtx.fillStyle = "#f2e2bc";
+          hudCtx.beginPath();
+          hudCtx.arc(mx, my, 2.4, 0, Math.PI * 2);
+          hudCtx.fill();
+          hudCtx.restore();
+
+          // Travel progress ribbon at top center (cleanly clear of title cartouche and clock plaque)
+          const bw = 316, bh = 30;
+          const bx = Math.round((W - bw) * 0.5 + 32), by = 34;
+          hudCtx.fillStyle = "rgba(238, 222, 188, 0.95)";
+          hudCtx.strokeStyle = "#3d2917";
+          hudCtx.lineWidth = 1.4;
+          hudCtx.fillRect(bx, by, bw, bh);
+          hudCtx.strokeRect(bx, by, bw, bh);
+          hudCtx.fillStyle = "#6e1f16";
+          hudCtx.font = 'bold 12px Georgia, "Palatino Linotype", serif';
+          hudCtx.textAlign = "center";
+          hudCtx.textBaseline = "middle";
+          hudCtx.fillText(
+            `Travelling to ${overworldTravelAnim.toLoc.name} (${overworldTravelAnim.toLoc.travel_hours_label || ""})...`,
+            W * 0.5,
+            by + bh * 0.5
+          );
+        } else if (curLoc) {
+          const [lx, ly] = toPx(curLoc.x, curLoc.y);
+          // Subtle crimson-ink heraldic ring & "YOU ARE HERE" wax ribbon
+          hudCtx.save();
+          hudCtx.strokeStyle = "rgba(142, 38, 26, 0.72)";
+          hudCtx.lineWidth = 1.6;
+          hudCtx.setLineDash([4, 3]);
+          hudCtx.beginPath();
+          hudCtx.ellipse(lx, ly + 4, 44, 30, 0, 0, Math.PI * 2);
+          hudCtx.stroke();
+          hudCtx.setLineDash([]);
+
+          // Crimson wax ribbon above current landmark
+          const rw = 94, rh = 18;
+          const rx = lx - rw * 0.5, ry = ly - 46;
+          hudCtx.fillStyle = "#82261c";
+          hudCtx.strokeStyle = "#361810";
+          hudCtx.lineWidth = 1.1;
+          hudCtx.fillRect(rx, ry, rw, rh);
+          hudCtx.strokeRect(rx, ry, rw, rh);
+          hudCtx.fillStyle = "#f5e8cc";
+          hudCtx.font = 'bold 9.5px Georgia, "Palatino Linotype", serif';
+          hudCtx.textAlign = "center";
+          hudCtx.textBaseline = "middle";
+          hudCtx.fillText("YOU ARE HERE", lx, ry + rh * 0.5 + 0.5);
+          hudCtx.restore();
+        }
+
+        // Top-Right World Clock & Travel Status Plaque
+        {
+          const pw = 188, ph = 42;
+          const px = W - 36 - pw, py = 32;
+          hudCtx.fillStyle = "rgba(235, 220, 186, 0.90)";
+          hudCtx.strokeStyle = "#3d2917";
+          hudCtx.lineWidth = 1.3;
+          hudCtx.fillRect(px, py, pw, ph);
+          hudCtx.strokeRect(px, py, pw, ph);
+          hudCtx.fillStyle = "#2b1b0e";
+          hudCtx.font = 'bold 12px Georgia, "Palatino Linotype", serif';
+          hudCtx.textAlign = "center";
+          hudCtx.textBaseline = "top";
+          hudCtx.fillText(ow.clock_label || "Day 1, 08:00", px + pw * 0.5, py + 7);
+          hudCtx.fillStyle = ow.active ? "#75251a" : "#5c4125";
+          hudCtx.font = 'italic 10.5px Georgia, "Palatino Linotype", serif';
+          hudCtx.fillText(
+            ow.active ? "Click a landmark to travel" : "Chart View (reach road exit to travel)",
+            px + pw * 0.5,
+            py + 24
+          );
+        }
+
+        // Bottom-Left Cartographer's Legend / Location Tooltip Card
+        const cardLoc = hoveredLoc || (!overworldTravelAnim && (ow.locations || []).find((l) => !l.is_current)) || curLoc;
+        if (cardLoc) {
+          const cx = 36, cw = 304, ch = 104;
+          const cy = H - 34 - ch;
+          hudCtx.fillStyle = "rgba(239, 225, 194, 0.93)";
+          hudCtx.strokeStyle = "#3d2917";
+          hudCtx.lineWidth = 1.4;
+          hudCtx.fillRect(cx, cy, cw, ch);
+          hudCtx.strokeRect(cx, cy, cw, ch);
+          hudCtx.strokeStyle = "rgba(61, 41, 23, 0.35)";
+          hudCtx.lineWidth = 0.8;
+          hudCtx.strokeRect(cx + 3, cy + 3, cw - 6, ch - 6);
+
+          hudCtx.textAlign = "left";
+          hudCtx.textBaseline = "top";
+          hudCtx.fillStyle = "#2a1a0d";
+          hudCtx.font = 'bold 13.5px Georgia, "Palatino Linotype", serif';
+          hudCtx.fillText(cardLoc.name, cx + 11, cy + 9);
+
+          if (cardLoc.danger_label) {
+            hudCtx.textAlign = "right";
+            hudCtx.fillStyle = cardLoc.is_current ? "#5c4125" : "#80281c";
+            hudCtx.font = 'bold 9.5px Georgia, "Palatino Linotype", serif';
+            hudCtx.fillText(cardLoc.danger_label, cx + cw - 11, cy + 12);
+          }
+
+          // Wrap description cleanly
+          hudCtx.textAlign = "left";
+          hudCtx.fillStyle = "#47321d";
+          hudCtx.font = '11px Georgia, "Palatino Linotype", serif';
+          const descLines = wrapText(cardLoc.description || "", 46).slice(0, 3);
+          for (let i = 0; i < descLines.length; i++) {
+            hudCtx.fillText(descLines[i], cx + 11, cy + 28 + i * 14);
+          }
+
+          // Footer: route & deterministic travel time
+          hudCtx.strokeStyle = "rgba(61, 41, 23, 0.30)";
+          hudCtx.beginPath();
+          hudCtx.moveTo(cx + 10, cy + ch - 26);
+          hudCtx.lineTo(cx + cw - 10, cy + ch - 26);
+          hudCtx.stroke();
+
+          hudCtx.fillStyle = cardLoc.is_current ? "#523a21" : "#75251a";
+          hudCtx.font = 'bold 11px Georgia, "Palatino Linotype", serif';
+          const footer = cardLoc.is_current
+            ? (ow.active ? "Current Location — Click to return here" : "Current Location")
+            : `${cardLoc.road_name || "Road"} · ${cardLoc.distance_leagues || 0} leagues · Travel: ${cardLoc.travel_hours_label || ""}`;
+          hudCtx.fillText(footer, cx + 11, cy + ch - 19);
+
+          if (window.__UI_LAYOUT_AUDIT_ENABLED && window.__uiLayoutTelemetry) {
+            const maxLineW = cw - 22;
+            const clippedLines = [];
+            hudCtx.font = '11px Georgia, "Palatino Linotype", serif';
+            for (const line of descLines) {
+              if (hudCtx.measureText(line).width > maxLineW) clippedLines.push(line);
+            }
+            hudCtx.font = 'bold 11px Georgia, "Palatino Linotype", serif';
+            if (hudCtx.measureText(footer).width > maxLineW) clippedLines.push(footer);
+            window.__uiLayoutTelemetry.overworldCards.push({
+              id: cardLoc.id,
+              name: cardLoc.name,
+              x: cx,
+              y: cy,
+              w: cw,
+              h: ch,
+              clippedLines,
+            });
+            hudCtx.font = 'bold 15px Georgia, "Palatino Linotype", serif';
+            for (const loc of (ow.locations || [])) {
+              const lx = Math.round(loc.map_x * W);
+              const ly = Math.round(loc.map_y * H);
+              const lw = Math.ceil(hudCtx.measureText(loc.name || "").width);
+              window.__uiLayoutTelemetry.overworldLabels.push({
+                id: loc.id,
+                name: loc.name,
+                x: Math.round(lx - lw * 0.5),
+                y: ly + 28,
+                w: lw,
+                h: loc.subtitle ? 32 : 18,
+              });
+            }
+          }
+        }
+
+        // Bottom-Center Return / Close Parchment Button
+        if (!overworldTravelAnim) {
+          const btnW = 228, btnH = 26;
+          const btnX = Math.round(W * 0.5 - btnW * 0.5 + 62);
+          const btnY = H - 58;
+          const isBtnHover = mousePx && mousePx.x >= btnX && mousePx.x <= btnX + btnW && mousePx.y >= btnY && mousePx.y <= btnY + btnH;
+          hudCtx.fillStyle = isBtnHover ? "#d9be8c" : "rgba(232, 214, 178, 0.94)";
+          hudCtx.strokeStyle = "#3b2715";
+          hudCtx.lineWidth = 1.4;
+          hudCtx.fillRect(btnX, btnY, btnW, btnH);
+          hudCtx.strokeRect(btnX, btnY, btnW, btnH);
+          hudCtx.fillStyle = "#2b1b0e";
+          hudCtx.font = 'bold 11.5px Georgia, "Palatino Linotype", serif';
+          hudCtx.textAlign = "center";
+          hudCtx.textBaseline = "middle";
+          const btnLabel = ow.active
+            ? `RETURN TO ${(curLoc ? curLoc.name : "AREA").toUpperCase()}`
+            : "CLOSE MAP  [ESC]";
+          hudCtx.fillText(btnLabel, btnX + btnW * 0.5, btnY + btnH * 0.5 + 0.5);
+
+          hitButtons.push({
+            id: "close-overworld-map",
+            x: Math.round(btnX / 2),
+            y: Math.round(btnY / 2),
+            w: Math.round(btnW / 2),
+            h: Math.round(btnH / 2),
+            onClick: () => {
+              modalMode = null;
+              if (ow.active) {
+                sendAction({ type: "CloseOverworld" });
+              }
+              syncCursorVisibility();
+              renderScene();
+              renderHud();
+            },
+          });
+        }
+
+        hudCtx.restore();
+      }
+
       function drawLogModal() {
         drawNineSliceFrame(36, 24, 356, 190, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
         drawText("COMBAT & EXPLORATION CHRONICLE", 46, 32, UI_PAL.bone);
@@ -5948,9 +7177,13 @@
             const existing = list.find((s) => s.kind === "Attack" && s.startTick === ev.tick);
             if (existing) {
               existing.endTick = ev.tick + dur;
-              existing.defenderId = ev.defender_id;
+              if (existing.defenderId == null) {
+                existing.defenderId = ev.defender_id;
+              }
               existing.impactTick = ev.impact_tick || (ev.tick + Math.floor(dur * 0.45));
-              existing.targetBlocked = Boolean(ev.outcome && ev.outcome.blocked);
+              if (existing.defenderId === ev.defender_id) {
+                existing.targetBlocked = Boolean(ev.outcome && ev.outcome.blocked);
+              }
             } else {
               list.push({
                 kind: "Attack",
@@ -7181,6 +8414,20 @@
             if (state.channeling) {
               spellAimId = null;
             }
+            if (state.overworld && state.overworld.active) {
+              cancelAutoWalk();
+              modalMode = "map";
+              overworldTravelAnim = null;
+              syncCursorVisibility();
+            } else if (action && (action.type === "TravelOverworld" || action.type === "CloseOverworld")) {
+              cancelAutoWalk();
+              modalMode = null;
+              overworldTravelAnim = null;
+              syncCursorVisibility();
+            }
+            if (state.active_dialogue || state.victory || !state.player_alive) {
+              cancelAutoWalk();
+            }
             clearHoverPreview(true);
           }
           if (data.events) ingestEvents(data.events, wasInStealth, preSnapshot);
@@ -7204,6 +8451,7 @@
           const nextMacro = state && state.world_map ? `${state.world_map.current_x},${state.world_map.current_y}` : null;
           const changedMap = Boolean(state && ((prevZone && state.zone_id !== prevZone) || (prevMacro && nextMacro && prevMacro !== nextMacro)));
           if (changedMap) {
+            cancelAutoWalk();
             hoverTile = null;
             mouseIntent = null;
             lastIntentKey = "";
@@ -7367,6 +8615,9 @@
           renderHud();
         } finally {
           busy = false;
+          if (action && action.type === "Move" && autoWalkQueue.length > 0) {
+            scheduleNextAutoWalkStep();
+          }
         }
       }
 
@@ -7659,6 +8910,20 @@
             }
           }
         }
+        if (intent && intent.kind === "move" && intent.tile && cursorActionMode === "auto" && !spellAimId && !(state && state.channeling)) {
+          cancelAutoWalk();
+          const p = getPlayer();
+          const path = computeClickToWalkPath(intent.tile.x, intent.tile.y);
+          if (path.length > 1 && p) {
+            const first = path.shift();
+            autoWalkQueue = path;
+            autoWalkLastHp = p.hp;
+            autoWalkWasSpotted = state.stealth_status === "SPOTTED";
+            sendAction({ type: "Move", dx: first.dx, dy: first.dy });
+            return;
+          }
+        }
+        cancelAutoWalk();
         if (intent && intent.action) {
           sendAction(intent.action);
         }
@@ -7679,8 +8944,241 @@
         }
       });
 
+      const bugPinOverlay = document.getElementById("bugPinOverlay");
+      const bugPinInput = document.getElementById("bugPinInput");
+      const bugPinSubmit = document.getElementById("bugPinSubmit");
+      const bugPinCancel = document.getElementById("bugPinCancel");
+      let bugPinOpen = false;
+
+      function openBugPinOverlay() {
+        if (!bugPinOverlay || !bugPinInput) return;
+        bugPinOpen = true;
+        bugPinInput.value = "";
+        bugPinOverlay.classList.add("open");
+        setTimeout(() => bugPinInput.focus(), 0);
+      }
+
+      function closeBugPinOverlay() {
+        if (!bugPinOverlay) return;
+        bugPinOpen = false;
+        bugPinOverlay.classList.remove("open");
+        if (bugPinInput) bugPinInput.blur();
+      }
+
+      function captureCompositeSnapshotBase64() {
+        try {
+          const gc = document.getElementById("gameCanvas");
+          const hc = document.getElementById("hudCanvas");
+          if (!gc) return null;
+          const srcW = Math.max(1, gc.width || 856);
+          const srcH = Math.max(1, gc.height || 480);
+          const scale = srcW > 1280 ? 1280 / srcW : 1;
+          const outW = Math.max(1, Math.round(srcW * scale));
+          const outH = Math.max(1, Math.round(srcH * scale));
+          const tmp = document.createElement("canvas");
+          tmp.width = outW;
+          tmp.height = outH;
+          const ctx = tmp.getContext("2d");
+          if (!ctx) return null;
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(gc, 0, 0, outW, outH);
+          if (hc) {
+            ctx.drawImage(hc, 0, 0, outW, outH);
+          }
+          return tmp.toDataURL("image/png");
+        } catch (_err) {
+          return null;
+        }
+      }
+
+      async function submitBugPin() {
+        const note = bugPinInput ? bugPinInput.value.trim() : "";
+        closeBugPinOverlay();
+        // Capture clean game view without the overlay covering it
+        const screenshot_png_base64 = captureCompositeSnapshotBase64();
+        try {
+          const res = await fetch("/api/bug_pin", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ note, screenshot_png_base64 }),
+          });
+          const data = await res.json();
+          if (res.ok && data && data.ok) {
+            const turnLabel = typeof data.seq === "number" ? `PINNED TURN ${data.seq}` : "PINNED";
+            showToast(turnLabel, "sage", UI_PAL.sage, 2200);
+          } else {
+            showToast("BUG PIN FAILED", "alert", "#ff8878", 2200);
+          }
+        } catch (_err) {
+          showToast("BUG PIN FAILED", "alert", "#ff8878", 2200);
+        }
+      }
+
+      if (bugPinSubmit) bugPinSubmit.addEventListener("click", () => { submitBugPin(); });
+
+      window.runUiLayoutAudit = function runUiLayoutAudit(screenName = "screen") {
+        window.__UI_LAYOUT_AUDIT_ENABLED = true;
+        try {
+          renderHud();
+        } finally {
+          window.__UI_LAYOUT_AUDIT_ENABLED = false;
+        }
+        const t = window.__uiLayoutTelemetry || {
+          virtualW: VIRTUAL_W,
+          virtualH: VIRTUAL_H,
+          frames: [],
+          texts: [],
+          signs: [],
+          overworldLabels: [],
+          overworldCards: [],
+        };
+        const issues = [];
+        const rectsOverlap = (a, b) =>
+          a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+        // 1. Check HUD text bounds against viewport and enclosing fixed frames
+        for (const txt of t.texts) {
+          if (txt.x < -1 || txt.y < -1 || txt.x + txt.w > t.virtualW + 1 || txt.y + txt.h > t.virtualH + 1) {
+            issues.push({
+              screen: screenName,
+              kind: "viewport_overflow",
+              text: txt.text,
+              detail: `Text '${txt.text}' (${txt.x},${txt.y},${txt.w}x${txt.h}) overflows viewport ${t.virtualW}x${t.virtualH}`,
+            });
+            continue;
+          }
+          // Find the tightest frame that contains the text's top-left anchor (inside its inner padding)
+          let enclosing = null;
+          for (const fr of t.frames) {
+            if (fr.w < 16 || fr.h < 9) continue;
+            if (txt.x >= fr.x && txt.x <= fr.x + fr.w && txt.y >= fr.y && txt.y <= fr.y + fr.h) {
+              if (!enclosing || (fr.w * fr.h) < (enclosing.w * enclosing.h)) {
+                enclosing = fr;
+              }
+            }
+          }
+          if (enclosing) {
+            if (txt.x + txt.w > enclosing.x + enclosing.w + 1 || txt.y + txt.h > enclosing.y + enclosing.h + 1) {
+              issues.push({
+                screen: screenName,
+                kind: "container_clip",
+                text: txt.text,
+                detail: `Text '${txt.text}' (${txt.x},${txt.y},${txt.w}x${txt.h}) overflows frame (${enclosing.x},${enclosing.y},${enclosing.w}x${enclosing.h})`,
+              });
+            }
+          }
+        }
+
+        // 2. Check floating road/exit signs for truncation
+        for (const sign of t.signs) {
+          if (sign.truncated) {
+            issues.push({
+              screen: screenName,
+              kind: "truncated_sign",
+              text: sign.raw,
+              detail: `Floating road/exit sign '${sign.raw}' was truncated to '${sign.rendered}'`,
+            });
+          }
+        }
+
+        // 3. Check Overworld Map landmark labels & info cards for overlap and clipping
+        for (let i = 0; i < t.overworldLabels.length; i++) {
+          const a = t.overworldLabels[i];
+          for (let j = i + 1; j < t.overworldLabels.length; j++) {
+            const b = t.overworldLabels[j];
+            if (rectsOverlap(a, b)) {
+              issues.push({
+                screen: screenName,
+                kind: "overworld_label_overlap",
+                text: `${a.name} / ${b.name}`,
+                detail: `Overworld landmark labels '${a.name}' and '${b.name}' overlap`,
+              });
+            }
+          }
+          for (const card of t.overworldCards) {
+            if (rectsOverlap(a, card)) {
+              issues.push({
+                screen: screenName,
+                kind: "overworld_card_overlap",
+                text: `${a.name} / ${card.name} card`,
+                detail: `Overworld landmark label '${a.name}' overlaps info card '${card.name}'`,
+              });
+            }
+          }
+        }
+        for (const card of t.overworldCards) {
+          for (const clipped of (card.clippedLines || [])) {
+            issues.push({
+              screen: screenName,
+              kind: "overworld_card_clip",
+              text: clipped,
+              detail: `Overworld info card '${card.name}' line '${clipped}' exceeds card width ${card.w}px`,
+            });
+          }
+        }
+
+        // 4. Check visible DOM overlays (if any) for CSS overflow
+        for (const el of document.querySelectorAll("#bugPinOverlay.open, #bugPinOverlay.open *")) {
+          const style = window.getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden") continue;
+          if (el.tagName === "INPUT") continue;
+          if (el.scrollWidth > el.clientWidth + 2 || el.scrollHeight > el.clientHeight + 2) {
+            issues.push({
+              screen: screenName,
+              kind: "dom_overflow",
+              text: (el.textContent || "").trim().slice(0, 60),
+              detail: `DOM element <${el.tagName.toLowerCase()}> overflows (${el.scrollWidth}x${el.scrollHeight} > ${el.clientWidth}x${el.clientHeight})`,
+            });
+          }
+        }
+
+        return {
+          ok: issues.length === 0,
+          screen: screenName,
+          issues,
+          stats: {
+            frames: t.frames.length,
+            texts: t.texts.length,
+            signs: t.signs.length,
+            overworldLabels: t.overworldLabels.length,
+            overworldCards: t.overworldCards.length,
+          },
+        };
+      };
+      if (bugPinCancel) bugPinCancel.addEventListener("click", () => { closeBugPinOverlay(); });
+      if (bugPinInput) {
+        bugPinInput.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter") {
+            ev.preventDefault();
+            ev.stopPropagation();
+            submitBugPin();
+          } else if (ev.key === "Escape") {
+            ev.preventDefault();
+            ev.stopPropagation();
+            closeBugPinOverlay();
+          }
+        });
+      }
+
       window.addEventListener("keydown", (e) => {
+        if (autoWalkQueue.length > 0) cancelAutoWalk();
         const k = e.key;
+        if (k === "F9") {
+          e.preventDefault();
+          if (bugPinOpen) {
+            closeBugPinOverlay();
+          } else {
+            openBugPinOverlay();
+          }
+          return;
+        }
+        if (bugPinOpen) {
+          if (k === "Escape") {
+            e.preventDefault();
+            closeBugPinOverlay();
+          }
+          return;
+        }
         if (k === "Shift" && !shiftHeld) { shiftHeld = true; renderScene(); }
         if (k === "Alt" && !altHeld) { altHeld = true; renderScene(); }
         if (state && state.active_dialogue) {
@@ -7729,7 +9227,23 @@
             sendAction({ type: "CancelSpell" });
             return;
           }
-          if (modalMode) { modalMode = null; shopMerchantId = null; syncCursorVisibility(); renderScene(); renderHud(); return; }
+          if (modalMode) {
+            if (modalMode === "map" && state && state.overworld && state.overworld.active && !overworldTravelAnim) {
+              modalMode = null;
+              sendAction({ type: "CloseOverworld" });
+              syncCursorVisibility();
+              renderScene();
+              renderHud();
+              return;
+            }
+            if (overworldTravelAnim) return;
+            modalMode = null;
+            shopMerchantId = null;
+            syncCursorVisibility();
+            renderScene();
+            renderHud();
+            return;
+          }
           if (state && state.player_alive && !state.victory) {
             modalMode = "pause";
             syncCursorVisibility();
@@ -8107,6 +9621,15 @@
           if (phase !== lastLowHpPulsePhase) {
             lastLowHpPulsePhase = phase;
             needsHud = true;
+          }
+        }
+        if (overworldTravelAnim) {
+          needsHud = true;
+          const elapsed = nowMs - overworldTravelAnim.startMs;
+          if (elapsed >= overworldTravelAnim.durationMs && !overworldTravelAnim.sent) {
+            overworldTravelAnim.sent = true;
+            const destId = overworldTravelAnim.toLoc.id;
+            sendAction({ type: "TravelOverworld", destination_id: destId });
           }
         }
         if (roomBannerStartMs >= 0 && (nowMs - roomBannerStartMs) <= ROOM_BANNER_DURATION_MS + 60) {

@@ -35,6 +35,7 @@ pub enum TileSurface {
     WoodFloor = 4,
     KeepStone = 5,
     PlasterWall = 6,
+    Water = 7,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +48,8 @@ pub struct ZonePortal {
     pub target_spawn: (i32, i32),
     #[serde(default)]
     pub target_macro: Option<(i32, i32)>,
+    #[serde(default)]
+    pub opens_overworld: bool,
     pub label: String,
 }
 

@@ -534,6 +534,62 @@ pub struct CharacterCreationConfigView {
 }
 
 #[derive(Serialize)]
+pub struct OverworldLocationView {
+    pub id: String,
+    pub name: String,
+    pub subtitle: String,
+    pub kind: String,
+    pub x: f32,
+    pub y: f32,
+    pub landmark_style: String,
+    pub description: String,
+    pub danger_label: String,
+    pub visited: bool,
+    pub is_current: bool,
+    pub travel_ticks: Option<u64>,
+    pub distance_leagues: Option<u32>,
+    pub travel_hours_label: Option<String>,
+    pub road_name: Option<String>,
+    pub route_waypoints: Vec<[f32; 2]>,
+}
+
+#[derive(Serialize)]
+pub struct OverworldRouteView {
+    pub from: String,
+    pub to: String,
+    pub road_name: String,
+    pub distance_leagues: u32,
+    pub travel_ticks: u64,
+    pub travel_hours_label: String,
+    pub waypoints: Vec<[f32; 2]>,
+}
+
+#[derive(Serialize)]
+pub struct OverworldFeatureView {
+    pub kind: String,
+    pub label: String,
+    pub label_pos: Option<[f32; 2]>,
+    pub points: Vec<[f32; 2]>,
+}
+
+#[derive(Serialize)]
+pub struct OverworldView {
+    pub active: bool,
+    pub title: String,
+    pub subtitle: String,
+    pub parchment_seed: u64,
+    pub current_location_id: String,
+    pub day: u32,
+    pub hour: u32,
+    pub minute: u32,
+    pub clock_label: String,
+    pub travel_count: u32,
+    pub locations: Vec<OverworldLocationView>,
+    pub routes: Vec<OverworldRouteView>,
+    pub features: Vec<OverworldFeatureView>,
+}
+
+#[derive(Serialize)]
 pub struct GameView {
     pub seed: u64,
     pub turn: u64,
@@ -570,6 +626,7 @@ pub struct GameView {
     pub active_dialogue: Option<ActiveDialogueView>,
     pub quests: Vec<QuestView>,
     pub world_map: Option<WorldMapView>,
+    pub overworld: Option<OverworldView>,
     pub region_name: String,
     pub can_rest: bool,
     pub archetype_id: String,
@@ -1626,6 +1683,7 @@ pub fn build_game_view(
                     Some(DialogueEffect::PaidHeal { base_cost, .. }) => {
                         Some(compute_buy_price(*base_cost, player_persuasion))
                     }
+                    Some(DialogueEffect::PayGold { amount, .. }) => Some(*amount),
                     Some(DialogueEffect::SettleVillageCrime {
                         return_goods,
                         min_fine,
@@ -2139,6 +2197,125 @@ pub fn build_game_view(
         }
     };
 
+    let overworld = if matches!(state.zone_id, ZoneId::Village | ZoneId::Dungeon)
+        || state.overworld_active
+    {
+        let ow = &reg.overworld;
+        let current_loc_id = if !state.overworld_location_id.is_empty() {
+            state.overworld_location_id.clone()
+        } else {
+            ow.location_for_zone(state.zone_id)
+                .map(|l| l.id.clone())
+                .unwrap_or_default()
+        };
+        let tph = ow.ticks_per_hour.max(1);
+        let total_minutes = (ow.start_hour as u64) * 60 + (state.world_tick * 60) / tph;
+        let day = (total_minutes / (24 * 60)) as u32 + 1;
+        let day_min = (total_minutes % (24 * 60)) as u32;
+        let hour = day_min / 60;
+        let minute = day_min % 60;
+        let clock_label = format!("Day {day}, {hour:02}:{minute:02}");
+
+        let locations = ow
+            .locations
+            .iter()
+            .map(|loc| {
+                let is_current = loc.id == current_loc_id;
+                let resolved = if !current_loc_id.is_empty() {
+                    ow.find_route(&current_loc_id, &loc.id)
+                } else {
+                    None
+                };
+                let dynamic_danger = if loc.zone_id == ZoneId::Village
+                    && reg
+                        .village_gen
+                        .bridge_toll_flag
+                        .as_deref()
+                        .is_some_and(|f| state.world_flags.contains(f))
+                {
+                    "CALM — BRIDGE CLEAR".to_string()
+                } else {
+                    loc.danger_label.clone()
+                };
+                OverworldLocationView {
+                    id: loc.id.clone(),
+                    name: loc.name.clone(),
+                    subtitle: loc.subtitle.clone(),
+                    kind: loc.kind.clone(),
+                    x: loc.x,
+                    y: loc.y,
+                    landmark_style: loc.landmark_style.clone(),
+                    description: loc.description.clone(),
+                    danger_label: dynamic_danger,
+                    visited: state.overworld_visited.contains(&loc.id) || is_current,
+                    is_current,
+                    travel_ticks: resolved.as_ref().map(|r| r.travel_ticks),
+                    distance_leagues: resolved.as_ref().map(|r| r.distance_leagues),
+                    travel_hours_label: resolved.as_ref().map(|r| r.travel_hours_label.clone()),
+                    road_name: resolved.as_ref().map(|r| r.road_name.clone()),
+                    route_waypoints: resolved
+                        .map(|r| r.waypoints)
+                        .unwrap_or_default(),
+                }
+            })
+            .collect();
+        let routes = ow
+            .routes
+            .iter()
+            .map(|r| OverworldRouteView {
+                from: r.from.clone(),
+                to: r.to.clone(),
+                road_name: r.road_name.clone(),
+                distance_leagues: r.distance_leagues,
+                travel_ticks: r.travel_ticks,
+                travel_hours_label: r.travel_hours_label.clone(),
+                waypoints: r.waypoints.clone(),
+            })
+            .collect();
+        let features = ow
+            .features
+            .iter()
+            .map(|f| OverworldFeatureView {
+                kind: f.kind.clone(),
+                label: f.label.clone(),
+                label_pos: f.label_pos,
+                points: f.points.clone(),
+            })
+            .collect();
+        Some(OverworldView {
+            active: state.overworld_active,
+            title: ow.title.clone(),
+            subtitle: ow.subtitle.clone(),
+            parchment_seed: ow.parchment_seed,
+            current_location_id: current_loc_id,
+            day,
+            hour,
+            minute,
+            clock_label,
+            travel_count: state.overworld_travel_count,
+            locations,
+            routes,
+            features,
+        })
+    } else {
+        None
+    };
+
+    let effective_is_outdoor = if state.is_outdoor {
+        true
+    } else if state.zone_id == ZoneId::Dungeon {
+        state.player().is_some_and(|p| {
+            let cx = p.footprint.x + (p.footprint.w as i32) / 2;
+            let cy = p.footprint.y + (p.footprint.h as i32) / 2;
+            reg.dungeon
+                .rooms
+                .iter()
+                .any(|r| r.outdoor && r.contains(cx, cy))
+        })
+    } else {
+        false
+    };
+
     GameView {
         seed: state.seed,
         turn: state.turn,
@@ -2153,7 +2330,7 @@ pub fn build_game_view(
         player_buy_pct,
         player_sell_pct,
         healer_cost,
-        is_outdoor: state.is_outdoor,
+        is_outdoor: effective_is_outdoor,
         width: state.grid.width,
         height: state.grid.height,
         tiles,
@@ -2175,6 +2352,7 @@ pub fn build_game_view(
         active_dialogue,
         quests,
         world_map,
+        overworld,
         region_name: state.region.region_name.clone(),
         can_rest: state.can_player_rest(),
         archetype_id: state.archetype_id.clone(),

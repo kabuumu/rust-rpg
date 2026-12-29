@@ -42,30 +42,7 @@ use crate::magic::{
 
 pub const VILLAGE_HEALER_BASE_COST: u32 = 20;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum CampaignResolution {
-    Combat,
-    Diplomacy,
-    Stealth,
-}
-
-impl CampaignResolution {
-    pub fn label(self) -> &'static str {
-        match self {
-            CampaignResolution::Combat => "Combat — Warlord Varek Slain",
-            CampaignResolution::Diplomacy => "Diplomacy — Ironcrown Treaty",
-            CampaignResolution::Stealth => "Stealth — Ironcrown Seal",
-        }
-    }
-
-    pub fn flag(self) -> &'static str {
-        match self {
-            CampaignResolution::Combat => "campaign_resolution_combat",
-            CampaignResolution::Diplomacy => "campaign_resolution_diplomacy",
-            CampaignResolution::Stealth => "campaign_resolution_stealth",
-        }
-    }
-}
+pub use crate::dialogue::CampaignResolution;
 use crate::model_schema::DungeonPropPlacement;
 use crate::world::{generate_world_quests_and_dialogues, MacroCoord, SubRegionBox, WorldMap};
 use crate::world_gen::{find_nearest_free_2x2, generate_macro_chunk};
@@ -151,6 +128,11 @@ pub enum PlayerAction {
     TravelToMacroCell {
         x: i32,
         y: i32,
+    },
+    OpenOverworld,
+    CloseOverworld,
+    TravelOverworld {
+        destination_id: String,
     },
     OpenSpell {
         spell_id: String,
@@ -538,6 +520,17 @@ pub enum GameEvent {
         tile_model_id: String,
         destroyed: bool,
     },
+    OverworldOpened {
+        tick: u64,
+        location_id: String,
+    },
+    OverworldTraveled {
+        tick: u64,
+        from_id: String,
+        to_id: String,
+        travel_ticks: u64,
+        road_name: String,
+    },
     Error {
         tick: u64,
         message: String,
@@ -646,6 +639,10 @@ pub struct GameState {
     pub cached_zones: BTreeMap<ZoneId, ZoneSnapshot>,
     pub cached_chunks: BTreeMap<MacroCoord, ZoneSnapshot>,
     pub world: Option<WorldMap>,
+    pub overworld_active: bool,
+    pub overworld_location_id: String,
+    pub overworld_visited: BTreeSet<String>,
+    pub overworld_travel_count: u32,
     pub dynamic_quests: BTreeMap<String, QuestDef>,
     pub dynamic_dialogues: BTreeMap<String, DialogueDef>,
     pub quests: BTreeMap<String, QuestStatus>,
@@ -663,6 +660,7 @@ impl GameState {
             target_zone: ZoneId::Village,
             target_spawn: village_return,
             target_macro: None,
+            opens_overworld: false,
             label: "Village Gate".to_string(),
         }]
     }
@@ -676,8 +674,22 @@ impl GameState {
             target_zone: ZoneId::Village,
             target_spawn: village_return,
             target_macro: None,
+            opens_overworld: true,
             label: label.to_string(),
         }]
+    }
+
+    fn initial_overworld_loc(zone: ZoneId, reg: &ContentRegistry) -> (String, BTreeSet<String>) {
+        let loc_id = reg
+            .overworld
+            .location_for_zone(zone)
+            .map(|l| l.id.clone())
+            .unwrap_or_default();
+        let mut visited = BTreeSet::new();
+        if !loc_id.is_empty() {
+            visited.insert(loc_id.clone());
+        }
+        (loc_id, visited)
     }
 
     fn known_village_return_spawn(&self) -> (i32, i32) {
@@ -735,6 +747,10 @@ impl GameState {
             cached_zones: BTreeMap::new(),
             cached_chunks: BTreeMap::new(),
             world: None,
+            overworld_active: false,
+            overworld_location_id: String::new(),
+            overworld_visited: BTreeSet::new(),
+            overworld_travel_count: 0,
             dynamic_quests: BTreeMap::new(),
             dynamic_dialogues: BTreeMap::new(),
             quests: Self::initial_quests(reg),
@@ -881,6 +897,10 @@ impl GameState {
             cached_zones: BTreeMap::new(),
             cached_chunks: BTreeMap::new(),
             world: None,
+            overworld_active: false,
+            overworld_location_id: Self::initial_overworld_loc(ZoneId::Village, reg).0,
+            overworld_visited: Self::initial_overworld_loc(ZoneId::Village, reg).1,
+            overworld_travel_count: 0,
             dynamic_quests: BTreeMap::new(),
             dynamic_dialogues: BTreeMap::new(),
             quests: Self::initial_quests(reg),
@@ -943,6 +963,10 @@ impl GameState {
             cached_zones: BTreeMap::new(),
             cached_chunks: BTreeMap::new(),
             world: None,
+            overworld_active: false,
+            overworld_location_id: String::new(),
+            overworld_visited: BTreeSet::new(),
+            overworld_travel_count: 0,
             dynamic_quests: BTreeMap::new(),
             dynamic_dialogues: BTreeMap::new(),
             quests: Self::initial_quests(reg),
@@ -1062,6 +1086,10 @@ impl GameState {
             cached_zones: BTreeMap::new(),
             cached_chunks: BTreeMap::new(),
             world: Some(world),
+            overworld_active: false,
+            overworld_location_id: String::new(),
+            overworld_visited: BTreeSet::new(),
+            overworld_travel_count: 0,
             dynamic_quests,
             dynamic_dialogues,
             quests,
@@ -1160,6 +1188,10 @@ impl GameState {
             cached_zones: BTreeMap::new(),
             cached_chunks: BTreeMap::new(),
             world: None,
+            overworld_active: false,
+            overworld_location_id: Self::initial_overworld_loc(ZoneId::Dungeon, reg).0,
+            overworld_visited: Self::initial_overworld_loc(ZoneId::Dungeon, reg).1,
+            overworld_travel_count: 0,
             dynamic_quests: BTreeMap::new(),
             dynamic_dialogues: BTreeMap::new(),
             quests: BTreeMap::new(),
@@ -1505,6 +1537,12 @@ impl GameState {
                 self.quest_status(quest_id) == QuestStatus::Active
                     && self.ironcrown_resolution(reg).is_some()
             }
+            DialogueCondition::IroncrownResolutionIs { resolution } => {
+                self.ironcrown_resolution(reg) == Some(*resolution)
+            }
+            DialogueCondition::All { conditions } => conditions
+                .iter()
+                .all(|c| self.eval_dialogue_condition_for_speaker(c, speaker_id, reg)),
         }
     }
 
@@ -1574,6 +1612,7 @@ impl GameState {
             }
             DialogueEffect::GiveItem { .. }
             | DialogueEffect::GiveGold { .. }
+            | DialogueEffect::PayGold { .. }
             | DialogueEffect::HealPlayer
             | DialogueEffect::PaidHeal { .. } => true,
             DialogueEffect::Multiple { effects } => effects
@@ -1583,6 +1622,7 @@ impl GameState {
             | DialogueEffect::ProvokeSpeaker
             | DialogueEffect::PacifySpeakerFaction
             | DialogueEffect::ProvokeSpeakerFaction => false,
+            DialogueEffect::DismissSpeakerFaction => true,
         }
     }
 
@@ -1962,6 +2002,11 @@ impl GameState {
         player.last_status_tick = self.world_tick;
         self.actors.insert(0, player);
         self.active_dialogue = None;
+        self.overworld_active = false;
+        if let Some(loc) = reg.overworld.location_for_zone(self.zone_id) {
+            self.overworld_location_id = loc.id.clone();
+            self.overworld_visited.insert(loc.id.clone());
+        }
         self.recompute_fov();
         self.update_frontier_region_name();
         Ok(())
@@ -2106,6 +2151,11 @@ impl GameState {
         player.last_status_tick = self.world_tick;
         self.actors.insert(0, player);
         self.active_dialogue = None;
+        self.overworld_active = false;
+        if let Some(loc) = reg.overworld.location_for_zone(self.zone_id) {
+            self.overworld_location_id = loc.id.clone();
+            self.overworld_visited.insert(loc.id.clone());
+        }
         self.recompute_fov();
         self.update_frontier_region_name();
         Ok(())
@@ -2802,6 +2852,124 @@ pub fn step_action(
                             events.push(GameEvent::Info {
                                 tick: now,
                                 message: format!("Entered {}.", state.region.region_name),
+                            });
+                        }
+                    } else if portal.opens_overworld {
+                        // Check if Oakhaven's Ironcrown bridge tollmen actively block the exit
+                        let mut blocked_by_toll = false;
+                        let mut tollkeeper_to_talk: Option<(u64, String, String)> = None;
+                        if state.zone_id == ZoneId::Village {
+                            let toll_resolved = reg
+                                .village_gen
+                                .bridge_toll_flag
+                                .as_deref()
+                                .is_some_and(|f| state.world_flags.contains(f));
+                            if !toll_resolved {
+                                let tk_role = reg.village_gen.bridge_tollkeeper_role.as_deref();
+                                let gd_role = reg.village_gen.bridge_guard_role.as_deref();
+                                for actor in &state.actors {
+                                    if actor.is_player || !actor.is_alive() {
+                                        continue;
+                                    }
+                                    let is_bridge_bandit = tk_role == Some(actor.role.as_str())
+                                        || gd_role == Some(actor.role.as_str());
+                                    if !is_bridge_bandit || actor.disposition == Disposition::Friendly {
+                                        continue;
+                                    }
+                                    if can_enemy_see_player_with_props(
+                                        &state.grid,
+                                        &state.props,
+                                        actor,
+                                        &state.actors[p_idx],
+                                        reg,
+                                    ) {
+                                        blocked_by_toll = true;
+                                    }
+                                }
+                                if blocked_by_toll {
+                                    if let Some(tk) = state.actors.iter().find(|a| {
+                                        !a.is_player
+                                            && a.is_alive()
+                                            && tk_role == Some(a.role.as_str())
+                                            && a.disposition == Disposition::Neutral
+                                    }) {
+                                        if let Some(ref did) = tk.dialogue_id {
+                                            tollkeeper_to_talk = Some((
+                                                tk.id,
+                                                tk.name.clone(),
+                                                did.clone(),
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if blocked_by_toll {
+                            // Halt player on the bridge approach rather than letting them slip out unseen
+                            state.actors[p_idx].footprint.x = p_fp.x;
+                            state.actors[p_idx].footprint.y = p_fp.y;
+                            state.recompute_fov();
+                            if let Some((npc_id, npc_name, dialogue_id)) = tollkeeper_to_talk {
+                                if let Some(dlg) = state.get_dialogue_def(&dialogue_id, reg).cloned() {
+                                    let entry_node = dlg
+                                        .nodes
+                                        .iter()
+                                        .find(|n| {
+                                            n.entry_condition.as_ref().is_none_or(|c| {
+                                                state.eval_dialogue_condition(c, reg)
+                                            })
+                                        })
+                                        .or_else(|| dlg.nodes.first());
+                                    if let Some(node) = entry_node {
+                                        state.active_dialogue = Some(ActiveDialogue {
+                                            npc_id,
+                                            dialogue_id,
+                                            node_id: node.id.clone(),
+                                        });
+                                        events.push(GameEvent::DialogueStarted {
+                                            tick: now,
+                                            npc_id,
+                                            npc_name,
+                                            node_id: node.id.clone(),
+                                        });
+                                    }
+                                }
+                            } else {
+                                events.push(GameEvent::Info {
+                                    tick: now,
+                                    message: "Ironcrown tollmen block the bridge! Pay the toll, persuade them, sneak past, or fight.".into(),
+                                });
+                            }
+                        } else {
+                            // Open the Overworld Map cleanly and park player at safe return landing
+                            let landing = state.default_spawn;
+                            let landing_fp = Footprint::new(landing.0, landing.1, cur_fp.w, cur_fp.h);
+                            if state.grid.can_place_footprint(landing_fp)
+                                && state.is_footprint_free(landing_fp, Some(state.actors[p_idx].id))
+                            {
+                                state.actors[p_idx].footprint.x = landing.0;
+                                state.actors[p_idx].footprint.y = landing.1;
+                            } else {
+                                state.actors[p_idx].footprint.x = p_fp.x;
+                                state.actors[p_idx].footprint.y = p_fp.y;
+                            }
+                            if state.overworld_location_id.is_empty() {
+                                if let Some(loc) = reg.overworld.location_for_zone(state.zone_id) {
+                                    state.overworld_location_id = loc.id.clone();
+                                    state.overworld_visited.insert(loc.id.clone());
+                                }
+                            }
+                            state.overworld_active = true;
+                            state.recompute_fov();
+                            transitioned_zone = true;
+                            events.push(GameEvent::OverworldOpened {
+                                tick: now,
+                                location_id: state.overworld_location_id.clone(),
+                            });
+                            events.push(GameEvent::Info {
+                                tick: now,
+                                message: format!("Stepped onto the frontier road from {}.", state.region.region_name),
                             });
                         }
                     } else if state
@@ -3726,6 +3894,102 @@ pub fn step_action(
         } => {
             execute_sell_item(state, reg, p_idx, merchant_id, item_id, &mut events);
         }
+        PlayerAction::OpenOverworld => {
+            if let Some(loc) = reg.overworld.location_for_zone(state.zone_id) {
+                state.overworld_location_id = loc.id.clone();
+                state.overworld_visited.insert(loc.id.clone());
+                state.overworld_active = true;
+                events.push(GameEvent::OverworldOpened {
+                    tick: now,
+                    location_id: state.overworld_location_id.clone(),
+                });
+            } else {
+                events.push(GameEvent::Error {
+                    tick: now,
+                    message: "Overworld map is not available in this zone.".into(),
+                });
+            }
+        }
+        PlayerAction::CloseOverworld => {
+            state.overworld_active = false;
+        }
+        PlayerAction::TravelOverworld { destination_id } => {
+            if !state.overworld_active {
+                events.push(GameEvent::Error {
+                    tick: now,
+                    message: "Reach a travel exit (Oakhaven Bridge or Ironcrown Approach Road) to travel on the Overworld Map.".into(),
+                });
+            } else if let Some(dest) = reg.overworld.find_location(&destination_id).cloned() {
+                let from_id = if state.overworld_location_id.is_empty() {
+                    reg.overworld
+                        .location_for_zone(state.zone_id)
+                        .map(|l| l.id.clone())
+                        .unwrap_or_default()
+                } else {
+                    state.overworld_location_id.clone()
+                };
+                if from_id == dest.id {
+                    state.overworld_active = false;
+                    events.push(GameEvent::Info {
+                        tick: now,
+                        message: format!("Returned to {}.", dest.name),
+                    });
+                } else if let Some(route) = reg.overworld.find_route(&from_id, &dest.id) {
+                    let target_spawn = match dest.zone_id {
+                        ZoneId::Village => state.known_village_return_spawn(),
+                        ZoneId::Dungeon => (reg.dungeon.player_spawn[0], reg.dungeon.player_spawn[1]),
+                        _ => (0, 0),
+                    };
+                    // Deterministic time advancement (zero RNG, zero random encounters)
+                    state.world_tick = state.world_tick.saturating_add(route.travel_ticks);
+                    state.last_action_ticks = route.travel_ticks;
+                    match state.transition_to_zone(dest.zone_id, target_spawn, reg) {
+                        Ok(()) => {
+                            state.overworld_active = false;
+                            state.overworld_location_id = dest.id.clone();
+                            state.overworld_visited.insert(dest.id.clone());
+                            state.overworld_travel_count =
+                                state.overworld_travel_count.saturating_add(1);
+                            for a in &mut state.actors {
+                                a.next_act_tick = a.next_act_tick.max(state.world_tick);
+                                a.last_status_tick = state.world_tick;
+                            }
+                            transitioned_zone = true;
+                            events.push(GameEvent::OverworldTraveled {
+                                tick: state.world_tick,
+                                from_id,
+                                to_id: dest.id.clone(),
+                                travel_ticks: route.travel_ticks,
+                                road_name: route.road_name.clone(),
+                            });
+                            events.push(GameEvent::Info {
+                                tick: state.world_tick,
+                                message: format!(
+                                    "Arrived at {} via {} ({}).",
+                                    dest.name, route.road_name, route.travel_hours_label
+                                ),
+                            });
+                        }
+                        Err(msg) => {
+                            events.push(GameEvent::Error {
+                                tick: now,
+                                message: msg,
+                            });
+                        }
+                    }
+                } else {
+                    events.push(GameEvent::Error {
+                        tick: now,
+                        message: format!("No road connects {} to {}.", from_id, dest.name),
+                    });
+                }
+            } else {
+                events.push(GameEvent::Error {
+                    tick: now,
+                    message: format!("Unknown overworld destination '{destination_id}'."),
+                });
+            }
+        }
         PlayerAction::TravelToMacroCell { x, y } => {
             if state.zone_id != ZoneId::World || state.world.is_none() {
                 events.push(GameEvent::Error {
@@ -4256,17 +4520,18 @@ pub fn noise_turn_threshold(listener: &Actor) -> u32 {
 }
 
 /// Deterministic `(radius_tiles, source_volume)` for an actor's next step.
-/// Both stealth skill and armour noise shape volume and reach; volume is in `1..=100`.
+/// Both stealth skill and armour noise shape volume and reach; casual heavy-armour walking
+/// is meaningfully louder than light/stealth attire while staying well below blast-level noise.
 pub fn move_noise_profile(actor: &Actor, reg: &ContentRegistry) -> (u32, u32) {
     let nr = actor.equipment.noise_rating(reg).max(0);
     let stl = actor.skill_value(SkillKind::Stealth, reg) as i32;
     if actor.stealth_active {
-        let vol = (25 + nr * 2 - stl / 4).clamp(4, 100) as u32;
-        let radius = (1 + nr / 10).clamp(1, 10) as u32;
+        let vol = (18 + (nr * 2) / 3 - stl / 5).clamp(4, 45) as u32;
+        let radius = (1 + nr / 15).clamp(1, 4) as u32;
         (radius, vol)
     } else {
-        let vol = (35 + nr * 2 - stl / 6).clamp(12, 100) as u32;
-        let radius = (2 + nr / 8).clamp(2, 12) as u32;
+        let vol = (24 + (nr * 3) / 4 - stl / 8).clamp(10, 55) as u32;
+        let radius = (2 + nr / 14).clamp(2, 5) as u32;
         (radius, vol)
     }
 }
@@ -4492,6 +4757,7 @@ fn check_theft_witnessed(
     };
 
     state.world_flags.insert("village_theft_caught".to_string());
+    state.world_flags.insert("village_theft_crime".to_string());
     state.world_flags.insert("village_crime_active".to_string());
     state.village_bounty_gold = state.village_bounty_gold.max(25);
     state.actors[p_idx].stealth_active = false;
@@ -4819,12 +5085,16 @@ fn emit_noise_inner(
             && a.watches_property
             && a.disposition != Disposition::Pacified
             && (kind != NoiseKind::Footstep || village_crime_active);
-        let can_hear = a.disposition == Disposition::Hostile || village_watch_listens;
+        let neutral_guard_listens = a.disposition == Disposition::Neutral
+            && a.ai_archetype != AiArchetype::FriendlyNpc
+            && kind != NoiseKind::Footstep;
+        let can_hear =
+            a.disposition == Disposition::Hostile || village_watch_listens || neutral_guard_listens;
         if a.is_player || !a.is_alive() || !can_hear {
             continue;
         }
         if a.alert_state == AlertState::Alerted
-            || (a.alert_state == AlertState::Suspicious && !is_distraction)
+            || (a.alert_state == AlertState::Suspicious && !is_distraction && volume < 60)
         {
             continue;
         }
@@ -4851,7 +5121,7 @@ fn emit_noise_inner(
             a.noise_awareness = new_awareness;
             a.last_noise_heard_tick = state.world_tick;
             let should_turn = if was_suspicious {
-                is_distraction && received >= threshold
+                (is_distraction || volume >= 60) && received >= threshold
             } else {
                 received >= threshold || new_awareness >= threshold
             };
@@ -5506,9 +5776,11 @@ fn execute_player_attack(
     }
 
     // Provoking a non-hostile killable NPC flips them hostile, sets zone-scoped crime/bloodstained flag, and alerts nearby ears
-    if state.actors[t_idx].disposition != Disposition::Hostile {
+    let target_was_non_hostile = state.actors[t_idx].disposition != Disposition::Hostile;
+    let t_fp = state.actors[t_idx].footprint;
+    if target_was_non_hostile {
         let t_name = state.actors[t_idx].name.clone();
-        let t_fp = state.actors[t_idx].footprint;
+        let target_is_resident = is_village_resident(&state.actors[t_idx]);
         state.actors[t_idx].disposition = Disposition::Hostile;
         state.actors[t_idx].alert_state = AlertState::Alerted;
         if state.zone_id == ZoneId::Dungeon {
@@ -5517,10 +5789,19 @@ fn execute_player_attack(
                 tick: now,
                 message: format!("You attacked {t_name}! The vault will remember this bloodshed."),
             });
+        } else if state.zone_id == ZoneId::Village && target_is_resident {
+            state.world_flags.insert("village_resident_harmed".to_string());
+            trigger_village_crime_alarm(
+                state,
+                reg,
+                t_fp,
+                "assault",
+                now,
+                &format!("You attacked {t_name}!"),
+                true,
+                events,
+            );
         } else {
-            state
-                .world_flags
-                .insert("village_crime_unforgivable".to_string());
             events.push(GameEvent::Info {
                 tick: now,
                 message: format!("You attacked {t_name}!"),
@@ -5528,6 +5809,8 @@ fn execute_player_attack(
         }
         emit_noise_with_volume(state, t_fp, 10, 90, events);
     }
+    // Propagate allied distress to nearby faction allies (including Neutral guards)
+    propagate_allied_combat_alert(state, t_idx, t_fp, !weapon.is_ranged && !state.actors[p_idx].stealth_active, now, events);
 
     let is_sweep = stance.as_ref().is_some_and(|s| s.sweep_arc) || weapon.cleave_adjacent;
     let mut target_ids = vec![state.actors[t_idx].id];
@@ -6394,8 +6677,10 @@ fn handle_actor_death(
     let actor_id = actor.id;
     let actor_name = actor.name.clone();
     let actor_role = actor.role.clone();
+    let actor_faction = actor.faction.clone();
     let is_dead_player = actor.is_player;
     let was_friendly_npc = actor.ai_archetype == AiArchetype::FriendlyNpc;
+    let was_resident = is_village_resident(actor);
     let gold_drop = if !is_dead_player {
         let g = actor.gold;
         actor.gold = 0;
@@ -6455,15 +6740,37 @@ fn handle_actor_death(
     if actor_role == "dungeon_warlord" {
         state.world_flags.insert("varek_slain".to_string());
     }
+    if state.zone_id == ZoneId::Village {
+        if actor_role == "npc_watchman" {
+            state.world_flags.insert("village_watchman_killed".to_string());
+            state.world_flags.insert("village_resident_harmed".to_string());
+        } else if was_resident {
+            state.world_flags.insert("village_resident_harmed".to_string());
+        }
+        if actor_faction == "ironcrown_bridge" {
+            let any_bridge_bandit_alive = state
+                .actors
+                .iter()
+                .any(|a| !a.is_player && a.is_alive() && a.faction == "ironcrown_bridge");
+            if !any_bridge_bandit_alive {
+                state
+                    .world_flags
+                    .insert("bridge_bandits_slaughtered".to_string());
+            }
+        }
+    }
 
     if was_friendly_npc {
         state.telemetry.npcs_killed += 1;
         if state.zone_id == ZoneId::Dungeon {
             state.world_flags.insert("bloodstained".to_string());
-        } else if state.zone_id == ZoneId::Village {
+        } else if state.zone_id == ZoneId::Village && was_resident {
             state
                 .world_flags
                 .insert("village_crime_unforgivable".to_string());
+            state
+                .world_flags
+                .insert("village_assault_crime".to_string());
         }
     } else if !is_dead_player {
         state.telemetry.enemies_killed += 1;
@@ -7039,7 +7346,14 @@ fn run_single_ai_step(
     {
         let has_patrol = !state.actors[a_idx].patrol_waypoints.is_empty();
         let watches = state.actors[a_idx].watches_property;
-        if !has_patrol && !watches {
+        let is_suspicious = state.actors[a_idx].alert_state == AlertState::Suspicious;
+        if !has_patrol && !watches && !is_suspicious {
+            // Non-combatant civilian panic & shelter when fire or violence breaks out nearby
+            if raw_ai_type == AiArchetype::FriendlyNpc {
+                if let Some(flee_ticks) = try_civilian_panic_step(state, reg, a_idx, now, events) {
+                    return flee_ticks;
+                }
+            }
             let idle_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
             record_actor_action(
                 &mut state.actors[a_idx],
@@ -7425,15 +7739,33 @@ fn run_single_ai_step(
         return rec_ticks;
     }
 
+    let faction_ally_in_combat = {
+        let my_id = state.actors[a_idx].id;
+        let my_faction = &state.actors[a_idx].faction;
+        !my_faction.is_empty()
+            && state.actors.iter().any(|o| {
+                o.id != my_id
+                    && !o.is_player
+                    && o.is_alive()
+                    && o.faction == *my_faction
+                    && o.disposition == Disposition::Hostile
+                    && ((o.alert_state == AlertState::Alerted && o.challenge_until_tick <= now)
+                        || o.telegraph.is_some()
+                        || o.pending_attack.is_some())
+            })
+    };
+
     // Guaranteed pre-windup first-sight challenge window for parleyable dungeon enemies.
     // Uses full vision range so an unstealthed envoy entering a room (e.g. Tribute Chamber)
-    // is hailed before auto-escalation; never hails a HIDDEN player sneaking behind an enemy.
+    // is hailed before auto-escalation; never hails a HIDDEN player sneaking behind an enemy
+    // or while a same-faction ally is already actively fighting the player.
     if state.zone_id == ZoneId::Dungeon
         && state.actors[a_idx].dialogue_id.is_some()
         && state.actors[a_idx].disposition == Disposition::Hostile
         && state.actors[a_idx].alert_state != AlertState::Alerted
         && !state.actors[a_idx].challenged_player
         && !state.world_flags.contains("bloodstained")
+        && !faction_ally_in_combat
         && !state.actors[p_idx].stealth_active
         && dist <= vision
         && can_enemy_see_player_with_props(
@@ -7591,13 +7923,17 @@ fn run_single_ai_step(
         && state.actors[a_idx].challenge_until_tick > 0
     {
         let grace_broken = if state.zone_id == ZoneId::Dungeon {
-            state.world_flags.contains("bloodstained")
+            state.world_flags.contains("bloodstained") || faction_ally_in_combat
         } else {
-            state.world_flags.contains("village_crime_unforgivable")
+            state.world_flags.contains("village_crime_unforgivable") || faction_ally_in_combat
         };
         let hostile = state.actors[a_idx].disposition == Disposition::Hostile;
         if grace_broken || !hostile {
             state.actors[a_idx].challenge_until_tick = 0;
+            if hostile && faction_ally_in_combat {
+                state.actors[a_idx].alert_state = AlertState::Alerted;
+                state.actors[a_idx].suspicious_target = None;
+            }
         } else if now < state.actors[a_idx].challenge_until_tick {
             if dist > vision {
                 state.actors[a_idx].challenge_until_tick = 0;
@@ -8849,6 +9185,9 @@ fn open_npc_dialogue(
     };
 
     let node_id = node.id.clone();
+    if let Some(ref flag) = dlg.on_open_flag {
+        state.world_flags.insert(flag.clone());
+    }
     // Guarantee `sentry_again` (post-pacification greeting) never leaves its speaker hostile.
     if node_id == "sentry_again" && state.actors[n_idx].disposition == Disposition::Hostile {
         state.actors[n_idx].disposition = Disposition::Pacified;
@@ -9064,6 +9403,37 @@ fn apply_dialogue_effect(
             });
             None
         }
+        DialogueEffect::PayGold {
+            amount,
+            fail_node,
+            on_paid,
+        } => {
+            if state.actors[p_idx].gold < amount {
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: format!(
+                        "Not enough gold (need {amount}g, have {}g).",
+                        state.actors[p_idx].gold
+                    ),
+                });
+                return fail_node;
+            }
+            state.actors[p_idx].gold = state.actors[p_idx].gold.saturating_sub(amount);
+            let remaining = state.actors[p_idx].gold;
+            events.push(GameEvent::Info {
+                tick: now,
+                message: format!("Paid {amount} gold ({remaining}g remaining)."),
+            });
+            let mut override_node = None;
+            for sub in on_paid {
+                if let Some(n) =
+                    apply_dialogue_effect(state, reg, p_idx, speaker_id, sub, now, events)
+                {
+                    override_node = Some(n);
+                }
+            }
+            override_node
+        }
         DialogueEffect::CompleteIroncrownContract {
             quest_id,
             base_bounty,
@@ -9209,6 +9579,9 @@ fn apply_dialogue_effect(
             state.village_bounty_gold = 0;
             state.world_flags.remove("village_crime_active");
             state.world_flags.remove("village_crime_unforgivable");
+            state.world_flags.remove("village_theft_crime");
+            state.world_flags.remove("village_arson_crime");
+            state.world_flags.remove("village_assault_crime");
             if restore_shop {
                 state.world_flags.remove("village_theft_caught");
             }
@@ -9362,6 +9735,30 @@ fn apply_dialogue_effect(
             }
             None
         }
+        DialogueEffect::DismissSpeakerFaction => {
+            let speaker_info = state
+                .actors
+                .iter()
+                .find(|a| a.id == speaker_id)
+                .map(|a| (a.name.clone(), a.faction.clone()));
+            if let Some((sname, faction)) = speaker_info {
+                let before_len = state.actors.len();
+                state.actors.retain(|a| {
+                    a.is_player
+                        || !a.is_alive()
+                        || (a.id != speaker_id && (faction.is_empty() || a.faction != faction))
+                });
+                let removed = before_len.saturating_sub(state.actors.len());
+                state.recompute_fov();
+                let message = if removed > 1 {
+                    format!("{sname} and the other guards pack up their gear and abandon their post.")
+                } else {
+                    format!("{sname} packs up and abandons the post.")
+                };
+                events.push(GameEvent::Info { tick: now, message });
+            }
+            None
+        }
         DialogueEffect::UnlockDoor { door_id } => {
             let label = if let Some(d) = state.doors.get_mut(&door_id) {
                 d.locked = false;
@@ -9457,11 +9854,11 @@ fn handle_dialogue_reply(
         if !s.is_alive() {
             return false;
         }
-        let is_friendly_or_neutral = matches!(
-            s.disposition,
-            Disposition::Friendly | Disposition::Neutral
-        );
-        let max_range = if is_friendly_or_neutral { 2 } else { 6 };
+        let max_range = if s.disposition == Disposition::Friendly {
+            2
+        } else {
+            6
+        };
         if p_fp.edge_distance(s.footprint) > max_range {
             return false;
         }
@@ -9646,7 +10043,7 @@ fn notify_if_quest_item_acquired(
             events.push(GameEvent::Info {
                 tick,
                 message: format!(
-                    "Claimed {goal_item_name}! Return to Reeve Aldric in Oakhaven Village to turn in the contract."
+                    "Claimed {goal_item_name}! Return to Mayor Aldric in Oakhaven Village to turn in the contract."
                 ),
             });
         }
@@ -9741,8 +10138,202 @@ fn sync_hazard_grid_caches(state: &mut GameState, reg: &ContentRegistry) {
     }
 }
 
-fn trigger_village_fire_hostility(
+fn is_village_resident(actor: &Actor) -> bool {
+    !actor.is_player && (actor.faction == "village" || actor.faction == "village_watch")
+}
+
+fn is_owned_village_prop(
+    state: &GameState,
+    prop: &DungeonPropPlacement,
+    reg: &ContentRegistry,
+) -> bool {
+    if prop.building_id.is_some() || state.grid.get_building_id(prop.x, prop.y).is_some() {
+        return true;
+    }
+    // Wild roadside trees/foliage and roadside lantern posts are not owned village buildings/stalls
+    if reg
+        .village_gen
+        .tree_models
+        .iter()
+        .any(|tm| tm == &prop.tile_model_id)
+        || prop.tile_model_id == reg.village_gen.lamp_model
+    {
+        return false;
+    }
+    // Outdoor decor (crates/barrels) counts as village property only when next to a village building
+    for dy in -2..=2 {
+        for dx in -2..=2 {
+            if state.grid.get_building_id(prop.x + dx, prop.y + dy).is_some() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Alerts nearby faction allies (including Neutral guards) when an ally is attacked, damaged,
+/// or killed within sight or close earshot. Once alerted, allies turn Hostile and exit parley.
+fn propagate_allied_combat_alert(
     state: &mut GameState,
+    victim_idx: usize,
+    origin_fp: Footprint,
+    is_loud: bool,
+    now: u64,
+    events: &mut Vec<GameEvent>,
+) {
+    let victim_id = state.actors[victim_idx].id;
+    let victim_faction = state.actors[victim_idx].faction.clone();
+    if victim_faction.is_empty() || victim_faction == "neutral" || victim_faction == "player" {
+        return;
+    }
+    let grid = state.grid.clone();
+    let (ox, oy) = origin_fp.center_f32();
+    let mut alerted_names: Vec<String> = Vec::new();
+    let mut alerted_ids: Vec<u64> = Vec::new();
+    for a in &mut state.actors {
+        if a.is_player || !a.is_alive() || a.id == victim_id {
+            continue;
+        }
+        if a.faction != victim_faction || a.disposition == Disposition::Pacified {
+            continue;
+        }
+        if a.disposition == Disposition::Hostile && a.alert_state == AlertState::Alerted {
+            continue;
+        }
+        let dist = a.footprint.edge_distance(origin_fp);
+        let has_los = has_line_of_sight(&grid, a.footprint, origin_fp);
+        let noticed = (has_los && dist <= a.vision_radius.max(11))
+            || (is_loud && dist <= 10)
+            || (!is_loud && dist <= 5);
+        if !noticed {
+            continue;
+        }
+        a.disposition = Disposition::Hostile;
+        a.alert_state = AlertState::Alerted;
+        a.challenge_until_tick = 0;
+        a.suspicious_target = None;
+        a.suspicious_wait_until_tick = 0;
+        let (acx, acy) = a.footprint.center_f32();
+        let fdx = (ox - acx).round() as i32;
+        let fdy = (oy - acy).round() as i32;
+        if fdx != 0 || fdy != 0 {
+            a.facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
+        }
+        alerted_names.push(a.name.clone());
+        alerted_ids.push(a.id);
+    }
+    if let Some(ref dlg) = state.active_dialogue {
+        if alerted_ids.contains(&dlg.npc_id) {
+            state.active_dialogue = None;
+        }
+    }
+    for name in alerted_names {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!("{name} witnesses the attack and rushes to defend their ally!"),
+        });
+    }
+}
+
+/// Non-combatant civilian panic & shelter response when fire or violent commotion occurs nearby.
+fn try_civilian_panic_step(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    a_idx: usize,
+    now: u64,
+    events: &mut Vec<GameEvent>,
+) -> Option<u64> {
+    let a_fp = state.actors[a_idx].footprint;
+    let aid = state.actors[a_idx].id;
+
+    // Locate nearest nearby fire hazard (within 5 tiles) or active hostile combatant (within 6 tiles)
+    let mut nearest_threat: Option<(u32, i32, i32)> = None;
+    for (&(hx, hy), list) in &state.tile_hazards {
+        if list.iter().any(|h| h.hazard_id == "fire") {
+            let d = a_fp.edge_distance(Footprint::new(hx, hy, 1, 1));
+            if d <= 5 && nearest_threat.is_none_or(|(bd, _, _)| d < bd) {
+                nearest_threat = Some((d, hx, hy));
+            }
+        }
+    }
+    for other in &state.actors {
+        if other.is_player || !other.is_alive() || other.id == aid {
+            continue;
+        }
+        if other.disposition == Disposition::Hostile && other.alert_state == AlertState::Alerted {
+            let d = a_fp.edge_distance(other.footprint);
+            if d <= 6
+                && has_line_of_sight(&state.grid, a_fp, other.footprint)
+                && nearest_threat.is_none_or(|(bd, _, _)| d < bd)
+            {
+                nearest_threat = Some((d, other.footprint.x, other.footprint.y));
+            }
+        }
+    }
+    let (cur_dist, tx, ty) = nearest_threat?;
+    let threat_fp = Footprint::new(tx, ty, 1, 1);
+
+    // Deterministically pick the adjacent walkable step that maximizes distance from the threat
+    let mut best_step: Option<(u32, i32, i32)> = None;
+    for (dx, dy) in [(0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+        let cand = a_fp.shifted(dx, dy);
+        if !state.grid.can_place_footprint(cand) || !state.is_footprint_free(cand, Some(aid)) {
+            continue;
+        }
+        let steps_into_fire = cand.tiles().into_iter().any(|pos| {
+            state
+                .tile_hazards
+                .get(&pos)
+                .is_some_and(|list| list.iter().any(|h| h.hazard_id == "fire"))
+        });
+        if steps_into_fire {
+            continue;
+        }
+        let nd = cand.edge_distance(threat_fp);
+        if nd > cur_dist && best_step.is_none_or(|(bd, _, _)| nd > bd) {
+            best_step = Some((nd, dx, dy));
+        }
+    }
+    let (_, dx, dy) = best_step?;
+    let dest = a_fp.shifted(dx, dy);
+    let mv_ticks = state.actors[a_idx].move_ticks(dx, dy, false, reg);
+    state.actors[a_idx].footprint = dest;
+    state.actors[a_idx].facing = (dx.signum(), dy.signum());
+    record_actor_action(
+        &mut state.actors[a_idx],
+        ActorActionKind::Move,
+        now,
+        mv_ticks,
+        Some((a_fp.x, a_fp.y)),
+        None,
+    );
+    events.push(GameEvent::Moved {
+        tick: now,
+        actor_id: aid,
+        from_x: a_fp.x,
+        from_y: a_fp.y,
+        x: dest.x,
+        y: dest.y,
+        duration_ticks: mv_ticks,
+        nudged: false,
+    });
+    push_enemy_decision(
+        events,
+        state,
+        a_idx,
+        "civilian_flee",
+        Some((dest.x, dest.y)),
+        None,
+        "flee_fire_or_combat",
+    );
+    Some(mv_ticks)
+}
+
+fn trigger_village_crime_alarm(
+    state: &mut GameState,
+    _reg: &ContentRegistry,
+    origin_fp: Footprint,
+    crime_kind: &str,
     now: u64,
     reason: &str,
     unforgivable: bool,
@@ -9751,9 +10342,45 @@ fn trigger_village_fire_hostility(
     if state.zone_id != ZoneId::Village {
         return;
     }
+    if crime_kind == "arson" {
+        state.world_flags.insert("village_buildings_burned".to_string());
+    } else if crime_kind == "assault" {
+        state.world_flags.insert("village_resident_harmed".to_string());
+    }
+
+    // Witness check: no telepathic map-wide alarm when nobody sees or hears the commotion.
+    let grid = state.grid.clone();
+    let mut witness_positions: Vec<Footprint> = Vec::new();
+    for a in &state.actors {
+        if !is_village_resident(a) || !a.is_alive() || a.disposition == Disposition::Pacified {
+            continue;
+        }
+        let d = a.footprint.edge_distance(origin_fp);
+        let los = has_line_of_sight(&grid, a.footprint, origin_fp);
+        if (los && d <= a.vision_radius.max(12)) || d <= 10 || (unforgivable && d <= 12) {
+            witness_positions.push(a.footprint);
+        }
+    }
+
+    if witness_positions.is_empty() {
+        // Unwitnessed commotion: emit loud noise so nearby watchmen investigate instead of telepathing
+        emit_noise_with_volume(state, origin_fp, 12, 95, events);
+        return;
+    }
+
     let already_active = state.world_flags.contains("village_crime_active");
     state.world_flags.insert("village_crime_active".to_string());
-    state.world_flags.insert("village_arson_crime".to_string());
+    match crime_kind {
+        "arson" => {
+            state.world_flags.insert("village_arson_crime".to_string());
+        }
+        "assault" => {
+            state.world_flags.insert("village_assault_crime".to_string());
+        }
+        _ => {
+            state.world_flags.insert("village_theft_crime".to_string());
+        }
+    }
     if unforgivable {
         state
             .world_flags
@@ -9766,15 +10393,26 @@ fn trigger_village_fire_hostility(
     if let Some(pi) = state.player_idx() {
         state.actors[pi].stealth_active = false;
     }
+    // Alert only village guards/watchers who witnessed the crime or are within alarm shout range
     for a in &mut state.actors {
-        if a.is_alive() && !a.is_player && (a.watches_property || a.is_merchant || a.role == "npc_watchman")
-        {
+        if !a.is_alive() || !is_village_resident(a) {
+            continue;
+        }
+        let is_guard_or_watch = a.watches_property || a.is_merchant || a.role == "npc_watchman";
+        if !is_guard_or_watch {
+            continue;
+        }
+        let in_alarm_range = a.role == "npc_watchman"
+            || witness_positions
+                .iter()
+                .any(|&wfp| a.footprint.edge_distance(wfp) <= 14 || a.footprint.edge_distance(origin_fp) <= 12);
+        if in_alarm_range {
             a.disposition = Disposition::Hostile;
             a.alert_state = AlertState::Alerted;
             a.suspicious_target = None;
             a.suspicious_wait_until_tick = 0;
             a.challenge_until_tick = 0;
-            if a.is_merchant {
+            if a.is_merchant && (crime_kind == "theft" || a.footprint.edge_distance(origin_fp) <= 12) {
                 a.service_revoked = true;
             }
         }
@@ -9782,9 +10420,21 @@ fn trigger_village_fire_hostility(
     if !already_active || unforgivable {
         events.push(GameEvent::Info {
             tick: now,
-            message: format!("ALARM! {reason} Oakhaven's guards turn hostile!"),
+            message: format!("ALARM! {reason} Oakhaven's watch responds!"),
         });
     }
+}
+
+fn trigger_village_fire_hostility(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    origin_fp: Footprint,
+    now: u64,
+    reason: &str,
+    unforgivable: bool,
+    events: &mut Vec<GameEvent>,
+) {
+    trigger_village_crime_alarm(state, reg, origin_fp, "arson", now, reason, unforgivable, events);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -9851,18 +10501,22 @@ fn ignite_tile_hazard(
         state.decals.insert((x, y), DecalKind::Scorch);
     }
 
-    // Recklessly igniting village buildings, doors, or flammable town props alarms the watch.
+    // Recklessly igniting owned village buildings, doors, or owned town props alarms witnesses.
+    // Wild roadside trees/foliage near the bridge do NOT count as village property.
     if is_player_sourced && hdef.is_hostile_property_damage && state.zone_id == ZoneId::Village {
         let in_building = state.grid.get_building_id(x, y).is_some();
         let on_door = matches!(tk, TileKind::LinkedDoor { .. });
-        let on_flammable_prop = state.props.iter().any(|p| {
+        let on_owned_flammable_prop = state.props.iter().any(|p| {
             p.x == x
                 && p.y == y
+                && is_owned_village_prop(state, p, reg)
                 && reg.magic.flammability.prop_rule(&p.tile_model_id).is_some()
         });
-        if in_building || on_door || on_flammable_prop {
+        if in_building || on_door || on_owned_flammable_prop {
             trigger_village_fire_hostility(
                 state,
+                reg,
+                Footprint::new(x, y, 1, 1),
                 now,
                 "You set Oakhaven property ablaze!",
                 false,
@@ -10416,9 +11070,12 @@ fn execute_release_spell(
             if was_friendly_npc {
                 state.actors[t_idx].disposition = Disposition::Hostile;
                 state.actors[t_idx].alert_state = AlertState::Alerted;
-                if state.zone_id == ZoneId::Village {
-                    trigger_village_fire_hostility(
+                if state.zone_id == ZoneId::Village && is_village_resident(&state.actors[t_idx]) {
+                    trigger_village_crime_alarm(
                         state,
+                        reg,
+                        t_fp,
+                        "assault",
                         now,
                         &format!("Your {} scorched {}!", spell.name, state.actors[t_idx].name),
                         true,
@@ -10427,6 +11084,9 @@ fn execute_release_spell(
                 } else if state.zone_id == ZoneId::Dungeon {
                     state.world_flags.insert("bloodstained".to_string());
                 }
+            }
+            if !is_self {
+                propagate_allied_combat_alert(state, t_idx, t_fp, true, now, events);
             }
 
             if !state.actors[t_idx].is_alive() {
@@ -10746,15 +11406,21 @@ fn trigger_spell_detonation(
             if caster_is_player && state.actors[t_idx].disposition != Disposition::Hostile {
                 state.actors[t_idx].disposition = Disposition::Hostile;
                 state.actors[t_idx].alert_state = AlertState::Alerted;
-                if state.zone_id == ZoneId::Village {
-                    trigger_village_fire_hostility(
+                if state.zone_id == ZoneId::Village && is_village_resident(&state.actors[t_idx]) {
+                    trigger_village_crime_alarm(
                         state,
+                        reg,
+                        t_fp,
+                        "assault",
                         now,
                         &format!("Your ruptured {} scorched {}!", spell.name, state.actors[t_idx].name),
                         true,
                         events,
                     );
                 }
+            }
+            if caster_is_player {
+                propagate_allied_combat_alert(state, t_idx, t_fp, true, now, events);
             }
         }
         if !state.actors[t_idx].is_alive() {
@@ -10940,17 +11606,25 @@ fn advance_tile_hazards(
                 );
             }
             if player_src && was_friendly_npc {
+                let a_fp = state.actors[idx].footprint;
                 state.actors[idx].disposition = Disposition::Hostile;
                 state.actors[idx].alert_state = AlertState::Alerted;
-                if state.zone_id == ZoneId::Village {
-                    trigger_village_fire_hostility(
+                if state.zone_id == ZoneId::Village && is_village_resident(&state.actors[idx]) {
+                    trigger_village_crime_alarm(
                         state,
+                        reg,
+                        a_fp,
+                        "assault",
                         tick,
                         &format!("Your flames burned {aname}!"),
                         true,
                         events,
                     );
                 }
+            }
+            if player_src && idx != 0 {
+                let a_fp = state.actors[idx].footprint;
+                propagate_allied_combat_alert(state, idx, a_fp, true, tick, events);
             }
 
             if !state.actors[idx].is_alive() {
@@ -11130,7 +11804,14 @@ fn advance_tile_hazards(
                 destroyed_props.push((pid, px, py, model, player_src));
             }
         }
-        for (pid, px, py, _model, player_src) in destroyed_props {
+        for (pid, px, py, model, player_src) in destroyed_props {
+            let is_tree = reg.village_gen.tree_models.iter().any(|tm| tm == &model);
+            let was_building_prop = state
+                .props
+                .iter()
+                .find(|p| p.id == pid)
+                .is_some_and(|p| p.building_id.is_some())
+                || state.grid.get_building_id(px, py).is_some();
             state.props.retain(|p| p.id != pid);
             state.prop_hp.remove(&pid);
             if matches!(state.grid.get(px, py), Some(TileKind::PropSolid)) {
@@ -11149,9 +11830,11 @@ fn advance_tile_hazards(
                         events,
                     );
                 }
-                if state.zone_id == ZoneId::Village {
+                if state.zone_id == ZoneId::Village && (was_building_prop || !is_tree) {
                     trigger_village_fire_hostility(
                         state,
+                        reg,
+                        Footprint::new(px, py, 1, 1),
                         tick,
                         "Your fire destroyed village property!",
                         false,
@@ -11246,8 +11929,16 @@ fn apply_fire_damage_to_door(
                 );
             }
             if state.zone_id == ZoneId::Village || had_owner {
+                let d_fp = state
+                    .grid
+                    .door_tiles(door_id)
+                    .first()
+                    .map(|&(x, y)| Footprint::new(x, y, 1, 1))
+                    .unwrap_or_else(|| Footprint::new(0, 0, 1, 1));
                 trigger_village_fire_hostility(
                     state,
+                    reg,
+                    d_fp,
                     tick,
                     "You burned down a village door!",
                     false,
@@ -11414,8 +12105,14 @@ fn execute_kinetic_impulse(
                         force_xp += xp_cfg.xp_force_door_forced;
                     }
                     if state.zone_id == ZoneId::Village || had_owner {
+                        let d_fp = d_tiles
+                            .first()
+                            .map(|&(x, y)| Footprint::new(x, y, 1, 1))
+                            .unwrap_or_else(|| Footprint::new(0, 0, 1, 1));
                         trigger_village_fire_hostility(
                             state,
+                            reg,
+                            d_fp,
                             now,
                             "You smashed through a village door with Force Magic!",
                             false,
@@ -11509,12 +12206,16 @@ fn execute_kinetic_impulse(
         }
         hits += 1;
 
+        let target_fp = state.actors[t_idx].footprint;
         if was_friendly_npc {
             state.actors[t_idx].disposition = Disposition::Hostile;
             state.actors[t_idx].alert_state = AlertState::Alerted;
-            if state.zone_id == ZoneId::Village {
-                trigger_village_fire_hostility(
+            if state.zone_id == ZoneId::Village && is_village_resident(&state.actors[t_idx]) {
+                trigger_village_crime_alarm(
                     state,
+                    reg,
+                    target_fp,
+                    "assault",
                     now,
                     &format!("Your {} slammed {}!", spell.name, state.actors[t_idx].name),
                     true,
@@ -11524,6 +12225,7 @@ fn execute_kinetic_impulse(
                 state.world_flags.insert("bloodstained".to_string());
             }
         }
+        propagate_allied_combat_alert(state, t_idx, target_fp, true, now, events);
 
         let armour_weight_g = state.actors[t_idx].equipment.equipped_armour_weight_g(reg);
         let push_tiles = compute_effective_push_tiles(
@@ -11659,9 +12361,13 @@ fn execute_kinetic_impulse(
                     if other_friendly {
                         state.actors[o_idx].disposition = Disposition::Hostile;
                         state.actors[o_idx].alert_state = AlertState::Alerted;
-                        if state.zone_id == ZoneId::Village {
-                            trigger_village_fire_hostility(
+                        if state.zone_id == ZoneId::Village && is_village_resident(&state.actors[o_idx]) {
+                            let o_fp = state.actors[o_idx].footprint;
+                            trigger_village_crime_alarm(
                                 state,
+                                reg,
+                                o_fp,
+                                "assault",
                                 now,
                                 &format!("Your {} knocked someone into {}!", spell.name, state.actors[o_idx].name),
                                 true,
@@ -12015,9 +12721,13 @@ fn execute_kinetic_impulse(
             if was_friendly_npc {
                 state.actors[t_idx].disposition = Disposition::Hostile;
                 state.actors[t_idx].alert_state = AlertState::Alerted;
-                if state.zone_id == ZoneId::Village {
-                    trigger_village_fire_hostility(
+                if state.zone_id == ZoneId::Village && is_village_resident(&state.actors[t_idx]) {
+                    let a_fp = state.actors[t_idx].footprint;
+                    trigger_village_crime_alarm(
                         state,
+                        reg,
+                        a_fp,
+                        "assault",
                         now,
                         &format!("Your swept flames scorched {aname}!"),
                         true,

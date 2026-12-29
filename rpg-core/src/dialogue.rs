@@ -2,6 +2,31 @@ use serde::{Deserialize, Serialize};
 
 use crate::items::SkillKind;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CampaignResolution {
+    Combat,
+    Diplomacy,
+    Stealth,
+}
+
+impl CampaignResolution {
+    pub fn label(self) -> &'static str {
+        match self {
+            CampaignResolution::Combat => "Combat — Warlord Varek Slain",
+            CampaignResolution::Diplomacy => "Diplomacy — Ironcrown Treaty",
+            CampaignResolution::Stealth => "Stealth — Ironcrown Seal",
+        }
+    }
+
+    pub fn flag(self) -> &'static str {
+        match self {
+            CampaignResolution::Combat => "campaign_resolution_combat",
+            CampaignResolution::Diplomacy => "campaign_resolution_diplomacy",
+            CampaignResolution::Stealth => "campaign_resolution_stealth",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum QuestStatus {
     NotStarted,
@@ -75,6 +100,12 @@ pub enum DialogueCondition {
     IroncrownResolvedActive {
         quest_id: String,
     },
+    IroncrownResolutionIs {
+        resolution: CampaignResolution,
+    },
+    All {
+        conditions: Vec<DialogueCondition>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +120,13 @@ pub enum DialogueEffect {
         fail_node: Option<String>,
     },
     GiveGold { amount: u32 },
+    PayGold {
+        amount: u32,
+        #[serde(default)]
+        fail_node: Option<String>,
+        #[serde(default)]
+        on_paid: Vec<DialogueEffect>,
+    },
     CompleteIroncrownContract {
         quest_id: String,
         base_bounty: u32,
@@ -107,6 +145,7 @@ pub enum DialogueEffect {
     ProvokeSpeaker,
     PacifySpeakerFaction,
     ProvokeSpeakerFaction,
+    DismissSpeakerFaction,
     UnlockDoor { door_id: u32 },
     SetFlag { flag: String },
     GiveItem { item_id: String },
@@ -154,6 +193,8 @@ pub struct DialogueNodeDef {
 pub struct DialogueDef {
     pub id: String,
     pub speaker_title: String,
+    #[serde(default)]
+    pub on_open_flag: Option<String>,
     pub nodes: Vec<DialogueNodeDef>,
 }
 

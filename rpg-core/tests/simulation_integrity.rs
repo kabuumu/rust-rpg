@@ -674,7 +674,9 @@ fn test_smashing_gate_provokes_warden_and_friendly_neutral_never_stuck_suspiciou
     let reg = load_reg();
     let mut state = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
 
-    // 1. Loud noise near Friendly (Corvus) & Neutral (Gatehouse Warden) must NEVER turn them Suspicious
+    // 1. Friendly non-combatant (Corvus) stays Unaware on loud noise, while Neutral guard
+    //    (Gatehouse Warden) hears the loud noise (turning Suspicious) and cleanly cools back
+    //    to Unaware after investigating (never stuck Suspicious).
     let hermit_idx = state
         .actors
         .iter()
@@ -691,7 +693,22 @@ fn test_smashing_gate_provokes_warden_and_friendly_neutral_never_stuck_suspiciou
     emit_noise(&mut state, hermit_fp, 8, &mut noise_evs);
     emit_noise(&mut state, warden_fp, 8, &mut noise_evs);
     assert_eq!(state.actors[hermit_idx].alert_state, AlertState::Unaware);
-    assert_eq!(state.actors[warden_idx].alert_state, AlertState::Unaware);
+    assert_eq!(
+        state.actors[warden_idx].alert_state,
+        AlertState::Suspicious,
+        "Neutral guard must hear loud nearby noise"
+    );
+    for _ in 0..12 {
+        step_action(&mut state, &reg, PlayerAction::Wait);
+        if state.actors[warden_idx].alert_state == AlertState::Unaware {
+            break;
+        }
+    }
+    assert_eq!(
+        state.actors[warden_idx].alert_state,
+        AlertState::Unaware,
+        "Neutral guard must cleanly return to Unaware after investigating noise"
+    );
 
     // 2. Smashing locked Door #14 (28..29, 55) right in front of Gatehouse Warden (32, 57) turns him Hostile + Alerted
     state.actors[0].footprint = Footprint::new(28, 56, 2, 2);

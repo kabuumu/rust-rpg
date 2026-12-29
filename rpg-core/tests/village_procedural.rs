@@ -50,6 +50,9 @@ where
         if !tiles_ok {
             return false;
         }
+        if !goal(state, fp) && state.portals.iter().any(|pt| fp.overlaps(pt.footprint())) {
+            return false;
+        }
         !state.actors.iter().any(|a| {
             !a.is_player
                 && a.is_alive()
@@ -107,16 +110,18 @@ where
             return;
         }
         let steps = find_walk_steps(state, false, &goal);
-        let Some(&(dx, dy)) = steps.first() else {
+        let (dx, dy) = if let Some(&step) = steps.first() {
+            step
+        } else {
             let static_steps = find_walk_steps(state, true, &goal);
-            if !static_steps.is_empty() {
-                step_action(state, reg, PlayerAction::Wait);
-                continue;
+            if let Some(&step) = static_steps.first() {
+                step
+            } else {
+                panic!(
+                    "seed={} no walkable 2x2 path found from {:?}",
+                    state.seed, p_fp
+                );
             }
-            panic!(
-                "seed={} no walkable 2x2 path found from {:?}",
-                state.seed, p_fp
-            );
         };
         let next_fp = p_fp.shifted(dx, dy);
         let closed_door = next_fp.tiles().into_iter().find_map(|(tx, ty)| {
@@ -544,12 +549,28 @@ fn test_multi_seed_gameplay_smoke_round_trip_and_unseen_heist() {
             .map(|g| (g.x, g.y, g.item.instance_id))
             .collect();
 
-        // Walk with real actions to the seed's Keep Road Gate portal
-        walk_real_actions(&mut state, &reg, |_st, fp| fp.overlaps(gate_portal_fp));
+        // Resolve the bridge toll so crossing the bridge opens the Overworld Map
+        state.world_flags.insert("bridge_toll_resolved".to_string());
+
+        // Walk with real actions to the seed's Ashwater Bridge exit portal
+        walk_real_actions(&mut state, &reg, |st, fp| {
+            st.overworld_active || fp.overlaps(gate_portal_fp)
+        });
+        assert!(
+            state.overworld_active,
+            "seed={seed} crossing Ashwater Bridge must open Overworld Map"
+        );
+        step_action(
+            &mut state,
+            &reg,
+            PlayerAction::TravelOverworld {
+                destination_id: "ironcrown_keep".to_string(),
+            },
+        );
         assert_eq!(
             state.zone_id,
             ZoneId::Dungeon,
-            "seed={seed} walking onto Keep Gate must enter Ironcrown Keep"
+            "seed={seed} travelling via Overworld must enter Ironcrown Keep"
         );
 
         let return_portal = state
@@ -561,12 +582,25 @@ fn test_multi_seed_gameplay_smoke_round_trip_and_unseen_heist() {
         let return_portal_fp = return_portal.footprint();
         let expected_landing = return_portal.target_spawn;
 
-        // Walk back through the return portal with real actions
-        walk_real_actions(&mut state, &reg, |_st, fp| fp.overlaps(return_portal_fp));
+        // Walk back through the exterior return road to Overworld Map
+        walk_real_actions(&mut state, &reg, |st, fp| {
+            st.overworld_active || fp.overlaps(return_portal_fp)
+        });
+        assert!(
+            state.overworld_active,
+            "seed={seed} stepping onto return road must open Overworld Map"
+        );
+        step_action(
+            &mut state,
+            &reg,
+            PlayerAction::TravelOverworld {
+                destination_id: "oakhaven".to_string(),
+            },
+        );
         assert_eq!(
             state.zone_id,
             ZoneId::Village,
-            "seed={seed} walking onto return portal must return to Village"
+            "seed={seed} travelling via Overworld must return to Village"
         );
 
         let landed_fp = state.player().unwrap().footprint;
@@ -579,8 +613,8 @@ fn test_multi_seed_gameplay_smoke_round_trip_and_unseen_heist() {
         assert!(!landed_fp.overlaps(gate_portal_fp));
         assert_eq!(
             landed_fp.edge_distance(gate_portal_fp),
-            1,
-            "seed={seed} return landing must sit safely adjacent to the seed's actual Keep Gate"
+            2,
+            "seed={seed} return landing must sit cleanly south of the seed's actual Keep Gate"
         );
 
         // Full state preservation checks
@@ -684,7 +718,7 @@ fn test_multi_seed_gameplay_smoke_round_trip_and_unseen_heist() {
         });
 
         // Wait if Watchman happens to have rotated into LOS while we walked over
-        for _ in 0..30 {
+        for _ in 0..120 {
             let p_fp = thief.player().unwrap().footprint;
             let w_fp = thief
                 .actors

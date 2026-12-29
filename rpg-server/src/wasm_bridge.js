@@ -132,6 +132,24 @@
       const body = init && typeof init.body === "string" ? init.body : "{}";
       return jsonResponse(callWithJsonBody("wasm_reset", body));
     }
+    if (urlPath === "/api/bug_pin") {
+      let note = "";
+      try {
+        const parsed = JSON.parse((init && init.body) || "{}");
+        note = parsed.note || "";
+      } catch (_) {}
+      window.__wasmBugPins = window.__wasmBugPins || [];
+      const seq = window.__wasmBugPins.length + 1;
+      window.__wasmBugPins.push({ seq, note, timestamp: Date.now() });
+      return jsonResponse(JSON.stringify({
+        ok: true,
+        session_id: "wasm_session",
+        seq,
+        world_tick: 0,
+        area: "",
+        screenshot_file: null,
+      }));
+    }
 
     return origFetch(input, init);
   };

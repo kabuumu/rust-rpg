@@ -169,6 +169,9 @@ pub fn generate_dungeon_from_config(
         for dy in 0..(room.h as i32) {
             for dx in 0..(room.w as i32) {
                 grid.set(room.x + dx, room.y + dy, TileKind::Floor);
+                if room.outdoor {
+                    grid.set_surface(room.x + dx, room.y + dy, TileSurface::Grass);
+                }
             }
         }
         sub_regions.push(SubRegionBox {
@@ -185,6 +188,15 @@ pub fn generate_dungeon_from_config(
         for dy in 0..r[3] {
             for dx in 0..r[2] {
                 grid.set(r[0] + dx, r[1] + dy, TileKind::Floor);
+                grid.set_surface(r[0] + dx, r[1] + dy, TileSurface::Dirt);
+            }
+        }
+    }
+
+    for sr in &cfg.surface_rects {
+        for dy in 0..sr.h {
+            for dx in 0..sr.w {
+                grid.set_surface(sr.x + dx, sr.y + dy, sr.surface);
             }
         }
     }

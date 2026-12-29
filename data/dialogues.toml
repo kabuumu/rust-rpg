@@ -1,6 +1,6 @@
 [[dialogues]]
 id = "elder_aldric"
-speaker_title = "Elder Aldric - Village Reeve"
+speaker_title = "Mayor Aldric - Mayor of Oakhaven"
 
 [[dialogues.nodes]]
 id = "turn_in"
@@ -205,11 +205,11 @@ label = "Got it. Heading in."
 
 [[dialogues]]
 id = "dungeon_hermit"
-speaker_title = "Brother Corvus - Keeper of the Antechamber"
+speaker_title = "Brother Corvus - Keeper of Sun-Oath Abbey"
 
 [[dialogues.nodes]]
 id = "hermit_intro_learned"
-text = "You already carry Warlord Varek's Iron Oath in your journal. Keep your hands clean, envoy, and use what you have learned."
+text = "You already carry Warlord Varek's Iron Oath. Keep your wits sharp—I stay here on Varek's short leash, tending his wounded and translating these abbey seals, hoping someone finally ends his grip without burning the stone down."
 entry_condition = { kind = "FlagSet", flag = "learned_boss_secret" }
 
 [[dialogues.nodes.choices]]
@@ -227,11 +227,11 @@ effect = { kind = "HealPlayer" }
 
 [[dialogues.nodes.choices]]
 id = "hermit_bye_learned"
-label = "Thank you, Brother."
+label = "Stay safe, Brother."
 
 [[dialogues.nodes]]
 id = "hermit_intro"
-text = "Peace, traveler. Beyond this oak door waits the Sunken Vault. If you seek the Ironcrown Seal without spilling blood, take these truths with you."
+text = "Easy—I am no bandit. Before Varek seized it, this was Sun-Oath Abbey, and I am its last keeper. He holds me on a short leash to tend his wounded and read vault seals; his superstitious men won't kill a monk. Take what I know and save my abbey."
 
 [[dialogues.nodes.choices]]
 id = "ask_watchword"
@@ -259,7 +259,7 @@ label = "Thank you, Brother."
 
 [[dialogues.nodes]]
 id = "hermit_watchword"
-text = "Say 'Ashen Crown' to the Watchpost Sentry and Quartermaster Hark in the east wing. It lowers their guard."
+text = "I overhear their patrols while changing bandages. Say 'Ashen Crown' to the Watchpost Sentry and Quartermaster Hark in the east wing—it will lower their guard."
 
 [[dialogues.nodes.choices]]
 id = "watchword_ask_secret"
@@ -280,7 +280,7 @@ label = "I will remember it."
 
 [[dialogues.nodes]]
 id = "hermit_secret"
-text = "Varek swore never to lock the Seal against a sworn envoy who bears peace. Remind him of the Iron Oath and his greatclub will fall."
+text = "When Varek took the abbey, he had me translate the Sovereign Vault charter—and swore on the Iron Oath never to bar the Seal from a sworn envoy who comes in peace. Hold him to it, and he may yield without turning this hall into a charnel house."
 
 [[dialogues.nodes.choices]]
 id = "secret_ask_watchword"
@@ -326,7 +326,7 @@ text = "Halt, traveler! Ironcrown Keep is sealed under Warlord Varek's decree. S
 
 [[dialogues.nodes.choices]]
 id = "gate_persuade_transit"
-label = "Present Reeve Aldric's Oakhaven Letter of Transit and request peaceful passage."
+label = "Present Mayor Aldric's Oakhaven Letter of Transit and request peaceful passage."
 next_node = "gate_pacified"
 condition = { kind = "FlagSet", flag = "oakhaven_transit_letter" }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 14 }, { kind = "SetFlag", flag = "bailey_pacified" }, { kind = "SetFlag", flag = "outer_gate_unbarred" }] }
@@ -701,32 +701,120 @@ label = "Stand ready!"
 
 [[dialogues]]
 id = "village_quest_giver"
-speaker_title = "Reeve Aldric - Village Hall"
+speaker_title = "Mayor Aldric - Oakhaven Hall"
+on_open_flag = "met_mayor"
 
 [[dialogues.nodes]]
 id = "contract_completed"
-text = "The frontier roads breathe easier thanks to you, sellsword. Oakhaven will long remember what you did at Ironcrown Keep."
+text = "It's truly over? Varek's grip on the bridge is broken... Oh, thank the saints! I—I always knew keeping a cool head would see Oakhaven through! You've saved my—saved our village."
 entry_condition = { kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "Completed" }
 
 [[dialogues.nodes.choices]]
 id = "completed_bye"
-label = "Stay safe, Reeve."
+label = "Try to hold the village together, Mayor."
 
 [[dialogues.nodes]]
-id = "turn_in_pre_contract"
-text = "Wait — word already reached the gate! You marched into Ironcrown Keep and settled Warlord Varek's threat before we even signed a contract! Name your terms for the bounty."
-entry_condition = { kind = "IroncrownResolvedPreContract", quest_id = "village_ironcrown_contract" }
+id = "turn_in_stranger_combat"
+text = "Who—who are you?! Wait... a runner from the bridge just gasped that Warlord Varek lies dead in Ironcrown Keep! A complete stranger walked up Iron Ridge and slew him single-handed? Name yourself—and name your bounty!"
+entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolvedPreContract", quest_id = "village_ironcrown_contract" }, { kind = "FlagNotSet", flag = "met_mayor" }, { kind = "IroncrownResolutionIs", resolution = "Combat" }] }
 
 [[dialogues.nodes.choices]]
 id = "pre_turn_in_max"
-label = "[Persuasion 72+] Demand the maximum bounty (175g) plus a 25g supply bonus and tonic."
+label = "[Persuasion 32+] Introduce yourself and demand the maximum bounty (175g) plus a 25g supply bonus and tonic."
 next_node = "turned_in"
 condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 32 }
 effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "contract_bounty_max" }, { kind = "GiveGold", amount = 25 }, { kind = "GiveItem", item_id = "apothecary_tonic" }, { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }] }
 
 [[dialogues.nodes.choices]]
 id = "pre_turn_in_high"
-label = "[Persuasion 45+] Negotiate a higher bounty (140g) for settling Ironcrown Keep."
+label = "[Persuasion 24+] Introduce yourself and negotiate a higher bounty (140g) for ending Varek."
+next_node = "turned_in"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 24 }
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "contract_bounty_high" }, { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_standard"
+label = "Just a traveler who solved your Varek problem. I'll take the 100g bounty."
+next_node = "turned_in"
+effect = { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_later"
+label = "Give me a moment first."
+
+[[dialogues.nodes]]
+id = "turn_in_stranger_stealth"
+text = "Who let you in?! Wait—is that the Ironcrown Seal?! I don't even know your name, and you stole Varek's signet unseen?! That breaks his levies, yes, but Varek is STILL ALIVE on that ridge! When he notices it's gone... name yourself and take your bounty!"
+entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolvedPreContract", quest_id = "village_ironcrown_contract" }, { kind = "FlagNotSet", flag = "met_mayor" }, { kind = "IroncrownResolutionIs", resolution = "Stealth" }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_max"
+label = "[Persuasion 32+] Introduce yourself and demand the maximum bounty (175g) plus a 25g supply bonus and tonic."
+next_node = "turned_in"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 32 }
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "contract_bounty_max" }, { kind = "GiveGold", amount = 25 }, { kind = "GiveItem", item_id = "apothecary_tonic" }, { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_high"
+label = "[Persuasion 24+] Introduce yourself and negotiate a higher bounty (140g) for stealing the Seal."
+next_node = "turned_in"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 24 }
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "contract_bounty_high" }, { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_standard"
+label = "Call me a quiet professional. Hand over the 100g bounty for the Seal."
+next_node = "turned_in"
+effect = { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_later"
+label = "Give me a moment first."
+
+[[dialogues.nodes]]
+id = "turn_in_stranger_diplomacy"
+text = "Who are you, barging into my hall?! Hold—word from the bridge says Ironcrown's horns went quiet and Warlord Varek swore a truce with some envoy. That was YOU? I doubt his peace will last a month, yet a reprieve is a reprieve. Name yourself and claim your bounty!"
+entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolvedPreContract", quest_id = "village_ironcrown_contract" }, { kind = "FlagNotSet", flag = "met_mayor" }, { kind = "IroncrownResolutionIs", resolution = "Diplomacy" }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_max"
+label = "[Persuasion 32+] Introduce yourself and demand the maximum bounty (175g) plus a 25g supply bonus and tonic."
+next_node = "turned_in"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 32 }
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "contract_bounty_max" }, { kind = "GiveGold", amount = 25 }, { kind = "GiveItem", item_id = "apothecary_tonic" }, { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_high"
+label = "[Persuasion 24+] Introduce yourself and negotiate a higher bounty (140g) for securing the truce."
+next_node = "turned_in"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 24 }
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "contract_bounty_high" }, { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_standard"
+label = "Just an envoy passing through. I'll claim the 100g bounty."
+next_node = "turned_in"
+effect = { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_later"
+label = "Give me a moment first."
+
+[[dialogues.nodes]]
+id = "turn_in_pre_contract_combat"
+text = "Lower your voice! A runner from the bridge just swore Warlord Varek is dead—cut down in his own hall! You didn't even wait for my contract... I'm relieved, truly, though I'd be lying if you didn't put a chill in my spine. Name your bounty!"
+entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolvedPreContract", quest_id = "village_ironcrown_contract" }, { kind = "IroncrownResolutionIs", resolution = "Combat" }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_max"
+label = "[Persuasion 32+] Demand the maximum bounty (175g) plus a 25g supply bonus and tonic."
+next_node = "turned_in"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 32 }
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "contract_bounty_max" }, { kind = "GiveGold", amount = 25 }, { kind = "GiveItem", item_id = "apothecary_tonic" }, { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_high"
+label = "[Persuasion 24+] Negotiate a higher bounty (140g) for settling Ironcrown Keep."
 next_node = "turned_in"
 condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 24 }
 effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "contract_bounty_high" }, { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }] }
@@ -742,13 +830,71 @@ id = "pre_turn_in_later"
 label = "Give me a moment first."
 
 [[dialogues.nodes]]
-id = "turn_in_active"
-text = "You are back from Ironcrown Keep — and the road north is quiet at last! Ready to report your outcome and collect your bounty?"
-entry_condition = { kind = "IroncrownResolvedActive", quest_id = "village_ironcrown_contract" }
+id = "turn_in_pre_contract_stealth"
+text = "You're back—with the Ironcrown Seal! Wait... you never touched Varek? You slipped in unseen and stole it?! Stripping his authority helps, yes, but Varek is STILL ALIVE on Iron Ridge! When he notices it's gone, saints help us... take your bounty!"
+entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolvedPreContract", quest_id = "village_ironcrown_contract" }, { kind = "IroncrownResolutionIs", resolution = "Stealth" }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_max"
+label = "[Persuasion 32+] Demand the maximum bounty (175g) plus a 25g supply bonus and tonic."
+next_node = "turned_in"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 32 }
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "contract_bounty_max" }, { kind = "GiveGold", amount = 25 }, { kind = "GiveItem", item_id = "apothecary_tonic" }, { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_high"
+label = "[Persuasion 24+] Negotiate a higher bounty (140g) for stealing the Seal."
+next_node = "turned_in"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 24 }
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "contract_bounty_high" }, { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_standard"
+label = "Claim the standard 100g bounty and close the contract."
+next_node = "turned_in"
+effect = { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_later"
+label = "Give me a moment first."
+
+[[dialogues.nodes]]
+id = "turn_in_pre_contract_diplomacy"
+text = "Word just crossed the Ashwater that you talked Warlord Varek into a truce—without even signing my contract! I'm sceptical an Ironcrown oath will hold past the next thaw, yet our granaries can breathe again. Name your bounty!"
+entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolvedPreContract", quest_id = "village_ironcrown_contract" }, { kind = "IroncrownResolutionIs", resolution = "Diplomacy" }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_max"
+label = "[Persuasion 32+] Demand the maximum bounty (175g) plus a 25g supply bonus and tonic."
+next_node = "turned_in"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 32 }
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "contract_bounty_max" }, { kind = "GiveGold", amount = 25 }, { kind = "GiveItem", item_id = "apothecary_tonic" }, { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_high"
+label = "[Persuasion 24+] Negotiate a higher bounty (140g) for securing the truce."
+next_node = "turned_in"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 24 }
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "contract_bounty_high" }, { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }] }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_standard"
+label = "Claim the standard 100g bounty and close the contract."
+next_node = "turned_in"
+effect = { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }
+
+[[dialogues.nodes.choices]]
+id = "pre_turn_in_later"
+label = "Give me a moment first."
+
+[[dialogues.nodes]]
+id = "turn_in_active_combat"
+text = "You're back—and Varek is really dead?! Word just flew across Ashwater Bridge! Thank the saints... though seeing you standing there without a scratch makes me glad I paid you to point that steel north instead of here. Let me settle your bounty!"
+entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolvedActive", quest_id = "village_ironcrown_contract" }, { kind = "IroncrownResolutionIs", resolution = "Combat" }] }
 
 [[dialogues.nodes.choices]]
 id = "turn_in_complete"
-label = "Report the outcome and collect my bounty."
+label = "Report Varek's death and collect my bounty."
 next_node = "turned_in"
 effect = { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }
 
@@ -757,48 +903,147 @@ id = "turn_in_later"
 label = "Not just yet."
 
 [[dialogues.nodes]]
+id = "turn_in_active_stealth"
+text = "You took the Ironcrown Seal—without touching Varek?! Half of me can't believe it, and the other half is terrified! Without his seal his levies fall apart, yet he's still alive on Iron Ridge and bound to notice it's missing. Take your bounty!"
+entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolvedActive", quest_id = "village_ironcrown_contract" }, { kind = "IroncrownResolutionIs", resolution = "Stealth" }] }
+
+[[dialogues.nodes.choices]]
+id = "turn_in_complete"
+label = "Hand over the Ironcrown Seal and collect my bounty."
+next_node = "turned_in"
+effect = { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }
+
+[[dialogues.nodes.choices]]
+id = "turn_in_later"
+label = "Not just yet."
+
+[[dialogues.nodes]]
+id = "turn_in_active_diplomacy"
+text = "You actually talked Warlord Varek into standing down?! I'll believe Ironcrown keeps its word when winter passes without a raid—still, you've bought Oakhaven a reprieve we desperately needed. Let me pay your bounty."
+entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolvedActive", quest_id = "village_ironcrown_contract" }, { kind = "IroncrownResolutionIs", resolution = "Diplomacy" }] }
+
+[[dialogues.nodes.choices]]
+id = "turn_in_complete"
+label = "Report the truce and collect my bounty."
+next_node = "turned_in"
+effect = { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }
+
+[[dialogues.nodes.choices]]
+id = "turn_in_later"
+label = "Not just yet."
+
+[[dialogues.nodes]]
+id = "mayor_watchman_dead"
+text = "Saints preserve us—Watchman Bram is dead?! Who will hold the square now?! Stay back—please don't hurt me! If you're here about Ironcrown Keep, take the contract, take the transit letter, just leave my hall in peace!"
+entry_condition = { kind = "FlagSet", flag = "village_watchman_killed" }
+
+[[dialogues.nodes.choices]]
+id = "watch_dead_accept"
+label = "Calm down. I'll handle Ironcrown Keep for the 100g bounty."
+next_node = "accepted_standard"
+condition = { kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "NotStarted" }
+effect = { kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }
+
+[[dialogues.nodes.choices]]
+id = "watch_dead_transit"
+label = "Hand over your Oakhaven Letter of Transit."
+next_node = "reeve_keep_intel"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
+
+[[dialogues.nodes.choices]]
+id = "watch_dead_bye"
+label = "Keep your doors locked, Mayor."
+
+[[dialogues.nodes]]
+id = "mayor_village_burned"
+text = "Smoke—I can still smell smoke in my hall! Half of Oakhaven's timber is charred black! Please tell me you're not here to burn the rest of us down... Do you still mean to settle Warlord Varek?"
+entry_condition = { kind = "FlagSet", flag = "village_buildings_burned" }
+
+[[dialogues.nodes.choices]]
+id = "burned_accept"
+label = "Relax, Mayor. I'll take the Ironcrown contract (100g)."
+next_node = "accepted_standard"
+condition = { kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "NotStarted" }
+effect = { kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }
+
+[[dialogues.nodes.choices]]
+id = "burned_transit"
+label = "Give me your Oakhaven Letter of Transit."
+next_node = "reeve_keep_intel"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
+
+[[dialogues.nodes.choices]]
+id = "burned_bye"
+label = "I have business elsewhere."
+
+[[dialogues.nodes]]
+id = "mayor_bridge_slaughtered"
+text = "You—you butchered Dren's tollmen right on Ashwater Bridge?! When Warlord Varek hears his men lie dead on my riverbank, he'll march down Iron Ridge and raze Oakhaven to ash! You HAVE to finish Varek now!"
+entry_condition = { kind = "FlagSet", flag = "bridge_bandits_slaughtered" }
+
+[[dialogues.nodes.choices]]
+id = "bridge_dead_accept"
+label = "That's why I'm going to Ironcrown Keep. Put me on the 100g contract."
+next_node = "accepted_bridge_dead"
+condition = { kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "NotStarted" }
+effect = { kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }
+
+[[dialogues.nodes.choices]]
+id = "bridge_dead_transit"
+label = "Give me your Oakhaven Letter of Transit before I head up the road."
+next_node = "reeve_keep_intel"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
+
+[[dialogues.nodes.choices]]
+id = "bridge_dead_bye"
+label = "Stop shaking, Mayor. I'll handle Varek."
+
+[[dialogues.nodes]]
 id = "contract_active"
-text = "Ironcrown Keep lies straight through the north stone gate. Slay Warlord Varek, secure a treaty with him, or claim the Ironcrown Seal — then return here to collect your gold."
+text = "Keep your voice down! Dren's tollmen on the Ashwater Bridge watch every soul who leaves Oakhaven. Cross the bridge to the Old Ironcrown Road, settle Warlord Varek—by steel, treaty, or taking his Seal—and please don't lead his wrath back to my doorstep!"
 entry_condition = { kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "Active" }
 
 [[dialogues.nodes.choices]]
 id = "active_ask_transit"
-label = "Can you give me a letter of transit or intel on Ironcrown's gate watch?"
+label = "Give me a letter of transit or intel to get past Ironcrown's tollmen and gate watch."
 next_node = "reeve_keep_intel"
 condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
 effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
 
 [[dialogues.nodes.choices]]
 id = "active_bye"
-label = "I am heading back to Ironcrown Keep."
+label = "I am heading for the bridge."
 
 [[dialogues.nodes]]
 id = "intro"
-text = "Well met, sellsword. Warlord Varek's Ironcrown Keep chokes our northern road. End his hold — by steel, by treaty, or by lifting the Ironcrown Seal from his vault — and Oakhaven offers a 100 gold bounty."
+text = "Who let you in?! Shut the door! If Dren's bridge bandits see strangers here, they'll double the grain toll! Our granaries are empty—are you one of Varek's spies? If you truly mean to end his hold at Ironcrown Keep, we'll scrape up 100 gold—just don't name me!"
 
 [[dialogues.nodes.choices]]
 id = "accept_max_bounty"
-label = "[Persuasion 72+] Press for maximum bounty (175g) plus an upfront advance (25g + Apothecary Tonic)."
+label = "[Persuasion 32+] Press the panicked Mayor for 175g plus an upfront advance (25g + Apothecary Tonic)."
 next_node = "accepted_max"
 condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 32 }
 effect = { kind = "Multiple", effects = [{ kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }, { kind = "SetFlag", flag = "contract_bounty_max" }, { kind = "GiveGold", amount = 25 }, { kind = "GiveItem", item_id = "apothecary_tonic" }] }
 
 [[dialogues.nodes.choices]]
 id = "accept_high_bounty"
-label = "[Persuasion 45+] Negotiate a higher bounty (140g) for the risk."
+label = "[Persuasion 24+] Squeeze him for a higher bounty (140g) for taking the risk."
 next_node = "accepted_high"
 condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 24 }
 effect = { kind = "Multiple", effects = [{ kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }, { kind = "SetFlag", flag = "contract_bounty_high" }] }
 
 [[dialogues.nodes.choices]]
 id = "accept_standard"
-label = "I accept the contract for 100 gold."
+label = "Calm down, Mayor. I accept the contract for 100 gold."
 next_node = "accepted_standard"
 effect = { kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }
 
 [[dialogues.nodes.choices]]
 id = "intro_ask_transit"
-label = "Before I march north, do you have a writ or intelligence on Ironcrown's gate?"
+label = "Before I face the bridge tollmen, give me a writ or intel on Ironcrown's watch."
 next_node = "reeve_keep_intel"
 condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
 effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
@@ -809,7 +1054,7 @@ label = "I will look around the village first."
 
 [[dialogues.nodes]]
 id = "reeve_keep_intel"
-text = "Take this Oakhaven Letter of Transit — the Gatehouse Warden at Ironcrown's outer bailey still respects my seal if you approach peacefully. Also speak with Sister Maren in the apothecary; she bandaged a wounded Ironcrown deserter who whispered their watchword."
+text = "H-here, hide this Oakhaven Letter of Transit in your sleeve! Dren at Ashwater Bridge and Ironcrown's Gatehouse Warden still respect my seal. And ask Sister Maren—she stitched up a runaway courier who whispered their watchword."
 
 [[dialogues.nodes.choices]]
 id = "intel_discuss_terms"
@@ -826,15 +1071,15 @@ effect = { kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }
 
 [[dialogues.nodes.choices]]
 id = "intel_bye"
-label = "Thank you, Reeve. I will put this to use."
+label = "Thank you, Mayor. I will put this to use."
 
 [[dialogues.nodes]]
 id = "accepted_max"
-text = "A hard bargain, envoy — 175 gold upon completion, plus 25 gold and a tonic upfront. Bring Ironcrown to heel and return here."
+text = "Th-that's nearly the whole town coffer! Fine—175 gold when it's done, plus 25 gold and my own tonic now! Just get past Ashwater Bridge without drawing Varek's wrath on my hall!"
 
 [[dialogues.nodes.choices]]
 id = "accepted_max_intel"
-label = "Also give me your Oakhaven Letter of Transit for Ironcrown's outer gate."
+label = "Also give me your Oakhaven Letter of Transit for the bridge and keep gate."
 next_node = "reeve_keep_intel"
 condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
 effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
@@ -845,11 +1090,11 @@ label = "Consider it done."
 
 [[dialogues.nodes]]
 id = "accepted_high"
-text = "Fair enough — 140 gold upon completion. Head through the north stone gate when you are ready."
+text = "Fine, fine—140 gold if you truly end Varek's hold! Cross the Ashwater Bridge north of the square to reach the Old Ironcrown Road, and please keep my name out of it!"
 
 [[dialogues.nodes.choices]]
 id = "accepted_high_intel"
-label = "Can you spare a Letter of Transit for Ironcrown's gate watch?"
+label = "Can you spare a Letter of Transit for the bridge tollmen and keep gate?"
 next_node = "reeve_keep_intel"
 condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
 effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
@@ -860,11 +1105,11 @@ label = "I will be back."
 
 [[dialogues.nodes]]
 id = "accepted_standard"
-text = "Good. Take the dirt lane north through the Ironcrown Gate. Visit Greta's Smithy or Sister Maren's Apothecary before you leave if you need supplies."
+text = "Good—quietly now! Cross the Ashwater Bridge north of the square to reach the road to Ironcrown Keep. Greta's smithy barely has half a rack left, and Sister Maren's herbs are thin, so gear up before Dren's boys shake you down."
 
 [[dialogues.nodes.choices]]
 id = "accepted_std_intel"
-label = "Any intel or writ that might get me past Ironcrown's outer gate?"
+label = "Any intel or writ that might get me past the bridge bandits and Ironcrown's gate?"
 next_node = "reeve_keep_intel"
 condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
 effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
@@ -874,12 +1119,20 @@ id = "accepted_standard_bye"
 label = "Understood."
 
 [[dialogues.nodes]]
+id = "accepted_bridge_dead"
+text = "Hurry—cross Ashwater Bridge onto the Ironcrown Road before Varek's riders learn what happened to Dren's crew! Settle the Warlord and come back for your 100 gold!"
+
+[[dialogues.nodes.choices]]
+id = "accepted_bridge_dead_bye"
+label = "I'm on my way."
+
+[[dialogues.nodes]]
 id = "turned_in"
-text = "Then the contract is fulfilled! Here is your promised gold, sellsword — Oakhaven stands free of Ironcrown's shadow."
+text = "Here—take the gold, every coin of it! Oakhaven can finally cross its own bridge without Ironcrown knives at our throats. You never saw me sweating, understood?"
 
 [[dialogues.nodes.choices]]
 id = "turned_in_bye"
-label = "Well met, Reeve."
+label = "Safe keeping, Mayor."
 
 [[dialogues]]
 id = "village_healer"
@@ -962,9 +1215,50 @@ id = "village_watchman"
 speaker_title = "Watchman Bram - Village Patrol"
 
 [[dialogues.nodes]]
+id = "watch_confront_assault"
+text = "Halt! You raised steel or spell against Oakhaven folk! Pay a 60g blood-fine to stand the watch down, or answer to my blade!"
+entry_condition = { kind = "FlagSet", flag = "village_assault_crime" }
+
+[[dialogues.nodes.choices]]
+id = "watch_assault_fine"
+label = "Pay the 60g assault fine and stand down."
+next_node = "watch_settled_fine"
+effect = { kind = "SettleVillageCrime", return_goods = false, min_fine = 60, restore_shop = true, fail_node = "watch_cannot_pay" }
+
+[[dialogues.nodes.choices]]
+id = "watch_assault_fight"
+label = "Stand aside — I answer to no village watch."
+next_node = "watch_fight"
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "village_crime_unforgivable" }, { kind = "ProvokeSpeakerFaction" }] }
+
+[[dialogues.nodes]]
+id = "watch_confront_arson"
+text = "Halt, fire-starter! You scorched Oakhaven's buildings and property! Pay the restitution fine for repairs, talk your way out, or face the watch!"
+entry_condition = { kind = "FlagSet", flag = "village_arson_crime" }
+
+[[dialogues.nodes.choices]]
+id = "watch_arson_fine"
+label = "Pay the arson restitution fine for village repairs."
+next_node = "watch_settled_fine"
+effect = { kind = "SettleVillageCrime", return_goods = false, min_fine = 40, restore_shop = true, fail_node = "watch_cannot_pay" }
+
+[[dialogues.nodes.choices]]
+id = "watch_arson_bluff"
+label = "Bluff: claim the flames were a stray spark while defending Oakhaven."
+next_node = "watch_bluffed"
+effect = { kind = "SettleVillageCrime", return_goods = false, min_fine = 0, restore_shop = true }
+skill_check = { skill = "Persuasion", dc = 32, fail_node = "watch_bluff_failed", fail_effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "village_crime_unforgivable" }, { kind = "ProvokeSpeakerFaction" }] } }
+
+[[dialogues.nodes.choices]]
+id = "watch_arson_fight"
+label = "Stand aside — I am not paying a copper."
+next_node = "watch_fight"
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "village_crime_unforgivable" }, { kind = "ProvokeSpeakerFaction" }] }
+
+[[dialogues.nodes]]
 id = "watch_confront_theft"
 text = "Halt, thief! You were caught red-handed meddling with Greta's smithy! Return what you took and pay restitution, settle the bounty in coin, or answer to my steel."
-entry_condition = { kind = "FlagSet", flag = "village_crime_active" }
+entry_condition = { kind = "FlagSet", flag = "village_theft_crime" }
 
 [[dialogues.nodes.choices]]
 id = "watch_return_and_fine"
@@ -980,7 +1274,7 @@ effect = { kind = "SettleVillageCrime", return_goods = false, min_fine = 40, res
 
 [[dialogues.nodes.choices]]
 id = "watch_bluff_crime"
-label = "Bluff: claim Greta misunderstood and you were only checking stock on Reeve's business."
+label = "Bluff: claim Greta misunderstood and you were only checking stock on Mayor's business."
 next_node = "watch_bluffed"
 effect = { kind = "SettleVillageCrime", return_goods = false, min_fine = 0, restore_shop = false }
 skill_check = { skill = "Persuasion", dc = 28, fail_node = "watch_bluff_failed", fail_effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "village_crime_unforgivable" }, { kind = "ProvokeSpeakerFaction" }] } }
@@ -1017,7 +1311,7 @@ label = "Fair enough."
 
 [[dialogues.nodes]]
 id = "watch_bluffed"
-text = "Reeve's inspection, eh? ...Hmph. Fine, I'll stand the watch down, though Greta won't let you near her counter again. Move along."
+text = "Mayor's inspection, eh? ...Hmph. Fine, I'll stand the watch down, though Greta won't let you near her counter again. Move along."
 
 [[dialogues.nodes.choices]]
 id = "watch_bluffed_bye"
@@ -1029,7 +1323,7 @@ text = "Your purse is too light to cover the fine! Either talk your way out, or 
 
 [[dialogues.nodes.choices]]
 id = "watch_cannot_pay_bluff"
-label = "Wait — it was a misunderstanding on Reeve's business!"
+label = "Wait — it was a misunderstanding on Mayor's business!"
 next_node = "watch_bluffed"
 effect = { kind = "SettleVillageCrime", return_goods = false, min_fine = 0, restore_shop = false }
 skill_check = { skill = "Persuasion", dc = 28, fail_node = "watch_bluff_failed", fail_effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "village_crime_unforgivable" }, { kind = "ProvokeSpeakerFaction" }] } }
@@ -1055,3 +1349,154 @@ text = "Have it your way, thief! For Oakhaven!"
 [[dialogues.nodes.choices]]
 id = "watch_fight_bye"
 label = "Stand clear!"
+
+[[dialogues]]
+id = "village_bridge_toll"
+speaker_title = "Toll-Sergeant Dren - Ashwater Toll Bridge"
+
+[[dialogues.nodes]]
+id = "toll_varek_dead"
+text = "Wait—you just came down from Ironcrown Keep?! A scout ran past shouting that Warlord Varek is dead in his own hall! Don't lie to me—did you really cut him down?! If Varek's gone, there's no pay coming down Iron Ridge..."
+entry_condition = { kind = "FlagSet", flag = "varek_slain" }
+
+[[dialogues.nodes.choices]]
+id = "toll_varek_dead_dismiss"
+label = "Varek is dead. Pack up your gear and clear off Ashwater Bridge for good."
+next_node = "toll_varek_dead_fled"
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "bridge_toll_resolved" }, { kind = "SetFlag", flag = "bridge_bandits_abandoned" }, { kind = "DismissSpeakerFaction" }] }
+
+[[dialogues.nodes.choices]]
+id = "toll_varek_dead_provoke"
+label = "Your warlord is dead, and you're next. Draw steel!"
+next_node = "toll_varek_dead_fight"
+effect = { kind = "ProvokeSpeakerFaction" }
+
+[[dialogues.nodes]]
+id = "toll_already_resolved"
+text = "Your crossing is settled, traveler. Step across the planks onto the Old Ironcrown Road — and don't loiter."
+entry_condition = { kind = "FlagSet", flag = "bridge_toll_resolved" }
+
+[[dialogues.nodes.choices]]
+id = "toll_resolved_bye"
+label = "Moving on."
+
+[[dialogues.nodes]]
+id = "toll_intro"
+text = "Hold it right there! Ashwater Bridge belongs to Warlord Varek now. Nobody leaves Oakhaven for the Ironcrown Road without dropping 15 gold in my palm — Mayor Aldric already signed off on the levy."
+
+[[dialogues.nodes.choices]]
+id = "toll_pay"
+label = "Pay the 15g Ironcrown bridge toll for safe passage."
+next_node = "toll_paid"
+effect = { kind = "PayGold", amount = 15, fail_node = "toll_no_gold", on_paid = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "bridge_toll_resolved" }] }
+
+[[dialogues.nodes.choices]]
+id = "toll_persuade_transit"
+label = "Flash Mayor Aldric's Letter of Transit and bluff them into waiving the toll."
+next_node = "toll_persuaded"
+condition = { kind = "FlagSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "bridge_toll_resolved" }] }
+skill_check = { skill = "Persuasion", dc = 24, leverage_flag = "oakhaven_transit_letter", leverage_reduction = 14, fail_node = "toll_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
+id = "toll_persuade_watchword"
+label = "'Ashen Crown.' Step aside — Ironcrown business does not pay bridge levies."
+next_node = "toll_persuaded"
+condition = { kind = "FlagSet", flag = "learned_watchword" }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "bridge_toll_resolved" }] }
+skill_check = { skill = "Persuasion", dc = 24, leverage_flag = "learned_watchword", leverage_reduction = 16, fail_node = "toll_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
+id = "toll_persuade_raw"
+label = "Talk them down: Varek won't thank them for shaking down an armed courier."
+next_node = "toll_persuaded"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "bridge_toll_resolved" }] }
+skill_check = { skill = "Persuasion", dc = 24, fail_node = "toll_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
+id = "toll_intimidate"
+label = "Rest your hand on your weapon: step aside before I throw you in the Ashwater."
+next_node = "toll_intimidated"
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "bridge_toll_resolved" }] }
+skill_check = { skill = "Melee", dc = 28, fail_node = "toll_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
+id = "toll_fight"
+label = "You'll get cold steel instead of coin. Draw!"
+next_node = "toll_provoked"
+effect = { kind = "ProvokeSpeakerFaction" }
+
+[[dialogues.nodes.choices]]
+id = "toll_step_back"
+label = "Step back from the bridge for now."
+
+[[dialogues.nodes]]
+id = "toll_paid"
+text = "Heh. Good copper, good sense. Cross the planks onto the Ironcrown Road — and tell the Mayor we'll be back for the grain levy tomorrow."
+
+[[dialogues.nodes.choices]]
+id = "toll_paid_bye"
+label = "I am crossing."
+
+[[dialogues.nodes]]
+id = "toll_persuaded"
+text = "Tch... fine, fine! Keep your purse shut and cross the bridge. I'm not getting flayed by Varek over a courier."
+
+[[dialogues.nodes.choices]]
+id = "toll_persuaded_bye"
+label = "Smart choice."
+
+[[dialogues.nodes]]
+id = "toll_intimidated"
+text = "Easy, easy! You've got iron in your eyes, friend — no sense bleeding over fifteen coins. The bridge is yours."
+
+[[dialogues.nodes.choices]]
+id = "toll_intimidated_bye"
+label = "Stay out of my way."
+
+[[dialogues.nodes]]
+id = "toll_no_gold"
+text = "Light purse, eh? No coin, no crossing! Turn back to Oakhaven — or draw steel!"
+
+[[dialogues.nodes.choices]]
+id = "toll_no_gold_fight"
+label = "Then I'll take the bridge by force!"
+next_node = "toll_provoked"
+effect = { kind = "ProvokeSpeakerFaction" }
+
+[[dialogues.nodes.choices]]
+id = "toll_no_gold_back"
+label = "I'll find another way."
+
+[[dialogues.nodes]]
+id = "toll_failed"
+text = "Nice try, rat! Boys, gut this cheapskate and toss them in the river!"
+
+[[dialogues.nodes.choices]]
+id = "toll_failed_bye"
+label = "Stand ready!"
+
+[[dialogues.nodes]]
+id = "toll_provoked"
+text = "Big mistake! Boys, teach this fool who owns Ashwater Bridge!"
+
+[[dialogues.nodes.choices]]
+id = "toll_provoked_bye"
+label = "Come on then!"
+
+[[dialogues.nodes]]
+id = "toll_varek_dead_fled"
+text = "Blood and rust... nobody pays me enough to die for a corpse. Come on, grab the ledger—we're done with this bridge! Oakhaven can keep its mud."
+
+[[dialogues.nodes.choices]]
+id = "toll_varek_dead_fled_bye"
+label = "Good riddance."
+
+[[dialogues.nodes]]
+id = "toll_varek_dead_fight"
+text = "You're bluffing—or you're mad! Either way, we're not leaving empty-handed! Kill them!"
+
+[[dialogues.nodes.choices]]
+id = "toll_varek_dead_fight_bye"
+label = "Have it your way."
