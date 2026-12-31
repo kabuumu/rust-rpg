@@ -663,6 +663,7 @@ pub fn resolve_attack_with_mult(
     };
     if bleed_applied > 0 {
         defender.bleed_turns = (defender.bleed_turns + bleed_applied).min(3);
+        defender.bleed_source_id = Some(attacker.id);
         notes.push("Bleeding".to_string());
     }
 

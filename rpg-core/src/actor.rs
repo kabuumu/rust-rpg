@@ -7,7 +7,7 @@ use crate::equipment::{Equipment, InventoryGrid};
 use crate::grid::Footprint;
 use crate::items::{
     ActorMagicState, AiArchetype, ContentRegistry, CreatureDef, EquipSocket, HandSlot, HitZone,
-    SkillKind, StanceDef,
+    PatronEffectKind, SkillKind, StanceDef,
 };
 use crate::magic::{
     compute_shaping_strain, effective_containment_skill, effective_shaped_containment_skill,
@@ -613,6 +613,10 @@ pub struct Actor {
     pub investigated_corpse_ids: BTreeSet<u64>,
     pub aggression: f32,
     pub bleed_turns: u32,
+    #[serde(default)]
+    pub bleed_source_id: Option<u64>,
+    #[serde(default)]
+    pub active_patron_effects: BTreeSet<String>,
     pub ai_archetype: AiArchetype,
     pub dialogue_id: Option<String>,
     pub model_id: String,
@@ -800,6 +804,8 @@ impl Actor {
             investigated_corpse_ids: BTreeSet::new(),
             aggression: def.aggression.clamp(0.0, 1.0),
             bleed_turns: 0,
+            bleed_source_id: None,
+            active_patron_effects: BTreeSet::new(),
             ai_archetype: def.ai_archetype,
             dialogue_id: def.dialogue_id.clone(),
             model_id: def.model_id.clone(),
@@ -1288,22 +1294,80 @@ impl Actor {
         self.base_skill_level(SkillKind::Melee).clamp(1, 100)
     }
 
+    pub fn patron_skill_bonus(&self, skill: SkillKind, reg: &ContentRegistry) -> i32 {
+        self.active_patron_effects
+            .iter()
+            .filter_map(|id| reg.patron_effects.get(id))
+            .filter_map(|def| def.skill_bonuses.get(&skill).copied())
+            .sum()
+    }
+
+    pub fn has_patron_effect(&self, effect_id: &str) -> bool {
+        self.active_patron_effects.contains(effect_id)
+    }
+
+    pub fn has_patron_effect_kind(
+        &self,
+        patron_id: &str,
+        kind: PatronEffectKind,
+        reg: &ContentRegistry,
+    ) -> bool {
+        self.active_patron_effects.iter().any(|id| {
+            reg.patron_effects
+                .get(id)
+                .is_some_and(|def| def.patron_id == patron_id && def.kind == kind)
+        })
+    }
+
+    pub fn has_any_patron_effect_kind(
+        &self,
+        kind: PatronEffectKind,
+        reg: &ContentRegistry,
+    ) -> bool {
+        self.active_patron_effects.iter().any(|id| {
+            reg.patron_effects
+                .get(id)
+                .is_some_and(|def| def.kind == kind)
+        })
+    }
+
+    /// Bestows a data-driven patron effect, removing any mutually exclusive `replaces_effects`.
+    /// Returns the IDs of any replaced effects that were previously active.
+    pub fn apply_patron_effect(&mut self, effect_id: &str, reg: &ContentRegistry) -> Vec<String> {
+        let mut removed = Vec::new();
+        if let Some(def) = reg.patron_effects.get(effect_id) {
+            for rep in &def.replaces_effects {
+                if self.active_patron_effects.remove(rep) {
+                    removed.push(rep.clone());
+                }
+            }
+            self.active_patron_effects.insert(effect_id.to_string());
+        }
+        removed
+    }
+
+    pub fn remove_patron_effect(&mut self, effect_id: &str) -> bool {
+        self.active_patron_effects.remove(effect_id)
+    }
+
     pub fn skill_value(&self, skill: SkillKind, reg: &ContentRegistry) -> u32 {
         let acc = self.equipment.accessory_totals(reg);
+        let patron_bonus = self.patron_skill_bonus(skill, reg);
         let base = self.base_skill_level(skill) as i32;
         let raw = match skill {
-            SkillKind::Stealth => base + acc.stealth_bonus,
+            SkillKind::Stealth => base + acc.stealth_bonus + patron_bonus,
             SkillKind::Ranged
             | SkillKind::Melee
             | SkillKind::BlockArmour
             | SkillKind::Arcane
-            | SkillKind::Force => base,
+            | SkillKind::Force => base + patron_bonus,
             SkillKind::Dodge => {
                 let (mail, plate) = self.equipment.heavy_armour_counts(reg);
-                base - (mail as i32) * reg.progression.dodge_mail_penalty
+                base + patron_bonus
+                    - (mail as i32) * reg.progression.dodge_mail_penalty
                     - (plate as i32) * reg.progression.dodge_plate_penalty
             }
-            SkillKind::Persuasion => base + acc.persuasion_bonus,
+            SkillKind::Persuasion => base + acc.persuasion_bonus + patron_bonus,
         };
         raw.max(0) as u32
     }

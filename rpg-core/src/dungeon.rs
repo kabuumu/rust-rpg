@@ -274,6 +274,9 @@ pub fn generate_dungeon_from_config(
             extinguishable: pdef.extinguishable,
             extinguished: false,
             hit_count: 0,
+            dialogue_id: None,
+            interact_label: None,
+            cursed_light_radius: None,
         });
     }
 
@@ -854,6 +857,9 @@ fn frontier_prop(
         extinguishable: false,
         extinguished: false,
         hit_count: 0,
+        dialogue_id: None,
+        interact_label: None,
+        cursed_light_radius: None,
     }
 }
 

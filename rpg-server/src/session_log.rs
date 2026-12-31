@@ -132,6 +132,7 @@ fn zone_str(z: ZoneId) -> &'static str {
         ZoneId::Frontier => "frontier",
         ZoneId::World => "world",
         ZoneId::Dungeon => "dungeon",
+        ZoneId::Shrine => "shrine",
     }
 }
 
@@ -400,6 +401,7 @@ fn parse_zone_str(z: &str) -> Result<ZoneId, String> {
         "frontier" => Ok(ZoneId::Frontier),
         "world" => Ok(ZoneId::World),
         "dungeon" => Ok(ZoneId::Dungeon),
+        "shrine" => Ok(ZoneId::Shrine),
         other => Err(format!("Unknown zone '{other}' in session_start record")),
     }
 }
@@ -420,6 +422,7 @@ fn build_state_from_start(
     match zone {
         ZoneId::Village => GameState::new_village(start.seed, reg),
         ZoneId::Dungeon => GameState::new_dungeon(start.seed, None, reg),
+        ZoneId::Shrine => GameState::new_shrine(start.seed, None, reg),
         ZoneId::Keep => GameState::new_watchtower(start.seed, reg),
         ZoneId::Frontier => GameState::new_frontier(start.seed, reg),
         ZoneId::World => GameState::new_world(start.seed, reg),

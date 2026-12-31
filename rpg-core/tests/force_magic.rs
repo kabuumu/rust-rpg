@@ -419,6 +419,9 @@ fn test_force_sweeps_brazier_flames_and_displaces_smoke_altering_los() {
         extinguishable: true,
         extinguished: false,
         hit_count: 0,
+        dialogue_id: None,
+        interact_label: None,
+        cursed_light_radius: None,
     });
     let enemy_idx = state.actors.iter().position(|a| !a.is_player).unwrap();
     state.actors[enemy_idx].hp = 60;

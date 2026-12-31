@@ -17,6 +17,18 @@ description = "Weathered cottages beside the Ashwater crossing, squeezed hard by
 danger_label = "TENSE — TOLL BRIDGE"
 
 [[locations]]
+id = "sun_oath_shrine"
+name = "Sun-Oath Shrine"
+subtitle = "Overgrown Woodland Sanctuary"
+kind = "Shrine"
+zone_id = "Shrine"
+x = 0.39
+y = 0.23
+landmark_style = "sun_shrine"
+description = "Weathered Sun-Oath arches encircling an eternal brazier north of Bramblewood—first stop on the old pilgrim road."
+danger_label = "SANCTUARY — PEACEFUL"
+
+[[locations]]
 id = "ironcrown_keep"
 name = "Ironcrown Keep"
 subtitle = "Fortified Hilltop Stronghold"
@@ -25,8 +37,38 @@ zone_id = "Dungeon"
 x = 0.72
 y = 0.30
 landmark_style = "fortified_keep"
-description = "Warlord Varek's stone fortress on Iron Ridge, with a guarded main gate and shadowed flank trails."
+description = "Warlord Varek's stone fortress on Iron Ridge, raised atop the ransacked walls of old Sun-Oath Abbey."
 danger_label = "HOSTILE — FORTIFIED"
+
+[[routes]]
+from = "oakhaven"
+to = "sun_oath_shrine"
+road_name = "Bramble Path"
+distance_leagues = 3
+travel_ticks = 150
+travel_hours_label = "1h 30m"
+waypoints = [
+  [0.25, 0.56],
+  [0.22, 0.45],
+  [0.24, 0.35],
+  [0.31, 0.27],
+  [0.39, 0.23],
+]
+
+[[routes]]
+from = "sun_oath_shrine"
+to = "ironcrown_keep"
+road_name = "Old Pilgrim's Trail"
+distance_leagues = 5
+travel_ticks = 250
+travel_hours_label = "2h 30m"
+waypoints = [
+  [0.39, 0.23],
+  [0.48, 0.24],
+  [0.57, 0.26],
+  [0.65, 0.28],
+  [0.72, 0.30],
+]
 
 [[routes]]
 from = "oakhaven"
@@ -48,15 +90,16 @@ waypoints = [
 [[features]]
 kind = "river"
 label = "Ashwater River"
-label_pos = [0.54, 0.69]
+label_pos = [0.54, 0.70]
 points = [
-  [0.06, 0.48],
-  [0.16, 0.50],
+  [-0.01, 0.47],
+  [0.14, 0.49],
   [0.26, 0.51],
-  [0.37, 0.56],
-  [0.50, 0.62],
-  [0.64, 0.68],
-  [0.77, 0.72],
+  [0.39, 0.56],
+  [0.54, 0.63],
+  [0.69, 0.71],
+  [0.77, 0.83],
+  [0.78, 1.01],
 ]
 
 [[features]]
@@ -85,12 +128,12 @@ points = [
 [[features]]
 kind = "woods"
 label = "Bramblewood"
-label_pos = [0.43, 0.38]
+label_pos = [0.49, 0.43]
 points = [
-  [0.37, 0.32],
-  [0.41, 0.28],
-  [0.46, 0.33],
-  [0.49, 0.27],
+  [0.44, 0.37],
+  [0.48, 0.35],
+  [0.52, 0.38],
+  [0.54, 0.34],
 ]
 
 [[features]]
@@ -105,9 +148,9 @@ points = [
 ]
 
 [[features]]
-kind = "woods"
+kind = "pines"
 label = "East Pines"
-label_pos = [0.83, 0.60]
+label_pos = [0.83, 0.64]
 points = [
   [0.78, 0.50],
   [0.84, 0.52],

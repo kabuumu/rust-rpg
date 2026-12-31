@@ -1292,3 +1292,316 @@ fn village_heavy_armour_footsteps_do_not_alert_friendly_npcs_and_merchant_stays_
         "Stationary merchant must remain anchored at her shop counter even after hearing a disturbance"
     );
 }
+
+#[test]
+fn blessed_pacifist_can_parley_bailey_stalker_and_approach_hailed_watchpost_sentry() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+
+    // 1. Low-Persuasion (20 base) blessed envoy with Mayor Aldric's Letter of Transit can
+    //    persuade the Outer Bailey Cloister Stalker directly (both via Sun-Oath blessing and
+    //    via the transit letter), and stepping back preserves challenge grace.
+    let mut s = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
+    s.actors[0].set_skill_level(rpg_core::SkillKind::Persuasion, 20);
+    s.actors[0].apply_patron_effect("sun_oath_blessing", &reg);
+    s.world_flags.insert("oakhaven_transit_letter".to_string());
+    s.world_flags.remove("bloodstained");
+
+    let stalker_idx = s
+        .actors
+        .iter()
+        .position(|a| a.role == "dungeon_patrol" && a.faction == "ironcrown_bailey")
+        .expect("Outer Bailey Cloister Stalker must exist");
+    let stalker_id = s.actors[stalker_idx].id;
+    let stalker_fp = s.actors[stalker_idx].footprint;
+    s.actors[stalker_idx].facing = (1, 1);
+    s.actors[0].footprint = Footprint::new(stalker_fp.x + 5, stalker_fp.y + 4, 2, 2);
+    s.actors[0].stealth_active = false;
+    s.recompute_fov();
+
+    // First sight hails the envoy
+    step_action(&mut s, &reg, PlayerAction::Wait);
+    assert_eq!(
+        s.actors.iter().find(|a| a.id == stalker_id).unwrap().alert_state,
+        AlertState::Suspicious
+    );
+
+    // Opening parley exposes both the Sun-Oath blessing option and Mayor's Letter of Transit
+    step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: stalker_id });
+    assert_eq!(
+        s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("patrol_parley")
+    );
+    let choices: Vec<String> = s
+        .visible_choices_for_active_dialogue(&reg)
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    assert!(
+        choices.contains(&"patrol_persuade_blessing".to_string()),
+        "Outer Bailey stalker must offer Sun-Oath blessing parley before meeting Corvus; got {choices:?}"
+    );
+    assert!(
+        choices.contains(&"patrol_persuade_transit".to_string()),
+        "Outer Bailey stalker must offer Mayor's Letter of Transit parley; got {choices:?}"
+    );
+
+    // Stepping back refreshes challenge grace so backing away 4 steps does not immediately aggro
+    step_action(
+        &mut s,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "patrol_step_back".to_string(),
+        },
+    );
+    for _ in 0..4 {
+        step_action(&mut s, &reg, PlayerAction::Move { dx: 1, dy: 0 });
+    }
+    assert_ne!(
+        s.actors.iter().find(|a| a.id == stalker_id).unwrap().alert_state,
+        AlertState::Alerted,
+        "Stepping back from Outer Bailey stalker must not immediately escalate to Alerted"
+    );
+
+    // Re-engaging with the transit letter pacifies the Outer Bailey faction cleanly
+    let stalker_now = s.actors.iter().find(|a| a.id == stalker_id).unwrap().footprint;
+    s.actors[0].footprint = Footprint::new(stalker_now.x + 4, stalker_now.y, 2, 2);
+    s.recompute_fov();
+    step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: stalker_id });
+    step_action(
+        &mut s,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "patrol_persuade_transit".to_string(),
+        },
+    );
+    assert_eq!(
+        s.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("patrol_pacified")
+    );
+    assert_eq!(
+        s.actors.iter().find(|a| a.id == stalker_id).unwrap().disposition,
+        Disposition::Pacified
+    );
+
+    // 2. Opening Door #1 from (27, 45) when Watchpost Sentry hails from (31, 37) (dist 6)
+    //    must grant enough approach grace to walk 6 tiles north and open parley.
+    let mut s2 = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
+    s2.actors[0].set_skill_level(rpg_core::SkillKind::Persuasion, 20);
+    s2.actors[0].apply_patron_effect("sun_oath_blessing", &reg);
+    s2.world_flags.insert("corvus_sun_oath_countersign".to_string());
+    s2.world_flags.remove("bloodstained");
+
+    let sen_idx = s2
+        .actors
+        .iter()
+        .position(|a| a.role == "dungeon_sentry")
+        .expect("Ironcrown Sentry must exist");
+    let sen_id = s2.actors[sen_idx].id;
+    s2.actors[sen_idx].footprint = Footprint::new(31, 37, 2, 2);
+    s2.actors[sen_idx].facing = (0, 1);
+    s2.actors[0].footprint = Footprint::new(27, 45, 2, 2);
+    s2.actors[0].stealth_active = false;
+    s2.recompute_fov();
+
+    // Open Door #1 -> Sentry hails across the doorway
+    step_action(&mut s2, &reg, PlayerAction::ToggleDoor { door_id: Some(1) });
+    let sen_hailed = s2.actors.iter().find(|a| a.id == sen_id).unwrap();
+    assert!(sen_hailed.challenged_player, "Sentry must hail through opened Door #1");
+    assert_eq!(sen_hailed.alert_state, AlertState::Suspicious);
+
+    // Walk 1 east + 5 north (matching exact playtest path to (28, 40))
+    step_action(&mut s2, &reg, PlayerAction::Move { dx: 1, dy: 0 });
+    for _ in 0..5 {
+        step_action(&mut s2, &reg, PlayerAction::Move { dx: 0, dy: -1 });
+    }
+    let sen_approached = s2.actors.iter().find(|a| a.id == sen_id).unwrap();
+    assert_eq!(
+        sen_approached.alert_state,
+        AlertState::Suspicious,
+        "Sentry must remain in challenge grace while envoy walks straight north from Door #1"
+    );
+    assert!(
+        sen_approached.telegraph.is_none(),
+        "Sentry must not start telegraphing an attack during approach grace"
+    );
+
+    // Parley succeeds cleanly with the Sun-Oath countersign
+    step_action(&mut s2, &reg, PlayerAction::TalkTo { target_id: sen_id });
+    assert_eq!(
+        s2.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("sentry_parley")
+    );
+    step_action(
+        &mut s2,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "sentry_persuade_sun_oath".to_string(),
+        },
+    );
+    assert_eq!(
+        s2.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("sentry_pacified_sun_oath")
+    );
+}
+
+#[test]
+fn sun_oath_dialogue_polish_hails_altar_heal_mayor_and_varek_choices() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+
+    // 1. Distinct per-dialogue hail barks (Sentry vs Warlord Varek)
+    let mut s = GameState::new_dungeon(42, Some("diplomat"), &reg).unwrap();
+    let sen_idx = s.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
+    let _ = s.grid.toggle_linked_door(1, &[]);
+    s.actors[sen_idx].footprint = Footprint::new(31, 37, 2, 2);
+    s.actors[sen_idx].facing = (0, 1);
+    s.actors[0].footprint = Footprint::new(28, 42, 2, 2);
+    s.actors[0].stealth_active = false;
+    s.recompute_fov();
+    let sen_evs = step_action(&mut s, &reg, PlayerAction::Wait);
+    assert!(
+        sen_evs.iter().any(|e| matches!(
+            e,
+            GameEvent::Info { message, .. }
+            if message.contains("Ironcrown Sentry hails you:") && message.contains("Watchpost")
+        )),
+        "Sentry must emit its custom Watchpost hail bark; got {sen_evs:?}"
+    );
+
+    let varek_idx = s.actors.iter().position(|a| a.role == "dungeon_warlord").unwrap();
+    let varek_id = s.actors[varek_idx].id;
+    let varek_fp = s.actors[varek_idx].footprint;
+    s.actors[varek_idx].facing = (0, 1);
+    s.actors[0].footprint = Footprint::new(varek_fp.x, varek_fp.y + 4, 2, 2);
+    s.recompute_fov();
+    let mut varek_evs = Vec::new();
+    for _ in 0..3 {
+        varek_evs.extend(step_action(&mut s, &reg, PlayerAction::Wait));
+    }
+    assert!(
+        varek_evs.iter().any(|e| matches!(
+            e,
+            GameEvent::Info { message, .. }
+            if message.contains("Warlord Varek hails you:") && message.contains("greatclub")
+        )),
+        "Warlord Varek must emit his custom ogre warlord hail bark; got {varek_evs:?}"
+    );
+
+    // 2. Varek hides contradictory 'varek_bluff' and duplicate 'varek_invoke_oath' when holding Sun-Oath charter
+    s.actors[0].apply_patron_effect("sun_oath_blessing", &reg);
+    s.world_flags.insert("corvus_sun_oath_charter".to_string());
+    s.world_flags.insert("learned_boss_secret".to_string());
+    step_action(&mut s, &reg, PlayerAction::TalkTo { target_id: varek_id });
+    let v_choices: Vec<String> = s
+        .visible_choices_for_active_dialogue(&reg)
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    assert!(v_choices.contains(&"varek_invoke_sun_oath_charter".to_string()));
+    assert!(!v_choices.contains(&"varek_bluff".to_string()));
+    assert!(!v_choices.contains(&"varek_invoke_oath".to_string()));
+    step_action(&mut s, &reg, PlayerAction::CloseDialogue);
+
+    // 3. Brother Corvus heal does not dead-end when secrets are still unlearned
+    let mut s_corvus = GameState::new_dungeon(42, Some("diplomat"), &reg).unwrap();
+    s_corvus.actors[0].apply_patron_effect("sun_oath_blessing", &reg);
+    let corvus_idx = s_corvus.actors.iter().position(|a| a.role == "dungeon_hermit").unwrap();
+    let corvus_id = s_corvus.actors[corvus_idx].id;
+    let corvus_fp = s_corvus.actors[corvus_idx].footprint;
+    s_corvus.actors[0].footprint = Footprint::new(corvus_fp.x + 2, corvus_fp.y, 2, 2);
+    s_corvus.recompute_fov();
+    step_action(&mut s_corvus, &reg, PlayerAction::TalkTo { target_id: corvus_id });
+    step_action(
+        &mut s_corvus,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "blessed_heal".to_string(),
+        },
+    );
+    assert_eq!(
+        s_corvus.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("hermit_healed")
+    );
+    let healed_choices: Vec<String> = s_corvus
+        .visible_choices_for_active_dialogue(&reg)
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    assert!(healed_choices.contains(&"healed_ask_sun_oath_countersign".to_string()));
+    assert!(healed_choices.contains(&"healed_ask_sun_oath_charter".to_string()));
+
+    // 4. Sacred Sun-Oath Altar uses altar-flavored Chronicle heal message
+    let mut s_shrine = GameState::new_shrine(42, Some("diplomat"), &reg).unwrap();
+    s_shrine.actors[0].apply_patron_effect("sun_oath_blessing", &reg);
+    let altar = s_shrine
+        .props
+        .iter()
+        .find(|pr| pr.dialogue_id.as_deref() == Some("sun_oath_altar"))
+        .expect("Sun-Oath altar prop")
+        .clone();
+    s_shrine.actors[0].footprint = Footprint::new(altar.x, altar.y + 2, 2, 2);
+    s_shrine.recompute_fov();
+    step_action(&mut s_shrine, &reg, PlayerAction::InteractProp { prop_id: altar.id });
+    let altar_evs = step_action(
+        &mut s_shrine,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "altar_blessed_heal".to_string(),
+        },
+    );
+    assert!(
+        altar_evs.iter().any(|e| matches!(
+            e,
+            GameEvent::Info { message, .. } if message.contains("altar's golden warmth")
+        )),
+        "Altar heal at full HP must use altar-flavored message; got {altar_evs:?}"
+    );
+
+    // 5. Mayor Aldric recognizes both Sun-Oath blessing and settled bridge on intro, and uses dedicated Sun-Oath turn-in
+    let mut s_v = GameState::new_village_with_preset(42, Some("diplomat"), &reg).unwrap();
+    s_v.actors[0].apply_patron_effect("sun_oath_blessing", &reg);
+    s_v.world_flags.insert("bridge_toll_resolved".to_string());
+    let mayor = s_v
+        .actors
+        .iter()
+        .find(|a| a.dialogue_id.as_deref() == Some("village_quest_giver"))
+        .expect("Mayor Aldric")
+        .clone();
+    s_v.actors[0].footprint = Footprint::new(mayor.footprint.x + 2, mayor.footprint.y, 2, 2);
+    s_v.recompute_fov();
+    step_action(&mut s_v, &reg, PlayerAction::TalkTo { target_id: mayor.id });
+    assert_eq!(
+        s_v.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("intro_sun_oath_blessed_bridge_settled")
+    );
+    step_action(
+        &mut s_v,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "accept_standard".to_string(),
+        },
+    );
+    assert_eq!(
+        s_v.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("accepted_bridge_settled")
+    );
+    step_action(&mut s_v, &reg, PlayerAction::CloseDialogue);
+
+    // Simulate bloodless diplomacy resolution and verify dedicated Sun-Oath turn-in outro
+    s_v.world_flags.insert("boss_persuaded".to_string());
+    step_action(&mut s_v, &reg, PlayerAction::TalkTo { target_id: mayor.id });
+    assert_eq!(
+        s_v.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("turn_in_active_diplomacy_sun_oath")
+    );
+    step_action(
+        &mut s_v,
+        &reg,
+        PlayerAction::DialogueReply {
+            choice_id: "turn_in_complete".to_string(),
+        },
+    );
+    assert_eq!(
+        s_v.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("turned_in_sun_oath")
+    );
+}

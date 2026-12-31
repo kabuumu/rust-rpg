@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::items::SkillKind;
+use crate::items::{PatronEffectKind, SkillKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CampaignResolution {
@@ -68,6 +68,9 @@ pub enum DialogueCondition {
         quest_id: String,
         status: QuestStatus,
     },
+    HasItem {
+        item_id: String,
+    },
     HasItemAndQuestNotCompleted {
         quest_id: String,
         item_id: String,
@@ -103,6 +106,18 @@ pub enum DialogueCondition {
     IroncrownResolutionIs {
         resolution: CampaignResolution,
     },
+    IroncrownResolved,
+    HasPatronEffect {
+        effect_id: String,
+    },
+    LacksPatronEffect {
+        effect_id: String,
+    },
+    HasPatronEffectKind {
+        patron_id: String,
+        effect_kind: PatronEffectKind,
+    },
+    BloodlessRecord,
     All {
         conditions: Vec<DialogueCondition>,
     },
@@ -149,6 +164,8 @@ pub enum DialogueEffect {
     UnlockDoor { door_id: u32 },
     SetFlag { flag: String },
     GiveItem { item_id: String },
+    ApplyPatronEffect { effect_id: String },
+    RemovePatronEffect { effect_id: String },
     Multiple { effects: Vec<DialogueEffect> },
 }
 
@@ -195,6 +212,12 @@ pub struct DialogueDef {
     pub speaker_title: String,
     #[serde(default)]
     pub on_open_flag: Option<String>,
+    #[serde(default)]
+    pub hail_bark: Option<String>,
+    #[serde(default)]
+    pub heal_message: Option<String>,
+    #[serde(default)]
+    pub heal_full_message: Option<String>,
     pub nodes: Vec<DialogueNodeDef>,
 }
 
@@ -207,6 +230,8 @@ impl DialogueDef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActiveDialogue {
     pub npc_id: u64,
+    #[serde(default)]
+    pub prop_id: Option<u32>,
     pub dialogue_id: String,
     pub node_id: String,
 }

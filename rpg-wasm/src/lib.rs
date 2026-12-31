@@ -28,6 +28,7 @@ impl WasmApp {
             ZoneId::Frontier => GameState::new_frontier(seed, &registry),
             ZoneId::World => GameState::new_world(seed, &registry),
             ZoneId::Dungeon => GameState::new_dungeon(seed, None, &registry),
+            ZoneId::Shrine => GameState::new_shrine(seed, None, &registry),
         }?;
         Ok(Self {
             registry,
@@ -70,7 +71,7 @@ fn ensure_app<F: FnOnce(&mut WasmApp) -> u64>(f: F) -> u64 {
     APP.with(|cell| {
         let mut opt = cell.borrow_mut();
         if opt.is_none() {
-            match WasmApp::new(42, ZoneId::World) {
+            match WasmApp::new(42, ZoneId::Village) {
                 Ok(app) => *opt = Some(app),
                 Err(err) => {
                     // Fallback buffer leaked only on fatal embedded-data error.
@@ -223,6 +224,7 @@ pub unsafe extern "C" fn wasm_reset(ptr: *const u8, len: usize) -> u64 {
             Some("frontier") => ZoneId::Frontier,
             Some("world") => ZoneId::World,
             Some("dungeon") => ZoneId::Dungeon,
+            Some("shrine") => ZoneId::Shrine,
             _ => app.initial_zone,
         };
         let spec_res = if let Some(spec) = req.character {

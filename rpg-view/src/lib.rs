@@ -18,6 +18,7 @@ use rpg_core::{
     CharacterCreationSpec, ContentRegistry, DeathInfo, DialogueEffect, Disposition, DoorState,
     GameEvent, GameState, InitiativeEntry, PaperdollSlot, PlayerAction, PlaythroughTelemetry,
     QuestObjective, QuestStatus, SiteKind, SkillKind, VictorySummary, ZoneId, ZonePortal,
+    PatronEffectKind,
     VILLAGE_HEALER_BASE_COST,
 };
 use serde::Serialize;
@@ -590,6 +591,18 @@ pub struct OverworldView {
 }
 
 #[derive(Serialize)]
+pub struct PatronEffectView {
+    pub id: String,
+    pub patron_id: String,
+    pub name: String,
+    pub short_badge: String,
+    pub kind: String,
+    pub color_hex: String,
+    pub description: String,
+    pub skill_bonuses: BTreeMap<String, i32>,
+}
+
+#[derive(Serialize)]
 pub struct GameView {
     pub seed: u64,
     pub turn: u64,
@@ -638,6 +651,7 @@ pub struct GameView {
     pub player_skill_ups_toward_level: u32,
     pub player_skill_ups_per_level: u32,
     pub player_skills: Vec<PlayerSkillView>,
+    pub active_patron_effects: Vec<PatronEffectView>,
     pub doors: Vec<DoorState>,
     pub world_flags: Vec<String>,
     pub telemetry: PlaythroughTelemetry,
@@ -1587,6 +1601,13 @@ pub fn build_game_view(
             }
         }
     }
+    let player_has_curse = state.player().is_some_and(|p| {
+        p.active_patron_effects.iter().any(|id| {
+            reg.patron_effects
+                .get(id)
+                .is_some_and(|def| def.kind == PatronEffectKind::Curse)
+        })
+    });
     let props: Vec<_> = state
         .props
         .iter()
@@ -1599,6 +1620,14 @@ pub fn build_game_view(
             }
         })
         .cloned()
+        .map(|mut pr| {
+            if player_has_curse {
+                if let Some(cursed_r) = pr.cursed_light_radius {
+                    pr.light_radius = cursed_r;
+                }
+            }
+            pr
+        })
         .collect();
 
     let shadow_tiles: Vec<bool> = state
@@ -1619,6 +1648,7 @@ pub fn build_game_view(
         ZoneId::Frontier => "Frontier".to_string(),
         ZoneId::World => "World".to_string(),
         ZoneId::Dungeon => "Dungeon".to_string(),
+        ZoneId::Shrine => "Shrine".to_string(),
     };
     let run_origin = match state.run_origin {
         ZoneId::Village => "Village".to_string(),
@@ -1626,6 +1656,7 @@ pub fn build_game_view(
         ZoneId::Frontier => "Frontier".to_string(),
         ZoneId::World => "World".to_string(),
         ZoneId::Dungeon => "Dungeon".to_string(),
+        ZoneId::Shrine => "Shrine".to_string(),
     };
 
     let active_dialogue = state.active_dialogue.as_ref().and_then(|active| {
@@ -2197,7 +2228,7 @@ pub fn build_game_view(
         }
     };
 
-    let overworld = if matches!(state.zone_id, ZoneId::Village | ZoneId::Dungeon)
+    let overworld = if matches!(state.zone_id, ZoneId::Village | ZoneId::Dungeon | ZoneId::Shrine)
         || state.overworld_active
     {
         let ow = &reg.overworld;
@@ -2422,6 +2453,33 @@ pub fn build_game_view(
                             xp,
                             xp_to_next: reg.progression.xp_for_next_skill_level(base_level),
                         }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        active_patron_effects: state
+            .player()
+            .map(|p| {
+                p.active_patron_effects
+                    .iter()
+                    .filter_map(|eid| reg.patron_effects.get(eid))
+                    .map(|def| PatronEffectView {
+                        id: def.id.clone(),
+                        patron_id: def.patron_id.clone(),
+                        name: def.name.clone(),
+                        short_badge: if def.short_badge.is_empty() {
+                            def.name.clone()
+                        } else {
+                            def.short_badge.clone()
+                        },
+                        kind: format!("{:?}", def.kind),
+                        color_hex: def.color_hex.clone(),
+                        description: def.description.clone(),
+                        skill_bonuses: def
+                            .skill_bonuses
+                            .iter()
+                            .map(|(k, v)| (format!("{k:?}"), *v))
+                            .collect(),
                     })
                     .collect()
             })

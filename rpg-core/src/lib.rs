@@ -13,6 +13,7 @@ pub mod items;
 pub mod magic;
 pub mod model_schema;
 pub mod preview;
+pub mod shrine;
 pub mod village_gen;
 pub mod village_invariants;
 pub mod world;
@@ -41,7 +42,8 @@ pub use hash::state_hash;
 pub use items::{
     cha_buy_pct, cha_sell_pct, compute_buy_price, compute_sell_price, AccessoryKind, ArmourClass,
     AttackStyle, CampaignVillageConfig, CharacterPresetDef, ContentRegistry, ContentSources,
-    DungeonConfig, EquipSocket, HitZone, ProgressionConfig, SkillKind, StartingKitDef,
+    DungeonConfig, EquipSocket, HitZone, PatronEffectDef, PatronEffectKind, PatronVowKind,
+    PatronVowRule, ProgressionConfig, ShrineConfig, SkillKind, StartingKitDef,
 };
 pub use magic::{
     compute_backlash, compute_detonation_tiles, compute_shaping_strain, compute_spell_damage,

@@ -1,0 +1,39 @@
+# =============================================================================
+# Data-Driven Patron Covenants, Blessings & Curses
+# =============================================================================
+# Every patron effect defines structured skill modifiers, HUD presentation,
+# mutual-exclusion replacement rules, and optional deterministic vow triggers.
+
+[[effects]]
+id = "sun_oath_blessing"
+patron_id = "sun_oath"
+name = "Oath of the Unstained Sun"
+short_badge = "Sun-Oath"
+kind = "Blessing"
+color_hex = "#e8c468"
+description = "Vow of non-violence (+18 Persuasion). Keepers know your mark. Slaying any mortal shatters this vow."
+replaces_effects = ["sun_oath_curse"]
+
+[effects.skill_bonuses]
+Persuasion = 18
+
+[effects.vow]
+kind = "NoMortalBlood"
+exempt_roles = ["vermin"]
+exempt_factions = ["vermin"]
+exempt_models = ["rat"]
+curse_effect_id = "sun_oath_curse"
+violation_message = "Mortal blood stains your hands! The Oath of the Unstained Sun shatters, branding you with the Brand of the Broken Oath."
+
+[[effects]]
+id = "sun_oath_curse"
+patron_id = "sun_oath"
+name = "Brand of the Broken Oath"
+short_badge = "Oathbreaker"
+kind = "Curse"
+color_hex = "#d4554a"
+description = "Your broken vow lingers as cold ash (-10 Persuasion). Keepers of the order withhold their trust."
+replaces_effects = ["sun_oath_blessing"]
+
+[effects.skill_bonuses]
+Persuasion = -10

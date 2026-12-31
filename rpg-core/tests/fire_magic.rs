@@ -466,6 +466,9 @@ fn test_fire_spread_props_locked_door_and_smoke_los() {
             extinguishable: false,
             extinguished: false,
             hit_count: 0,
+            dialogue_id: None,
+            interact_label: None,
+            cursed_light_radius: None,
         });
     }
 

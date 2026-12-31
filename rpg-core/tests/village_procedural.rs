@@ -365,6 +365,9 @@ fn test_village_invariants_reject_corrupted_states() {
             extinguishable: false,
             extinguished: false,
             hit_count: 0,
+            dialogue_id: None,
+            interact_label: None,
+            cursed_light_radius: None,
         });
         assert!(
             validate_village_invariants(&s, &reg).is_err(),

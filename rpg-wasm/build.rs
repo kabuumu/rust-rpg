@@ -26,6 +26,8 @@ fn main() {
         ("village_gen", "village_gen.toml"),
         ("progression", "progression.toml"),
         ("magic", "magic.toml"),
+        ("blessings", "blessings.toml"),
+        ("shrine", "shrine.toml"),
     ];
 
     let mut out = String::new();

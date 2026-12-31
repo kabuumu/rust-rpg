@@ -514,6 +514,12 @@ pub struct DungeonPropPlacement {
     pub extinguished: bool,
     #[serde(default)]
     pub hit_count: u32,
+    #[serde(default)]
+    pub dialogue_id: Option<String>,
+    #[serde(default)]
+    pub interact_label: Option<String>,
+    #[serde(default)]
+    pub cursed_light_radius: Option<f32>,
 }
 
 impl DungeonPropPlacement {

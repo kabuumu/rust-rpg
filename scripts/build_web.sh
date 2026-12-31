@@ -26,6 +26,10 @@ cp rpg-server/src/quaternius_loader.js "$OUT_DIR/quaternius_loader.js"
 cp rpg-server/src/swordplay_solver.js "$OUT_DIR/swordplay_solver.js"
 cp rpg-server/src/sprite_baker.js "$OUT_DIR/sprite_baker.js"
 
+echo "==> Copying Overworld cartographic map assets..."
+mkdir -p "$OUT_DIR/assets/overworld"
+cp assets/overworld/*.png "$OUT_DIR/assets/overworld/"
+
 echo "==> Generating relative-path index.html with WASM bridge..."
 python3 - "$OUT_DIR/index.html" <<'EOF'
 import sys

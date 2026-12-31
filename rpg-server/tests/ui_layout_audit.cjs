@@ -150,7 +150,19 @@ async function main() {
     await page.keyboard.press("Escape");
     await page.waitForTimeout(150);
 
-    // 5. Ironcrown Keep (dungeon zone)
+    // 5. Sun-Oath Shrine (shrine zone)
+    await page.evaluate(async () => {
+      await fetch("/api/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ seed: 42, zone: "shrine", preset: "traveller" }),
+      });
+    });
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForTimeout(400);
+    results.push(await auditScreen(page, "sun_oath_shrine", opts.outDir));
+
+    // 6. Ironcrown Keep (dungeon zone)
     await page.evaluate(async () => {
       await fetch("/api/reset", {
         method: "POST",

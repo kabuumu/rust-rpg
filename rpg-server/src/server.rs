@@ -384,7 +384,9 @@ fn build_village_static_meshes() -> Vec<StaticMeshPlacement> {
 fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
     let static_meshes = match state.zone_id {
         ZoneId::Village => build_village_static_meshes(),
-        ZoneId::Keep | ZoneId::Frontier | ZoneId::World | ZoneId::Dungeon => Vec::new(),
+        ZoneId::Keep | ZoneId::Frontier | ZoneId::World | ZoneId::Dungeon | ZoneId::Shrine => {
+            Vec::new()
+        }
     };
     build_view_with_meshes(state, reg, static_meshes)
 }
@@ -830,8 +832,12 @@ fn handle_client(
                 None => write_response(&mut stream, 404, "text/plain", b"Not Found"),
             }
         }
-        ("GET", p) if p.starts_with("/assets/quaternius/") => {
-            let rel_raw = &p["/assets/quaternius/".len()..];
+        ("GET", p) if p.starts_with("/assets/quaternius/") || p.starts_with("/assets/overworld/") => {
+            let (subdir, rel_raw) = if let Some(rest) = p.strip_prefix("/assets/quaternius/") {
+                ("quaternius", rest)
+            } else {
+                ("overworld", &p["/assets/overworld/".len()..])
+            };
             let rel = rel_raw.replace("%20", " ");
             if rel.is_empty() || rel.starts_with('/') || rel.contains("..") || rel.contains('\\') {
                 return write_response(&mut stream, 404, "text/plain", b"Not Found");
@@ -844,11 +850,11 @@ fn handle_client(
                 .parent()
                 .unwrap_or_else(|| std::path::Path::new("."))
                 .join("assets")
-                .join("quaternius");
+                .join(subdir);
             let assets_root = if candidate_root.is_dir() {
                 candidate_root
             } else {
-                PathBuf::from("assets/quaternius")
+                PathBuf::from("assets").join(subdir)
             };
             let Ok(canon_root) = std::fs::canonicalize(&assets_root) else {
                 return write_response(&mut stream, 404, "text/plain", b"Not Found");
@@ -872,6 +878,7 @@ fn handle_client(
                 "glb" => "model/gltf-binary",
                 "bin" => "application/octet-stream",
                 "png" => "image/png",
+                "webp" => "image/webp",
                 "jpg" | "jpeg" => "image/jpeg",
                 "json" => "application/json",
                 _ => "application/octet-stream",
@@ -1125,6 +1132,7 @@ fn handle_client(
                 Some("frontier") => ZoneId::Frontier,
                 Some("world") => ZoneId::World,
                 Some("dungeon") => ZoneId::Dungeon,
+                Some("shrine") => ZoneId::Shrine,
                 _ => guard.initial_zone,
             };
             let spec_res = if let Some(spec) = req.character {

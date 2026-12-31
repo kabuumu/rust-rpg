@@ -79,8 +79,9 @@ fn walk_to_and_open_overworld(state: &mut GameState, reg: &ContentRegistry) -> V
 #[test]
 fn test_overworld_click_to_travel_time_progression_zero_encounters_and_determinism() {
     let reg = load_reg();
-    assert_eq!(reg.overworld.locations.len(), 2);
+    assert_eq!(reg.overworld.locations.len(), 3);
     assert!(reg.overworld.find_location("oakhaven").is_some());
+    assert!(reg.overworld.find_location("sun_oath_shrine").is_some());
     assert!(reg.overworld.find_location("ironcrown_keep").is_some());
     let expected_route = reg
         .overworld

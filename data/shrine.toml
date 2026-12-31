@@ -1,0 +1,171 @@
+# =============================================================================
+# Sun-Oath Shrine — Overgrown Woodland Sanctuary
+# =============================================================================
+id = "sun_oath_shrine"
+name = "Sun-Oath Shrine"
+width = 28
+height = 24
+player_spawn = [13, 18]
+return_portal_label = "Bramblewood Footpath (World Map)"
+
+[exit_portal]
+x = 12
+y = 22
+w = 4
+h = 2
+
+[sanctuary_rect]
+x = 8
+y = 5
+w = 12
+h = 11
+
+[altar]
+x = 13
+y = 9
+tile_model_id = "relic_pedestal"
+dialogue_id = "sun_oath_altar"
+interact_label = "Sacred Sun-Oath Altar"
+light_radius = 8.0
+cursed_light_radius = 2.6
+
+# Flanking eternal sun-braziers & ruined sanctuary props
+[[props]]
+x = 10
+y = 8
+tile_model_id = "brazier_iron"
+light_radius = 6.5
+
+[[props]]
+x = 16
+y = 8
+tile_model_id = "brazier_iron"
+light_radius = 6.5
+
+[[props]]
+x = 9
+y = 14
+tile_model_id = "lantern_post"
+light_radius = 5.5
+
+[[props]]
+x = 17
+y = 14
+tile_model_id = "lantern_post"
+light_radius = 5.5
+
+# Weathered sanctuary columns (ring around the central altar)
+[[pillars]]
+x = 9
+y = 6
+
+[[pillars]]
+x = 17
+y = 6
+
+[[pillars]]
+x = 8
+y = 10
+
+[[pillars]]
+x = 18
+y = 10
+
+[[pillars]]
+x = 9
+y = 13
+
+[[pillars]]
+x = 17
+y = 13
+
+# Overgrown rubble & mossy ruin edges
+[[rubble]]
+x = 7
+y = 6
+
+[[rubble]]
+x = 19
+y = 6
+
+[[rubble]]
+x = 7
+y = 13
+
+[[rubble]]
+x = 19
+y = 12
+
+[[rubble]]
+x = 11
+y = 5
+
+[[rubble]]
+x = 15
+y = 5
+
+# Woodland trees framing the quiet clearing
+[[trees]]
+x = 3
+y = 3
+tile_model_id = "village_tree"
+
+[[trees]]
+x = 7
+y = 2
+tile_model_id = "village_pine"
+
+[[trees]]
+x = 13
+y = 2
+tile_model_id = "village_tree"
+
+[[trees]]
+x = 19
+y = 2
+tile_model_id = "village_pine"
+
+[[trees]]
+x = 24
+y = 3
+tile_model_id = "village_tree"
+
+[[trees]]
+x = 2
+y = 9
+tile_model_id = "village_pine"
+
+[[trees]]
+x = 4
+y = 15
+tile_model_id = "village_tree"
+
+[[trees]]
+x = 3
+y = 20
+tile_model_id = "village_pine"
+
+[[trees]]
+x = 24
+y = 9
+tile_model_id = "village_tree"
+
+[[trees]]
+x = 23
+y = 15
+tile_model_id = "village_pine"
+
+[[trees]]
+x = 24
+y = 20
+tile_model_id = "village_tree"
+
+[[trees]]
+x = 7
+y = 20
+tile_model_id = "village_tree"
+
+[[trees]]
+x = 19
+y = 20
+tile_model_id = "village_pine"

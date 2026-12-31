@@ -381,6 +381,9 @@ fn try_generate_village_candidate(
             extinguishable: false,
             extinguished: false,
             hit_count: 0,
+            dialogue_id: None,
+            interact_label: None,
+            cursed_light_radius: None,
         });
     };
 

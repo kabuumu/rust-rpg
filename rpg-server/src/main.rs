@@ -27,7 +27,7 @@ fn main() {
     let mut seed: u64 = 42;
     let mut port: u16 = 8765;
     let mut data_arg: Option<String> = None;
-    let mut zone_arg: String = "world".to_string();
+    let mut zone_arg: String = "village".to_string();
     let mut archetype_arg: Option<String> = None;
     let mut export_web_dir: Option<PathBuf> = None;
 

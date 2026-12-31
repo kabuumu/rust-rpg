@@ -1743,6 +1743,129 @@ pub struct DungeonConfig {
     pub prop_spawns: Vec<DungeonPropSpawnDef>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PatronEffectKind {
+    Blessing,
+    Curse,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PatronVowKind {
+    NoMortalBlood,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatronVowRule {
+    pub kind: PatronVowKind,
+    #[serde(default)]
+    pub exempt_roles: Vec<String>,
+    #[serde(default)]
+    pub exempt_factions: Vec<String>,
+    #[serde(default)]
+    pub exempt_models: Vec<String>,
+    pub curse_effect_id: String,
+    #[serde(default)]
+    pub violation_message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatronEffectDef {
+    pub id: String,
+    pub patron_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub short_badge: String,
+    pub kind: PatronEffectKind,
+    #[serde(default)]
+    pub color_hex: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub skill_bonuses: BTreeMap<SkillKind, i32>,
+    #[serde(default)]
+    pub replaces_effects: Vec<String>,
+    #[serde(default)]
+    pub vow: Option<PatronVowRule>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PatronEffectsFile {
+    #[serde(default)]
+    effects: Vec<PatronEffectDef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShrineExitPortalDef {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShrineRectDef {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShrineAltarDef {
+    pub x: i32,
+    pub y: i32,
+    pub tile_model_id: String,
+    pub dialogue_id: String,
+    pub interact_label: String,
+    #[serde(default)]
+    pub light_radius: f32,
+    #[serde(default)]
+    pub cursed_light_radius: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShrinePropDef {
+    pub x: i32,
+    pub y: i32,
+    pub tile_model_id: String,
+    #[serde(default)]
+    pub light_radius: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShrineTileDef {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShrineTreeDef {
+    pub x: i32,
+    pub y: i32,
+    pub tile_model_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShrineConfig {
+    pub id: String,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub player_spawn: [i32; 2],
+    pub return_portal_label: String,
+    pub exit_portal: ShrineExitPortalDef,
+    pub sanctuary_rect: ShrineRectDef,
+    pub altar: ShrineAltarDef,
+    #[serde(default)]
+    pub props: Vec<ShrinePropDef>,
+    #[serde(default)]
+    pub pillars: Vec<ShrineTileDef>,
+    #[serde(default)]
+    pub rubble: Vec<ShrineTileDef>,
+    #[serde(default)]
+    pub trees: Vec<ShrineTreeDef>,
+}
+
 /// Central immutable data registry loaded exclusively from `data/*.toml` and `data/models/*.json`.
 #[derive(Debug, Clone)]
 pub struct ContentRegistry {
@@ -1756,12 +1879,14 @@ pub struct ContentRegistry {
     pub creatures: BTreeMap<String, CreatureDef>,
     pub quests: BTreeMap<String, QuestDef>,
     pub dialogues: BTreeMap<String, DialogueDef>,
+    pub patron_effects: BTreeMap<String, PatronEffectDef>,
     pub model_anatomies: BTreeMap<String, (Vec<HitZone>, Vec<EquipSocket>)>,
     pub tile_theme: TileThemeDef,
     pub combat: CombatRules,
     pub worldgen: WorldgenConfig,
     pub overworld: OverworldConfig,
     pub dungeon: DungeonConfig,
+    pub shrine: ShrineConfig,
     pub village_gen: CampaignVillageConfig,
     pub progression: ProgressionConfig,
     pub magic: MagicConfig,
@@ -1786,6 +1911,8 @@ pub struct ContentSources<'a> {
     pub village_gen: &'a str,
     pub progression: &'a str,
     pub magic: &'a str,
+    pub blessings: &'a str,
+    pub shrine: &'a str,
     pub models: &'a [(&'a str, &'a str)],
 }
 
@@ -1827,6 +1954,10 @@ impl ContentRegistry {
             .map_err(|e| format!("Failed reading progression.toml: {e}"))?;
         let magic_txt = fs::read_to_string(dir.join("magic.toml"))
             .map_err(|e| format!("Failed reading magic.toml: {e}"))?;
+        let blessings_txt = fs::read_to_string(dir.join("blessings.toml"))
+            .map_err(|e| format!("Failed reading blessings.toml: {e}"))?;
+        let shrine_txt = fs::read_to_string(dir.join("shrine.toml"))
+            .map_err(|e| format!("Failed reading shrine.toml: {e}"))?;
 
         let models_dir = dir.join("models");
         let entries = fs::read_dir(&models_dir)
@@ -1871,6 +2002,8 @@ impl ContentRegistry {
             village_gen: &village_gen_txt,
             progression: &progression_txt,
             magic: &magic_txt,
+            blessings: &blessings_txt,
+            shrine: &shrine_txt,
             models: &model_refs,
         })
     }
@@ -1912,6 +2045,10 @@ impl ContentRegistry {
             .map_err(|e| format!("Invalid progression.toml: {e}"))?;
         let magic: MagicConfig =
             toml::from_str(src.magic).map_err(|e| format!("Invalid magic.toml: {e}"))?;
+        let blessings_file: PatronEffectsFile =
+            toml::from_str(src.blessings).map_err(|e| format!("Invalid blessings.toml: {e}"))?;
+        let shrine: ShrineConfig =
+            toml::from_str(src.shrine).map_err(|e| format!("Invalid shrine.toml: {e}"))?;
 
         let mut model_anatomies = BTreeMap::new();
         for &(label, text) in src.models {
@@ -1974,6 +2111,10 @@ impl ContentRegistry {
         for d in dialogues_file.dialogues {
             insert_unique(&mut dialogues, d.id.clone(), d, "dialogue")?;
         }
+        let mut patron_effects = BTreeMap::new();
+        for eff in blessings_file.effects {
+            insert_unique(&mut patron_effects, eff.id.clone(), eff, "patron_effect")?;
+        }
 
         let reg = Self {
             materials,
@@ -1986,12 +2127,14 @@ impl ContentRegistry {
             creatures,
             quests,
             dialogues,
+            patron_effects,
             model_anatomies,
             tile_theme,
             combat,
             worldgen,
             overworld,
             dungeon,
+            shrine,
             village_gen,
             progression,
             magic,
@@ -2062,6 +2205,30 @@ impl ContentRegistry {
                     route.from, route.to
                 ));
             }
+        }
+        for eff in self.patron_effects.values() {
+            for rep in &eff.replaces_effects {
+                if !self.patron_effects.contains_key(rep) {
+                    return Err(format!(
+                        "blessings.toml: effect '{}' replaces unknown effect '{}'",
+                        eff.id, rep
+                    ));
+                }
+            }
+            if let Some(vow) = &eff.vow {
+                if !self.patron_effects.contains_key(&vow.curse_effect_id) {
+                    return Err(format!(
+                        "blessings.toml: effect '{}' vow references unknown curse_effect_id '{}'",
+                        eff.id, vow.curse_effect_id
+                    ));
+                }
+            }
+        }
+        if !self.dialogues.contains_key(&self.shrine.altar.dialogue_id) {
+            return Err(format!(
+                "shrine.toml: altar references unknown dialogue_id '{}'",
+                self.shrine.altar.dialogue_id
+            ));
         }
         for a in self.armour.values() {
             if !self.materials.contains_key(&a.default_material) {
@@ -2685,6 +2852,14 @@ impl ContentRegistry {
                     ));
                 }
             }
+            DialogueCondition::HasItem { item_id } => {
+                if !self.has_item_def(item_id) {
+                    return Err(format!(
+                        "Dialogue '{}' condition references unknown item '{}'",
+                        dialogue_id, item_id
+                    ));
+                }
+            }
             DialogueCondition::HasItemAndQuestNotCompleted { quest_id, item_id } => {
                 if !self.quests.contains_key(quest_id) {
                     return Err(format!(
@@ -2716,11 +2891,23 @@ impl ContentRegistry {
                     self.validate_dialogue_condition(dialogue_id, sub)?;
                 }
             }
+            DialogueCondition::HasPatronEffect { effect_id }
+            | DialogueCondition::LacksPatronEffect { effect_id } => {
+                if !self.patron_effects.contains_key(effect_id) {
+                    return Err(format!(
+                        "Dialogue '{}' references unknown patron effect '{}'",
+                        dialogue_id, effect_id
+                    ));
+                }
+            }
             DialogueCondition::FlagSet { .. }
             | DialogueCondition::FlagNotSet { .. }
             | DialogueCondition::SkillAtLeast { .. }
             | DialogueCondition::SpeakerPacified
-            | DialogueCondition::IroncrownResolutionIs { .. } => {}
+            | DialogueCondition::IroncrownResolutionIs { .. }
+            | DialogueCondition::IroncrownResolved
+            | DialogueCondition::HasPatronEffectKind { .. }
+            | DialogueCondition::BloodlessRecord => {}
         }
         Ok(())
     }
@@ -2791,6 +2978,15 @@ impl ContentRegistry {
                 }
                 for sub in on_paid {
                     self.validate_dialogue_effect(dialogue_id, choice_id, sub)?;
+                }
+            }
+            DialogueEffect::ApplyPatronEffect { effect_id }
+            | DialogueEffect::RemovePatronEffect { effect_id } => {
+                if !self.patron_effects.contains_key(effect_id) {
+                    return Err(format!(
+                        "Dialogue '{}' choice '{}' references unknown patron effect '{}'",
+                        dialogue_id, choice_id, effect_id
+                    ));
                 }
             }
             DialogueEffect::HealPlayer

@@ -158,7 +158,7 @@ base_value = 46
 [[accessories]]
 id = "oath_reliquary"
 name = "Sun-Oath Reliquary"
-description = "Silvered focus etched with archaic contract sigils; steadies the bearer and glows softly."
+description = "Silvered Sun-Oath Order focus etched with archaic vow-sigils; crafted for keepers of Sun-Oath Abbey and still warm with steady light."
 slot_kind = "Focus"
 material_id = "silver"
 silhouette = "focus"
@@ -192,7 +192,7 @@ base_value = 38
 [[accessories]]
 id = "oakhaven_sun_relic"
 name = "Oakhaven Sun-Relic"
-description = "Gilded sun-chalice reliquary stolen from Oakhaven Square; radiates warm sanctuary light."
+description = "Gilded sun-chalice reliquary of the Sun-Oath Order, gifted to Oakhaven Square before the Abbey fell; radiates warm sanctuary light."
 slot_kind = "Focus"
 material_id = "silver"
 silhouette = "sun_relic"
@@ -209,7 +209,7 @@ magic_hook = { power_source = "Divine", contract_tag = "oakhaven_sun", resonance
 [[accessories]]
 id = "ironcrown_seal"
 name = "Ironcrown Seal"
-description = "Ancient sovereign sigil locked within the deepest vault of Ironcrown."
+description = "Sovereign Charter Seal of old Sun-Oath Abbey, locked in Ironcrown's deepest vault and co-opted by Warlord Varek to enforce his valley levies."
 slot_kind = "Focus"
 material_id = "silver"
 silhouette = "sun_relic"

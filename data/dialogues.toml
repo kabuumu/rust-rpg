@@ -193,11 +193,105 @@ label = "I am ready. Watch the gate."
 
 [[dialogues.nodes]]
 id = "warden_path"
-text = "Straight north through the Guardroom, then through the Barracks to the northernmost vault. Watch the iron grates to the west - rats squeeze right through them."
+text = "Straight north through the Guardroom, then through the Barracks to the northernmost vault. Watch the iron grates to the west—rats squeeze right through them."
 
 [[dialogues.nodes.choices]]
 id = "warden_path_bye"
 label = "Got it. Heading in."
+
+[[dialogues]]
+id = "sun_oath_altar"
+speaker_title = "Voice of the Sun-Oath - Eternal Brazier"
+heal_message = "Altar radiance restores you"
+heal_full_message = "The altar's golden warmth steadies you — already at full health."
+
+[[dialogues.nodes]]
+id = "altar_victory_kept"
+text = "The Eternal Brazier blazes pure gold. 'You freed Sun-Oath Abbey without spilling mortal blood. Your vow stands unbroken; bear the Oath of the Unstained Sun with our lasting favor.'"
+entry_condition = { kind = "All", conditions = [{ kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "IroncrownResolved" }, { kind = "BloodlessRecord" }] }
+
+[[dialogues.nodes.choices]]
+id = "altar_victory_heal"
+label = "Rest a moment in the golden warmth of the altar."
+next_node = "altar_healed"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "altar_victory_bye"
+label = "Bow in gratitude and depart."
+
+[[dialogues.nodes]]
+id = "altar_cursed"
+text = "The golden flame gutters to cold ash. 'Mortal blood stains your hands. The Oath of the Unstained Sun is shattered, and the Brand of the Broken Oath rests upon you. This altar rejects your prayer.'"
+entry_condition = { kind = "HasPatronEffect", effect_id = "sun_oath_curse" }
+
+[[dialogues.nodes.choices]]
+id = "altar_cursed_bye"
+label = "Turn away from the dimmed flame."
+
+[[dialogues.nodes]]
+id = "altar_blessed"
+text = "The Brazier burns serene. 'Walk in concord, sworn envoy. End Varek's grip on Sun-Oath Abbey without mortal blood. Brother Corvus inside will recognize the Sun-Oath's mark upon you.'"
+entry_condition = { kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }
+
+[[dialogues.nodes.choices]]
+id = "altar_blessed_heal"
+label = "Kneel to mend your wounds in the altar's warmth."
+next_node = "altar_healed"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "altar_blessed_bye"
+label = "I will uphold the vow."
+
+[[dialogues.nodes]]
+id = "altar_initial"
+text = "Golden fire curls in the stone brazier. 'An iron shadow lies over Sun-Oath Abbey. Swear to end Varek's occupation without mortal blood, and receive the Sun-Oath Blessing to guide your words.'"
+
+[[dialogues.nodes.choices]]
+id = "swear_sun_oath"
+label = "Swear the Sun-Oath: I will end Varek's occupation without spilling mortal blood. (+18 Persuasion)"
+next_node = "altar_sworn"
+effect = { kind = "ApplyPatronEffect", effect_id = "sun_oath_blessing" }
+
+[[dialogues.nodes.choices]]
+id = "ask_oath_terms"
+label = "Ask what binds the vow and what breaks it."
+next_node = "altar_terms"
+
+[[dialogues.nodes.choices]]
+id = "altar_step_back"
+label = "Step back from the altar in silence."
+
+[[dialogues.nodes]]
+id = "altar_terms"
+text = "'The vow shields every living mortal—guards, bandits, villagers, and Varek himself. Mindless cellar vermin are exempt. Slay a mortal by blade, arrow, flame, or force, and the Blessing shatters into a Curse.'"
+
+[[dialogues.nodes.choices]]
+id = "terms_swear"
+label = "I accept the covenant. Bestow the Oath of the Unstained Sun. (+18 Persuasion)"
+next_node = "altar_sworn"
+effect = { kind = "ApplyPatronEffect", effect_id = "sun_oath_blessing" }
+
+[[dialogues.nodes.choices]]
+id = "terms_decline"
+label = "I am not ready to swear such a vow."
+
+[[dialogues.nodes]]
+id = "altar_sworn"
+text = "Warm sunlight settles upon your brow. 'So it is witnessed. Your words now carry the Sun-Oath's concord. Seek Brother Corvus within Sun-Oath Abbey—he will know the mark you bear.'"
+
+[[dialogues.nodes.choices]]
+id = "altar_sworn_bye"
+label = "I will keep my hands clean. Farewell."
+
+[[dialogues.nodes]]
+id = "altar_healed"
+text = "A gentle radiance knits your bruises and steadies your breath. Go in peace."
+
+[[dialogues.nodes.choices]]
+id = "altar_healed_bye"
+label = "Rise and depart."
 
 # =============================================================================
 # Sunken Vault of Ironcrown — Reactive Archetype & Parley Dialogues
@@ -206,6 +300,166 @@ label = "Got it. Heading in."
 [[dialogues]]
 id = "dungeon_hermit"
 speaker_title = "Brother Corvus - Keeper of Sun-Oath Abbey"
+
+[[dialogues.nodes]]
+id = "hermit_resolved_sun_oath"
+text = "You did it... Varek yielded and no mortal blood stained these stones. Soon I will climb the belfry, ring the dawn-bell again, and send word to Sister Maren in Oakhaven that Sun-Oath Abbey endures."
+entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolved" }, { kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "BloodlessRecord" }] }
+
+[[dialogues.nodes.choices]]
+id = "resolved_sun_oath_reliquary"
+label = "[Sun-Oath Reliquary] Show Brother Corvus the silvered Sun-Oath Reliquary."
+next_node = "hermit_reliquary_note"
+condition = { kind = "All", conditions = [{ kind = "HasItem", item_id = "oath_reliquary" }, { kind = "FlagNotSet", flag = "corvus_seen_reliquary" }] }
+effect = { kind = "SetFlag", flag = "corvus_seen_reliquary" }
+
+[[dialogues.nodes.choices]]
+id = "resolved_sun_oath_heal"
+label = "Tend my wounds before I return to Oakhaven."
+next_node = "hermit_healed"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "resolved_sun_oath_bye"
+label = "May the dawn-bell ring again, Brother Corvus."
+
+[[dialogues.nodes]]
+id = "hermit_resolved_diplomacy"
+text = "Warlord Varek honored the Iron Oath and unbarred the Sovereign Vault... You spared these old stones another slaughter. Sun-Oath Abbey owes you its gratitude."
+entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolved" }, { kind = "IroncrownResolutionIs", resolution = "Diplomacy" }] }
+
+[[dialogues.nodes.choices]]
+id = "resolved_dip_reliquary"
+label = "[Sun-Oath Reliquary] Show Brother Corvus the silvered Sun-Oath Reliquary."
+next_node = "hermit_reliquary_note"
+condition = { kind = "All", conditions = [{ kind = "HasItem", item_id = "oath_reliquary" }, { kind = "FlagNotSet", flag = "corvus_seen_reliquary" }] }
+effect = { kind = "SetFlag", flag = "corvus_seen_reliquary" }
+
+[[dialogues.nodes.choices]]
+id = "resolved_dip_heal"
+label = "Tend my wounds before I depart."
+next_node = "hermit_healed"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "resolved_dip_bye"
+label = "Keep the peace, Brother."
+
+[[dialogues.nodes]]
+id = "hermit_resolved_stealth"
+text = "You lifted the Abbey's Sovereign Charter Seal right under Varek's nose! Without it his bridge levies will crumble—though I'll keep my head low when the ogre checks his vault."
+entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolved" }, { kind = "IroncrownResolutionIs", resolution = "Stealth" }] }
+
+[[dialogues.nodes.choices]]
+id = "resolved_stealth_reliquary"
+label = "[Sun-Oath Reliquary] Show Brother Corvus the silvered Sun-Oath Reliquary."
+next_node = "hermit_reliquary_note"
+condition = { kind = "All", conditions = [{ kind = "HasItem", item_id = "oath_reliquary" }, { kind = "FlagNotSet", flag = "corvus_seen_reliquary" }] }
+effect = { kind = "SetFlag", flag = "corvus_seen_reliquary" }
+
+[[dialogues.nodes.choices]]
+id = "resolved_stealth_heal"
+label = "Tend my wounds before I slip back out."
+next_node = "hermit_healed"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "resolved_stealth_bye"
+label = "Stay safe, Brother Corvus."
+
+[[dialogues.nodes]]
+id = "hermit_resolved_combat"
+text = "So Warlord Varek lies dead... My abbey is free of his iron leash at last, though my heart aches that these flagstones drank blood once more. Go with care, sellsword."
+entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolved" }, { kind = "IroncrownResolutionIs", resolution = "Combat" }] }
+
+[[dialogues.nodes.choices]]
+id = "resolved_combat_reliquary"
+label = "[Sun-Oath Reliquary] Show Brother Corvus the silvered Sun-Oath Reliquary."
+next_node = "hermit_reliquary_note"
+condition = { kind = "All", conditions = [{ kind = "HasItem", item_id = "oath_reliquary" }, { kind = "FlagNotSet", flag = "corvus_seen_reliquary" }] }
+effect = { kind = "SetFlag", flag = "corvus_seen_reliquary" }
+
+[[dialogues.nodes.choices]]
+id = "resolved_combat_heal"
+label = "Tend my wounds before I head back down the ridge."
+next_node = "hermit_healed"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "resolved_combat_bye"
+label = "Rest easy, Brother."
+
+[[dialogues.nodes]]
+id = "hermit_oathbreaker"
+text = "Stay back... You swore the Sun-Oath and broke it in mortal blood. The Brand of the Broken Oath burns on you like cold ash. I will tend your wounds, but the abbey's sacred secrets are closed to you."
+entry_condition = { kind = "HasPatronEffect", effect_id = "sun_oath_curse" }
+
+[[dialogues.nodes.choices]]
+id = "oathbreaker_ask_watchword"
+label = "Share the watchword for the Ironcrown sentries."
+next_node = "hermit_watchword"
+condition = { kind = "FlagNotSet", flag = "learned_watchword" }
+effect = { kind = "SetFlag", flag = "learned_watchword" }
+
+[[dialogues.nodes.choices]]
+id = "oathbreaker_ask_boss_secret"
+label = "Tell me about Warlord Varek's oath."
+next_node = "hermit_secret"
+condition = { kind = "FlagNotSet", flag = "learned_boss_secret" }
+effect = { kind = "SetFlag", flag = "learned_boss_secret" }
+
+[[dialogues.nodes.choices]]
+id = "oathbreaker_heal"
+label = "Tend my wounds before I go on."
+next_node = "hermit_healed"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "oathbreaker_bye"
+label = "I understand, Brother."
+
+[[dialogues.nodes]]
+id = "hermit_blessed_intro"
+text = "Wait—that golden light upon your brow! You took the Unstained Vow at the Sun-Oath Shrine! Praise the dawn. For a sworn envoy of peace, I will share the abbey's true secrets to end Varek bloodlessly."
+entry_condition = { kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }
+
+[[dialogues.nodes.choices]]
+id = "ask_sun_oath_countersign"
+label = "[Sun-Oath Blessed] How can I talk down Varek's guards without bloodshed?"
+next_node = "hermit_sun_oath_countersign"
+condition = { kind = "All", conditions = [{ kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagNotSet", flag = "corvus_sun_oath_countersign" }] }
+effect = { kind = "SetFlag", flag = "corvus_sun_oath_countersign" }
+
+[[dialogues.nodes.choices]]
+id = "ask_sun_oath_charter"
+label = "[Sun-Oath Blessed] What secret of the Abbey can bind Warlord Varek to yield?"
+next_node = "hermit_sun_oath_charter"
+condition = { kind = "All", conditions = [{ kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagNotSet", flag = "corvus_sun_oath_charter" }] }
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "corvus_sun_oath_charter" }, { kind = "SetFlag", flag = "learned_boss_secret" }] }
+
+[[dialogues.nodes.choices]]
+id = "blessed_ask_watchword"
+label = "Share the watchword for the Ironcrown sentries."
+next_node = "hermit_watchword"
+condition = { kind = "FlagNotSet", flag = "learned_watchword" }
+effect = { kind = "SetFlag", flag = "learned_watchword" }
+
+[[dialogues.nodes.choices]]
+id = "blessed_ask_reliquary"
+label = "[Sun-Oath Reliquary] Show Brother Corvus the silvered Sun-Oath Reliquary."
+next_node = "hermit_reliquary_note"
+condition = { kind = "All", conditions = [{ kind = "HasItem", item_id = "oath_reliquary" }, { kind = "FlagNotSet", flag = "corvus_seen_reliquary" }] }
+effect = { kind = "SetFlag", flag = "corvus_seen_reliquary" }
+
+[[dialogues.nodes.choices]]
+id = "blessed_heal"
+label = "Tend my wounds before I go on."
+next_node = "hermit_healed"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "blessed_bye"
+label = "Walk in light, Brother Corvus."
 
 [[dialogues.nodes]]
 id = "hermit_intro_learned"
@@ -246,6 +500,13 @@ label = "Tell me about Warlord Varek's oath."
 next_node = "hermit_secret"
 condition = { kind = "FlagNotSet", flag = "learned_boss_secret" }
 effect = { kind = "SetFlag", flag = "learned_boss_secret" }
+
+[[dialogues.nodes.choices]]
+id = "intro_ask_reliquary"
+label = "[Sun-Oath Reliquary] Show Brother Corvus the silvered Sun-Oath Reliquary."
+next_node = "hermit_reliquary_note"
+condition = { kind = "All", conditions = [{ kind = "HasItem", item_id = "oath_reliquary" }, { kind = "FlagNotSet", flag = "corvus_seen_reliquary" }] }
+effect = { kind = "SetFlag", flag = "corvus_seen_reliquary" }
 
 [[dialogues.nodes.choices]]
 id = "hermit_heal"
@@ -300,16 +561,108 @@ id = "secret_bye"
 label = "Wise counsel. Farewell."
 
 [[dialogues.nodes]]
+id = "hermit_reliquary_note"
+text = "By the dawn-bell—an Abbot's Reliquary of the Sun-Oath Order! Varek tore ours from the sanctum during the sack. Seeing that silver warm again gives me hope. Keep it close in dark stone."
+
+[[dialogues.nodes.choices]]
+id = "reliquary_heal"
+label = "Tend my wounds before I go on."
+next_node = "hermit_healed"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "reliquary_bye"
+label = "I will guard it well, Brother."
+
+[[dialogues.nodes]]
 id = "hermit_healed"
 text = "Warm tea and clean linen. Walk softly under the vault stones."
+
+[[dialogues.nodes.choices]]
+id = "healed_ask_sun_oath_countersign"
+label = "[Sun-Oath Blessed] How can I talk down Varek's guards without bloodshed?"
+next_node = "hermit_sun_oath_countersign"
+condition = { kind = "All", conditions = [{ kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagNotSet", flag = "corvus_sun_oath_countersign" }] }
+effect = { kind = "SetFlag", flag = "corvus_sun_oath_countersign" }
+
+[[dialogues.nodes.choices]]
+id = "healed_ask_sun_oath_charter"
+label = "[Sun-Oath Blessed] What secret of the Abbey can bind Warlord Varek to yield?"
+next_node = "hermit_sun_oath_charter"
+condition = { kind = "All", conditions = [{ kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagNotSet", flag = "corvus_sun_oath_charter" }] }
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "corvus_sun_oath_charter" }, { kind = "SetFlag", flag = "learned_boss_secret" }] }
+
+[[dialogues.nodes.choices]]
+id = "healed_ask_watchword"
+label = "Share the watchword for the Ironcrown sentries."
+next_node = "hermit_watchword"
+condition = { kind = "All", conditions = [{ kind = "LacksPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagNotSet", flag = "learned_watchword" }] }
+effect = { kind = "SetFlag", flag = "learned_watchword" }
+
+[[dialogues.nodes.choices]]
+id = "healed_ask_boss_secret"
+label = "Tell me about Warlord Varek's oath."
+next_node = "hermit_secret"
+condition = { kind = "All", conditions = [{ kind = "LacksPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagNotSet", flag = "learned_boss_secret" }] }
+effect = { kind = "SetFlag", flag = "learned_boss_secret" }
+
+[[dialogues.nodes.choices]]
+id = "healed_ask_reliquary"
+label = "[Sun-Oath Reliquary] Show Brother Corvus the silvered Sun-Oath Reliquary."
+next_node = "hermit_reliquary_note"
+condition = { kind = "All", conditions = [{ kind = "HasItem", item_id = "oath_reliquary" }, { kind = "FlagNotSet", flag = "corvus_seen_reliquary" }] }
+effect = { kind = "SetFlag", flag = "corvus_seen_reliquary" }
 
 [[dialogues.nodes.choices]]
 id = "hermit_healed_bye"
 label = "Grateful, Brother."
 
+[[dialogues.nodes]]
+id = "hermit_sun_oath_countersign"
+text = "Varek's guards fear these stones. Speak the bell-keeper's relief sign, 'Dawn-Bell Unbroken,' while bearing the Sun-Oath mark—the watch, Hark, and the Captain will stand down peacefully."
+
+[[dialogues.nodes.choices]]
+id = "countersign_ask_charter"
+label = "[Sun-Oath Blessed] And what of Warlord Varek—is there a way to make him yield?"
+next_node = "hermit_sun_oath_charter"
+condition = { kind = "All", conditions = [{ kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagNotSet", flag = "corvus_sun_oath_charter" }] }
+effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "corvus_sun_oath_charter" }, { kind = "SetFlag", flag = "learned_boss_secret" }] }
+
+[[dialogues.nodes.choices]]
+id = "countersign_heal"
+label = "Tend my wounds before I go on."
+next_node = "hermit_healed"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "countersign_bye"
+label = "I will use it wisely, Brother."
+
+[[dialogues.nodes]]
+id = "hermit_sun_oath_charter"
+text = "Varek swore his Iron Oath before the Abbey's Sun-Witness stone. By the hidden Sanctum Clause, a bloodless envoy bearing the Sun-Oath's Blessing holds formal authority to claim the Ironcrown Seal—the Abbey's old charter—from him."
+
+[[dialogues.nodes.choices]]
+id = "charter_ask_countersign"
+label = "[Sun-Oath Blessed] And how can I get past Varek's guards without bloodshed?"
+next_node = "hermit_sun_oath_countersign"
+condition = { kind = "All", conditions = [{ kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagNotSet", flag = "corvus_sun_oath_countersign" }] }
+effect = { kind = "SetFlag", flag = "corvus_sun_oath_countersign" }
+
+[[dialogues.nodes.choices]]
+id = "charter_heal"
+label = "Tend my wounds before I go on."
+next_node = "hermit_healed"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "charter_bye"
+label = "Your abbey will be freed in peace, Brother."
+
 [[dialogues]]
 id = "outer_gatehouse_parley"
 speaker_title = "Gatehouse Warden"
+hail_bark = "Halt at the gate! State your business before the watch moves!"
 
 [[dialogues.nodes]]
 id = "gate_again"
@@ -325,6 +678,22 @@ id = "gate_parley"
 text = "Halt, traveler! Ironcrown Keep is sealed under Warlord Varek's decree. State your business before I summon the watch."
 
 [[dialogues.nodes.choices]]
+id = "gate_persuade_sun_oath"
+label = "[Sun-Oath] 'Dawn-Bell Unbroken.' I bear the Sun-Oath's mark and come in peace—unbar the Outer Gate."
+next_node = "gate_pacified_sun_oath"
+condition = { kind = "All", conditions = [{ kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagSet", flag = "corvus_sun_oath_countersign" }] }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 14 }, { kind = "SetFlag", flag = "bailey_pacified" }, { kind = "SetFlag", flag = "outer_gate_unbarred" }] }
+skill_check = { skill = "Persuasion", dc = 40, leverage_flag = "corvus_sun_oath_countersign", leverage_reduction = 32, fail_node = "gate_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
+id = "gate_persuade_blessing"
+label = "[Sun-Oath] Raise the Unstained Sun mark: unbar the Outer Gate for a sworn envoy of peace."
+next_node = "gate_pacified_sun_oath"
+condition = { kind = "All", conditions = [{ kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagNotSet", flag = "corvus_sun_oath_countersign" }] }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 14 }, { kind = "SetFlag", flag = "bailey_pacified" }, { kind = "SetFlag", flag = "outer_gate_unbarred" }] }
+skill_check = { skill = "Persuasion", dc = 30, fail_node = "gate_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
 id = "gate_persuade_transit"
 label = "Present Mayor Aldric's Oakhaven Letter of Transit and request peaceful passage."
 next_node = "gate_pacified"
@@ -334,7 +703,7 @@ skill_check = { skill = "Persuasion", dc = 40, leverage_flag = "oakhaven_transit
 
 [[dialogues.nodes.choices]]
 id = "gate_persuade_watchword"
-label = "'Ashen Crown.' Unbar the outer gate - I come as an envoy."
+label = "'Ashen Crown.' Unbar the outer gate—I come as an envoy."
 next_node = "gate_pacified"
 condition = { kind = "FlagSet", flag = "learned_watchword" }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 14 }, { kind = "SetFlag", flag = "bailey_pacified" }, { kind = "SetFlag", flag = "outer_gate_unbarred" }] }
@@ -344,6 +713,7 @@ skill_check = { skill = "Persuasion", dc = 40, leverage_flag = "learned_watchwor
 id = "gate_persuade"
 label = "I bear no malice toward the watch. Unbar the outer gate and let me speak with your captain."
 next_node = "gate_pacified"
+condition = { kind = "LacksPatronEffect", effect_id = "sun_oath_blessing" }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 14 }, { kind = "SetFlag", flag = "bailey_pacified" }, { kind = "SetFlag", flag = "outer_gate_unbarred" }] }
 skill_check = { skill = "Persuasion", dc = 40, fail_node = "gate_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
 
@@ -352,8 +722,16 @@ id = "gate_step_back"
 label = "Step back."
 
 [[dialogues.nodes]]
+id = "gate_pacified_sun_oath"
+text = "By the dawn-bell... that golden mark is no trick. Varek's men want no quarrel with the Abbey's vows. I've lifted the bar on the Outer Gate—step into the vestibule, envoy."
+
+[[dialogues.nodes.choices]]
+id = "gate_pacified_sun_oath_bye"
+label = "Much obliged, Warden."
+
+[[dialogues.nodes]]
 id = "gate_pacified"
-text = "You speak fair and keep your steel sheathed. I've lifted the bar on the Outer Gate — step into the vestibule."
+text = "You speak fair and keep your steel sheathed. I've lifted the bar on the Outer Gate—step into the vestibule."
 
 [[dialogues.nodes.choices]]
 id = "gate_pacified_bye"
@@ -370,10 +748,11 @@ label = "So be it."
 [[dialogues]]
 id = "vault_sentry_parley"
 speaker_title = "Ironcrown Sentry"
+hail_bark = "Hold right there! Name yourself in the Watchpost!"
 
 [[dialogues.nodes]]
 id = "sentry_bloodstained"
-text = "Blood on your cloak! You butchered someone in the dark. No more talk — draw steel!"
+text = "Blood on your cloak! You butchered someone in the dark. No more talk—draw steel!"
 entry_condition = { kind = "FlagSet", flag = "bloodstained" }
 
 [[dialogues.nodes.choices]]
@@ -396,8 +775,16 @@ id = "sentry_parley"
 text = "Halt! Name your business in the Watchpost before I sound the iron horn."
 
 [[dialogues.nodes.choices]]
+id = "sentry_persuade_sun_oath"
+label = "[Sun-Oath] 'Dawn-Bell Unbroken.' I bear the Sun-Oath's mark and come in peace—stand down."
+next_node = "sentry_pacified_sun_oath"
+condition = { kind = "All", conditions = [{ kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagSet", flag = "corvus_sun_oath_countersign" }] }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "watchpost_pacified" }] }
+skill_check = { skill = "Persuasion", dc = 44, leverage_flag = "corvus_sun_oath_countersign", leverage_reduction = 32, fail_node = "sentry_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
 id = "sentry_persuade_watchword"
-label = "'Ashen Crown.' Lower your blade - I am an envoy seeking quiet passage."
+label = "'Ashen Crown.' Lower your blade—I am an envoy seeking quiet passage."
 next_node = "sentry_pacified"
 condition = { kind = "FlagSet", flag = "learned_watchword" }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "watchpost_pacified" }] }
@@ -407,12 +794,21 @@ skill_check = { skill = "Persuasion", dc = 44, leverage_flag = "learned_watchwor
 id = "sentry_persuade"
 label = "Lower your blade. I am an envoy seeking quiet passage."
 next_node = "sentry_pacified"
+condition = { kind = "LacksPatronEffect", effect_id = "sun_oath_blessing" }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "watchpost_pacified" }] }
 skill_check = { skill = "Persuasion", dc = 44, fail_node = "sentry_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
 
 [[dialogues.nodes.choices]]
 id = "sentry_step_back"
 label = "Step back slowly."
+
+[[dialogues.nodes]]
+id = "sentry_pacified_sun_oath"
+text = "Easy—lower that golden light! The old bell-keeper's sign... half the watch still fears these abbey stones. Pass cleanly, envoy. I saw nothing."
+
+[[dialogues.nodes.choices]]
+id = "sentry_pacified_sun_oath_bye"
+label = "Safe watch, friend."
 
 [[dialogues.nodes]]
 id = "sentry_pacified"
@@ -433,10 +829,11 @@ label = "Stand clear!"
 [[dialogues]]
 id = "vault_patrol_parley"
 speaker_title = "Ironcrown Patrol"
+hail_bark = "Freeze! You're off the lane—speak before I draw!"
 
 [[dialogues.nodes]]
 id = "patrol_bloodstained"
-text = "Blood on your cloak! No more talk — draw steel!"
+text = "Blood on your cloak! No more talk—draw steel!"
 entry_condition = { kind = "FlagSet", flag = "bloodstained" }
 
 [[dialogues.nodes.choices]]
@@ -458,8 +855,32 @@ id = "patrol_parley"
 text = "Hold! You're off the main lane. State your business before I raise this post."
 
 [[dialogues.nodes.choices]]
+id = "patrol_persuade_sun_oath"
+label = "[Sun-Oath] 'Dawn-Bell Unbroken.' I bear the Sun-Oath's mark—let a peace-envoy pass."
+next_node = "patrol_pacified_sun_oath"
+condition = { kind = "All", conditions = [{ kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagSet", flag = "corvus_sun_oath_countersign" }] }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "cloister_pacified" }] }
+skill_check = { skill = "Persuasion", dc = 48, leverage_flag = "corvus_sun_oath_countersign", leverage_reduction = 32, fail_node = "patrol_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
+id = "patrol_persuade_blessing"
+label = "[Sun-Oath] Raise the Unstained Sun mark: I come as a sworn envoy of peace."
+next_node = "patrol_pacified_sun_oath"
+condition = { kind = "All", conditions = [{ kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagNotSet", flag = "corvus_sun_oath_countersign" }] }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "cloister_pacified" }] }
+skill_check = { skill = "Persuasion", dc = 32, fail_node = "patrol_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
+id = "patrol_persuade_transit"
+label = "Present Mayor Aldric's Oakhaven Letter of Transit and request quiet passage."
+next_node = "patrol_pacified"
+condition = { kind = "FlagSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "cloister_pacified" }] }
+skill_check = { skill = "Persuasion", dc = 40, leverage_flag = "oakhaven_transit_letter", leverage_reduction = 22, fail_node = "patrol_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
 id = "patrol_persuade_watchword"
-label = "'Ashen Crown.' Stand down — I am an envoy on Ironcrown business."
+label = "'Ashen Crown.' Stand down—I am an envoy on Ironcrown business."
 next_node = "patrol_pacified"
 condition = { kind = "FlagSet", flag = "learned_watchword" }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "cloister_pacified" }] }
@@ -469,12 +890,21 @@ skill_check = { skill = "Persuasion", dc = 48, leverage_flag = "learned_watchwor
 id = "patrol_persuade"
 label = "Lower your steel. I am an envoy seeking quiet passage."
 next_node = "patrol_pacified"
+condition = { kind = "LacksPatronEffect", effect_id = "sun_oath_blessing" }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "cloister_pacified" }] }
 skill_check = { skill = "Persuasion", dc = 48, fail_node = "patrol_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
 
 [[dialogues.nodes.choices]]
 id = "patrol_step_back"
 label = "Step back slowly."
+
+[[dialogues.nodes]]
+id = "patrol_pacified_sun_oath"
+text = "The Sun-Oath's mark... we signed on for iron and coin, not cursing our own heads under abbey arches. My post stands down—pass in peace."
+
+[[dialogues.nodes.choices]]
+id = "patrol_pacified_sun_oath_bye"
+label = "Safe watch."
 
 [[dialogues.nodes]]
 id = "patrol_pacified"
@@ -495,10 +925,11 @@ label = "Stand clear!"
 [[dialogues]]
 id = "vault_quartermaster_parley"
 speaker_title = "Quartermaster Hark - Tribute Keeper"
+hail_bark = "Hold! Tribute or writ—nobody enters the chamber unannounced!"
 
 [[dialogues.nodes]]
 id = "hark_bloodstained"
-text = "I smell fresh blood on you! The Gallery Gate stays sealed — bleed for it!"
+text = "I smell fresh blood on you! The Gallery Gate stays sealed—bleed for it!"
 entry_condition = { kind = "FlagSet", flag = "bloodstained" }
 
 [[dialogues.nodes.choices]]
@@ -520,8 +951,16 @@ id = "hark_parley"
 text = "Only tribute or a royal writ opens the Gallery Gate to Varek's throne room. What do you bring?"
 
 [[dialogues.nodes.choices]]
+id = "hark_persuade_sun_oath"
+label = "[Sun-Oath] 'Dawn-Bell Unbroken.' By the abbey's peace, unbar the Gallery Gate and yield the ledger copy."
+next_node = "hark_pacified_sun_oath"
+condition = { kind = "All", conditions = [{ kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagSet", flag = "corvus_sun_oath_countersign" }] }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 8 }, { kind = "SetFlag", flag = "tribute_pacified" }, { kind = "SetFlag", flag = "tribute_ledger" }] }
+skill_check = { skill = "Persuasion", dc = 50, leverage_flag = "corvus_sun_oath_countersign", leverage_reduction = 32, fail_node = "hark_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
 id = "hark_persuade_watchword"
-label = "'Ashen Crown.' Grant safe passage and the Tribute Ledger - Varek expects an envoy."
+label = "'Ashen Crown.' Grant safe passage and the Tribute Ledger—Varek expects an envoy."
 next_node = "hark_pacified"
 condition = { kind = "FlagSet", flag = "learned_watchword" }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 8 }, { kind = "SetFlag", flag = "tribute_pacified" }, { kind = "SetFlag", flag = "tribute_ledger" }] }
@@ -529,14 +968,23 @@ skill_check = { skill = "Persuasion", dc = 50, leverage_flag = "learned_watchwor
 
 [[dialogues.nodes.choices]]
 id = "hark_persuade"
-label = "Grant safe passage and the Tribute Ledger - Varek expects an envoy."
+label = "Grant safe passage and the Tribute Ledger—Varek expects an envoy."
 next_node = "hark_pacified"
+condition = { kind = "LacksPatronEffect", effect_id = "sun_oath_blessing" }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 8 }, { kind = "SetFlag", flag = "tribute_pacified" }, { kind = "SetFlag", flag = "tribute_ledger" }] }
 skill_check = { skill = "Persuasion", dc = 50, fail_node = "hark_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
 
 [[dialogues.nodes.choices]]
 id = "hark_step_back"
 label = "Step back."
+
+[[dialogues.nodes]]
+id = "hark_pacified_sun_oath"
+text = "Dawn-Bell Unbroken... and the Sun-Oath's light on your brow. Better an abbey envoy than Varek's wrath—take the ledger copy; I've drawn the bolt on the Gallery Gate."
+
+[[dialogues.nodes.choices]]
+id = "hark_pacified_sun_oath_bye"
+label = "Much obliged, Quartermaster."
 
 [[dialogues.nodes]]
 id = "hark_pacified"
@@ -557,6 +1005,7 @@ label = "Then we are done talking."
 [[dialogues]]
 id = "vault_captain_parley"
 speaker_title = "Ironcrown Captain"
+hail_bark = "Halt! Stand where I can see your hands, stranger!"
 
 [[dialogues.nodes]]
 id = "cap_bloodstained"
@@ -579,11 +1028,19 @@ label = "I will. Stay at your post, Captain."
 
 [[dialogues.nodes]]
 id = "cap_parley"
-text = "The Iron Garrison Gate stays barred by Warlord's order. Speak fast — or tell me why I should unbar it."
+text = "The Iron Garrison Gate stays barred by Warlord's order. Speak fast—or tell me why I should unbar it."
+
+[[dialogues.nodes.choices]]
+id = "cap_persuade_sun_oath"
+label = "[Sun-Oath] 'Dawn-Bell Unbroken.' I bear the Sun-Oath's living mark—unbar the Iron Garrison Gate."
+next_node = "cap_pacified_sun_oath"
+condition = { kind = "All", conditions = [{ kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagSet", flag = "corvus_sun_oath_countersign" }] }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 5 }, { kind = "SetFlag", flag = "garrison_pacified" }, { kind = "SetFlag", flag = "garrison_gate_unbarred" }] }
+skill_check = { skill = "Persuasion", dc = 56, leverage_flag = "corvus_sun_oath_countersign", leverage_reduction = 34, fail_node = "cap_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
 
 [[dialogues.nodes.choices]]
 id = "cap_persuade_watchword"
-label = "'Ashen Crown.' Stand your garrison down - I am an envoy seeking Warlord Varek."
+label = "'Ashen Crown.' Stand your garrison down—I am an envoy seeking Warlord Varek."
 next_node = "cap_pacified"
 condition = { kind = "FlagSet", flag = "learned_watchword" }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 5 }, { kind = "SetFlag", flag = "garrison_pacified" }, { kind = "SetFlag", flag = "garrison_gate_unbarred" }] }
@@ -591,7 +1048,7 @@ skill_check = { skill = "Persuasion", dc = 56, leverage_flag = "learned_watchwor
 
 [[dialogues.nodes.choices]]
 id = "cap_persuade_ledger"
-label = "Stand your garrison down - here is Quartermaster Hark's Tribute Ledger."
+label = "Stand your garrison down—here is Quartermaster Hark's Tribute Ledger."
 next_node = "cap_pacified"
 condition = { kind = "FlagSet", flag = "tribute_ledger" }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 5 }, { kind = "SetFlag", flag = "garrison_pacified" }, { kind = "SetFlag", flag = "garrison_gate_unbarred" }] }
@@ -599,8 +1056,9 @@ skill_check = { skill = "Persuasion", dc = 56, leverage_flag = "tribute_ledger",
 
 [[dialogues.nodes.choices]]
 id = "cap_persuade"
-label = "Stand your garrison down - I am an envoy seeking Warlord Varek."
+label = "Stand your garrison down—I am an envoy seeking Warlord Varek."
 next_node = "cap_pacified"
+condition = { kind = "LacksPatronEffect", effect_id = "sun_oath_blessing" }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "UnlockDoor", door_id = 5 }, { kind = "SetFlag", flag = "garrison_pacified" }, { kind = "SetFlag", flag = "garrison_gate_unbarred" }] }
 skill_check = { skill = "Persuasion", dc = 56, fail_node = "cap_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
 
@@ -609,8 +1067,16 @@ id = "cap_step_back"
 label = "Step back."
 
 [[dialogues.nodes]]
+id = "cap_pacified_sun_oath"
+text = "That mark—and the bell-keeper's sign. My men already whisper about these stones at night; I won't spend their blood against a sworn Sun-Oath envoy. The Iron Garrison Gate is unbarred—walk carefully before Varek."
+
+[[dialogues.nodes.choices]]
+id = "cap_pacified_sun_oath_bye"
+label = "Well met, Captain."
+
+[[dialogues.nodes]]
 id = "cap_pacified"
-text = "Very well, Envoy. The Iron Garrison Gate is unbarred — walk carefully before the Warlord."
+text = "Very well, Envoy. The Iron Garrison Gate is unbarred—walk carefully before the Warlord."
 
 [[dialogues.nodes.choices]]
 id = "cap_pacified_bye"
@@ -627,6 +1093,7 @@ label = "Very well."
 [[dialogues]]
 id = "boss_varek_parley"
 speaker_title = "Warlord Varek - Keeper of the Seal"
+hail_bark = "Hold, small one! One breath before my greatclub speaks!"
 
 [[dialogues.nodes]]
 id = "varek_bloodstained"
@@ -635,7 +1102,7 @@ entry_condition = { kind = "FlagSet", flag = "bloodstained" }
 
 [[dialogues.nodes.choices]]
 id = "varek_blood_fight"
-label = "Enough talk — die!"
+label = "Enough talk—die!"
 effect = { kind = "ProvokeSpeaker" }
 
 [[dialogues.nodes]]
@@ -652,10 +1119,18 @@ id = "varek_parley"
 text = "Hold, small one! You enter Ironcrown Throne uninvited. One breath to say why my greatclub should not flatten you."
 
 [[dialogues.nodes.choices]]
+id = "varek_invoke_sun_oath_charter"
+label = "[Sun-Oath] Invoke the Abbey's Sanctum Clause—your Iron Oath yields to a bloodless Sun-Oath envoy."
+next_node = "varek_pacified_sun_oath"
+condition = { kind = "All", conditions = [{ kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagSet", flag = "corvus_sun_oath_charter" }] }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeaker" }, { kind = "UnlockDoor", door_id = 9 }, { kind = "SetFlag", flag = "boss_persuaded" }] }
+skill_check = { skill = "Persuasion", dc = 60, leverage_flag = "corvus_sun_oath_charter", leverage_reduction = 34, fail_node = "varek_failed", fail_effect = { kind = "ProvokeSpeaker" } }
+
+[[dialogues.nodes.choices]]
 id = "varek_invoke_oath"
 label = "Honor the Iron Oath: you swore never to bar a peaceful envoy."
 next_node = "varek_pacified"
-condition = { kind = "FlagSet", flag = "learned_boss_secret" }
+condition = { kind = "All", conditions = [{ kind = "FlagSet", flag = "learned_boss_secret" }, { kind = "FlagNotSet", flag = "corvus_sun_oath_charter" }] }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeaker" }, { kind = "UnlockDoor", door_id = 9 }, { kind = "SetFlag", flag = "boss_persuaded" }] }
 skill_check = { skill = "Persuasion", dc = 60, leverage_flag = "learned_boss_secret", leverage_reduction = 24, fail_node = "varek_failed", fail_effect = { kind = "ProvokeSpeaker" } }
 
@@ -669,15 +1144,24 @@ skill_check = { skill = "Persuasion", dc = 60, leverage_flag = "tribute_ledger",
 
 [[dialogues.nodes.choices]]
 id = "varek_bluff"
-label = "Appeal to reason without oath or writ - let me claim the Seal."
+label = "Appeal to reason without oath or writ—let me claim the Seal."
 next_node = "varek_pacified"
+condition = { kind = "All", conditions = [{ kind = "FlagNotSet", flag = "learned_boss_secret" }, { kind = "FlagNotSet", flag = "corvus_sun_oath_charter" }, { kind = "FlagNotSet", flag = "tribute_ledger" }] }
 effect = { kind = "Multiple", effects = [{ kind = "PacifySpeaker" }, { kind = "UnlockDoor", door_id = 9 }, { kind = "SetFlag", flag = "boss_persuaded" }] }
-# Intentionally DC 105 (> max 102 without leverage) so skipping both Corvus's oath and Hark's ledger fails the boss bluff.
+# Intentionally high DC without leverage so skipping both Corvus's oath and Hark's ledger fails the boss bluff.
 skill_check = { skill = "Persuasion", dc = 68, fail_node = "varek_failed", fail_effect = { kind = "ProvokeSpeaker" } }
 
 [[dialogues.nodes.choices]]
 id = "varek_step_back"
 label = "Step back."
+
+[[dialogues.nodes]]
+id = "varek_pacified_sun_oath"
+text = "The little monk remembered the Sun-Witness stone, did he? You walked my hall with clean hands and that golden mark. An ogre's oath is iron—by the Sanctum Clause, take the Ironcrown Seal, the Abbey's old charter mark, in peace."
+
+[[dialogues.nodes.choices]]
+id = "varek_pacified_sun_oath_bye"
+label = "Honor to you, Warlord Varek."
 
 [[dialogues.nodes]]
 id = "varek_pacified"
@@ -703,6 +1187,15 @@ label = "Stand ready!"
 id = "village_quest_giver"
 speaker_title = "Mayor Aldric - Oakhaven Hall"
 on_open_flag = "met_mayor"
+
+[[dialogues.nodes]]
+id = "contract_completed_sun_oath"
+text = "The Ashwater Bridge stands open, Varek's oath holds, and the old Abbey's bell will ring again. Oakhaven won't forget what a sworn envoy of peace did for this valley."
+entry_condition = { kind = "All", conditions = [{ kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "Completed" }, { kind = "IroncrownResolutionIs", resolution = "Diplomacy" }, { kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }] }
+
+[[dialogues.nodes.choices]]
+id = "completed_sun_oath_bye"
+label = "Keep Oakhaven well, Mayor."
 
 [[dialogues.nodes]]
 id = "contract_completed"
@@ -918,6 +1411,21 @@ id = "turn_in_later"
 label = "Not just yet."
 
 [[dialogues.nodes]]
+id = "turn_in_active_diplomacy_sun_oath"
+text = "You bore the Sun-Oath's mark into Ironcrown Keep and held Varek to the old Abbey's charter?! I thought those vows died when he sacked the ridge... Let me settle your bounty, envoy!"
+entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolvedActive", quest_id = "village_ironcrown_contract" }, { kind = "IroncrownResolutionIs", resolution = "Diplomacy" }, { kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }] }
+
+[[dialogues.nodes.choices]]
+id = "turn_in_complete"
+label = "Report the Sun-Oath truce and collect my bounty."
+next_node = "turned_in_sun_oath"
+effect = { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }
+
+[[dialogues.nodes.choices]]
+id = "turn_in_later"
+label = "Not just yet."
+
+[[dialogues.nodes]]
 id = "turn_in_active_diplomacy"
 text = "You actually talked Warlord Varek into standing down?! I'll believe Ironcrown keeps its word when winter passes without a raid—still, you've bought Oakhaven a reprieve we desperately needed. Let me pay your bounty."
 entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolvedActive", quest_id = "village_ironcrown_contract" }, { kind = "IroncrownResolutionIs", resolution = "Diplomacy" }] }
@@ -1002,6 +1510,22 @@ id = "bridge_dead_bye"
 label = "Stop shaking, Mayor. I'll handle Varek."
 
 [[dialogues.nodes]]
+id = "contract_active_bridge_settled"
+text = "Keep your voice down! With Ashwater Bridge already squared away, follow the Old Ironcrown Road north, settle Warlord Varek—by steel, treaty, or claiming the Ironcrown Seal—and please don't lead his wrath back to my doorstep!"
+entry_condition = { kind = "All", conditions = [{ kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "Active" }, { kind = "FlagSet", flag = "bridge_toll_resolved" }] }
+
+[[dialogues.nodes.choices]]
+id = "active_settled_ask_transit"
+label = "Give me a letter of transit or intel to get past Ironcrown's gate watch."
+next_node = "reeve_keep_intel_bridge_settled"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
+
+[[dialogues.nodes.choices]]
+id = "active_settled_bye"
+label = "I am heading for Ironcrown Keep."
+
+[[dialogues.nodes]]
 id = "contract_active"
 text = "Keep your voice down! Dren's tollmen on the Ashwater Bridge watch every soul who leaves Oakhaven. Cross the bridge to the Old Ironcrown Road, settle Warlord Varek—by steel, treaty, or taking his Seal—and please don't lead his wrath back to my doorstep!"
 entry_condition = { kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "Active" }
@@ -1016,6 +1540,129 @@ effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
 [[dialogues.nodes.choices]]
 id = "active_bye"
 label = "I am heading for the bridge."
+
+[[dialogues.nodes]]
+id = "intro_sun_oath_blessed_bridge_settled"
+text = "Wait—shut the door! The Sun-Oath's light on your brow... and you've already squared things with Dren on the bridge! End Varek's hold at Ironcrown Keep and bring back the Seal—we'll scrape up 100 gold, just don't name me!"
+entry_condition = { kind = "All", conditions = [{ kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "NotStarted" }, { kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }, { kind = "FlagSet", flag = "bridge_toll_resolved" }] }
+
+[[dialogues.nodes.choices]]
+id = "accept_max_bounty"
+label = "[Persuasion 32+] Press the panicked Mayor for 175g plus an upfront advance (25g + Apothecary Tonic)."
+next_node = "accepted_max_bridge_settled"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 32 }
+effect = { kind = "Multiple", effects = [{ kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }, { kind = "SetFlag", flag = "contract_bounty_max" }, { kind = "GiveGold", amount = 25 }, { kind = "GiveItem", item_id = "apothecary_tonic" }] }
+
+[[dialogues.nodes.choices]]
+id = "accept_high_bounty"
+label = "[Persuasion 24+] Squeeze him for a higher bounty (140g) for taking the risk."
+next_node = "accepted_high_bridge_settled"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 24 }
+effect = { kind = "Multiple", effects = [{ kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }, { kind = "SetFlag", flag = "contract_bounty_high" }] }
+
+[[dialogues.nodes.choices]]
+id = "accept_standard"
+label = "Peace, Mayor. I accept the contract for 100 gold."
+next_node = "accepted_bridge_settled"
+effect = { kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }
+
+[[dialogues.nodes.choices]]
+id = "intro_ask_transit"
+label = "Give me a writ or intel that might get me past Ironcrown's gate watch."
+next_node = "reeve_keep_intel_bridge_settled"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
+
+[[dialogues.nodes.choices]]
+id = "intro_ask_abbey"
+label = "Why did you sign off on Varek's bridge levy?"
+next_node = "mayor_abbey_history"
+
+[[dialogues.nodes.choices]]
+id = "decline"
+label = "I will look around the village first."
+
+[[dialogues.nodes]]
+id = "intro_sun_oath_blessed"
+text = "Wait—shut the door! Is that the Sun-Oath's golden light on your brow?! A sworn envoy of the old Abbey! End Varek's hold at Ironcrown Keep and recover the Seal—we'll scrape up 100 gold, just keep my name out of it!"
+entry_condition = { kind = "All", conditions = [{ kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "NotStarted" }, { kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }] }
+
+[[dialogues.nodes.choices]]
+id = "accept_max_bounty"
+label = "[Persuasion 32+] Press the panicked Mayor for 175g plus an upfront advance (25g + Apothecary Tonic)."
+next_node = "accepted_max"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 32 }
+effect = { kind = "Multiple", effects = [{ kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }, { kind = "SetFlag", flag = "contract_bounty_max" }, { kind = "GiveGold", amount = 25 }, { kind = "GiveItem", item_id = "apothecary_tonic" }] }
+
+[[dialogues.nodes.choices]]
+id = "accept_high_bounty"
+label = "[Persuasion 24+] Squeeze him for a higher bounty (140g) for taking the risk."
+next_node = "accepted_high"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 24 }
+effect = { kind = "Multiple", effects = [{ kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }, { kind = "SetFlag", flag = "contract_bounty_high" }] }
+
+[[dialogues.nodes.choices]]
+id = "accept_standard"
+label = "Peace, Mayor. I accept the contract for 100 gold."
+next_node = "accepted_standard"
+effect = { kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }
+
+[[dialogues.nodes.choices]]
+id = "intro_ask_transit"
+label = "Before I face the bridge tollmen, give me a writ or intel on Ironcrown's watch."
+next_node = "reeve_keep_intel"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
+
+[[dialogues.nodes.choices]]
+id = "intro_ask_abbey"
+label = "Why did you sign off on Varek's bridge levy?"
+next_node = "mayor_abbey_history"
+
+[[dialogues.nodes.choices]]
+id = "decline"
+label = "I will look around the village first."
+
+[[dialogues.nodes]]
+id = "intro_bridge_settled"
+text = "Who let you in?! Wait—word is you already squared things with Dren on Ashwater Bridge! Our granaries are still empty under Varek's levies. End his hold at Ironcrown Keep for 100 gold—just don't name me!"
+entry_condition = { kind = "All", conditions = [{ kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "NotStarted" }, { kind = "FlagSet", flag = "bridge_toll_resolved" }] }
+
+[[dialogues.nodes.choices]]
+id = "accept_max_bounty"
+label = "[Persuasion 32+] Press the panicked Mayor for 175g plus an upfront advance (25g + Apothecary Tonic)."
+next_node = "accepted_max_bridge_settled"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 32 }
+effect = { kind = "Multiple", effects = [{ kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }, { kind = "SetFlag", flag = "contract_bounty_max" }, { kind = "GiveGold", amount = 25 }, { kind = "GiveItem", item_id = "apothecary_tonic" }] }
+
+[[dialogues.nodes.choices]]
+id = "accept_high_bounty"
+label = "[Persuasion 24+] Squeeze him for a higher bounty (140g) for taking the risk."
+next_node = "accepted_high_bridge_settled"
+condition = { kind = "SkillAtLeast", skill = "Persuasion", min = 24 }
+effect = { kind = "Multiple", effects = [{ kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }, { kind = "SetFlag", flag = "contract_bounty_high" }] }
+
+[[dialogues.nodes.choices]]
+id = "accept_standard"
+label = "Calm down, Mayor. I accept the contract for 100 gold."
+next_node = "accepted_bridge_settled"
+effect = { kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }
+
+[[dialogues.nodes.choices]]
+id = "intro_ask_transit"
+label = "Give me a writ or intel that might get me past Ironcrown's gate watch."
+next_node = "reeve_keep_intel_bridge_settled"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
+
+[[dialogues.nodes.choices]]
+id = "intro_ask_abbey"
+label = "Why did you sign off on Varek's bridge levy?"
+next_node = "mayor_abbey_history"
+
+[[dialogues.nodes.choices]]
+id = "decline"
+label = "I will look around the village first."
 
 [[dialogues.nodes]]
 id = "intro"
@@ -1049,8 +1696,55 @@ condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
 effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
 
 [[dialogues.nodes.choices]]
+id = "intro_ask_abbey"
+label = "Why did you sign off on Varek's bridge levy?"
+next_node = "mayor_abbey_history"
+
+[[dialogues.nodes.choices]]
 id = "decline"
 label = "I will look around the village first."
+
+[[dialogues.nodes]]
+id = "mayor_abbey_history"
+text = "Oakhaven once lived under Sun-Oath Abbey's charter. When Varek sacked the abbey and locked its Charter Seal in his vault, our valley lost its shield. I signed his levy to keep Oakhaven from burning."
+
+[[dialogues.nodes.choices]]
+id = "abbey_hist_accept"
+label = "Understood. I accept the Ironcrown contract for 100 gold."
+next_node = "accepted_standard"
+condition = { kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "NotStarted" }
+effect = { kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }
+
+[[dialogues.nodes.choices]]
+id = "abbey_hist_terms"
+label = "Let's discuss the contract terms again."
+next_node = "intro"
+condition = { kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "NotStarted" }
+
+[[dialogues.nodes.choices]]
+id = "abbey_hist_bye"
+label = "I will keep that in mind, Mayor."
+
+[[dialogues.nodes]]
+id = "reeve_keep_intel_bridge_settled"
+text = "H-here, hide this Oakhaven Letter of Transit in your sleeve! Ironcrown's Gatehouse Warden still respects my seal. And ask Sister Maren—she stitched up a runaway courier who whispered their watchword."
+
+[[dialogues.nodes.choices]]
+id = "intel_settled_discuss_terms"
+label = "Now let us discuss the Ironcrown contract terms."
+next_node = "intro_bridge_settled"
+condition = { kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "NotStarted" }
+
+[[dialogues.nodes.choices]]
+id = "intel_settled_accept_standard"
+label = "Useful. I accept the Ironcrown contract (100g)."
+next_node = "accepted_bridge_settled"
+condition = { kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "NotStarted" }
+effect = { kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }
+
+[[dialogues.nodes.choices]]
+id = "intel_bye"
+label = "Thank you, Mayor. I will put this to use."
 
 [[dialogues.nodes]]
 id = "reeve_keep_intel"
@@ -1072,6 +1766,51 @@ effect = { kind = "AcceptQuest", quest_id = "village_ironcrown_contract" }
 [[dialogues.nodes.choices]]
 id = "intel_bye"
 label = "Thank you, Mayor. I will put this to use."
+
+[[dialogues.nodes]]
+id = "accepted_max_bridge_settled"
+text = "Th-that's nearly the whole town coffer! Fine—175 gold when it's done, plus 25 gold and my own tonic now! Follow the Old Ironcrown Road north and end Varek's hold without drawing his wrath on my hall!"
+
+[[dialogues.nodes.choices]]
+id = "accepted_max_settled_intel"
+label = "Also give me your Oakhaven Letter of Transit for Ironcrown's gate."
+next_node = "reeve_keep_intel_bridge_settled"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
+
+[[dialogues.nodes.choices]]
+id = "accepted_max_bye"
+label = "Consider it done."
+
+[[dialogues.nodes]]
+id = "accepted_high_bridge_settled"
+text = "Fine, fine—140 gold if you truly end Varek's hold! Follow the Old Ironcrown Road north to Ironcrown Keep, and please keep my name out of it!"
+
+[[dialogues.nodes.choices]]
+id = "accepted_high_settled_intel"
+label = "Can you spare a Letter of Transit for Ironcrown's gate?"
+next_node = "reeve_keep_intel_bridge_settled"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
+
+[[dialogues.nodes.choices]]
+id = "accepted_high_bye"
+label = "I will be back."
+
+[[dialogues.nodes]]
+id = "accepted_bridge_settled"
+text = "Good—quietly now! Since you've already settled things with Dren on Ashwater Bridge, follow the Old Ironcrown Road north to the keep. Greta's smithy barely has half a rack left, and Sister Maren's herbs are thin, so stock up if you need supplies."
+
+[[dialogues.nodes.choices]]
+id = "accepted_std_intel"
+label = "Any intel or writ that might get me past Ironcrown's gate?"
+next_node = "reeve_keep_intel_bridge_settled"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
+
+[[dialogues.nodes.choices]]
+id = "accepted_standard_bye"
+label = "Understood."
 
 [[dialogues.nodes]]
 id = "accepted_max"
@@ -1127,6 +1866,14 @@ id = "accepted_bridge_dead_bye"
 label = "I'm on my way."
 
 [[dialogues.nodes]]
+id = "turned_in_sun_oath"
+text = "Here—every coin, with Oakhaven's gratitude. No blood spilled, the bridge is free, and Corvus can ring the dawn-bell again. Walk in light, envoy."
+
+[[dialogues.nodes.choices]]
+id = "turned_in_sun_oath_bye"
+label = "Peace to Oakhaven, Mayor."
+
+[[dialogues.nodes]]
 id = "turned_in"
 text = "Here—take the gold, every coin of it! Oakhaven can finally cross its own bridge without Ironcrown knives at our throats. You never saw me sweating, understood?"
 
@@ -1139,6 +1886,60 @@ id = "village_healer"
 speaker_title = "Sister Maren - Village Apothecary"
 
 [[dialogues.nodes]]
+id = "healer_sun_oath_blessed"
+text = "That warm golden light on your brow—you took the Unstained Vow! Before Varek sacked Sun-Oath Abbey, I tended its herb-cloister with Brother Corvus. For a sworn envoy, my care costs nothing."
+entry_condition = { kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }
+
+[[dialogues.nodes.choices]]
+id = "blessed_free_heal"
+label = "[Sun-Oath Blessed] Accept Sister Maren's free treatment (restores HP, stamina, and clears bleed)."
+next_node = "healer_treated"
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "blessed_ask_abbey"
+label = "Tell me about Sun-Oath Abbey and Brother Corvus."
+next_node = "healer_abbey_lore"
+
+[[dialogues.nodes.choices]]
+id = "blessed_ask_rumor"
+label = "Have you heard any rumors or watchwords from Ironcrown Keep?"
+next_node = "healer_keep_rumor"
+condition = { kind = "FlagNotSet", flag = "learned_watchword" }
+effect = { kind = "SetFlag", flag = "learned_watchword" }
+
+[[dialogues.nodes.choices]]
+id = "blessed_healer_bye"
+label = "Walk in light, Sister Maren."
+
+[[dialogues.nodes]]
+id = "healer_sun_oath_cursed"
+text = "Saints have mercy... I sense the cold ash of a broken Sun-Oath upon you. I fled Sun-Oath Abbey to escape bloodshed, yet I will not turn away the wounded—for a modest fee I can still tend your hurts."
+entry_condition = { kind = "HasPatronEffect", effect_id = "sun_oath_curse" }
+
+[[dialogues.nodes.choices]]
+id = "cursed_pay_heal"
+label = "Pay for full treatment (restores HP, stamina, and clears bleed)."
+next_node = "healer_treated"
+effect = { kind = "PaidHeal", base_cost = 20, fail_node = "healer_no_gold" }
+
+[[dialogues.nodes.choices]]
+id = "cursed_ask_abbey"
+label = "Tell me about Sun-Oath Abbey and Brother Corvus."
+next_node = "healer_abbey_lore"
+
+[[dialogues.nodes.choices]]
+id = "cursed_ask_rumor"
+label = "Have you heard any rumors or watchwords from Ironcrown Keep?"
+next_node = "healer_keep_rumor"
+condition = { kind = "FlagNotSet", flag = "learned_watchword" }
+effect = { kind = "SetFlag", flag = "learned_watchword" }
+
+[[dialogues.nodes.choices]]
+id = "cursed_healer_bye"
+label = "Perhaps later, Sister."
+
+[[dialogues.nodes]]
 id = "healer_intro"
 text = "Peace to you, traveler. For a modest fee I can mend wounds, staunch bleeding, and restore your fighting breath."
 
@@ -1147,6 +1948,11 @@ id = "pay_heal"
 label = "Pay for full treatment (restores HP, stamina, and clears bleed)."
 next_node = "healer_treated"
 effect = { kind = "PaidHeal", base_cost = 20, fail_node = "healer_no_gold" }
+
+[[dialogues.nodes.choices]]
+id = "healer_ask_abbey"
+label = "You're called 'Sister'—what do you know of Ironcrown Keep and the Sun-Oath?"
+next_node = "healer_abbey_lore"
 
 [[dialogues.nodes.choices]]
 id = "healer_ask_rumor"
@@ -1158,6 +1964,21 @@ effect = { kind = "SetFlag", flag = "learned_watchword" }
 [[dialogues.nodes.choices]]
 id = "healer_bye"
 label = "Perhaps later, Sister."
+
+[[dialogues.nodes]]
+id = "healer_abbey_lore"
+text = "Ironcrown Keep was Sun-Oath Abbey before Varek sacked it. I fled south, while Brother Corvus stayed to guard its seals. Walk the Bramble Path to the Sun-Oath Shrine first—Corvus knows a sworn envoy's mark."
+
+[[dialogues.nodes.choices]]
+id = "abbey_lore_rumor"
+label = "Have you also heard any watchwords from Ironcrown Keep?"
+next_node = "healer_keep_rumor"
+condition = { kind = "FlagNotSet", flag = "learned_watchword" }
+effect = { kind = "SetFlag", flag = "learned_watchword" }
+
+[[dialogues.nodes.choices]]
+id = "abbey_lore_bye"
+label = "I will remember the Sun-Oath Shrine and Brother Corvus."
 
 [[dialogues.nodes]]
 id = "healer_keep_rumor"
@@ -1207,8 +2028,21 @@ id = "shop_intro"
 text = "Steel, plate, stealth gear, and tonics — browse my racks or trade from your pack. Heavy plate demands real strength, mind you, and keep your hands off the stock unless you pay."
 
 [[dialogues.nodes.choices]]
+id = "shop_ask_abbey"
+label = "Did you used to forge for the old abbey on Iron Ridge?"
+next_node = "shop_abbey_lore"
+
+[[dialogues.nodes.choices]]
 id = "shop_bye"
 label = "I will take a look."
+
+[[dialogues.nodes]]
+id = "shop_abbey_lore"
+text = "Aye—I forged hinges and brazier rings for Sun-Oath Abbey before Varek sacked it. They melted the bronze bells for spear-ferrules and turned the cloister into a barracks. Only Brother Corvus remains."
+
+[[dialogues.nodes.choices]]
+id = "shop_abbey_bye"
+label = "Good to know, Greta."
 
 [[dialogues]]
 id = "village_watchman"
@@ -1290,8 +2124,21 @@ id = "watch_intro"
 text = "Eyes open, traveler. Keep the peace in the square and respect Greta's stock. The north gate leads straight to Ironcrown Keep."
 
 [[dialogues.nodes.choices]]
+id = "watch_ask_trails"
+label = "What roads lie north across Ashwater Bridge?"
+next_node = "watch_trails_lore"
+
+[[dialogues.nodes.choices]]
 id = "watch_bye"
 label = "Stay sharp, Watchman."
+
+[[dialogues.nodes]]
+id = "watch_trails_lore"
+text = "The Old Ironcrown Road climbs straight to Varek's gate, while the Bramble Path leads to the Sun-Oath Shrine. Pilgrims once walked the Old Pilgrim's Trail from there to the Abbey—before Varek's sack."
+
+[[dialogues.nodes.choices]]
+id = "watch_trails_bye"
+label = "Thank you, Watchman."
 
 [[dialogues.nodes]]
 id = "watch_settled_honest"
@@ -1385,6 +2232,14 @@ id = "toll_intro"
 text = "Hold it right there! Ashwater Bridge belongs to Warlord Varek now. Nobody leaves Oakhaven for the Ironcrown Road without dropping 15 gold in my palm — Mayor Aldric already signed off on the levy."
 
 [[dialogues.nodes.choices]]
+id = "toll_persuade_sun_oath"
+label = "[Sun-Oath] Raise the Unstained Sun mark: Varek's men do not lay hands on a sworn envoy of the Abbey."
+next_node = "toll_persuaded_sun_oath"
+condition = { kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }
+effect = { kind = "Multiple", effects = [{ kind = "PacifySpeakerFaction" }, { kind = "SetFlag", flag = "bridge_toll_resolved" }] }
+skill_check = { skill = "Persuasion", dc = 24, fail_node = "toll_failed", fail_effect = { kind = "ProvokeSpeakerFaction" } }
+
+[[dialogues.nodes.choices]]
 id = "toll_pay"
 label = "Pay the 15g Ironcrown bridge toll for safe passage."
 next_node = "toll_paid"
@@ -1438,6 +2293,14 @@ text = "Heh. Good copper, good sense. Cross the planks onto the Ironcrown Road �
 [[dialogues.nodes.choices]]
 id = "toll_paid_bye"
 label = "I am crossing."
+
+[[dialogues.nodes]]
+id = "toll_persuaded_sun_oath"
+text = "Easy—keep that abbey-light off my face! Bad enough sitting on Iron Ridge with those old stones watching us. Cross the planks, envoy—no toll, no trouble."
+
+[[dialogues.nodes.choices]]
+id = "toll_persuaded_sun_oath_bye"
+label = "Wise choice."
 
 [[dialogues.nodes]]
 id = "toll_persuaded"

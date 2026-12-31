@@ -7,6 +7,7 @@ pub enum ZoneId {
     Frontier,
     World,
     Dungeon,
+    Shrine,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

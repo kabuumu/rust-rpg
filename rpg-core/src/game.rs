@@ -30,7 +30,7 @@ use crate::fov::{
 use crate::grid::{DoorState, Footprint, TileGrid, TileKind, ZoneId, ZonePortal};
 use crate::items::{
     compute_buy_price, compute_sell_price, AiArchetype, ContentRegistry, HitZone, ItemInstance,
-    ItemKind, RegionMeta, SkillKind,
+    ItemKind, PatronEffectKind, PatronVowKind, RegionMeta, SkillKind,
 };
 use crate::magic::{
     compute_detonation_tiles, compute_effective_push_tiles, compute_flame_sweep_tiles,
@@ -112,6 +112,9 @@ pub enum PlayerAction {
     },
     TalkTo {
         target_id: u64,
+    },
+    InteractProp {
+        prop_id: u32,
     },
     DialogueReply {
         choice_id: String,
@@ -276,6 +279,19 @@ pub enum GameEvent {
         tick: u64,
         actor_id: u64,
         actor_name: String,
+    },
+    PatronEffectApplied {
+        tick: u64,
+        effect_id: String,
+        effect_name: String,
+        kind: PatronEffectKind,
+    },
+    OathBroken {
+        tick: u64,
+        broken_effect_id: String,
+        curse_effect_id: String,
+        curse_name: String,
+        victim_name: String,
     },
     SkillCheckResolved {
         tick: u64,
@@ -578,6 +594,8 @@ pub struct ZoneSnapshot {
 pub struct PlaythroughTelemetry {
     pub enemies_killed: u32,
     pub npcs_killed: u32,
+    #[serde(default)]
+    pub mortal_kills: u32,
     pub doors_smashed: u32,
     pub locks_picked: u32,
     pub times_spotted: u32,
@@ -775,6 +793,7 @@ impl GameState {
         match zone {
             ZoneId::Village => Self::new_village_with_character(seed, spec, reg),
             ZoneId::Dungeon => Self::new_dungeon_with_character(seed, spec, reg),
+            ZoneId::Shrine => Self::new_shrine_with_character(seed, spec, reg),
             ZoneId::World => Self::new_world_with_character(seed, spec, reg),
             ZoneId::Frontier => Self::new_frontier_with_character(seed, spec, reg),
             ZoneId::Keep => {
@@ -1206,6 +1225,96 @@ impl GameState {
         Ok(state)
     }
 
+    pub fn new_shrine(
+        seed: u64,
+        preset_id: Option<&str>,
+        reg: &ContentRegistry,
+    ) -> Result<Self, String> {
+        let spec = match preset_id {
+            Some(pid) if !pid.is_empty() => CharacterCreationSpec::from_preset(pid, reg)?,
+            _ => CharacterCreationSpec::level1_default(reg),
+        };
+        Self::new_shrine_with_character(seed, &spec, reg)
+    }
+
+    pub fn new_shrine_with_character(
+        seed: u64,
+        spec: &CharacterCreationSpec,
+        reg: &ContentRegistry,
+    ) -> Result<Self, String> {
+        let rng = ChaCha8Rng::seed_from_u64(seed);
+        let mut next_actor_id = 1u64;
+        let mut next_item_id = 1u64;
+        let shrine = crate::shrine::generate_shrine_from_config(
+            reg,
+            Some(spec),
+            &mut next_actor_id,
+            &mut next_item_id,
+        )?;
+        let total = (shrine.slice.grid.width * shrine.slice.grid.height) as usize;
+        let (ow_loc, ow_visited) = Self::initial_overworld_loc(ZoneId::Shrine, reg);
+
+        let mut state = Self {
+            seed,
+            turn: 1,
+            world_tick: 0,
+            last_action_ticks: 0,
+            next_actor_id,
+            next_item_id,
+            next_attack_id: 1,
+            rng,
+            zone_id: ZoneId::Shrine,
+            run_origin: ZoneId::Shrine,
+            archetype_id: shrine.archetype_id,
+            character_spec: shrine.character_spec,
+            starting_weapons: shrine.starting_weapons,
+            region: RegionMeta {
+                region_id: reg.shrine.id.clone(),
+                region_name: reg.shrine.name.clone(),
+                danger_band: 0,
+                world_x: 0,
+                world_y: 0,
+            },
+            grid: shrine.slice.grid,
+            visible: vec![false; total],
+            explored: vec![false; total],
+            actors: shrine.slice.actors,
+            ground_items: shrine.slice.ground_items,
+            props: shrine.slice.props,
+            decals: BTreeMap::new(),
+            tile_hazards: BTreeMap::new(),
+            prop_hp: BTreeMap::new(),
+            last_hazard_tick: 0,
+            doors: BTreeMap::new(),
+            world_flags: BTreeSet::new(),
+            burned_obstacle_ids: BTreeSet::new(),
+            telemetry: PlaythroughTelemetry::default(),
+            victory: None,
+            portals: shrine.portals,
+            sub_regions: shrine.sub_regions,
+            default_spawn: shrine.player_spawn,
+            is_outdoor: true,
+            cached_zones: BTreeMap::new(),
+            cached_chunks: BTreeMap::new(),
+            world: None,
+            overworld_active: false,
+            overworld_location_id: ow_loc,
+            overworld_visited: ow_visited,
+            overworld_travel_count: 0,
+            dynamic_quests: BTreeMap::new(),
+            dynamic_dialogues: BTreeMap::new(),
+            quests: BTreeMap::new(),
+            village_bounty_gold: 0,
+            village_stolen_item_ids: Vec::new(),
+            village_stolen_item_origins: BTreeMap::new(),
+            active_dialogue: None,
+            event_history: Vec::new(),
+        };
+        state.recompute_fov();
+        state.update_frontier_region_name();
+        Ok(state)
+    }
+
     /// Creates a dungeon state from an optional preset ID in `data/progression.toml`.
     pub fn new_dungeon(
         seed: u64,
@@ -1492,6 +1601,7 @@ impl GameState {
             DialogueCondition::QuestStatus { quest_id, status } => {
                 self.quest_status(quest_id) == *status
             }
+            DialogueCondition::HasItem { item_id } => self.player_has_item_def(item_id),
             DialogueCondition::HasItemAndQuestNotCompleted { quest_id, item_id } => {
                 self.quest_status(quest_id) != QuestStatus::Completed
                     && self.player_has_item_def(item_id)
@@ -1539,6 +1649,22 @@ impl GameState {
             }
             DialogueCondition::IroncrownResolutionIs { resolution } => {
                 self.ironcrown_resolution(reg) == Some(*resolution)
+            }
+            DialogueCondition::IroncrownResolved => self.ironcrown_resolution(reg).is_some(),
+            DialogueCondition::HasPatronEffect { effect_id } => self
+                .player()
+                .is_some_and(|p| p.has_patron_effect(effect_id)),
+            DialogueCondition::LacksPatronEffect { effect_id } => self
+                .player()
+                .is_some_and(|p| !p.has_patron_effect(effect_id)),
+            DialogueCondition::HasPatronEffectKind {
+                patron_id,
+                effect_kind,
+            } => self
+                .player()
+                .is_some_and(|p| p.has_patron_effect_kind(patron_id, *effect_kind, reg)),
+            DialogueCondition::BloodlessRecord => {
+                self.telemetry.mortal_kills == 0 && !self.world_flags.contains("bloodstained")
             }
             DialogueCondition::All { conditions } => conditions
                 .iter()
@@ -1614,7 +1740,9 @@ impl GameState {
             | DialogueEffect::GiveGold { .. }
             | DialogueEffect::PayGold { .. }
             | DialogueEffect::HealPlayer
-            | DialogueEffect::PaidHeal { .. } => true,
+            | DialogueEffect::PaidHeal { .. }
+            | DialogueEffect::ApplyPatronEffect { .. }
+            | DialogueEffect::RemovePatronEffect { .. } => true,
             DialogueEffect::Multiple { effects } => effects
                 .iter()
                 .any(|sub| self.dialogue_effect_is_unconsumed(sub)),
@@ -1843,6 +1971,44 @@ impl GameState {
                         sub_regions: dungeon.sub_regions,
                         default_spawn: (reg.dungeon.player_spawn[0], reg.dungeon.player_spawn[1]),
                         is_outdoor: false,
+                    }
+                }
+                ZoneId::Shrine => {
+                    let shrine = crate::shrine::generate_shrine_from_config(
+                        reg,
+                        self.character_spec.as_ref(),
+                        &mut self.next_actor_id,
+                        &mut self.next_item_id,
+                    )?;
+                    let total = (shrine.slice.grid.width * shrine.slice.grid.height) as usize;
+                    ZoneSnapshot {
+                        region: RegionMeta {
+                            region_id: reg.shrine.id.clone(),
+                            region_name: reg.shrine.name.clone(),
+                            danger_band: 0,
+                            world_x: 0,
+                            world_y: 0,
+                        },
+                        grid: shrine.slice.grid,
+                        visible: vec![false; total],
+                        explored: vec![false; total],
+                        actors: shrine
+                            .slice
+                            .actors
+                            .into_iter()
+                            .filter(|a| !a.is_player)
+                            .collect(),
+                        ground_items: shrine.slice.ground_items,
+                        props: shrine.slice.props,
+                        decals: BTreeMap::new(),
+                        tile_hazards: BTreeMap::new(),
+                        prop_hp: BTreeMap::new(),
+                        last_hazard_tick: 0,
+                        doors: BTreeMap::new(),
+                        portals: shrine.portals,
+                        sub_regions: shrine.sub_regions,
+                        default_spawn: shrine.player_spawn,
+                        is_outdoor: true,
                     }
                 }
             }
@@ -2434,6 +2600,7 @@ pub fn step_action(
                 | PlayerAction::CloseDialogue
                 | PlayerAction::Attack { .. }
                 | PlayerAction::TalkTo { .. }
+                | PlayerAction::InteractProp { .. }
                 | PlayerAction::BuyItem { .. }
                 | PlayerAction::SellItem { .. }
         )
@@ -2924,6 +3091,7 @@ pub fn step_action(
                                     if let Some(node) = entry_node {
                                         state.active_dialogue = Some(ActiveDialogue {
                                             npc_id,
+                                            prop_id: None,
                                             dialogue_id,
                                             node_id: node.id.clone(),
                                         });
@@ -3871,6 +4039,9 @@ pub fn step_action(
         PlayerAction::TalkTo { target_id } => {
             open_npc_dialogue(state, reg, p_idx, target_id, &mut events);
         }
+        PlayerAction::InteractProp { prop_id } => {
+            open_prop_dialogue(state, reg, p_idx, prop_id, &mut events);
+        }
         PlayerAction::DialogueReply { choice_id } => {
             handle_dialogue_reply(state, reg, p_idx, &choice_id, &mut events);
         }
@@ -3938,6 +4109,7 @@ pub fn step_action(
                     let target_spawn = match dest.zone_id {
                         ZoneId::Village => state.known_village_return_spawn(),
                         ZoneId::Dungeon => (reg.dungeon.player_spawn[0], reg.dungeon.player_spawn[1]),
+                        ZoneId::Shrine => (reg.shrine.player_spawn[0], reg.shrine.player_spawn[1]),
                         _ => (0, 0),
                     };
                     // Deterministic time advancement (zero RNG, zero random encounters)
@@ -4342,6 +4514,7 @@ fn advance_actor_statuses(
             let fp = state.actors[idx].footprint;
             state.decals.insert((fp.x, fp.y), DecalKind::Blood);
             if !state.actors[idx].is_alive() {
+                let bleed_src = state.actors[idx].bleed_source_id;
                 handle_actor_death(
                     state,
                     reg,
@@ -4352,7 +4525,7 @@ fn advance_actor_statuses(
                         impulse_dir: [0.0, 0.0],
                         impact_force: 0.0,
                         hit_zone: HitZone::Torso,
-                        attacker_id: None,
+                        attacker_id: bleed_src,
                         weapon_name: None,
                     },
                     events,
@@ -6678,6 +6851,7 @@ fn handle_actor_death(
     let actor_name = actor.name.clone();
     let actor_role = actor.role.clone();
     let actor_faction = actor.faction.clone();
+    let actor_model = actor.model_id.clone();
     let is_dead_player = actor.is_player;
     let was_friendly_npc = actor.ai_archetype == AiArchetype::FriendlyNpc;
     let was_resident = is_village_resident(actor);
@@ -6775,6 +6949,84 @@ fn handle_actor_death(
     } else if !is_dead_player {
         state.telemetry.enemies_killed += 1;
     }
+
+    // Deterministic mortal-kill tracking and patron vow enforcement (covers melee, ranged,
+    // bleed, Fire/Force magic, lethal knockback slams, actor collisions, and player-lit fire).
+    let killer_is_player = state
+        .player()
+        .is_some_and(|p| death_info.attacker_id == Some(p.id));
+    if !is_dead_player && killer_is_player {
+        let is_vermin = actor_role == "vermin"
+            || actor_faction == "vermin"
+            || actor_model == "rat";
+        if !is_vermin {
+            state.telemetry.mortal_kills = state.telemetry.mortal_kills.saturating_add(1);
+        }
+
+        if let Some(p_idx) = state.player_idx() {
+            let active_ids: Vec<String> = state.actors[p_idx]
+                .active_patron_effects
+                .iter()
+                .cloned()
+                .collect();
+            for eff_id in active_ids {
+                let Some(eff_def) = reg.patron_effects.get(&eff_id) else {
+                    continue;
+                };
+                let Some(vow) = &eff_def.vow else {
+                    continue;
+                };
+                if vow.kind != PatronVowKind::NoMortalBlood {
+                    continue;
+                }
+                let exempt = vow.exempt_roles.iter().any(|r| r == &actor_role)
+                    || vow.exempt_factions.iter().any(|f| f == &actor_faction)
+                    || vow.exempt_models.iter().any(|m| m == &actor_model);
+                if exempt {
+                    continue;
+                }
+
+                state.actors[p_idx].remove_patron_effect(&eff_id);
+                state.actors[p_idx].apply_patron_effect(&vow.curse_effect_id, reg);
+                let curse_name = reg
+                    .patron_effects
+                    .get(&vow.curse_effect_id)
+                    .map(|c| c.name.clone())
+                    .unwrap_or_else(|| vow.curse_effect_id.clone());
+                let curse_kind = reg
+                    .patron_effects
+                    .get(&vow.curse_effect_id)
+                    .map(|c| c.kind)
+                    .unwrap_or(PatronEffectKind::Curse);
+                events.push(GameEvent::OathBroken {
+                    tick: death_info.death_tick,
+                    broken_effect_id: eff_id.clone(),
+                    curse_effect_id: vow.curse_effect_id.clone(),
+                    curse_name: curse_name.clone(),
+                    victim_name: actor_name.clone(),
+                });
+                events.push(GameEvent::PatronEffectApplied {
+                    tick: death_info.death_tick,
+                    effect_id: vow.curse_effect_id.clone(),
+                    effect_name: curse_name,
+                    kind: curse_kind,
+                });
+                let msg = if vow.violation_message.is_empty() {
+                    format!(
+                        "You slew {actor_name}, shattering your vow and incurring {}!",
+                        vow.curse_effect_id
+                    )
+                } else {
+                    vow.violation_message.clone()
+                };
+                events.push(GameEvent::Info {
+                    tick: death_info.death_tick,
+                    message: msg,
+                });
+            }
+        }
+    }
+
     events.push(GameEvent::ActorDied {
         tick: death_info.death_tick,
         actor_id,
@@ -7784,17 +8036,31 @@ fn run_single_ai_step(
             state.actors[a_idx].facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
         }
         let aname = state.actors[a_idx].name.clone();
-        let extra_approach_ticks = (dist.saturating_sub(6) as u64) * 75;
+        let extra_approach_ticks = (dist.saturating_sub(4) as u64) * 75;
+        let peaceful_envoy_bonus = if state.actors[p_idx].equipment.main_hand.is_none()
+            || state.actors[p_idx].has_any_patron_effect_kind(PatronEffectKind::Blessing, reg)
+        {
+            CHALLENGE_GRACE_TICKS
+        } else {
+            0
+        };
         state.actors[a_idx].challenged_player = true;
-        state.actors[a_idx].challenge_until_tick = now + CHALLENGE_GRACE_TICKS + extra_approach_ticks;
+        state.actors[a_idx].challenge_until_tick =
+            now + CHALLENGE_GRACE_TICKS + extra_approach_ticks + peaceful_envoy_bonus;
         state.actors[a_idx].alert_state = AlertState::Suspicious;
         state.actors[a_idx].suspicious_target = Some((p_fp.x, p_fp.y));
         state.actors[a_idx].suspicious_wait_until_tick = 0;
         state.actors[a_idx].patrol_wait_until_tick = 0;
         state.actors[a_idx].patrol_scan_step = 0;
+        let hail_line = state.actors[a_idx]
+            .dialogue_id
+            .as_deref()
+            .and_then(|did| state.get_dialogue_def(did, reg))
+            .and_then(|dlg| dlg.hail_bark.as_deref())
+            .unwrap_or("Hold! State your business before I strike!");
         events.push(GameEvent::Info {
             tick: now,
-            message: format!("{aname} hails you: \"Hold! State your business before I strike!\""),
+            message: format!("{aname} hails you: \"{hail_line}\""),
         });
         let hold_ticks = PATROL_DWELL_STEP_TICKS;
         record_actor_action(
@@ -7870,8 +8136,16 @@ fn run_single_ai_step(
                 state.actors[a_idx].facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
             }
             let aname = state.actors[a_idx].name.clone();
-            let extra_approach_ticks = (dist.saturating_sub(6) as u64) * 75;
-            let until = leader_until.max(now + CHALLENGE_GRACE_TICKS + extra_approach_ticks);
+            let extra_approach_ticks = (dist.saturating_sub(4) as u64) * 75;
+            let peaceful_envoy_bonus = if state.actors[p_idx].equipment.main_hand.is_none()
+                || state.actors[p_idx].has_any_patron_effect_kind(PatronEffectKind::Blessing, reg)
+            {
+                CHALLENGE_GRACE_TICKS
+            } else {
+                0
+            };
+            let until = leader_until
+                .max(now + CHALLENGE_GRACE_TICKS + extra_approach_ticks + peaceful_envoy_bonus);
             state.actors[a_idx].challenged_player = true;
             state.actors[a_idx].challenge_until_tick = until;
             state.actors[a_idx].alert_state = AlertState::Suspicious;
@@ -9165,7 +9439,7 @@ fn open_npc_dialogue(
         && !state.world_flags.contains("bloodstained")
     {
         state.actors[n_idx].challenge_until_tick =
-            state.actors[n_idx].challenge_until_tick.max(now + 150);
+            state.actors[n_idx].challenge_until_tick.max(now + CHALLENGE_GRACE_TICKS);
     }
 
     // Select first entry node whose entry_condition matches, or fallback to first node without condition
@@ -9198,6 +9472,7 @@ fn open_npc_dialogue(
     let npc_name = state.actors[n_idx].name.clone();
     state.active_dialogue = Some(ActiveDialogue {
         npc_id: target_id,
+        prop_id: None,
         dialogue_id,
         node_id: node_id.clone(),
     });
@@ -9205,6 +9480,90 @@ fn open_npc_dialogue(
         tick: now,
         npc_id: target_id,
         npc_name,
+        node_id,
+    });
+}
+
+fn open_prop_dialogue(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    p_idx: usize,
+    prop_id: u32,
+    events: &mut Vec<GameEvent>,
+) {
+    let now = state.world_tick;
+    let Some(prop) = state.props.iter().find(|pr| pr.id == prop_id).cloned() else {
+        events.push(GameEvent::Error {
+            tick: now,
+            message: "Interactive object not found.".into(),
+        });
+        return;
+    };
+    let Some(dialogue_id) = prop.dialogue_id.clone() else {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "Nothing responds to your touch.".into(),
+        });
+        return;
+    };
+    let label = prop
+        .interact_label
+        .clone()
+        .unwrap_or_else(|| "Sacred Altar".to_string());
+    let p_fp = state.actors[p_idx].footprint;
+    let prop_fp = Footprint::new(prop.x, prop.y, 1, 1);
+    if p_fp.edge_distance(prop_fp) > 3 {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!("Move closer to commune at {label}."),
+        });
+        return;
+    }
+    let Some(dlg) = state.get_dialogue_def(&dialogue_id, reg).cloned() else {
+        events.push(GameEvent::Error {
+            tick: now,
+            message: format!("Dialogue '{dialogue_id}' not found."),
+        });
+        return;
+    };
+
+    let (pcx, pcy) = p_fp.center_f32();
+    let (prx, pry) = prop_fp.center_f32();
+    let fdx = (prx - pcx).round() as i32;
+    let fdy = (pry - pcy).round() as i32;
+    if fdx != 0 || fdy != 0 {
+        state.actors[p_idx].facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
+    }
+
+    let chosen_node = dlg
+        .nodes
+        .iter()
+        .find(|n| {
+            n.entry_condition
+                .as_ref()
+                .is_some_and(|c| state.eval_dialogue_condition_for_speaker(c, None, reg))
+        })
+        .or_else(|| dlg.nodes.iter().find(|n| n.entry_condition.is_none()))
+        .or_else(|| dlg.nodes.first());
+
+    let Some(node) = chosen_node else {
+        return;
+    };
+
+    let node_id = node.id.clone();
+    if let Some(ref flag) = dlg.on_open_flag {
+        state.world_flags.insert(flag.clone());
+    }
+    state.active_dialogue = Some(ActiveDialogue {
+        npc_id: 0,
+        prop_id: Some(prop_id),
+        dialogue_id,
+        node_id: node_id.clone(),
+    });
+    events.push(GameEvent::DialogueStarted {
+        tick: now,
+        npc_id: 0,
+        npc_name: label,
         node_id,
     });
 }
@@ -9310,6 +9669,16 @@ fn apply_dialogue_effect(
             None
         }
         DialogueEffect::HealPlayer => {
+            let active_dlg = state
+                .active_dialogue
+                .as_ref()
+                .and_then(|ad| state.get_dialogue_def(&ad.dialogue_id, reg));
+            let heal_prefix = active_dlg
+                .and_then(|d| d.heal_message.clone())
+                .unwrap_or_else(|| "Wounds tended".to_string());
+            let heal_full = active_dlg
+                .and_then(|d| d.heal_full_message.clone())
+                .unwrap_or_else(|| "Your wounds are tended — already at full health.".to_string());
             let p = &mut state.actors[p_idx];
             let prev_hp = p.hp;
             let prev_stm = p.stamina;
@@ -9328,11 +9697,11 @@ fn apply_dialogue_effect(
             });
             let heal_msg = if hp_restored > 0 || stamina_restored > 0 || bleed_cured {
                 format!(
-                    "Wounds tended (+{hp_restored} HP, +{stamina_restored} stamina{}).",
+                    "{heal_prefix} (+{hp_restored} HP, +{stamina_restored} stamina{}).",
                     if bleed_cured { ", bleed cured" } else { "" }
                 )
             } else {
-                "Your wounds are tended — already at full health.".to_string()
+                heal_full
             };
             events.push(GameEvent::Info {
                 tick: now,
@@ -9820,6 +10189,45 @@ fn apply_dialogue_effect(
             }
             None
         }
+        DialogueEffect::ApplyPatronEffect { effect_id } => {
+            if let Some(eff_def) = reg.patron_effects.get(&effect_id) {
+                state.actors[p_idx].apply_patron_effect(&effect_id, reg);
+                events.push(GameEvent::PatronEffectApplied {
+                    tick: now,
+                    effect_id: eff_def.id.clone(),
+                    effect_name: eff_def.name.clone(),
+                    kind: eff_def.kind,
+                });
+                let verb = match eff_def.kind {
+                    PatronEffectKind::Blessing => "Blessing received",
+                    PatronEffectKind::Curse => "Curse inflicted",
+                };
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: format!("{verb}: {}.", eff_def.name),
+                });
+            } else {
+                events.push(GameEvent::Error {
+                    tick: now,
+                    message: format!("Unknown patron effect '{effect_id}'."),
+                });
+            }
+            None
+        }
+        DialogueEffect::RemovePatronEffect { effect_id } => {
+            if state.actors[p_idx].remove_patron_effect(&effect_id) {
+                let name = reg
+                    .patron_effects
+                    .get(&effect_id)
+                    .map(|e| e.name.as_str())
+                    .unwrap_or(&effect_id);
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: format!("{name} has lifted."),
+                });
+            }
+            None
+        }
         DialogueEffect::Multiple { effects } => {
             let mut override_node = None;
             for sub in effects {
@@ -9850,25 +10258,31 @@ fn handle_dialogue_reply(
         return;
     };
     let p_fp = state.actors[p_idx].footprint;
-    let speaker_valid = state.actors.iter().find(|a| a.id == active.npc_id).is_some_and(|s| {
-        if !s.is_alive() {
-            return false;
-        }
-        let max_range = if s.disposition == Disposition::Friendly {
-            2
-        } else {
-            6
-        };
-        if p_fp.edge_distance(s.footprint) > max_range {
-            return false;
-        }
-        if s.disposition == Disposition::Hostile
-            && !has_line_of_sight(&state.grid, p_fp, s.footprint)
-        {
-            return false;
-        }
-        true
-    });
+    let speaker_valid = if let Some(pid) = active.prop_id {
+        state.props.iter().find(|pr| pr.id == pid).is_some_and(|pr| {
+            p_fp.edge_distance(Footprint::new(pr.x, pr.y, 1, 1)) <= 3
+        })
+    } else {
+        state.actors.iter().find(|a| a.id == active.npc_id).is_some_and(|s| {
+            if !s.is_alive() {
+                return false;
+            }
+            let max_range = if s.disposition == Disposition::Friendly {
+                2
+            } else {
+                6
+            };
+            if p_fp.edge_distance(s.footprint) > max_range {
+                return false;
+            }
+            if s.disposition == Disposition::Hostile
+                && !has_line_of_sight(&state.grid, p_fp, s.footprint)
+            {
+                return false;
+            }
+            true
+        })
+    };
     if !speaker_valid {
         state.active_dialogue = None;
         events.push(GameEvent::Info {
@@ -9982,6 +10396,7 @@ fn handle_dialogue_reply(
     if let Some(nid) = resolved_next_node {
         state.active_dialogue = Some(ActiveDialogue {
             npc_id: active.npc_id,
+            prop_id: active.prop_id,
             dialogue_id: active.dialogue_id,
             node_id: nid,
         });
@@ -11628,6 +12043,11 @@ fn advance_tile_hazards(
             }
 
             if !state.actors[idx].is_alive() {
+                let fire_attacker = if player_src {
+                    state.player().map(|p| p.id)
+                } else {
+                    None
+                };
                 handle_actor_death(
                     state,
                     reg,
@@ -11638,7 +12058,7 @@ fn advance_tile_hazards(
                         impulse_dir: [0.0, 0.0],
                         impact_force: 2.0,
                         hit_zone: HitZone::Torso,
-                        attacker_id: None,
+                        attacker_id: fire_attacker,
                         weapon_name: Some("Fire".to_string()),
                     },
                     events,

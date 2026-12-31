@@ -169,6 +169,10 @@ fn mix_actors(h: &mut u64, actors: &[Actor]) {
         mix_u64(h, a.action_end_tick);
         mix_str(h, &a.stance_id);
         mix_u64(h, a.bleed_turns as u64);
+        mix_u64(h, a.active_patron_effects.len() as u64);
+        for eid in &a.active_patron_effects {
+            mix_str(h, eid);
+        }
         mix_u64(h, a.stagger_until_tick);
         mix_u64(h, a.combat_skill as u64);
         mix_u64(h, a.might_skill as u64);
@@ -418,6 +422,7 @@ fn mix_portals(h: &mut u64, portals: &[ZonePortal]) {
                 ZoneId::Frontier => 2,
                 ZoneId::World => 3,
                 ZoneId::Dungeon => 4,
+                ZoneId::Shrine => 5,
             }],
         );
         mix_i32(h, pt.target_spawn.0);
@@ -464,6 +469,7 @@ pub fn state_hash(state: &GameState) -> u64 {
                 ZoneId::Frontier => 2,
                 ZoneId::World => 3,
                 ZoneId::Dungeon => 4,
+                ZoneId::Shrine => 5,
             },
             match state.run_origin {
                 ZoneId::Keep => 0,
@@ -471,6 +477,7 @@ pub fn state_hash(state: &GameState) -> u64 {
                 ZoneId::Frontier => 2,
                 ZoneId::World => 3,
                 ZoneId::Dungeon => 4,
+                ZoneId::Shrine => 5,
             },
         ],
     );
@@ -512,6 +519,7 @@ pub fn state_hash(state: &GameState) -> u64 {
 
     mix_u64(&mut h, state.telemetry.enemies_killed as u64);
     mix_u64(&mut h, state.telemetry.npcs_killed as u64);
+    mix_u64(&mut h, state.telemetry.mortal_kills as u64);
     mix_u64(&mut h, state.telemetry.doors_smashed as u64);
     mix_u64(&mut h, state.telemetry.locks_picked as u64);
     mix_u64(&mut h, state.telemetry.times_spotted as u64);
@@ -569,6 +577,7 @@ pub fn state_hash(state: &GameState) -> u64 {
                 ZoneId::Frontier => 2,
                 ZoneId::World => 3,
                 ZoneId::Dungeon => 4,
+                ZoneId::Shrine => 5,
             }],
         );
         mix_zone_snapshot(&mut h, snap);
