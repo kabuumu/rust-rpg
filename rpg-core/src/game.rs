@@ -18,12 +18,10 @@ use crate::combat::{
 };
 use crate::dialogue::{
     ActiveDialogue, DialogueChoiceDef, DialogueCondition, DialogueDef, DialogueEffect, QuestDef,
-    QuestObjective, QuestStatus,
+    QuestStatus,
 };
-use crate::dungeon::{
-    generate_dungeon_from_config, generate_frontier_slice, generate_watchtower_slice, GroundItem,
-};
-use crate::equipment::{AccessorySlot, EquipSlot, Equipment, PaperdollSlot};
+use crate::dungeon::{generate_dungeon_from_config, GroundItem};
+use crate::equipment::{AccessorySlot, Equipment, PaperdollSlot};
 use crate::fov::{
     compute_footprint_fov, has_line_of_sight, has_melee_cleave_path, has_strict_line_of_sight,
 };
@@ -37,15 +35,14 @@ use crate::magic::{
     compute_school_backlash, compute_smoke_displacement, compute_spell_damage,
     compute_spell_damage_at_distance, compute_spell_tiles_scaled,
     distance_attenuation_multipliers, kinetic_push_vector, kinetic_step_sequence,
-    ActiveTileHazard, ChannelingState, SpellShape,
+    ActiveTileHazard, ChannelingState,
 };
 
 pub const VILLAGE_HEALER_BASE_COST: u32 = 20;
 
 pub use crate::dialogue::CampaignResolution;
 use crate::model_schema::DungeonPropPlacement;
-use crate::world::{generate_world_quests_and_dialogues, MacroCoord, SubRegionBox, WorldMap};
-use crate::world_gen::{find_nearest_free_2x2, generate_macro_chunk};
+use crate::world::SubRegionBox;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -74,16 +71,6 @@ pub enum PlayerAction {
         instance_id: u64,
     },
     PickupNearby,
-    EquipItem {
-        instance_id: u64,
-        slot: Option<EquipSlot>,
-    },
-    UnequipItem {
-        instance_id: u64,
-    },
-    DropItem {
-        instance_id: u64,
-    },
     UseItem {
         #[serde(alias = "instance_id")]
         item_id: u64,
@@ -128,11 +115,6 @@ pub enum PlayerAction {
         merchant_id: u64,
         item_id: u64,
     },
-    TravelToMacroCell {
-        x: i32,
-        y: i32,
-    },
-    OpenOverworld,
     CloseOverworld,
     TravelOverworld {
         destination_id: String,
@@ -560,7 +542,6 @@ pub struct InitiativeEntry {
     pub is_player: bool,
     pub is_telegraph: bool,
     pub ticks_until: u64,
-    pub footprint_size: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -609,7 +590,6 @@ pub struct PlaythroughTelemetry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VictorySummary {
     pub archetype_id: String,
-    pub archetype_name: String,
     pub goal_item_name: String,
     pub world_tick: u64,
     pub telemetry: PlaythroughTelemetry,
@@ -624,7 +604,6 @@ pub struct GameState {
     pub last_action_ticks: u64,
     pub next_actor_id: u64,
     pub next_item_id: u64,
-    pub next_attack_id: u64,
     pub rng: ChaCha8Rng,
     pub zone_id: ZoneId,
     pub run_origin: ZoneId,
@@ -655,34 +634,16 @@ pub struct GameState {
     pub default_spawn: (i32, i32),
     pub is_outdoor: bool,
     pub cached_zones: BTreeMap<ZoneId, ZoneSnapshot>,
-    pub cached_chunks: BTreeMap<MacroCoord, ZoneSnapshot>,
-    pub world: Option<WorldMap>,
     pub overworld_active: bool,
     pub overworld_location_id: String,
     pub overworld_visited: BTreeSet<String>,
     pub overworld_travel_count: u32,
-    pub dynamic_quests: BTreeMap<String, QuestDef>,
-    pub dynamic_dialogues: BTreeMap<String, DialogueDef>,
     pub quests: BTreeMap<String, QuestStatus>,
     pub active_dialogue: Option<ActiveDialogue>,
     pub event_history: Vec<GameEvent>,
 }
 
 impl GameState {
-    fn keep_return_portals(village_return: (i32, i32)) -> Vec<ZonePortal> {
-        vec![ZonePortal {
-            x: 1,
-            y: 22,
-            w: 2,
-            h: 2,
-            target_zone: ZoneId::Village,
-            target_spawn: village_return,
-            target_macro: None,
-            opens_overworld: false,
-            label: "Village Gate".to_string(),
-        }]
-    }
-
     fn dungeon_return_portals(village_return: (i32, i32), label: &str) -> Vec<ZonePortal> {
         vec![ZonePortal {
             x: 28,
@@ -691,7 +652,6 @@ impl GameState {
             h: 1,
             target_zone: ZoneId::Village,
             target_spawn: village_return,
-            target_macro: None,
             opens_overworld: true,
             label: label.to_string(),
         }]
@@ -720,70 +680,8 @@ impl GameState {
         }
     }
 
-    pub fn new_watchtower(seed: u64, reg: &ContentRegistry) -> Result<Self, String> {
-        let mut rng = ChaCha8Rng::seed_from_u64(seed);
-        let mut next_actor_id = 1u64;
-        let mut next_item_id = 1u64;
-        let slice =
-            generate_watchtower_slice(reg, &mut rng, &mut next_actor_id, &mut next_item_id)?;
-        let total = (slice.grid.width * slice.grid.height) as usize;
-
-        let mut state = Self {
-            seed,
-            turn: 1,
-            world_tick: 0,
-            last_action_ticks: 0,
-            next_actor_id,
-            next_item_id,
-            next_attack_id: 1,
-            rng,
-            zone_id: ZoneId::Keep,
-            run_origin: ZoneId::Keep,
-            archetype_id: String::new(),
-            character_spec: None,
-            starting_weapons: Vec::new(),
-            region: RegionMeta::default(),
-            grid: slice.grid,
-            visible: vec![false; total],
-            explored: vec![false; total],
-            actors: slice.actors,
-            ground_items: slice.ground_items,
-            props: slice.props,
-            decals: BTreeMap::new(),
-            tile_hazards: BTreeMap::new(),
-            prop_hp: BTreeMap::new(),
-            last_hazard_tick: 0,
-            doors: BTreeMap::new(),
-            world_flags: BTreeSet::new(),
-            burned_obstacle_ids: BTreeSet::new(),
-            telemetry: PlaythroughTelemetry::default(),
-            victory: None,
-            portals: Self::keep_return_portals((0, 0)),
-            sub_regions: Vec::new(),
-            default_spawn: (0, 0),
-            is_outdoor: false,
-            cached_zones: BTreeMap::new(),
-            cached_chunks: BTreeMap::new(),
-            world: None,
-            overworld_active: false,
-            overworld_location_id: String::new(),
-            overworld_visited: BTreeSet::new(),
-            overworld_travel_count: 0,
-            dynamic_quests: BTreeMap::new(),
-            dynamic_dialogues: BTreeMap::new(),
-            quests: Self::initial_quests(reg),
-            village_bounty_gold: 0,
-            village_stolen_item_ids: Vec::new(),
-            village_stolen_item_origins: BTreeMap::new(),
-            active_dialogue: None,
-            event_history: Vec::new(),
-        };
-        state.recompute_fov();
-        Ok(state)
-    }
-
-    /// Unified entry point to launch any starting area (`Village`, `Dungeon`, `World`, `Frontier`,
-    /// or `Keep`) with a `CharacterCreationSpec`.
+    /// Unified entry point to launch any starting area (`Village`, `Dungeon`, or `Shrine`)
+    /// with a `CharacterCreationSpec`.
     pub fn new_with_character(
         zone: ZoneId,
         seed: u64,
@@ -794,32 +692,7 @@ impl GameState {
             ZoneId::Village => Self::new_village_with_character(seed, spec, reg),
             ZoneId::Dungeon => Self::new_dungeon_with_character(seed, spec, reg),
             ZoneId::Shrine => Self::new_shrine_with_character(seed, spec, reg),
-            ZoneId::World => Self::new_world_with_character(seed, spec, reg),
-            ZoneId::Frontier => Self::new_frontier_with_character(seed, spec, reg),
-            ZoneId::Keep => {
-                let mut state = Self::new_watchtower(seed, reg)?;
-                state.apply_character_spec_to_player(spec, reg)?;
-                state.recompute_fov();
-                Ok(state)
-            }
         }
-    }
-
-    fn apply_character_spec_to_player(
-        &mut self,
-        spec: &CharacterCreationSpec,
-        reg: &ContentRegistry,
-    ) -> Result<(), String> {
-        let Some(p_idx) = self.player_idx() else {
-            return Err("No player actor in state".to_string());
-        };
-        let mut next_item_id = self.next_item_id;
-        let norm = self.actors[p_idx].apply_character_creation_spec(spec, &mut next_item_id, reg)?;
-        self.next_item_id = next_item_id;
-        self.archetype_id = norm.label_id();
-        self.starting_weapons = norm.starting_weapons.clone();
-        self.character_spec = Some(norm);
-        Ok(())
     }
 
     /// Starts a new Campaign Village with the default Level 1 Traveller character.
@@ -880,7 +753,6 @@ impl GameState {
             last_action_ticks: 0,
             next_actor_id,
             next_item_id,
-            next_attack_id: 1,
             rng,
             zone_id: ZoneId::Village,
             run_origin: ZoneId::Village,
@@ -914,14 +786,10 @@ impl GameState {
             default_spawn: village.gate_return_spawn,
             is_outdoor: true,
             cached_zones: BTreeMap::new(),
-            cached_chunks: BTreeMap::new(),
-            world: None,
             overworld_active: false,
             overworld_location_id: Self::initial_overworld_loc(ZoneId::Village, reg).0,
             overworld_visited: Self::initial_overworld_loc(ZoneId::Village, reg).1,
             overworld_travel_count: 0,
-            dynamic_quests: BTreeMap::new(),
-            dynamic_dialogues: BTreeMap::new(),
             quests: Self::initial_quests(reg),
             village_bounty_gold: 0,
             village_stolen_item_ids: Vec::new(),
@@ -931,206 +799,6 @@ impl GameState {
         };
         state.recompute_fov();
         state.update_frontier_region_name();
-        Ok(state)
-    }
-
-    pub fn new_frontier(seed: u64, reg: &ContentRegistry) -> Result<Self, String> {
-        let mut rng = ChaCha8Rng::seed_from_u64(seed);
-        let mut next_actor_id = 1u64;
-        let mut next_item_id = 1u64;
-        let slice = generate_frontier_slice(reg, &mut rng, &mut next_actor_id, &mut next_item_id)?;
-        let total = (slice.grid.width * slice.grid.height) as usize;
-
-        let mut state = Self {
-            seed,
-            turn: 1,
-            world_tick: 0,
-            last_action_ticks: 0,
-            next_actor_id,
-            next_item_id,
-            next_attack_id: 1,
-            rng,
-            zone_id: ZoneId::Frontier,
-            run_origin: ZoneId::Frontier,
-            archetype_id: String::new(),
-            character_spec: None,
-            starting_weapons: Vec::new(),
-            region: RegionMeta {
-                region_id: "oakhaven_frontier".to_string(),
-                region_name: "Oakhaven Village Square".to_string(),
-                ..RegionMeta::default()
-            },
-            grid: slice.grid,
-            visible: vec![false; total],
-            explored: vec![false; total],
-            actors: slice.actors,
-            ground_items: slice.ground_items,
-            props: slice.props,
-            decals: BTreeMap::new(),
-            tile_hazards: BTreeMap::new(),
-            prop_hp: BTreeMap::new(),
-            last_hazard_tick: 0,
-            doors: BTreeMap::new(),
-            world_flags: BTreeSet::new(),
-            burned_obstacle_ids: BTreeSet::new(),
-            telemetry: PlaythroughTelemetry::default(),
-            victory: None,
-            portals: Vec::new(),
-            sub_regions: Vec::new(),
-            default_spawn: (0, 0),
-            is_outdoor: true,
-            cached_zones: BTreeMap::new(),
-            cached_chunks: BTreeMap::new(),
-            world: None,
-            overworld_active: false,
-            overworld_location_id: String::new(),
-            overworld_visited: BTreeSet::new(),
-            overworld_travel_count: 0,
-            dynamic_quests: BTreeMap::new(),
-            dynamic_dialogues: BTreeMap::new(),
-            quests: Self::initial_quests(reg),
-            village_bounty_gold: 0,
-            village_stolen_item_ids: Vec::new(),
-            village_stolen_item_origins: BTreeMap::new(),
-            active_dialogue: None,
-            event_history: Vec::new(),
-        };
-        state.recompute_fov();
-        state.update_frontier_region_name();
-        Ok(state)
-    }
-
-    pub fn new_frontier_with_character(
-        seed: u64,
-        spec: &CharacterCreationSpec,
-        reg: &ContentRegistry,
-    ) -> Result<Self, String> {
-        let mut state = Self::new_frontier(seed, reg)?;
-        state.apply_character_spec_to_player(spec, reg)?;
-        state.recompute_fov();
-        Ok(state)
-    }
-
-    pub fn new_world(seed: u64, reg: &ContentRegistry) -> Result<Self, String> {
-        let world = WorldMap::generate(seed, reg)?;
-        let (dynamic_quests, dynamic_dialogues) = generate_world_quests_and_dialogues(&world, reg);
-        let start_coord = world.current_cell;
-        let rng = ChaCha8Rng::seed_from_u64(seed);
-        let mut next_actor_id = 1u64;
-        let mut next_item_id = 1u64;
-
-        let chunk = generate_macro_chunk(
-            &world,
-            start_coord,
-            reg,
-            &mut next_actor_id,
-            &mut next_item_id,
-        )?;
-        let total = (chunk.slice.grid.width * chunk.slice.grid.height) as usize;
-
-        let mut actors = chunk.slice.actors;
-        let base_role = reg.progression.base_creature_role.as_str();
-        let player_def = reg
-            .first_creature_by_role(base_role)
-            .or_else(|| reg.first_creature_by_role("player"))
-            .ok_or_else(|| {
-                format!(
-                    "No playable base creature with role '{base_role}' or 'player' in creatures.toml"
-                )
-            })?;
-        let pid = next_actor_id;
-        next_actor_id += 1;
-        let (px, py) = find_nearest_free_2x2(&chunk.slice.grid, &actors, chunk.default_spawn);
-        let mut player = Actor::from_creature_def(pid, player_def, px, py, &mut next_item_id, reg)?;
-        player.facing = (0, -1);
-        actors.insert(0, player);
-
-        let mut quests = BTreeMap::new();
-        for id in dynamic_quests.keys() {
-            quests.insert(id.clone(), QuestStatus::NotStarted);
-        }
-
-        let start_site = world.site_at(start_coord);
-        let region_id = start_site
-            .map(|s| format!("site_{}", s.id))
-            .unwrap_or_else(|| format!("cell_{}_{}", start_coord.x, start_coord.y));
-        let region_name = start_site
-            .map(|s| format!("{} Square", s.name))
-            .unwrap_or_else(|| "Frontier".to_string());
-        let danger_band = world
-            .cell(start_coord)
-            .map(|c| c.danger_band)
-            .unwrap_or(1);
-
-        let mut state = Self {
-            seed,
-            turn: 1,
-            world_tick: 0,
-            last_action_ticks: 0,
-            next_actor_id,
-            next_item_id,
-            next_attack_id: 1,
-            rng,
-            zone_id: ZoneId::World,
-            run_origin: ZoneId::World,
-            archetype_id: String::new(),
-            character_spec: None,
-            starting_weapons: Vec::new(),
-            region: RegionMeta {
-                region_id,
-                region_name,
-                danger_band,
-                world_x: start_coord.x,
-                world_y: start_coord.y,
-            },
-            grid: chunk.slice.grid,
-            visible: vec![false; total],
-            explored: vec![false; total],
-            actors,
-            ground_items: chunk.slice.ground_items,
-            props: chunk.slice.props,
-            decals: BTreeMap::new(),
-            tile_hazards: BTreeMap::new(),
-            prop_hp: BTreeMap::new(),
-            last_hazard_tick: 0,
-            doors: BTreeMap::new(),
-            world_flags: BTreeSet::new(),
-            burned_obstacle_ids: BTreeSet::new(),
-            telemetry: PlaythroughTelemetry::default(),
-            victory: None,
-            portals: chunk.portals,
-            sub_regions: chunk.sub_regions,
-            default_spawn: chunk.default_spawn,
-            is_outdoor: chunk.is_outdoor,
-            cached_zones: BTreeMap::new(),
-            cached_chunks: BTreeMap::new(),
-            world: Some(world),
-            overworld_active: false,
-            overworld_location_id: String::new(),
-            overworld_visited: BTreeSet::new(),
-            overworld_travel_count: 0,
-            dynamic_quests,
-            dynamic_dialogues,
-            quests,
-            village_bounty_gold: 0,
-            village_stolen_item_ids: Vec::new(),
-            village_stolen_item_origins: BTreeMap::new(),
-            active_dialogue: None,
-            event_history: Vec::new(),
-        };
-        state.recompute_fov();
-        state.update_frontier_region_name();
-        Ok(state)
-    }
-
-    pub fn new_world_with_character(
-        seed: u64,
-        spec: &CharacterCreationSpec,
-        reg: &ContentRegistry,
-    ) -> Result<Self, String> {
-        let mut state = Self::new_world(seed, reg)?;
-        state.apply_character_spec_to_player(spec, reg)?;
-        state.recompute_fov();
         Ok(state)
     }
 
@@ -1171,7 +839,6 @@ impl GameState {
             last_action_ticks: 0,
             next_actor_id,
             next_item_id,
-            next_attack_id: 1,
             rng,
             zone_id: ZoneId::Dungeon,
             run_origin: ZoneId::Dungeon,
@@ -1205,14 +872,10 @@ impl GameState {
             default_spawn: (reg.dungeon.player_spawn[0], reg.dungeon.player_spawn[1]),
             is_outdoor: false,
             cached_zones: BTreeMap::new(),
-            cached_chunks: BTreeMap::new(),
-            world: None,
             overworld_active: false,
             overworld_location_id: Self::initial_overworld_loc(ZoneId::Dungeon, reg).0,
             overworld_visited: Self::initial_overworld_loc(ZoneId::Dungeon, reg).1,
             overworld_travel_count: 0,
-            dynamic_quests: BTreeMap::new(),
-            dynamic_dialogues: BTreeMap::new(),
             quests: BTreeMap::new(),
             village_bounty_gold: 0,
             village_stolen_item_ids: Vec::new(),
@@ -1261,7 +924,6 @@ impl GameState {
             last_action_ticks: 0,
             next_actor_id,
             next_item_id,
-            next_attack_id: 1,
             rng,
             zone_id: ZoneId::Shrine,
             run_origin: ZoneId::Shrine,
@@ -1295,14 +957,10 @@ impl GameState {
             default_spawn: shrine.player_spawn,
             is_outdoor: true,
             cached_zones: BTreeMap::new(),
-            cached_chunks: BTreeMap::new(),
-            world: None,
             overworld_active: false,
             overworld_location_id: ow_loc,
             overworld_visited: ow_visited,
             overworld_travel_count: 0,
-            dynamic_quests: BTreeMap::new(),
-            dynamic_dialogues: BTreeMap::new(),
             quests: BTreeMap::new(),
             village_bounty_gold: 0,
             village_stolen_item_ids: Vec::new(),
@@ -1331,27 +989,15 @@ impl GameState {
     }
 
     pub fn get_quest_def<'a>(&'a self, quest_id: &str, reg: &'a ContentRegistry) -> Option<&'a QuestDef> {
-        if self.zone_id == ZoneId::World {
-            self.dynamic_quests.get(quest_id)
-        } else {
-            reg.quests.get(quest_id)
-        }
+        reg.quests.get(quest_id)
     }
 
     pub fn all_quest_defs<'a>(&'a self, reg: &'a ContentRegistry) -> Vec<&'a QuestDef> {
-        if self.zone_id == ZoneId::World {
-            self.dynamic_quests.values().collect()
-        } else {
-            reg.quests.values().collect()
-        }
+        reg.quests.values().collect()
     }
 
     pub fn get_dialogue_def<'a>(&'a self, dialogue_id: &str, reg: &'a ContentRegistry) -> Option<&'a DialogueDef> {
-        if self.zone_id == ZoneId::World {
-            self.dynamic_dialogues.get(dialogue_id)
-        } else {
-            reg.dialogues.get(dialogue_id)
-        }
+        reg.dialogues.get(dialogue_id)
     }
 
     fn initial_quests(reg: &ContentRegistry) -> BTreeMap<String, QuestStatus> {
@@ -1382,67 +1028,6 @@ impl GameState {
             {
                 self.region.region_name = "Oakhaven Village Square".to_string();
             }
-            return;
-        }
-        if self.zone_id == ZoneId::World {
-            let Some(p) = self.player() else {
-                return;
-            };
-            let cx = p.footprint.x;
-            let cy = p.footprint.y;
-            if let Some(sr) = self.sub_regions.iter().find(|r| r.contains(cx, cy)) {
-                if self.region.region_name != sr.name {
-                    self.region.region_name = sr.name.clone();
-                }
-                return;
-            }
-            if let Some(world) = &self.world {
-                if let Some(site) = world.site_at(world.current_cell) {
-                    if self.region.region_name != site.name {
-                        self.region.region_name = site.name.clone();
-                    }
-                }
-            }
-            return;
-        }
-        if self.zone_id != ZoneId::Frontier {
-            return;
-        }
-        let Some(p) = self.player() else {
-            return;
-        };
-        let cx = p.footprint.x;
-        let cy = p.footprint.y;
-        let bid = self.grid.get_building_id(cx, cy);
-        let name = if bid == Some(1) {
-            "Elder's Cottage"
-        } else if bid == Some(2) {
-            "Greta's Smithy"
-        } else if cy >= 44 {
-            "Oakhaven Village Square"
-        } else if cy >= 33 {
-            "North Keep Road"
-        } else if cy >= 20 {
-            if cx < 13 {
-                "West Cracked Cellar"
-            } else if cx > 32 {
-                "Breached Courtyard"
-            } else {
-                "Watchtower Guardroom"
-            }
-        } else if cy >= 10 {
-            if cx > 32 {
-                "Breached Courtyard"
-            } else {
-                "Watchtower Barracks"
-            }
-        } else if cx > 32 {
-            "Breached Courtyard"
-        } else {
-            "Northern Relic Sanctum"
-        };
-        if self.region.region_name != name {
-            self.region.region_name = name.to_string();
         }
     }
 
@@ -1571,19 +1156,7 @@ impl GameState {
         if quest_id == "village_ironcrown_contract" {
             return self.ironcrown_resolution(reg).is_some();
         }
-        match &q.objective {
-            Some(QuestObjective::FetchTaggedItem { quest_tag }) => {
-                self.player_has_quest_tag(quest_tag)
-            }
-            Some(QuestObjective::ClearSiteBoss { site_id }) => self
-                .world
-                .as_ref()
-                .and_then(|w| w.site(*site_id))
-                .is_some_and(|s| s.boss_defeated),
-            Some(QuestObjective::TalkToSiteNpc { .. }) => st == QuestStatus::Active,
-            Some(QuestObjective::FetchItem { item_id }) => self.player_has_item_def(item_id),
-            None => self.player_has_item_def(&q.target_item_id),
-        }
+        self.player_has_item_def(&q.target_item_id)
     }
 
     pub fn eval_dialogue_condition(&self, cond: &DialogueCondition, reg: &ContentRegistry) -> bool {
@@ -1606,24 +1179,6 @@ impl GameState {
                 self.quest_status(quest_id) != QuestStatus::Completed
                     && self.player_has_item_def(item_id)
             }
-            DialogueCondition::HasQuestTagAndNotCompleted {
-                quest_id,
-                quest_tag,
-            } => {
-                self.quest_status(quest_id) != QuestStatus::Completed
-                    && self.player_has_quest_tag(quest_tag)
-            }
-            DialogueCondition::BossDefeatedAndQuestNotCompleted {
-                quest_id,
-                target_site_id,
-            } => {
-                self.quest_status(quest_id) != QuestStatus::Completed
-                    && self
-                        .world
-                        .as_ref()
-                        .and_then(|w| w.site(*target_site_id))
-                        .is_some_and(|s| s.boss_defeated)
-            }
             DialogueCondition::FlagSet { flag } => self.world_flags.contains(flag),
             DialogueCondition::FlagNotSet { flag } => !self.world_flags.contains(flag),
             DialogueCondition::SkillAtLeast { skill, min } => self
@@ -1635,10 +1190,6 @@ impl GameState {
                     .find(|a| a.id == sid)
                     .is_some_and(|a| a.disposition == Disposition::Pacified)
             }),
-            DialogueCondition::IroncrownResolvedNotCompleted { quest_id } => {
-                self.quest_status(quest_id) != QuestStatus::Completed
-                    && self.ironcrown_resolution(reg).is_some()
-            }
             DialogueCondition::IroncrownResolvedPreContract { quest_id } => {
                 self.quest_status(quest_id) == QuestStatus::NotStarted
                     && self.ironcrown_resolution(reg).is_some()
@@ -1657,12 +1208,6 @@ impl GameState {
             DialogueCondition::LacksPatronEffect { effect_id } => self
                 .player()
                 .is_some_and(|p| !p.has_patron_effect(effect_id)),
-            DialogueCondition::HasPatronEffectKind {
-                patron_id,
-                effect_kind,
-            } => self
-                .player()
-                .is_some_and(|p| p.has_patron_effect_kind(patron_id, *effect_kind, reg)),
             DialogueCondition::BloodlessRecord => {
                 self.telemetry.mortal_kills == 0 && !self.world_flags.contains("bloodstained")
             }
@@ -1741,8 +1286,7 @@ impl GameState {
             | DialogueEffect::PayGold { .. }
             | DialogueEffect::HealPlayer
             | DialogueEffect::PaidHeal { .. }
-            | DialogueEffect::ApplyPatronEffect { .. }
-            | DialogueEffect::RemovePatronEffect { .. } => true,
+            | DialogueEffect::ApplyPatronEffect { .. } => true,
             DialogueEffect::Multiple { effects } => effects
                 .iter()
                 .any(|sub| self.dialogue_effect_is_unconsumed(sub)),
@@ -1832,33 +1376,6 @@ impl GameState {
             snap
         } else {
             match target {
-                ZoneId::Keep => {
-                    let slice = generate_watchtower_slice(
-                        reg,
-                        &mut self.rng,
-                        &mut self.next_actor_id,
-                        &mut self.next_item_id,
-                    )?;
-                    let total = (slice.grid.width * slice.grid.height) as usize;
-                    ZoneSnapshot {
-                        region: RegionMeta::default(),
-                        grid: slice.grid,
-                        visible: vec![false; total],
-                        explored: vec![false; total],
-                        actors: slice.actors.into_iter().filter(|a| !a.is_player).collect(),
-                        ground_items: slice.ground_items,
-                        props: slice.props,
-                        decals: BTreeMap::new(),
-                        tile_hazards: BTreeMap::new(),
-                        prop_hp: BTreeMap::new(),
-                        last_hazard_tick: 0,
-                        doors: BTreeMap::new(),
-                        portals: Self::keep_return_portals(self.known_village_return_spawn()),
-                        sub_regions: Vec::new(),
-                        default_spawn: spawn,
-                        is_outdoor: false,
-                    }
-                }
                 ZoneId::Village => {
                     let village = crate::village_gen::generate_campaign_village(
                         self.seed,
@@ -1897,40 +1414,6 @@ impl GameState {
                         default_spawn: village.gate_return_spawn,
                         is_outdoor: true,
                     }
-                }
-                ZoneId::Frontier => {
-                    let slice = generate_frontier_slice(
-                        reg,
-                        &mut self.rng,
-                        &mut self.next_actor_id,
-                        &mut self.next_item_id,
-                    )?;
-                    let total = (slice.grid.width * slice.grid.height) as usize;
-                    ZoneSnapshot {
-                        region: RegionMeta {
-                            region_id: "oakhaven_frontier".to_string(),
-                            region_name: "Oakhaven Village Square".to_string(),
-                            ..RegionMeta::default()
-                        },
-                        grid: slice.grid,
-                        visible: vec![false; total],
-                        explored: vec![false; total],
-                        actors: slice.actors.into_iter().filter(|a| !a.is_player).collect(),
-                        ground_items: slice.ground_items,
-                        props: slice.props,
-                        decals: BTreeMap::new(),
-                        tile_hazards: BTreeMap::new(),
-                        prop_hp: BTreeMap::new(),
-                        last_hazard_tick: 0,
-                        doors: BTreeMap::new(),
-                        portals: Vec::new(),
-                        sub_regions: Vec::new(),
-                        default_spawn: spawn,
-                        is_outdoor: true,
-                    }
-                }
-                ZoneId::World => {
-                    return Err("Use transition_to_macro_cell for World navigation".to_string());
                 }
                 ZoneId::Dungeon => {
                     let dungeon = generate_dungeon_from_config(
@@ -2178,155 +1661,6 @@ impl GameState {
         Ok(())
     }
 
-    pub fn transition_to_macro_cell(
-        &mut self,
-        target: MacroCoord,
-        spawn_override: Option<(i32, i32)>,
-        reg: &ContentRegistry,
-    ) -> Result<(), String> {
-        let Some(current_cell) = self.world.as_ref().map(|w| w.current_cell) else {
-            return Err("No active WorldMap for macro travel".to_string());
-        };
-        if !self.world.as_ref().is_some_and(|w| w.in_bounds(target)) {
-            return Err(format!("Target cell ({}, {}) is out of bounds", target.x, target.y));
-        }
-        if current_cell == target {
-            return Ok(());
-        }
-        let Some(p_pos) = self.player_idx() else {
-            return Err("No player actor to transition".to_string());
-        };
-
-        // Prepare target chunk BEFORE mutating self so generation errors leave GameState intact.
-        let mut incoming = if let Some(snap) = self.cached_chunks.remove(&target) {
-            snap
-        } else {
-            let chunk = generate_macro_chunk(
-                self.world.as_ref().unwrap(),
-                target,
-                reg,
-                &mut self.next_actor_id,
-                &mut self.next_item_id,
-            )?;
-            let total = (chunk.slice.grid.width * chunk.slice.grid.height) as usize;
-            let site = self.world.as_ref().unwrap().site_at(target);
-            let danger_band = self
-                .world
-                .as_ref()
-                .unwrap()
-                .cell(target)
-                .map(|c| c.danger_band)
-                .unwrap_or(1);
-            ZoneSnapshot {
-                region: RegionMeta {
-                    region_id: site
-                        .map(|s| format!("site_{}", s.id))
-                        .unwrap_or_else(|| format!("cell_{}_{}", target.x, target.y)),
-                    region_name: site
-                        .map(|s| s.name.clone())
-                        .unwrap_or_else(|| format!("Wilds ({},{})", target.x, target.y)),
-                    danger_band,
-                    world_x: target.x,
-                    world_y: target.y,
-                },
-                grid: chunk.slice.grid,
-                visible: vec![false; total],
-                explored: vec![false; total],
-                actors: chunk.slice.actors,
-                ground_items: chunk.slice.ground_items,
-                props: chunk.slice.props,
-                decals: BTreeMap::new(),
-                tile_hazards: BTreeMap::new(),
-                prop_hp: BTreeMap::new(),
-                last_hazard_tick: 0,
-                doors: BTreeMap::new(),
-                portals: chunk.portals,
-                sub_regions: chunk.sub_regions,
-                default_spawn: chunk.default_spawn,
-                is_outdoor: chunk.is_outdoor,
-            }
-        };
-
-        let mut player = self.actors.remove(p_pos);
-        player.action_from = None;
-        player.action_target = None;
-        player.action_kind = ActorActionKind::Idle;
-
-        let departing = ZoneSnapshot {
-            region: self.region.clone(),
-            grid: self.grid.clone(),
-            visible: self.visible.clone(),
-            explored: self.explored.clone(),
-            actors: std::mem::take(&mut self.actors),
-            ground_items: std::mem::take(&mut self.ground_items),
-            props: std::mem::take(&mut self.props),
-            decals: std::mem::take(&mut self.decals),
-            tile_hazards: std::mem::take(&mut self.tile_hazards),
-            prop_hp: std::mem::take(&mut self.prop_hp),
-            last_hazard_tick: self.last_hazard_tick,
-            doors: std::mem::take(&mut self.doors),
-            portals: std::mem::take(&mut self.portals),
-            sub_regions: std::mem::take(&mut self.sub_regions),
-            default_spawn: self.default_spawn,
-            is_outdoor: self.is_outdoor,
-        };
-        self.cached_chunks.insert(current_cell, departing);
-
-        for a in &mut incoming.actors {
-            a.clear_transient_combat_state();
-            a.telegraph = None;
-            a.next_act_tick = a.next_act_tick.max(self.world_tick);
-            a.last_status_tick = self.world_tick;
-        }
-        let desired_spawn = spawn_override.unwrap_or(incoming.default_spawn);
-        self.region = incoming.region;
-        self.grid = incoming.grid;
-        self.visible = incoming.visible;
-        self.explored = incoming.explored;
-        self.actors = incoming.actors;
-        self.ground_items = incoming.ground_items;
-        self.props = incoming.props;
-        self.decals = incoming.decals;
-        self.tile_hazards = incoming.tile_hazards;
-        self.prop_hp = incoming.prop_hp;
-        self.last_hazard_tick = incoming.last_hazard_tick.max(self.world_tick);
-        self.doors = incoming.doors;
-        self.portals = incoming.portals;
-        self.sub_regions = incoming.sub_regions;
-        self.default_spawn = incoming.default_spawn;
-        self.is_outdoor = incoming.is_outdoor;
-
-        if let Some(world) = self.world.as_mut() {
-            world.current_cell = target;
-            if let Some(c) = world.cell_mut(target) {
-                c.discovered = true;
-                c.visited = true;
-            }
-            for dir in crate::world::CardinalDir::ALL {
-                if let Some(nc) = world.cell_mut(target.step(dir)) {
-                    nc.discovered = true;
-                }
-            }
-        }
-
-        let (sx, sy) = find_nearest_free_2x2(&self.grid, &self.actors, desired_spawn);
-        player.footprint.x = sx;
-        player.footprint.y = sy;
-        player.clear_transient_combat_state();
-        player.next_act_tick = self.world_tick;
-        player.last_status_tick = self.world_tick;
-        self.actors.insert(0, player);
-        self.active_dialogue = None;
-        self.overworld_active = false;
-        if let Some(loc) = reg.overworld.location_for_zone(self.zone_id) {
-            self.overworld_location_id = loc.id.clone();
-            self.overworld_visited.insert(loc.id.clone());
-        }
-        self.recompute_fov();
-        self.update_frontier_region_name();
-        Ok(())
-    }
-
     pub fn player(&self) -> Option<&Actor> {
         self.actors.iter().find(|a| a.is_player)
     }
@@ -2467,8 +1801,6 @@ impl GameState {
             if !a.is_player && !self.is_footprint_visible(a.footprint) {
                 continue;
             }
-            let fp_size = format!("{}×{}", a.footprint.w, a.footprint.h);
-
             if let Some(tel) = &a.telegraph {
                 let t_until = tel.executes_at_tick.saturating_sub(self.world_tick);
                 raw.push((
@@ -2482,7 +1814,6 @@ impl GameState {
                         is_player: false,
                         is_telegraph: true,
                         ticks_until: t_until,
-                        footprint_size: fp_size.clone(),
                     },
                 ));
             } else if let Some(pa) = a
@@ -2502,7 +1833,6 @@ impl GameState {
                         is_player: a.is_player,
                         is_telegraph: true,
                         ticks_until: t_until,
-                        footprint_size: fp_size.clone(),
                     },
                 ));
             } else {
@@ -2522,7 +1852,6 @@ impl GameState {
                         is_player: a.is_player,
                         is_telegraph: false,
                         ticks_until: t_until,
-                        footprint_size: fp_size.clone(),
                     },
                 ));
 
@@ -2541,7 +1870,6 @@ impl GameState {
                             is_player: false,
                             is_telegraph: false,
                             ticks_until: second_tick.saturating_sub(self.world_tick),
-                            footprint_size: fp_size,
                         },
                     ));
                 }
@@ -3006,22 +2334,7 @@ pub fn step_action(
                     .find(|pt| cur_fp.overlaps(pt.footprint()))
                     .cloned()
                 {
-                    if let Some((mx, my)) = portal.target_macro {
-                        if state
-                            .transition_to_macro_cell(
-                                MacroCoord::new(mx, my),
-                                Some(portal.target_spawn),
-                                reg,
-                            )
-                            .is_ok()
-                        {
-                            transitioned_zone = true;
-                            events.push(GameEvent::Info {
-                                tick: now,
-                                message: format!("Entered {}.", state.region.region_name),
-                            });
-                        }
-                    } else if portal.opens_overworld {
+                    if portal.opens_overworld {
                         // Check if Oakhaven's Ironcrown bridge tollmen actively block the exit
                         let mut blocked_by_toll = false;
                         let mut tollkeeper_to_talk: Option<(u64, String, String)> = None;
@@ -3468,147 +2781,6 @@ pub fn step_action(
                 events.push(GameEvent::Info {
                     tick: now,
                     message: "No loot within reach (or pack full).".into(),
-                });
-            }
-        }
-        PlayerAction::EquipItem { instance_id, slot } => {
-            if let Some(placed) = state.actors[p_idx].inventory.get_item(instance_id).cloned() {
-                let item = placed.item;
-                if let Err(msg) = Equipment::validate_for_anatomy(
-                    &item,
-                    None,
-                    &state.actors[p_idx].available_zones,
-                    &state.actors[p_idx].available_sockets,
-                    reg,
-                ) {
-                    events.push(GameEvent::Error {
-                        tick: now,
-                        message: msg,
-                    });
-                } else {
-                    let saved_eq = state.actors[p_idx].equipment.clone();
-                    let saved_inv = state.actors[p_idx].inventory.clone();
-                    let _ = state.actors[p_idx].inventory.remove_item(instance_id);
-                    let name = item.display_name(reg);
-                    let base_equip = item.equip_ticks(reg);
-                    match state.actors[p_idx].equipment.equip_item(item, slot, reg) {
-                        Ok(displaced) => {
-                            if state.actors[p_idx]
-                                .inventory
-                                .auto_place_all_atomic(displaced, reg)
-                                .is_ok()
-                            {
-                                events.push(GameEvent::ItemEquipped {
-                                    tick: now,
-                                    instance_id,
-                                    item_name: name,
-                                });
-                                delta_t = state.actors[p_idx].scale_ticks(base_equip, 1.0, reg);
-                                record_actor_action(
-                                    &mut state.actors[p_idx],
-                                    ActorActionKind::Equip,
-                                    now,
-                                    delta_t,
-                                    None,
-                                    None,
-                                );
-                            } else {
-                                state.actors[p_idx].equipment = saved_eq;
-                                state.actors[p_idx].inventory = saved_inv;
-                                events.push(GameEvent::Error {
-                                    tick: now,
-                                    message: "Not enough space in backpack for displaced gear."
-                                        .into(),
-                                });
-                            }
-                        }
-                        Err(msg) => {
-                            state.actors[p_idx].equipment = saved_eq;
-                            state.actors[p_idx].inventory = saved_inv;
-                            events.push(GameEvent::Error {
-                                tick: now,
-                                message: msg,
-                            });
-                        }
-                    }
-                }
-            } else {
-                events.push(GameEvent::Error {
-                    tick: now,
-                    message: "Item not found in backpack.".into(),
-                });
-            }
-        }
-        PlayerAction::UnequipItem { instance_id } => {
-            let saved_eq = state.actors[p_idx].equipment.clone();
-            if let Some(item) = state.actors[p_idx].equipment.unequip_by_id(instance_id) {
-                let name = item.display_name(reg);
-                let base_equip = item.equip_ticks(reg);
-                if state.actors[p_idx]
-                    .inventory
-                    .auto_place_item(item, reg)
-                    .is_ok()
-                {
-                    events.push(GameEvent::ItemUnequipped {
-                        tick: now,
-                        instance_id,
-                        item_name: name,
-                    });
-                    delta_t = state.actors[p_idx].scale_ticks(base_equip, 1.0, reg);
-                    record_actor_action(
-                        &mut state.actors[p_idx],
-                        ActorActionKind::Equip,
-                        now,
-                        delta_t,
-                        None,
-                        None,
-                    );
-                } else {
-                    state.actors[p_idx].equipment = saved_eq;
-                    events.push(GameEvent::Error {
-                        tick: now,
-                        message: "Backpack grid is full.".into(),
-                    });
-                }
-            } else {
-                events.push(GameEvent::Error {
-                    tick: now,
-                    message: "Equipped item not found.".into(),
-                });
-            }
-        }
-        PlayerAction::DropItem { instance_id } => {
-            let p_fp = state.actors[p_idx].footprint;
-            let removed = state.actors[p_idx]
-                .inventory
-                .remove_item(instance_id)
-                .or_else(|| state.actors[p_idx].equipment.unequip_by_id(instance_id));
-
-            if let Some(item) = removed {
-                let name = item.display_name(reg);
-                state.ground_items.push(GroundItem {
-                    x: p_fp.x,
-                    y: p_fp.y,
-                    item,
-                });
-                events.push(GameEvent::ItemDropped {
-                    tick: now,
-                    instance_id,
-                    item_name: name,
-                });
-                delta_t = state.actors[p_idx].scale_ticks(BASE_DROP_TICKS, 1.0, reg);
-                record_actor_action(
-                    &mut state.actors[p_idx],
-                    ActorActionKind::Equip,
-                    now,
-                    delta_t,
-                    None,
-                    None,
-                );
-            } else {
-                events.push(GameEvent::Error {
-                    tick: now,
-                    message: "Item not found to drop.".into(),
                 });
             }
         }
@@ -4065,22 +3237,6 @@ pub fn step_action(
         } => {
             execute_sell_item(state, reg, p_idx, merchant_id, item_id, &mut events);
         }
-        PlayerAction::OpenOverworld => {
-            if let Some(loc) = reg.overworld.location_for_zone(state.zone_id) {
-                state.overworld_location_id = loc.id.clone();
-                state.overworld_visited.insert(loc.id.clone());
-                state.overworld_active = true;
-                events.push(GameEvent::OverworldOpened {
-                    tick: now,
-                    location_id: state.overworld_location_id.clone(),
-                });
-            } else {
-                events.push(GameEvent::Error {
-                    tick: now,
-                    message: "Overworld map is not available in this zone.".into(),
-                });
-            }
-        }
         PlayerAction::CloseOverworld => {
             state.overworld_active = false;
         }
@@ -4110,7 +3266,6 @@ pub fn step_action(
                         ZoneId::Village => state.known_village_return_spawn(),
                         ZoneId::Dungeon => (reg.dungeon.player_spawn[0], reg.dungeon.player_spawn[1]),
                         ZoneId::Shrine => (reg.shrine.player_spawn[0], reg.shrine.player_spawn[1]),
-                        _ => (0, 0),
                     };
                     // Deterministic time advancement (zero RNG, zero random encounters)
                     state.world_tick = state.world_tick.saturating_add(route.travel_ticks);
@@ -4160,58 +3315,6 @@ pub fn step_action(
                     tick: now,
                     message: format!("Unknown overworld destination '{destination_id}'."),
                 });
-            }
-        }
-        PlayerAction::TravelToMacroCell { x, y } => {
-            if state.zone_id != ZoneId::World || state.world.is_none() {
-                events.push(GameEvent::Error {
-                    tick: now,
-                    message: "World travel is only available in World mode.".into(),
-                });
-            } else if !state.can_player_rest() {
-                events.push(GameEvent::Error {
-                    tick: now,
-                    message: "Cannot fast-travel while enemies are nearby.".into(),
-                });
-            } else {
-                let target = MacroCoord::new(x, y);
-                let travel_ticks = if let Some(world) = state.world.as_mut() {
-                    let from = world.current_cell;
-                    if let Some(path) = world.find_macro_path(from, target) {
-                        for step_coord in &path {
-                            if let Some(c) = world.cell_mut(*step_coord) {
-                                c.discovered = true;
-                            }
-                        }
-                        (path.len().saturating_sub(1) as u64) * 120
-                    } else {
-                        0
-                    }
-                } else {
-                    0
-                };
-                match state.transition_to_macro_cell(target, None, reg) {
-                    Ok(()) => {
-                        if travel_ticks > 0 {
-                            state.world_tick = state.world_tick.saturating_add(travel_ticks);
-                            state.last_action_ticks = travel_ticks;
-                            for a in &mut state.actors {
-                                a.next_act_tick = a.next_act_tick.max(state.world_tick);
-                                a.last_status_tick = state.world_tick;
-                            }
-                        }
-                        events.push(GameEvent::Info {
-                            tick: state.world_tick,
-                            message: format!("Traveled to {}.", state.region.region_name),
-                        });
-                    }
-                    Err(msg) => {
-                        events.push(GameEvent::Error {
-                            tick: now,
-                            message: msg,
-                        });
-                    }
-                }
             }
         }
         PlayerAction::OpenSpell {
@@ -4707,11 +3810,6 @@ pub fn move_noise_profile(actor: &Actor, reg: &ContentRegistry) -> (u32, u32) {
         let radius = (2 + nr / 14).clamp(2, 5) as u32;
         (radius, vol)
     }
-}
-
-/// Move sound wave radius generated by an actor's next step.
-pub fn move_noise_radius(actor: &Actor, reg: &ContentRegistry) -> u32 {
-    move_noise_profile(actor, reg).0
 }
 
 /// Compact circular hearing aura around an actor driven strictly by perception_skill.
@@ -5985,7 +5083,7 @@ fn execute_player_attack(
     // Propagate allied distress to nearby faction allies (including Neutral guards)
     propagate_allied_combat_alert(state, t_idx, t_fp, !weapon.is_ranged && !state.actors[p_idx].stealth_active, now, events);
 
-    let is_sweep = stance.as_ref().is_some_and(|s| s.sweep_arc) || weapon.cleave_adjacent;
+    let is_sweep = weapon.cleave_adjacent;
     let mut target_ids = vec![state.actors[t_idx].id];
     if is_sweep && !weapon.is_ranged {
         for (idx, a) in state.actors.iter().enumerate() {
@@ -6026,12 +5124,6 @@ fn execute_player_attack(
         backstab_mult,
         events,
     )
-}
-
-fn alloc_attack_id(state: &mut GameState) -> u64 {
-    let id = state.next_attack_id;
-    state.next_attack_id += 1;
-    id
 }
 
 fn cleanup_expired_combat_state(actor: &mut Actor, now: u64) {
@@ -6107,7 +5199,6 @@ fn start_actor_attack(
     events: &mut Vec<GameEvent>,
 ) -> u64 {
     let now = state.world_tick;
-    let attack_id = alloc_attack_id(state);
     let duration_ticks = state.actors[att_idx].attack_ticks(reg);
     let impact_tick = state.actors[att_idx].attack_impact_tick(now, duration_ticks, reg);
     let end_tick = now + duration_ticks;
@@ -6129,7 +5220,6 @@ fn start_actor_attack(
     let stance_id = state.actors[att_idx].stance_id.clone();
     state.actors[att_idx].last_attack_tick = Some(now);
     state.actors[att_idx].pending_attack = Some(PendingAttack {
-        attack_id,
         target_ids: target_ids.clone(),
         start_tick: now,
         impact_tick,
@@ -6138,7 +5228,6 @@ fn start_actor_attack(
         weapon_def_id: weapon.id.clone(),
         stance_id,
         flanking,
-        outcome_tag: None,
         ammo_def_id,
         is_backstab,
         backstab_mult,
@@ -6210,9 +5299,6 @@ fn resolve_pending_attack(
         pa.resolved = true;
     }
     if !state.actors[att_idx].is_alive() || state.actors[att_idx].is_staggered_at(now) {
-        if let Some(pa) = state.actors[att_idx].pending_attack.as_mut() {
-            pa.outcome_tag = Some("interrupted".to_string());
-        }
         return;
     }
 
@@ -6246,9 +5332,6 @@ fn resolve_pending_attack(
 
         // Check footwork evasion / out-of-reach whiff at impact tick
         if dist > weapon.reach_tiles {
-            if let Some(pa) = state.actors[att_idx].pending_attack.as_mut() {
-                pa.outcome_tag = Some("whiffed".to_string());
-            }
             events.push(GameEvent::AttackWhiffed {
                 tick: now,
                 attacker_id: state.actors[att_idx].id,
@@ -6351,7 +5434,6 @@ fn resolve_pending_attack(
                 state.actors[att_idx].next_act_tick =
                     state.actors[att_idx].next_act_tick.max(stagger_until);
                 if let Some(pa) = state.actors[att_idx].pending_attack.as_mut() {
-                    pa.outcome_tag = Some("parried".to_string());
                     pa.end_tick = now + 8;
                 }
                 record_actor_action(
@@ -6374,15 +5456,8 @@ fn resolve_pending_attack(
                     *player_next = (*player_next).min(ready);
                 }
             }
-            DefenseResult::Blocked { .. } => {
-                if let Some(pa) = state.actors[att_idx].pending_attack.as_mut() {
-                    pa.outcome_tag = Some("blocked".to_string());
-                }
-            }
+            DefenseResult::Blocked { .. } => {}
             DefenseResult::Open => {
-                if let Some(pa) = state.actors[att_idx].pending_attack.as_mut() {
-                    pa.outcome_tag = Some("hit".to_string());
-                }
                 if outcome.total_damage >= 3 {
                     state.decals.insert((dfp.x, dfp.y), DecalKind::Blood);
                 }
@@ -6402,7 +5477,6 @@ fn resolve_pending_attack(
                         if let Some(def_pa) = state.actors[def_idx].pending_attack.as_mut() {
                             if !def_pa.resolved {
                                 def_pa.resolved = true;
-                                def_pa.outcome_tag = Some("interrupted".to_string());
                                 if let Some(aid) = def_pa.ammo_def_id.take() {
                                     refunded_ranged = true;
                                     if let Ok(mut inst) =
@@ -6864,7 +5938,6 @@ fn handle_actor_death(
     };
     let drop_x = actor.footprint.x;
     let drop_y = actor.footprint.y;
-    let boss_site_id = actor.quest_boss_site_id;
     if state
         .active_dialogue
         .as_ref()
@@ -7037,13 +6110,6 @@ fn handle_actor_death(
         impact_force: death_info.impact_force,
         hit_zone: death_info.hit_zone,
     });
-    if let Some(sid) = boss_site_id {
-        if let Some(world) = state.world.as_mut() {
-            if let Some(site) = world.site_mut(sid) {
-                site.boss_defeated = true;
-            }
-        }
-    }
 }
 
 fn normalized_patrol_dir(dir: i8) -> i8 {
@@ -8766,7 +7832,6 @@ fn run_single_ai_step(
             state.actors[a_idx].telegraph = Some(TelegraphedAttack {
                 attack_name: attack_name.clone(),
                 target_tiles,
-                raw_blunt: weapon_def.as_ref().map(|w| w.blunt_dmg).unwrap_or(28),
                 stagger_power: weapon_def.as_ref().map(|w| w.stagger_power).unwrap_or(30),
                 executes_at_tick,
                 shape: weapon_def
@@ -8885,7 +7950,6 @@ fn run_single_ai_step(
                         state.actors[a_idx].telegraph = Some(TelegraphedAttack {
                             attack_name: attack_name.clone(),
                             target_tiles,
-                            raw_blunt: weapon.blunt_dmg,
                             stagger_power: weapon.stagger_power,
                             executes_at_tick,
                             shape: shape.to_string(),
@@ -9244,16 +8308,6 @@ pub fn can_enemy_see_player_with_props(
     is_in_vision_cone(grid, enemy, player.footprint, spot_dist)
 }
 
-/// Exact deterministic tile list for an enemy's frontal vision cone while player is sneaking.
-pub fn compute_enemy_vision_cone(
-    grid: &TileGrid,
-    enemy: &Actor,
-    player_eff_stealth_lit: i32,
-    player_sneaking: bool,
-) -> Vec<(i32, i32)> {
-    compute_enemy_vision_cone_with_props(grid, &[], enemy, player_eff_stealth_lit, player_sneaking)
-}
-
 pub fn compute_enemy_vision_cone_with_props(
     grid: &TileGrid,
     props: &[DungeonPropPlacement],
@@ -9601,21 +8655,7 @@ fn apply_dialogue_effect(
         DialogueEffect::CompleteQuest { quest_id } => {
             if let Some(qdef) = state.get_quest_def(&quest_id, reg).cloned() {
                 if state.quest_status(&quest_id) != QuestStatus::Completed {
-                    let satisfied = match &qdef.objective {
-                        Some(QuestObjective::FetchTaggedItem { quest_tag }) => {
-                            state.remove_player_quest_tag(quest_tag).is_some()
-                        }
-                        Some(QuestObjective::ClearSiteBoss { site_id }) => state
-                            .world
-                            .as_ref()
-                            .and_then(|w| w.site(*site_id))
-                            .is_some_and(|s| s.boss_defeated),
-                        Some(QuestObjective::TalkToSiteNpc { .. }) => true,
-                        Some(QuestObjective::FetchItem { item_id }) => {
-                            state.remove_player_item_def(item_id).is_some()
-                        }
-                        None => state.remove_player_item_def(&qdef.target_item_id).is_some(),
-                    };
+                    let satisfied = state.remove_player_item_def(&qdef.target_item_id).is_some();
                     if satisfied {
                         state
                             .quests
@@ -9848,18 +8888,9 @@ fn apply_dialogue_effect(
                 ),
             });
             if state.victory.is_none() {
-                let archetype_name = state
-                    .character_spec
-                    .as_ref()
-                    .and_then(|s| s.preset_id.as_deref())
-                    .and_then(|pid| reg.progression.preset(pid))
-                    .map(|p| p.name.clone())
-                    .or_else(|| state.player().map(|p| p.name.clone()))
-                    .unwrap_or_else(|| state.archetype_id.clone());
                 let goal_item_name = format!("Ironcrown Contract ({})", resolution.label());
                 let summary = VictorySummary {
                     archetype_id: state.archetype_id.clone(),
-                    archetype_name,
                     goal_item_name,
                     world_tick: now,
                     telemetry: state.telemetry.clone(),
@@ -10214,20 +9245,6 @@ fn apply_dialogue_effect(
             }
             None
         }
-        DialogueEffect::RemovePatronEffect { effect_id } => {
-            if state.actors[p_idx].remove_patron_effect(&effect_id) {
-                let name = reg
-                    .patron_effects
-                    .get(&effect_id)
-                    .map(|e| e.name.as_str())
-                    .unwrap_or(&effect_id);
-                events.push(GameEvent::Info {
-                    tick: now,
-                    message: format!("{name} has lifted."),
-                });
-            }
-            None
-        }
         DialogueEffect::Multiple { effects } => {
             let mut override_node = None;
             for sub in effects {
@@ -10426,17 +9443,8 @@ fn notify_if_quest_item_acquired(
             .map(|a| a.name.clone())
             .unwrap_or_else(|| reg.dungeon.goal_item_id.clone());
         if state.run_origin == ZoneId::Dungeon {
-            let archetype_name = state
-                .character_spec
-                .as_ref()
-                .and_then(|s| s.preset_id.as_deref())
-                .and_then(|pid| reg.progression.preset(pid))
-                .map(|p| p.name.clone())
-                .or_else(|| state.player().map(|p| p.name.clone()))
-                .unwrap_or_else(|| state.archetype_id.clone());
             let summary = VictorySummary {
                 archetype_id: state.archetype_id.clone(),
-                archetype_name,
                 goal_item_name: goal_item_name.clone(),
                 world_tick: tick,
                 telemetry: state.telemetry.clone(),
@@ -10464,14 +9472,7 @@ fn notify_if_quest_item_acquired(
         }
     }
     for q in state.all_quest_defs(reg) {
-        let matched = match &q.objective {
-            Some(QuestObjective::FetchTaggedItem { quest_tag }) => {
-                state.player_has_quest_tag(quest_tag)
-            }
-            Some(QuestObjective::FetchItem { item_id }) => item_id == picked_def_id,
-            None => q.target_item_id == picked_def_id,
-            _ => false,
-        };
+        let matched = q.target_item_id == picked_def_id;
         if matched && state.quest_status(&q.id) != QuestStatus::Completed {
             events.push(GameEvent::Info {
                 tick,
@@ -10905,8 +9906,6 @@ fn ignite_tile_hazard(
             hazard_id: hazard_id.to_string(),
             intensity,
             remaining_ticks: dur,
-            last_pulse_tick: now,
-            last_spread_tick: now,
             source_actor_id,
             is_player_sourced,
         });
@@ -11024,7 +10023,7 @@ fn execute_open_spell(
     let school = reg.magic.school(&spell.school_id);
     let spell_skill = school.map(|s| s.skill).unwrap_or(SkillKind::Arcane);
     let p_fp = state.actors[p_idx].footprint;
-    if matches!(spell.shape, SpellShape::Burst | SpellShape::ShapedRift) {
+    {
         let spell_cap = spell.tiers.iter().map(|t| t.range).max().unwrap_or(tier1.range);
         let max_range = state.actors[p_idx]
             .max_spell_reach_for_skill(spell_skill, reg)
@@ -11102,8 +10101,6 @@ fn execute_open_spell(
         aim_dir,
         force_dx,
         force_dy,
-        opened_at_tick: now,
-        last_fed_tick: now,
         overchannel_steps: u8::from(overchanneling),
     });
 
@@ -11222,7 +10219,6 @@ fn execute_feed_spell(
         (state.actors[p_idx].stamina - spell.feed_stamina - backlash_stm).max(0);
     if let Some(c) = state.actors[p_idx].channeling.as_mut() {
         c.tier = next_tier;
-        c.last_fed_tick = now;
         if overchanneling {
             c.overchannel_steps = c.overchannel_steps.saturating_add(1);
         }
@@ -11607,11 +10603,7 @@ fn execute_release_spell(
     });
 
     if tier_def.noise_radius > 0 {
-        let noise_fp = if matches!(spell.shape, SpellShape::Burst | SpellShape::ShapedRift) {
-            Footprint::new(ch.target_x, ch.target_y, 1, 1)
-        } else {
-            p_fp
-        };
+        let noise_fp = Footprint::new(ch.target_x, ch.target_y, 1, 1);
         emit_noise_with_volume(
             state,
             noise_fp,
@@ -12172,7 +11164,6 @@ fn advance_tile_hazards(
                 }
 
                 hz.remaining_ticks = hz.remaining_ticks.saturating_sub(100);
-                hz.last_pulse_tick = tick;
                 if hz.remaining_ticks > 0 {
                     next_list.push(hz);
                 } else if let Some(dec_id) = &def.decay_into_hazard {

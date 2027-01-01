@@ -95,13 +95,6 @@ impl Default for RegionMeta {
     }
 }
 
-/// Phase 4 typed faction standing hook for emergent quests & NPCs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FactionStanding {
-    pub faction_id: String,
-    pub disposition: i32,
-}
-
 /// The 5 single-slot body armour zones (each holds at most one armour item).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum HitZone {
@@ -199,16 +192,6 @@ impl AttackStyle {
         AttackStyle::Bow2h,
     ];
 
-    pub fn is_two_handed(self) -> bool {
-        matches!(
-            self,
-            AttackStyle::Slash2h
-                | AttackStyle::Thrust2h
-                | AttackStyle::Bludgeon2h
-                | AttackStyle::Bow2h
-        )
-    }
-
     /// Melee `*_2h` profiles fall back to their one-handed counterpart when the off hand is occupied.
     pub fn resolved(self, off_hand_occupied: bool) -> AttackStyle {
         if !off_hand_occupied {
@@ -273,11 +256,9 @@ pub enum AiArchetype {
 pub struct MaterialDef {
     pub id: String,
     pub name: String,
-    pub density: f32,
     pub slash_mult: f32,
     pub pierce_mult: f32,
     pub blunt_mult: f32,
-    pub rigidity: f32,
     pub durability_mult: f32,
     pub noise_mult: f32,
     pub arcane_interference: f32,
@@ -479,7 +460,6 @@ pub struct WeaponDef {
     pub block_chance: f32,
     pub block_mitigation: f32,
     pub is_ranged: bool,
-    pub can_sweep: bool,
     #[serde(default)]
     pub cleave_adjacent: bool,
     #[serde(default)]
@@ -603,7 +583,6 @@ fn default_quantity_1() -> u32 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StanceDef {
     pub id: String,
-    pub hotkey: u8,
     pub name: String,
     pub description: String,
     pub slash_mult: f32,
@@ -617,7 +596,6 @@ pub struct StanceDef {
     pub move_time_mult: f32,
     pub preferred_zones: Vec<HitZone>,
     pub target_weakest_zone: bool,
-    pub sweep_arc: bool,
 }
 
 fn default_model_id() -> String {
@@ -654,24 +632,8 @@ fn default_aggression() -> f32 {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CombatRules {
-    pub block_base: f32,
-    pub block_skill_scale: f32,
-    pub block_min: f32,
-    pub block_max: f32,
     pub block_blunt_mitigation_factor: f32,
-    pub parry_base: f32,
-    pub parry_skill_diff_scale: f32,
-    pub parry_def_skill_scale: f32,
-    pub parry_def_skill_pivot: u32,
-    pub parry_min: f32,
-    pub parry_max: f32,
     pub parry_stagger_ticks: u32,
-    pub interrupt_base: f32,
-    pub interrupt_skill_scale: f32,
-    pub interrupt_damage_hp_scale: f32,
-    pub interrupt_stagger_power_scale: f32,
-    pub interrupt_min: f32,
-    pub interrupt_max: f32,
     pub interrupt_flinch_ticks: u32,
 }
 
@@ -1090,88 +1052,6 @@ struct DialoguesFile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WorldParams {
-    pub macro_width: i32,
-    pub macro_height: i32,
-    pub chunk_size: u32,
-    pub village_count: usize,
-    pub dungeon_count: usize,
-    pub min_site_spacing: i32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WorldNamingConfig {
-    pub village_prefixes: Vec<String>,
-    pub village_suffixes: Vec<String>,
-    pub dungeon_adjectives: Vec<String>,
-    pub dungeon_nouns: Vec<String>,
-    pub elder_names: Vec<String>,
-    pub smith_names: Vec<String>,
-    pub warden_names: Vec<String>,
-    pub relic_adjectives: Vec<String>,
-    pub relic_nouns: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VillageStyleDef {
-    pub id: String,
-    pub label: String,
-    pub building_count: usize,
-    pub square_radius: i32,
-    pub tree_density: f32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DungeonStyleDef {
-    pub id: String,
-    pub label: String,
-    pub room_count_min: usize,
-    pub room_count_max: usize,
-    pub has_grates: bool,
-    pub has_boss_wing: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct QuestTemplateDef {
-    pub id: String,
-    pub kind: String,
-    pub title_template: String,
-    pub summary_active_template: String,
-    pub summary_ready_template: String,
-    pub summary_completed_template: String,
-    pub target_item_id: String,
-    pub reward_item_ids: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DialogueTemplatesDef {
-    pub elder_intro: String,
-    pub elder_active: String,
-    pub elder_turn_in: String,
-    pub elder_completed: String,
-    pub elder_boss_intro: String,
-    pub elder_boss_active: String,
-    pub elder_boss_turn_in: String,
-    pub elder_dispatch_turn_in: String,
-    pub smith_intro: String,
-    pub smith_tips: String,
-    pub smith_roads: String,
-    pub warden_intro: String,
-    pub warden_active: String,
-    pub warden_completed: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WorldgenConfig {
-    pub world: WorldParams,
-    pub naming: WorldNamingConfig,
-    pub village_styles: Vec<VillageStyleDef>,
-    pub dungeon_styles: Vec<DungeonStyleDef>,
-    pub quest_templates: Vec<QuestTemplateDef>,
-    pub dialogue_templates: DialogueTemplatesDef,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProgressionConfig {
     pub starting_level: u32,
     pub starting_skill: u32,
@@ -1296,11 +1176,6 @@ impl ProgressionConfig {
         self.character_presets.iter().find(|p| p.id == id)
     }
 
-    pub fn default_kit(&self) -> Option<&StartingKitDef> {
-        self.kit(&self.default_kit_id)
-            .or_else(|| self.starting_kits.first())
-    }
-
     pub fn default_preset(&self) -> Option<&CharacterPresetDef> {
         self.preset(&self.default_preset_id)
             .or_else(|| self.character_presets.first())
@@ -1399,7 +1274,6 @@ pub struct CampaignVillageConfig {
     pub chest_model: String,
     pub anvil_model: String,
     pub barrel_model: String,
-    pub crate_model: String,
     pub tree_models: Vec<String>,
     pub decor_models: Vec<String>,
 }
@@ -1883,7 +1757,6 @@ pub struct ContentRegistry {
     pub model_anatomies: BTreeMap<String, (Vec<HitZone>, Vec<EquipSocket>)>,
     pub tile_theme: TileThemeDef,
     pub combat: CombatRules,
-    pub worldgen: WorldgenConfig,
     pub overworld: OverworldConfig,
     pub dungeon: DungeonConfig,
     pub shrine: ShrineConfig,
@@ -1905,7 +1778,6 @@ pub struct ContentSources<'a> {
     pub quests: &'a str,
     pub dialogues: &'a str,
     pub combat: &'a str,
-    pub worldgen: &'a str,
     pub overworld: &'a str,
     pub dungeon: &'a str,
     pub village_gen: &'a str,
@@ -1942,8 +1814,6 @@ impl ContentRegistry {
             .map_err(|e| format!("Failed reading dialogues.toml: {e}"))?;
         let combat_txt = fs::read_to_string(dir.join("combat.toml"))
             .map_err(|e| format!("Failed reading combat.toml: {e}"))?;
-        let worldgen_txt = fs::read_to_string(dir.join("worldgen.toml"))
-            .map_err(|e| format!("Failed reading worldgen.toml: {e}"))?;
         let overworld_txt = fs::read_to_string(dir.join("overworld.toml"))
             .map_err(|e| format!("Failed reading overworld.toml: {e}"))?;
         let dungeon_txt = fs::read_to_string(dir.join("dungeon.toml"))
@@ -1996,7 +1866,6 @@ impl ContentRegistry {
             quests: &quests_txt,
             dialogues: &dialogues_txt,
             combat: &combat_txt,
-            worldgen: &worldgen_txt,
             overworld: &overworld_txt,
             dungeon: &dungeon_txt,
             village_gen: &village_gen_txt,
@@ -2033,8 +1902,6 @@ impl ContentRegistry {
             toml::from_str(src.dialogues).map_err(|e| format!("Invalid dialogues.toml: {e}"))?;
         let combat: CombatRules =
             toml::from_str(src.combat).map_err(|e| format!("Invalid combat.toml: {e}"))?;
-        let worldgen: WorldgenConfig =
-            toml::from_str(src.worldgen).map_err(|e| format!("Invalid worldgen.toml: {e}"))?;
         let overworld: OverworldConfig =
             toml::from_str(src.overworld).map_err(|e| format!("Invalid overworld.toml: {e}"))?;
         let dungeon: DungeonConfig =
@@ -2131,7 +1998,6 @@ impl ContentRegistry {
             model_anatomies,
             tile_theme,
             combat,
-            worldgen,
             overworld,
             dungeon,
             shrine,
@@ -2145,26 +2011,6 @@ impl ContentRegistry {
 
     fn validate(&self) -> Result<(), String> {
         let cr = &self.combat;
-        if !(0.0..=1.0).contains(&cr.block_min)
-            || !(0.0..=1.0).contains(&cr.block_max)
-            || cr.block_min > cr.block_max
-        {
-            return Err("combat.toml: block_min/block_max must satisfy 0 <= min <= max <= 1".into());
-        }
-        if !(0.0..=1.0).contains(&cr.parry_min)
-            || !(0.0..=1.0).contains(&cr.parry_max)
-            || cr.parry_min > cr.parry_max
-        {
-            return Err("combat.toml: parry_min/parry_max must satisfy 0 <= min <= max <= 1".into());
-        }
-        if !(0.0..=1.0).contains(&cr.interrupt_min)
-            || !(0.0..=1.0).contains(&cr.interrupt_max)
-            || cr.interrupt_min > cr.interrupt_max
-        {
-            return Err(
-                "combat.toml: interrupt_min/interrupt_max must satisfy 0 <= min <= max <= 1".into(),
-            );
-        }
         if cr.parry_stagger_ticks == 0 || cr.interrupt_flinch_ticks == 0 {
             return Err(
                 "combat.toml: parry_stagger_ticks and interrupt_flinch_ticks must be > 0".into(),
@@ -2505,68 +2351,6 @@ impl ContentRegistry {
                 ));
             }
         }
-        let wg = &self.worldgen;
-        if wg.world.macro_width < 5 || wg.world.macro_height < 5 {
-            return Err("worldgen.toml: macro dimensions must be at least 5x5".into());
-        }
-        if wg.world.chunk_size < 32 {
-            return Err("worldgen.toml: chunk_size must be at least 32".into());
-        }
-        if wg.world.village_count < 2 || wg.world.dungeon_count < 2 {
-            return Err("worldgen.toml: village_count and dungeon_count must be >= 2".into());
-        }
-        let n = &wg.naming;
-        for (label, list) in [
-            ("village_prefixes", &n.village_prefixes),
-            ("village_suffixes", &n.village_suffixes),
-            ("dungeon_adjectives", &n.dungeon_adjectives),
-            ("dungeon_nouns", &n.dungeon_nouns),
-            ("elder_names", &n.elder_names),
-            ("smith_names", &n.smith_names),
-            ("warden_names", &n.warden_names),
-            ("relic_adjectives", &n.relic_adjectives),
-            ("relic_nouns", &n.relic_nouns),
-        ] {
-            if list.is_empty() {
-                return Err(format!("worldgen.toml: naming.{label} must not be empty"));
-            }
-        }
-        if wg.village_styles.is_empty() || wg.dungeon_styles.is_empty() {
-            return Err("worldgen.toml: village_styles and dungeon_styles must not be empty".into());
-        }
-        for ds in &wg.dungeon_styles {
-            if ds.room_count_min == 0 || ds.room_count_min > ds.room_count_max {
-                return Err(format!(
-                    "worldgen.toml: dungeon style '{}' has invalid room_count range ({}..={})",
-                    ds.id, ds.room_count_min, ds.room_count_max
-                ));
-            }
-        }
-        if wg.quest_templates.is_empty() {
-            return Err("worldgen.toml: quest_templates must not be empty".into());
-        }
-        for qt in &wg.quest_templates {
-            if !self.has_item_def(&qt.target_item_id) {
-                return Err(format!(
-                    "worldgen.toml: quest template '{}' references unknown target_item_id '{}'",
-                    qt.id, qt.target_item_id
-                ));
-            }
-            if qt.reward_item_ids.is_empty() {
-                return Err(format!(
-                    "worldgen.toml: quest template '{}' must have at least one reward_item_id",
-                    qt.id
-                ));
-            }
-            for rid in &qt.reward_item_ids {
-                if !self.has_item_def(rid) {
-                    return Err(format!(
-                        "worldgen.toml: quest template '{}' references unknown reward_item_id '{}'",
-                        qt.id, rid
-                    ));
-                }
-            }
-        }
         self.validate_dungeon()?;
         self.validate_village_gen()?;
         self.validate_progression()?;
@@ -2874,10 +2658,7 @@ impl ContentRegistry {
                     ));
                 }
             }
-            DialogueCondition::HasQuestTagAndNotCompleted { quest_id, .. }
-            | DialogueCondition::BossDefeatedAndQuestNotCompleted { quest_id, .. }
-            | DialogueCondition::IroncrownResolvedNotCompleted { quest_id }
-            | DialogueCondition::IroncrownResolvedPreContract { quest_id }
+            DialogueCondition::IroncrownResolvedPreContract { quest_id }
             | DialogueCondition::IroncrownResolvedActive { quest_id } => {
                 if !self.quests.contains_key(quest_id) {
                     return Err(format!(
@@ -2906,7 +2687,6 @@ impl ContentRegistry {
             | DialogueCondition::SpeakerPacified
             | DialogueCondition::IroncrownResolutionIs { .. }
             | DialogueCondition::IroncrownResolved
-            | DialogueCondition::HasPatronEffectKind { .. }
             | DialogueCondition::BloodlessRecord => {}
         }
         Ok(())
@@ -2980,8 +2760,7 @@ impl ContentRegistry {
                     self.validate_dialogue_effect(dialogue_id, choice_id, sub)?;
                 }
             }
-            DialogueEffect::ApplyPatronEffect { effect_id }
-            | DialogueEffect::RemovePatronEffect { effect_id } => {
+            DialogueEffect::ApplyPatronEffect { effect_id } => {
                 if !self.patron_effects.contains_key(effect_id) {
                     return Err(format!(
                         "Dialogue '{}' choice '{}' references unknown patron effect '{}'",
@@ -3163,15 +2942,6 @@ impl ContentRegistry {
         }
     }
 
-    /// Accessory ids of a slot kind and loot tier, sorted for deterministic loot placement.
-    pub fn accessory_ids_by_kind_tier(&self, kind: AccessoryKind, tier: u8) -> Vec<&str> {
-        self.accessories
-            .values()
-            .filter(|a| a.slot_kind == kind && a.loot_tier == tier)
-            .map(|a| a.id.as_str())
-            .collect()
-    }
-
     /// Lookup first creature matching a structural role (e.g. "player", "vermin", "guard", "boss").
     pub fn first_creature_by_role(&self, role: &str) -> Option<&CreatureDef> {
         self.creatures.values().find(|c| c.role == role)
@@ -3183,13 +2953,6 @@ impl ContentRegistry {
             .values()
             .filter(|c| c.ai_archetype == AiArchetype::PlayerControlled && c.role.starts_with("player_"))
             .collect()
-    }
-
-    /// Ordered stances sorted by hotkey for deterministic UI and hotkey dispatch.
-    pub fn ordered_stances(&self) -> Vec<&StanceDef> {
-        let mut list: Vec<&StanceDef> = self.stances.values().collect();
-        list.sort_by_key(|s| (s.hotkey, s.id.as_str()));
-        list
     }
 
     fn validate_magic(&self) -> Result<(), String> {

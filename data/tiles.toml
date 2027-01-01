@@ -30,22 +30,3 @@ tile_model_id = "decal_blood"
 
 [tiles.Scorch]
 tile_model_id = "decal_scorch"
-
-# Decorative Undercroft Breach showcase props (placed in open tiles away from pillars/spawns)
-[[props]]
-x = 18
-y = 48
-tile_model_id = "crystal_obelisk"
-yaw_deg = 15.0
-
-[[props]]
-x = 26
-y = 56
-tile_model_id = "eldritch_spire"
-yaw_deg = -20.0
-
-[[props]]
-x = 10
-y = 56
-tile_model_id = "bone_altar"
-yaw_deg = 0.0

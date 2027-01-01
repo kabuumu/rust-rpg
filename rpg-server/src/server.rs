@@ -17,7 +17,7 @@ use crate::models;
 use rpg_server::session_log::SessionLogger;
 
 const CLIENT_HTML: &str = include_str!("client.html");
-const MODEL_LAB_HTML: &str = include_str!("model_lab.html");
+const COMBAT_LAB_HTML: &str = include_str!("combat_lab.html");
 const SPRITE_BAKER_JS: &str = include_str!("sprite_baker.js");
 const QUATERNIUS_LOADER_JS: &str = include_str!("quaternius_loader.js");
 const SWORDPLAY_SOLVER_JS: &str = include_str!("swordplay_solver.js");
@@ -80,316 +80,7 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-use rpg_view::{
-    build_game_view as build_view_with_meshes, ActionResponse, GameView, StaticMeshPlacement,
-};
-
-fn static_mesh(url: &str, x: f32, y: f32, z: f32, rot_y_deg: f32) -> StaticMeshPlacement {
-    StaticMeshPlacement {
-        url: url.to_string(),
-        x,
-        y,
-        z,
-        rot_y_deg,
-        scale: [1.0, 1.0, 1.0],
-        ground_to_y: None,
-        building_id: None,
-        cutaway_role: "none".to_string(),
-        door_id: None,
-        hinge_swing_deg: 0.0,
-        surf_class: 0.0,
-        light_rgb: None,
-        light_radius: None,
-        light_offset: None,
-    }
-}
-
-fn build_village_static_meshes() -> Vec<StaticMeshPlacement> {
-    let mut out = Vec::new();
-    let v = "/assets/quaternius/village";
-    let p = "/assets/quaternius/props";
-    let n = "/assets/quaternius/nature";
-
-    // Cottage interior floor (3..9 x 3..9)
-    for &fz in &[4.0, 6.0, 8.0] {
-        for &fx in &[4.0, 6.0, 8.0] {
-            let mut m = static_mesh(&format!("{v}/Floor_WoodDark.gltf"), fx, 0.02, fz, 0.0);
-            m.building_id = Some(1);
-            out.push(m);
-        }
-    }
-
-    // Cottage North back wall (z = 3.0, always visible)
-    for &(url, wx) in &[
-        ("Wall_Plaster_Straight.gltf", 4.0),
-        ("Wall_Plaster_Window_Wide_Flat.gltf", 6.0),
-        ("Wall_Plaster_Straight.gltf", 8.0),
-    ] {
-        let mut m = static_mesh(&format!("{v}/{url}"), wx, 0.0, 3.0, 180.0);
-        m.building_id = Some(1);
-        out.push(m);
-    }
-
-    // Cottage West back wall (x = 3.0, always visible)
-    for &(url, wz) in &[
-        ("Wall_Plaster_Straight.gltf", 4.0),
-        ("Wall_Plaster_Window_Wide_Flat.gltf", 6.0),
-        ("Wall_Plaster_Straight.gltf", 8.0),
-    ] {
-        let mut m = static_mesh(&format!("{v}/{url}"), 3.0, 0.0, wz, -90.0);
-        m.building_id = Some(1);
-        out.push(m);
-    }
-
-    // Cottage South front wall (z = 9.0, camera-facing cutaway)
-    for &(url, wx) in &[
-        ("Wall_Plaster_Window_Wide_Flat.gltf", 4.0),
-        ("Wall_Plaster_Door_Flat.gltf", 6.0),
-        ("Wall_Plaster_Window_Wide_Flat.gltf", 8.0),
-    ] {
-        let mut m = static_mesh(&format!("{v}/{url}"), wx, 0.0, 9.0, 0.0);
-        m.building_id = Some(1);
-        m.cutaway_role = "front_wall".to_string();
-        out.push(m);
-    }
-
-    // Cottage East front wall (x = 9.0, camera-facing cutaway)
-    for &(url, wz) in &[
-        ("Wall_Plaster_Straight.gltf", 4.0),
-        ("Wall_Plaster_Window_Wide_Flat.gltf", 6.0),
-        ("Wall_Plaster_Straight.gltf", 8.0),
-    ] {
-        let mut m = static_mesh(&format!("{v}/{url}"), 9.0, 0.0, wz, 90.0);
-        m.building_id = Some(1);
-        m.cutaway_role = "front_wall".to_string();
-        out.push(m);
-    }
-
-    // Cottage corner trim
-    for &(cx, cz, role) in &[
-        (3.0, 3.0, "none"),
-        (9.0, 3.0, "front_wall"),
-        (3.0, 9.0, "front_wall"),
-        (9.0, 9.0, "front_wall"),
-    ] {
-        let mut m = static_mesh(&format!("{v}/Corner_Exterior_Wood.gltf"), cx, 0.0, cz, 0.0);
-        m.building_id = Some(1);
-        m.cutaway_role = role.to_string();
-        out.push(m);
-    }
-
-    // Interactive hinged door leaf (Door_1_Flat pivots around local x = 0)
-    {
-        let mut m = static_mesh(&format!("{v}/Door_1_Flat.gltf"), 5.44, 0.0, 9.0, 0.0);
-        m.building_id = Some(1);
-        m.cutaway_role = "door_leaf".to_string();
-        m.door_id = Some(101);
-        m.hinge_swing_deg = -95.0;
-        m.surf_class = 1.0;
-        out.push(m);
-    }
-
-    // Gap-free Cottage Roof + Gables + Chimney
-    {
-        let mut roof = static_mesh(
-            &format!("{v}/Roof_RoundTiles_6x6.gltf"),
-            6.0,
-            3.12,
-            6.0,
-            0.0,
-        );
-        roof.building_id = Some(1);
-        roof.cutaway_role = "roof".to_string();
-        out.push(roof);
-
-        let mut g_s = static_mesh(&format!("{v}/Roof_Front_Brick6.gltf"), 6.0, 3.12, 9.0, 0.0);
-        g_s.building_id = Some(1);
-        g_s.cutaway_role = "roof".to_string();
-        out.push(g_s);
-
-        let mut g_n = static_mesh(
-            &format!("{v}/Roof_Front_Brick6.gltf"),
-            6.0,
-            3.12,
-            3.0,
-            180.0,
-        );
-        g_n.building_id = Some(1);
-        g_n.cutaway_role = "roof".to_string();
-        out.push(g_n);
-
-        let mut ch = static_mesh(&format!("{v}/Prop_Chimney.gltf"), 4.2, 3.12, 4.2, 0.0);
-        ch.building_id = Some(1);
-        ch.cutaway_role = "roof".to_string();
-        out.push(ch);
-    }
-
-    // Wall-mounted lanterns (never placed on ground)
-    for &(lx, ly, lz, rot, b_id, role, rgb, rad) in &[
-        (
-            7.15,
-            1.65,
-            9.02,
-            0.0,
-            Some(1),
-            "front_wall",
-            [255, 198, 118],
-            8.5,
-        ),
-        (6.0, 1.65, 3.05, 0.0, Some(1), "none", [255, 204, 130], 7.5),
-        (13.2, 1.75, 3.02, 0.0, None, "none", [255, 188, 108], 8.0),
-    ] {
-        let mut l = static_mesh(&format!("{p}/Lantern_Wall.gltf"), lx, ly, lz, rot);
-        l.scale = [0.55, 0.55, 0.55];
-        l.building_id = b_id;
-        l.cutaway_role = role.to_string();
-        l.surf_class = 1.0;
-        l.light_rgb = Some(rgb);
-        l.light_radius = Some(rad);
-        l.light_offset = Some([0.0, 0.4, 0.55]);
-        out.push(l);
-    }
-
-    // Cottage interior props (grounded flush on wood floor y = 0.02)
-    for &(url, px, pz, rot, scale) in &[
-        ("Bed_Twin1.gltf", 4.0, 4.1, 0.0, [0.95, 0.95, 0.95]),
-        ("Table_Large.gltf", 7.0, 3.55, 0.0, [0.70, 0.85, 0.85]),
-        ("Chair_1.gltf", 6.5, 4.5, 180.0, [0.90, 0.90, 0.90]),
-        ("Chest_Wood.gltf", 8.45, 4.5, -90.0, [0.85, 0.85, 0.85]),
-    ] {
-        let mut m = static_mesh(&format!("{p}/{url}"), px, 0.02, pz, rot);
-        m.scale = scale;
-        m.ground_to_y = Some(0.02);
-        m.building_id = Some(1);
-        m.surf_class = 1.0;
-        out.push(m);
-    }
-
-    // Stone Keep Gate (archway + flanking brick walls + stone floor apron)
-    {
-        out.push(static_mesh(
-            &format!("{v}/Wall_UnevenBrick_Door_Round.gltf"),
-            15.0,
-            0.0,
-            3.0,
-            0.0,
-        ));
-        out.push(static_mesh(
-            &format!("{v}/Wall_UnevenBrick_Straight.gltf"),
-            13.0,
-            0.0,
-            3.0,
-            0.0,
-        ));
-        out.push(static_mesh(
-            &format!("{v}/Wall_UnevenBrick_Straight.gltf"),
-            17.0,
-            0.0,
-            3.0,
-            0.0,
-        ));
-        out.push(static_mesh(
-            &format!("{v}/Floor_UnevenBrick.gltf"),
-            15.0,
-            0.02,
-            3.0,
-            0.0,
-        ));
-        out.push(static_mesh(
-            &format!("{v}/Floor_UnevenBrick.gltf"),
-            15.0,
-            0.02,
-            5.0,
-            0.0,
-        ));
-    }
-
-    // Village framing props (fences, wagon, barrels, crates)
-    for &(fx, fz, rot) in &[
-        (3.0, 17.5, 0.0),
-        (5.0, 17.5, 0.0),
-        (7.0, 17.5, 0.0),
-        (18.5, 11.0, 90.0),
-        (18.5, 13.0, 90.0),
-        (18.5, 15.0, 90.0),
-    ] {
-        let mut m = static_mesh(
-            &format!("{v}/Prop_WoodenFence_Single.gltf"),
-            fx,
-            0.0,
-            fz,
-            rot,
-        );
-        m.ground_to_y = Some(0.0);
-        m.surf_class = 1.0;
-        out.push(m);
-    }
-
-    {
-        let mut wagon = static_mesh(&format!("{v}/Prop_Wagon.gltf"), 16.5, 0.0, 16.0, 90.0);
-        wagon.scale = [0.75, 0.75, 0.75];
-        wagon.ground_to_y = Some(0.0);
-        wagon.surf_class = 1.0;
-        out.push(wagon);
-    }
-
-    for &(url, px, pz, rot) in &[
-        ("Barrel.gltf", 10.5, 7.5, 15.0),
-        ("Crate_Wooden.gltf", 10.5, 8.5, 0.0),
-        ("Barrel.gltf", 14.5, 17.5, 45.0),
-        ("Crate_Wooden.gltf", 17.5, 14.5, 20.0),
-    ] {
-        let mut m = static_mesh(&format!("{p}/{url}"), px, 0.0, pz, rot);
-        m.scale = [0.8, 0.8, 0.8];
-        m.ground_to_y = Some(0.0);
-        m.surf_class = 1.0;
-        out.push(m);
-    }
-
-    // Perimeter Nature (trees, pines, bushes, rocks)
-    for &(url, nx, nz, rot, s) in &[
-        ("CommonTree_1.gltf", 1.5, 5.5, 20.0, 0.85),
-        ("Pine_3.gltf", 1.5, 13.5, 45.0, 0.90),
-        ("CommonTree_1.gltf", 1.5, 18.5, 110.0, 0.85),
-        ("Bush_Common.gltf", 2.5, 11.5, 10.0, 0.75),
-        ("Rock_Medium_1.gltf", 2.5, 19.5, 30.0, 0.55),
-        ("CommonTree_1.gltf", 5.5, 19.5, 70.0, 0.90),
-        ("Bush_Common.gltf", 9.5, 19.5, 140.0, 0.80),
-        ("Pine_3.gltf", 10.5, 3.5, 15.0, 0.85),
-        ("Rock_Medium_1.gltf", 11.5, 2.5, 95.0, 0.50),
-        ("Pine_3.gltf", 11.5, 19.5, 200.0, 0.90),
-        ("Bush_Common.gltf", 13.5, 19.5, 50.0, 0.75),
-        ("CommonTree_1.gltf", 17.5, 19.5, 160.0, 0.85),
-        ("Pine_3.gltf", 18.5, 2.5, 35.0, 0.90),
-        ("CommonTree_1.gltf", 18.5, 4.5, 120.0, 0.85),
-        ("Bush_Common.gltf", 18.5, 7.5, 80.0, 0.75),
-        ("Rock_Medium_1.gltf", 18.5, 18.5, 210.0, 0.55),
-        ("CommonTree_1.gltf", 19.5, 8.5, 250.0, 0.85),
-        ("Pine_3.gltf", 19.5, 13.5, 15.0, 0.90),
-        ("CommonTree_1.gltf", 19.5, 17.5, 90.0, 0.85),
-        ("Grass_Common_Short.gltf", 3.5, 18.5, 25.0, 0.85),
-        ("Grass_Common_Short.gltf", 8.5, 18.5, 75.0, 0.85),
-        ("Grass_Common_Short.gltf", 12.2, 6.5, 125.0, 0.85),
-    ] {
-        let mut m = static_mesh(&format!("{n}/{url}"), nx, 0.0, nz, rot);
-        m.scale = [s, s, s];
-        m.ground_to_y = Some(0.0);
-        m.surf_class = 1.0;
-        out.push(m);
-    }
-
-    out
-}
-
-fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
-    let static_meshes = match state.zone_id {
-        ZoneId::Village => build_village_static_meshes(),
-        ZoneId::Keep | ZoneId::Frontier | ZoneId::World | ZoneId::Dungeon | ZoneId::Shrine => {
-            Vec::new()
-        }
-    };
-    build_view_with_meshes(state, reg, static_meshes)
-}
+use rpg_view::{build_game_view, ActionResponse};
 
 /// Strips off-screen AI/movement events from the HTTP response while leaving `SessionLogger`
 /// telemetry completely unfiltered.
@@ -725,11 +416,11 @@ fn handle_client(
             "text/html; charset=utf-8",
             CLIENT_HTML.as_bytes(),
         ),
-        ("GET", "/model-lab") | ("GET", "/model-lab/") => write_response(
+        ("GET", "/combat-lab") | ("GET", "/combat-lab/") => write_response(
             &mut stream,
             200,
             "text/html; charset=utf-8",
-            MODEL_LAB_HTML.as_bytes(),
+            COMBAT_LAB_HTML.as_bytes(),
         ),
         ("GET", "/sprite_baker.js") => write_response(
             &mut stream,
@@ -761,42 +452,14 @@ fn handle_client(
             "application/javascript; charset=utf-8",
             RAGDOLL_PHYSICS_JS.as_bytes(),
         ),
-        ("GET", "/api/forge/config") => {
-            let json = {
-                let guard = forge.lock().unwrap_or_else(|e| e.into_inner());
-                serde_json::to_vec(guard.config()).unwrap()
+        ("GET", "/api/asset_manifest.json") => {
+            let data_dir = {
+                let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+                guard.data_dir.clone()
             };
-            write_response(&mut stream, 200, "application/json", &json)
-        }
-        ("POST", "/api/forge/compile") => {
-            let parsed: Result<forge_schema::CreatureSpec, _> = serde_json::from_slice(&body);
-            match parsed {
-                Ok(spec) => {
-                    let res = {
-                        let mut guard = forge.lock().unwrap_or_else(|e| e.into_inner());
-                        guard.compile_dynamic_creature(&spec)
-                    };
-                    match res {
-                        Ok((hash, glb, clips)) => {
-                            let resp = serde_json::json!({
-                                "id": format!("gen_{hash}"),
-                                "url": format!("/api/forge/gen/{hash}.glb"),
-                                "bytes": glb.len(),
-                                "clips": clips,
-                            });
-                            let bytes = serde_json::to_vec(&resp).unwrap();
-                            write_response(&mut stream, 200, "application/json", &bytes)
-                        }
-                        Err(err) => {
-                            let msg = serde_json::json!({ "error": err }).to_string();
-                            write_response(&mut stream, 400, "application/json", msg.as_bytes())
-                        }
-                    }
-                }
-                Err(err) => {
-                    let msg = serde_json::json!({ "error": err.to_string() }).to_string();
-                    write_response(&mut stream, 400, "application/json", msg.as_bytes())
-                }
+            match std::fs::read(data_dir.join("asset_manifest.json")) {
+                Ok(bytes) => write_response(&mut stream, 200, "application/json", &bytes),
+                Err(_) => write_response(&mut stream, 404, "text/plain", b"Not Found"),
             }
         }
         ("GET", p) if p.starts_with("/api/forge/creature/") && p.ends_with(".glb") => {
@@ -821,23 +484,8 @@ fn handle_client(
                 Err(err) => write_response(&mut stream, 404, "text/plain", err.as_bytes()),
             }
         }
-        ("GET", p) if p.starts_with("/api/forge/gen/") && p.ends_with(".glb") => {
-            let hash = &p["/api/forge/gen/".len()..p.len() - 4];
-            let bytes_opt = {
-                let guard = forge.lock().unwrap_or_else(|e| e.into_inner());
-                guard.get_dynamic_glb(hash)
-            };
-            match bytes_opt {
-                Some(bytes) => write_response(&mut stream, 200, "model/gltf-binary", &bytes),
-                None => write_response(&mut stream, 404, "text/plain", b"Not Found"),
-            }
-        }
-        ("GET", p) if p.starts_with("/assets/quaternius/") || p.starts_with("/assets/overworld/") => {
-            let (subdir, rel_raw) = if let Some(rest) = p.strip_prefix("/assets/quaternius/") {
-                ("quaternius", rest)
-            } else {
-                ("overworld", &p["/assets/overworld/".len()..])
-            };
+        ("GET", p) if p.starts_with("/assets/overworld/") => {
+            let rel_raw = &p["/assets/overworld/".len()..];
             let rel = rel_raw.replace("%20", " ");
             if rel.is_empty() || rel.starts_with('/') || rel.contains("..") || rel.contains('\\') {
                 return write_response(&mut stream, 404, "text/plain", b"Not Found");
@@ -850,11 +498,11 @@ fn handle_client(
                 .parent()
                 .unwrap_or_else(|| std::path::Path::new("."))
                 .join("assets")
-                .join(subdir);
+                .join("overworld");
             let assets_root = if candidate_root.is_dir() {
                 candidate_root
             } else {
-                PathBuf::from("assets").join(subdir)
+                PathBuf::from("assets").join("overworld")
             };
             let Ok(canon_root) = std::fs::canonicalize(&assets_root) else {
                 return write_response(&mut stream, 404, "text/plain", b"Not Found");
@@ -874,13 +522,9 @@ fn handle_client(
                 .map(|s| s.to_ascii_lowercase())
                 .unwrap_or_default();
             let mime = match ext.as_str() {
-                "gltf" => "model/gltf+json",
-                "glb" => "model/gltf-binary",
-                "bin" => "application/octet-stream",
                 "png" => "image/png",
                 "webp" => "image/webp",
                 "jpg" | "jpeg" => "image/jpeg",
-                "json" => "application/json",
                 _ => "application/octet-stream",
             };
             write_response(&mut stream, 200, mime, &bytes)
@@ -950,9 +594,6 @@ fn handle_client(
             }
         }
         ("GET", "/favicon.ico") => write_response(&mut stream, 204, "image/x-icon", b""),
-        ("GET", "/api/health") => {
-            write_response(&mut stream, 200, "application/json", br#"{"ok":true}"#)
-        }
         ("GET", "/api/state") => {
             let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
             let mut view = build_game_view(&guard.game, &guard.registry);
@@ -1127,10 +768,7 @@ fn handle_client(
             let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
             let new_seed = req.seed.unwrap_or(guard.game.seed);
             let target_zone = match req.zone.as_deref().map(|s| s.to_ascii_lowercase()).as_deref() {
-                Some("keep") => ZoneId::Keep,
                 Some("village") => ZoneId::Village,
-                Some("frontier") => ZoneId::Frontier,
-                Some("world") => ZoneId::World,
                 Some("dungeon") => ZoneId::Dungeon,
                 Some("shrine") => ZoneId::Shrine,
                 _ => guard.initial_zone,
@@ -1237,7 +875,16 @@ mod tests {
     #[test]
     fn test_game_view_serializes_and_action_parses() {
         let reg = ContentRegistry::load_from_dir(&test_data_dir()).unwrap();
-        let state = GameState::new_watchtower(42, &reg).unwrap();
+        let mut state = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
+        // Ensure a visible ground item sits at the player's feet to verify ground-item snapshot serialization
+        let fp = state.player().unwrap().footprint;
+        let sample_item = reg.instantiate_weapon(state.next_item_id, "arming_sword", None).unwrap();
+        state.next_item_id += 1;
+        state.ground_items.push(rpg_core::dungeon::GroundItem {
+            x: fp.x,
+            y: fp.y,
+            item: sample_item,
+        });
         let view = build_game_view(&state, &reg);
         let json = serde_json::to_string(&view).unwrap();
         assert!(json.contains("state_hash"));
@@ -1258,7 +905,7 @@ mod tests {
     #[test]
     fn test_idle_player_guards_visually_during_incoming_windup() {
         let reg = ContentRegistry::load_from_dir(&test_data_dir()).unwrap();
-        let mut state = GameState::new_watchtower(42, &reg).unwrap();
+        let mut state = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
         let bandit_id = state
             .actors
             .iter()
@@ -1271,16 +918,15 @@ mod tests {
             }
         }
         let player_id = state.player().unwrap().id;
-        state.actors[0].footprint = rpg_core::grid::Footprint::new(28, 23, 2, 2);
+        let p_fp = state.actors[0].footprint;
         let bandit = state
             .actors
             .iter_mut()
             .find(|actor| actor.id == bandit_id)
             .unwrap();
-        bandit.footprint = rpg_core::grid::Footprint::new(30, 23, 2, 2);
+        bandit.footprint = rpg_core::grid::Footprint::new(p_fp.x + 2, p_fp.y, 2, 2);
         bandit.facing = (-1, 0);
         bandit.pending_attack = Some(rpg_core::actor::PendingAttack {
-            attack_id: 1,
             target_ids: vec![player_id],
             start_tick: state.world_tick,
             impact_tick: state.world_tick + 40,
@@ -1289,7 +935,6 @@ mod tests {
             weapon_def_id: "test_weapon".into(),
             stance_id: bandit.stance_id.clone(),
             flanking: false,
-            outcome_tag: None,
             ammo_def_id: None,
             is_backstab: false,
             backstab_mult: 0.0,
@@ -1310,13 +955,26 @@ mod tests {
         assert!(SPRITE_BAKER_JS.contains("SceneRenderer"));
 
         let reg = ContentRegistry::load_from_dir(&test_data_dir()).unwrap();
-        let state = GameState::new_watchtower(42, &reg).unwrap();
+        let mut state = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
+        // Ensure a visible ground item sits at the player's feet to verify ground-item snapshot serialization
+        let fp = state.player().unwrap().footprint;
+        let sample_item = reg.instantiate_weapon(state.next_item_id, "arming_sword", None).unwrap();
+        state.next_item_id += 1;
+        state.ground_items.push(rpg_core::dungeon::GroundItem {
+            x: fp.x,
+            y: fp.y,
+            item: sample_item,
+        });
         let view = build_game_view(&state, &reg);
         let player = view.actors.iter().find(|a| a.is_player).unwrap();
         assert!(!player.visual_armour.is_empty());
         assert!(player.visual_main_hand.is_some());
         assert_eq!(player.anim_state, "idle");
-        assert!((player.light_level - 1.0).abs() < 0.001);
+        assert!(
+            player.light_level > 0.0 && player.light_level <= 1.0,
+            "unexpected player light_level: {}",
+            player.light_level
+        );
         assert!(!view.ground_items.is_empty());
         assert!(!view.ground_items[0].item.silhouette.is_empty());
         assert_eq!(player.model_id, "human");
@@ -1419,17 +1077,17 @@ mod tests {
         let one = weapon_visual_from_inst(&club, &reg, true).unwrap();
         assert_eq!(two.attack_style(), "bludgeon_2h");
         assert_eq!(one.attack_style(), "bludgeon_1h");
-        let mut state = GameState::new_watchtower(42, &reg).unwrap();
+        let mut state = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
         state.visible.fill(true);
         let view = serde_json::to_value(build_game_view(&state, &reg)).unwrap();
-        let spider = view["actors"]
+        let cap = view["actors"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|a| a["role"] == "spider_knight")
+            .find(|a| a["role"] == "dungeon_captain")
             .unwrap();
-        assert_eq!(spider["attack_style"], "slash_1h");
-        assert_eq!(spider["visual_main_hand"]["attack_style"], "slash_1h");
+        assert_eq!(cap["attack_style"], "slash_1h");
+        assert_eq!(cap["visual_main_hand"]["attack_style"], "slash_1h");
     }
 
     #[test]
@@ -1437,27 +1095,10 @@ mod tests {
         let dir = test_data_dir();
         let reg = ContentRegistry::load_from_dir(&dir).unwrap();
         let loaded = models::load_and_validate_models(&dir).unwrap();
-        for id in [
-            "human",
-            "goblin",
-            "rat",
-            "dog",
-            "bear",
-            "ogre",
-            "spider_centaur",
-            "serpent_kin",
-            "winged_gargoyle",
-        ] {
+        for id in ["human", "goblin", "rat", "ogre"] {
             assert!(loaded.contains_key(id), "missing model blueprint '{id}'");
         }
         models::validate_creatures_reference_models(&reg, &loaded).unwrap();
-        let shapes = models::load_and_validate_armour_shapes(&dir).unwrap();
-        assert!(shapes.len() >= 16);
-        assert!(
-            shapes.values().any(|s| s.accessory.is_some()),
-            "cloak shape required"
-        );
-        models::validate_armour_defs_have_shapes(&reg, &shapes).unwrap();
         let item_models = models::load_and_validate_item_models(&dir).unwrap();
         assert!(item_models.len() >= 25);
         assert!(
@@ -1472,58 +1113,26 @@ mod tests {
     }
 
     #[test]
-    fn test_generic_interpreter_and_model_lab_embedded() {
-        assert!(!MODEL_LAB_HTML.is_empty());
-        assert!(MODEL_LAB_HTML.contains("__MODEL_LAB_STATUS"));
-        assert!(MODEL_LAB_HTML.contains("lineup_abominations"));
-        assert!(MODEL_LAB_HTML.contains("activeGear"));
-        assert!(MODEL_LAB_HTML.contains("env_props"));
-        assert!(MODEL_LAB_HTML.contains("Env & Props"));
-        assert!(MODEL_LAB_HTML.contains("/api/tile_models"));
+    fn test_generic_interpreter_and_combat_lab_embedded() {
         assert!(SPRITE_BAKER_JS.contains("ModelEngine"));
         assert!(SPRITE_BAKER_JS.contains("TileModelEngine"));
-        assert!(SPRITE_BAKER_JS.contains("ModelLabRenderer"));
-        assert!(SPRITE_BAKER_JS.contains("resolveArmourShape"));
         assert!(SPRITE_BAKER_JS.contains("appendTileBlueprintMesh"));
         assert!(SPRITE_BAKER_JS.contains("appendItemBlueprintMesh"));
         assert!(SPRITE_BAKER_JS.contains("uLightPosRad"));
         assert!(SPRITE_BAKER_JS.contains("uLightColor"));
-        assert!(SPRITE_BAKER_JS.contains("analyzeRig"));
-        assert!(SPRITE_BAKER_JS.contains("evaluateProceduralPose"));
         assert!(SPRITE_BAKER_JS.contains("clampJointRotation"));
-        assert!(SPRITE_BAKER_JS.contains("solveTwoBoneChain"));
         assert!(SPRITE_BAKER_JS.contains("offhand_grip_anchor"));
         assert!(SPRITE_BAKER_JS.contains("grip_anchor"));
         assert!(SPRITE_BAKER_JS.contains("getMountMatrix"));
-        assert!(MODEL_LAB_HTML.contains("Idle Guard"));
-        assert!(MODEL_LAB_HTML.contains("/api/lab_gear"));
-        assert!(SPRITE_BAKER_JS.contains("ATTACK_STYLE_PROFILES"));
         assert!(SPRITE_BAKER_JS.contains("tip_anchor"));
-        assert!(SPRITE_BAKER_JS.contains("mount_socket"));
-        assert!(MODEL_LAB_HTML.contains("Joints / Sockets"));
-        assert!(MODEL_LAB_HTML.contains("phaseInput"));
         assert!(
             !SPRITE_BAKER_JS.contains("bone.id === \"knee\"")
                 && !SPRITE_BAKER_JS.contains("bone.id === \"elbow\"")
                 && !SPRITE_BAKER_JS.contains("bone.id.toLowerCase()"),
             "rig motion must be declared by IK chains, not bone names"
         );
-        assert!(SPRITE_BAKER_JS.contains("appendCombatVfx"));
         assert!(SPRITE_BAKER_JS.contains("worldToVirtual"));
         assert!(SPRITE_BAKER_JS.contains("pickWorldVirtual"));
-        assert!(MODEL_LAB_HTML.contains("activeAnimMode"));
-        assert!(MODEL_LAB_HTML.contains("FRAME_PROGRESS"));
-        assert!(MODEL_LAB_HTML.contains("equipBar"));
-        assert!(MODEL_LAB_HTML.contains("equippedSlots"));
-        assert!(MODEL_LAB_HTML.contains("slotMainHand"));
-        assert!(MODEL_LAB_HTML.contains("slotOffHand"));
-        assert!(MODEL_LAB_HTML.contains("slotHead"));
-        assert!(MODEL_LAB_HTML.contains("slotTorso"));
-        assert!(MODEL_LAB_HTML.contains("slotHands"));
-        assert!(MODEL_LAB_HTML.contains("slotLegs"));
-        assert!(MODEL_LAB_HTML.contains("slotFeet"));
-        assert!(MODEL_LAB_HTML.contains("slotCloak"));
-        assert!(MODEL_LAB_HTML.contains("slotMaterial"));
         assert!(CLIENT_HTML.contains("playbackTimeline"));
         assert!(CLIENT_HTML.contains("prev_world_tick"));
         assert!(CLIENT_HTML.contains("__ANIM_STATUS"));
@@ -1559,20 +1168,34 @@ mod tests {
         assert!(CLIENT_HTML.contains("/ragdoll_physics.js"));
         assert!(CLIENT_HTML.contains("/swordplay_solver.js"));
         assert!(CLIENT_HTML.contains("getOrRollStrikeZone"));
+        assert!(!COMBAT_LAB_HTML.is_empty());
+        assert!(COMBAT_LAB_HTML.contains("__COMBAT_LAB_STATUS"));
+        assert!(COMBAT_LAB_HTML.contains("window.SceneRenderer.render("));
+        assert!(COMBAT_LAB_HTML.contains("/quaternius_loader.js"));
+        assert!(COMBAT_LAB_HTML.contains("/swordplay_solver.js"));
+        assert!(COMBAT_LAB_HTML.contains("/sprite_baker.js"));
+        assert!(COMBAT_LAB_HTML.contains("/api/lab_gear"));
+        assert!(COMBAT_LAB_HTML.contains("camYawDeg"));
+        assert!(COMBAT_LAB_HTML.contains("camPitchDeg"));
+        assert!(COMBAT_LAB_HTML.contains("data-telemetry"));
+        assert!(COMBAT_LAB_HTML.contains("debugMarkers"));
+        assert!(COMBAT_LAB_HTML.contains("applyUrlParams"));
+        assert!(COMBAT_LAB_HTML.contains("layoutStripBtn"));
     }
 
     #[test]
     fn test_game_view_keeps_persistent_corpses_with_death_info() {
         let reg = ContentRegistry::load_from_dir(&test_data_dir()).unwrap();
-        let mut state = GameState::new_watchtower(42, &reg).unwrap();
+        let mut state = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
         let cap_id = state
             .actors
             .iter()
-            .find(|a| a.role == "captain")
+            .find(|a| a.role == "dungeon_captain")
             .unwrap()
             .id;
-        state.actors[0].footprint = rpg_core::grid::Footprint::new(28, 23, 2, 2);
+        let p_fp = state.actors[0].footprint;
         if let Some(cap) = state.actors.iter_mut().find(|a| a.id == cap_id) {
+            cap.footprint = rpg_core::grid::Footprint::new(p_fp.x + 2, p_fp.y, 2, 2);
             cap.hp = 1;
             cap.facing = (1, 0);
         }
@@ -1592,57 +1215,6 @@ mod tests {
             !corpse.visual_armour.is_empty(),
             "corpse view retains visual armour snapshot while loot is on the floor"
         );
-    }
-
-    #[test]
-    fn test_village_static_meshes_exist_with_valid_uris() {
-        let dir = test_data_dir();
-        let workspace = dir.parent().expect("workspace root");
-        if !workspace.join("assets/quaternius").is_dir() {
-            eprintln!("skipping test_village_static_meshes_exist_with_valid_uris: assets/quaternius not present");
-            return;
-        }
-        let placements = build_village_static_meshes();
-        assert!(!placements.is_empty());
-        let mut checked = std::collections::BTreeSet::new();
-        for m in &placements {
-            let rel = m
-                .url
-                .strip_prefix("/assets/quaternius/")
-                .expect("static mesh url must be under /assets/quaternius/");
-            if !checked.insert(rel.to_string()) {
-                continue;
-            }
-            let gltf_path = workspace.join("assets/quaternius").join(rel);
-            assert!(gltf_path.is_file(), "missing gltf {}", gltf_path.display());
-            let gltf: serde_json::Value =
-                serde_json::from_str(&std::fs::read_to_string(&gltf_path).unwrap()).unwrap();
-            let parent = gltf_path.parent().unwrap();
-            for buf in gltf["buffers"].as_array().into_iter().flatten() {
-                if let Some(uri) = buf["uri"].as_str() {
-                    if !uri.starts_with("data:") {
-                        let decoded = uri.replace("%20", " ");
-                        assert!(
-                            parent.join(&decoded).is_file(),
-                            "missing buffer {decoded} for {}",
-                            gltf_path.display()
-                        );
-                    }
-                }
-            }
-            for img in gltf["images"].as_array().into_iter().flatten() {
-                if let Some(uri) = img["uri"].as_str() {
-                    if !uri.starts_with("data:") {
-                        let decoded = uri.replace("%20", " ");
-                        assert!(
-                            parent.join(&decoded).is_file(),
-                            "missing image {decoded} for {}",
-                            gltf_path.display()
-                        );
-                    }
-                }
-            }
-        }
     }
 
     #[test]

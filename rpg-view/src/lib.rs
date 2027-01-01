@@ -17,8 +17,7 @@ use rpg_core::{
     merchant_catalog_items, preview_action, state_hash, AccessoryKind, ActionPreview, AlertState,
     CharacterCreationSpec, ContentRegistry, DeathInfo, DialogueEffect, Disposition, DoorState,
     GameEvent, GameState, InitiativeEntry, PaperdollSlot, PlayerAction, PlaythroughTelemetry,
-    QuestObjective, QuestStatus, SiteKind, SkillKind, VictorySummary, ZoneId, ZonePortal,
-    PatronEffectKind,
+    QuestStatus, SkillKind, VictorySummary, ZoneId, ZonePortal, PatronEffectKind,
     VILLAGE_HEALER_BASE_COST,
 };
 use serde::Serialize;
@@ -281,25 +280,6 @@ pub struct DecalView {
 }
 
 #[derive(Serialize)]
-pub struct StaticMeshPlacement {
-    pub url: String,
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
-    pub rot_y_deg: f32,
-    pub scale: [f32; 3],
-    pub ground_to_y: Option<f32>,
-    pub building_id: Option<u16>,
-    pub cutaway_role: String,
-    pub door_id: Option<u32>,
-    pub hinge_swing_deg: f32,
-    pub surf_class: f32,
-    pub light_rgb: Option<[u8; 3]>,
-    pub light_radius: Option<f32>,
-    pub light_offset: Option<[f32; 3]>,
-}
-
-#[derive(Serialize)]
 pub struct DialogueChoiceView {
     pub id: String,
     pub label: String,
@@ -327,48 +307,6 @@ pub struct QuestView {
     pub ready_to_turn_in: bool,
     pub summary: String,
     pub target_item_id: String,
-    pub source_site_id: Option<u32>,
-    pub target_site_id: Option<u32>,
-}
-
-#[derive(Serialize)]
-pub struct MacroCellView {
-    pub x: i32,
-    pub y: i32,
-    pub terrain: String,
-    pub road_mask: u8,
-    pub site_id: Option<u32>,
-    pub site_kind: Option<String>,
-    pub site_name: Option<String>,
-    pub danger_band: u8,
-    pub discovered: bool,
-    pub visited: bool,
-    pub quest_marker: Option<String>,
-}
-
-#[derive(Serialize)]
-pub struct WorldSiteSummary {
-    pub id: u32,
-    pub kind: String,
-    pub name: String,
-    pub x: i32,
-    pub y: i32,
-    pub danger_band: u8,
-    pub visited: bool,
-    pub quest_marker: Option<String>,
-}
-
-#[derive(Serialize)]
-pub struct WorldMapView {
-    pub width: i32,
-    pub height: i32,
-    pub chunk_size: u32,
-    pub current_x: i32,
-    pub current_y: i32,
-    pub global_x: i64,
-    pub global_y: i64,
-    pub cells: Vec<MacroCellView>,
-    pub sites: Vec<WorldSiteSummary>,
 }
 
 #[derive(Serialize)]
@@ -624,7 +562,6 @@ pub struct GameView {
     pub building_ids: Vec<Option<u16>>,
     pub surface_tags: Vec<u8>,
     pub portals: Vec<ZonePortal>,
-    pub static_meshes: Vec<StaticMeshPlacement>,
     pub visible: Vec<bool>,
     pub explored: Vec<bool>,
     pub shadow_tiles: Vec<bool>,
@@ -638,7 +575,6 @@ pub struct GameView {
     pub initiative_queue: Vec<InitiativeEntry>,
     pub active_dialogue: Option<ActiveDialogueView>,
     pub quests: Vec<QuestView>,
-    pub world_map: Option<WorldMapView>,
     pub overworld: Option<OverworldView>,
     pub region_name: String,
     pub can_rest: bool,
@@ -978,9 +914,7 @@ fn derive_stance_pose(st: Option<&StanceDef>) -> String {
     let Some(s) = st else {
         return "balanced".to_string();
     };
-    if s.sweep_arc {
-        "sweep".to_string()
-    } else if s.block_bonus > 0.15 {
+    if s.block_bonus > 0.15 {
         "brace_guard".to_string()
     } else if s.target_weakest_zone {
         "thrust".to_string()
@@ -1061,11 +995,7 @@ impl WeaponVisual {
     }
 }
 
-pub fn build_game_view(
-    state: &GameState,
-    reg: &ContentRegistry,
-    static_meshes: Vec<StaticMeshPlacement>,
-) -> GameView {
+pub fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
     let tiles = state.grid.tiles.clone();
     let all_quest_defs = state.all_quest_defs(reg);
 
@@ -1329,26 +1259,11 @@ pub fn build_game_view(
                 .and_then(|i| weapon_visual_from_inst(i, reg, true));
 
             let quest_marker = if a.is_friendly_npc() {
-                let cur_site_id = state
-                    .world
-                    .as_ref()
-                    .and_then(|w| w.site_at(w.current_cell))
-                    .map(|s| s.id);
                 let mut marker: Option<String> = None;
                 for q in &all_quest_defs {
                     let st = state.quest_status(&q.id);
                     let ready = state.is_quest_ready_to_turn_in(&q.id, reg);
-                    if let Some(QuestObjective::TalkToSiteNpc { site_id, npc_role }) = &q.objective {
-                        if st == QuestStatus::Active
-                            && Some(*site_id) == cur_site_id
-                            && npc_role == &a.role
-                        {
-                            marker = Some("ready".to_string());
-                            break;
-                        }
-                    }
-                    let giver_here = q.source_site_id.is_none() || q.source_site_id == cur_site_id;
-                    if giver_here && q.giver_role == a.role {
+                    if q.giver_role == a.role {
                         if st != QuestStatus::Completed && ready {
                             marker = Some("ready".to_string());
                             break;
@@ -1644,17 +1559,11 @@ pub fn build_game_view(
 
     let zone_id = match state.zone_id {
         ZoneId::Village => "Village".to_string(),
-        ZoneId::Keep => "Keep".to_string(),
-        ZoneId::Frontier => "Frontier".to_string(),
-        ZoneId::World => "World".to_string(),
         ZoneId::Dungeon => "Dungeon".to_string(),
         ZoneId::Shrine => "Shrine".to_string(),
     };
     let run_origin = match state.run_origin {
         ZoneId::Village => "Village".to_string(),
-        ZoneId::Keep => "Keep".to_string(),
-        ZoneId::Frontier => "Frontier".to_string(),
-        ZoneId::World => "World".to_string(),
         ZoneId::Dungeon => "Dungeon".to_string(),
         ZoneId::Shrine => "Shrine".to_string(),
     };
@@ -1781,86 +1690,9 @@ pub fn build_game_view(
                 ready_to_turn_in: ready,
                 summary,
                 target_item_id: q.target_item_id.clone(),
-                source_site_id: q.source_site_id,
-                target_site_id: q.target_site_id,
             }
         })
         .collect();
-
-    let world_map = state.world.as_ref().map(|world| {
-        let p_fp = state.player().map(|p| (p.footprint.x, p.footprint.y)).unwrap_or((0, 0));
-        let global = world.current_cell.to_global(p_fp.0, p_fp.1, world.chunk_size);
-        let site_marker = |sid: u32| -> Option<String> {
-            let mut m: Option<String> = None;
-            for q in &all_quests {
-                let st = state.quest_status(&q.id);
-                let ready = state.is_quest_ready_to_turn_in(&q.id, reg);
-                if st != QuestStatus::Completed && ready && q.source_site_id == Some(sid) {
-                    return Some("ready".to_string());
-                }
-                if st == QuestStatus::Active && q.target_site_id == Some(sid) {
-                    m = Some("active".to_string());
-                } else if st == QuestStatus::NotStarted
-                    && q.source_site_id == Some(sid)
-                    && m.is_none()
-                {
-                    m = Some("available".to_string());
-                }
-            }
-            m
-        };
-        let cells = world
-            .cells
-            .iter()
-            .map(|c| {
-                let site = c.site_id.and_then(|sid| world.site(sid));
-                MacroCellView {
-                    x: c.coord.x,
-                    y: c.coord.y,
-                    terrain: c.terrain.label().to_string(),
-                    road_mask: c.road_mask,
-                    site_id: c.site_id,
-                    site_kind: site.map(|s| match s.kind {
-                        SiteKind::Village => "Village".to_string(),
-                        SiteKind::Dungeon => "Dungeon".to_string(),
-                    }),
-                    site_name: site.map(|s| s.name.clone()),
-                    danger_band: c.danger_band,
-                    discovered: c.discovered,
-                    visited: c.visited,
-                    quest_marker: c.site_id.and_then(site_marker),
-                }
-            })
-            .collect();
-        let sites = world
-            .sites
-            .iter()
-            .map(|s| WorldSiteSummary {
-                id: s.id,
-                kind: match s.kind {
-                    SiteKind::Village => "Village".to_string(),
-                    SiteKind::Dungeon => "Dungeon".to_string(),
-                },
-                name: s.name.clone(),
-                x: s.coord.x,
-                y: s.coord.y,
-                danger_band: s.danger_band,
-                visited: world.cell(s.coord).is_some_and(|c| c.visited),
-                quest_marker: site_marker(s.id),
-            })
-            .collect();
-        WorldMapView {
-            width: world.width,
-            height: world.height,
-            chunk_size: world.chunk_size,
-            current_x: world.current_cell.x,
-            current_y: world.current_cell.y,
-            global_x: global.x,
-            global_y: global.y,
-            cells,
-            sites,
-        }
-    });
 
     let block_preview = state.player().and_then(|p| {
         let threatened = state.actors.iter().any(|a| {
@@ -2368,7 +2200,6 @@ pub fn build_game_view(
         building_ids: state.grid.building_ids.clone(),
         surface_tags: state.grid.surfaces.clone(),
         portals: state.portals.clone(),
-        static_meshes,
         visible: state.visible.clone(),
         explored: state.explored.clone(),
         shadow_tiles,
@@ -2382,7 +2213,6 @@ pub fn build_game_view(
         initiative_queue,
         active_dialogue,
         quests,
-        world_map,
         overworld,
         region_name: state.region.region_name.clone(),
         can_rest: state.can_player_rest(),
@@ -2567,7 +2397,7 @@ mod tests {
         state.actors[0].footprint = Footprint::new(c_fp.x, c_fp.y + 2, 2, 2);
         step_action(&mut state, &reg, PlayerAction::Wait);
 
-        let view_before = build_game_view(&state, &reg, Vec::new());
+        let view_before = build_game_view(&state, &reg);
         let cap_view_before = view_before
             .actors
             .iter()
@@ -2580,7 +2410,7 @@ mod tests {
 
         // Once garrison_gate_unbarred is consumed, can_parley turns false
         state.world_flags.insert("garrison_gate_unbarred".into());
-        let view_after = build_game_view(&state, &reg, Vec::new());
+        let view_after = build_game_view(&state, &reg);
         let cap_view_after = view_after
             .actors
             .iter()
@@ -2598,7 +2428,7 @@ mod tests {
         let mut state = GameState::new_dungeon(42, Some("thief"), &reg).unwrap();
         // Put thief on shadow tile inside Watchpost west shadowed lane [16, 35, 6, 9]
         state.actors[0].footprint = Footprint::new(17, 37, 2, 2);
-        let view_hidden = build_game_view(&state, &reg, Vec::new());
+        let view_hidden = build_game_view(&state, &reg);
         assert!(view_hidden.player_in_shadow, "should be in shadow while not SPOTTED");
         let stealth_in_shadow = view_hidden.player_effective_stealth;
 
@@ -2610,7 +2440,7 @@ mod tests {
             .unwrap();
         state.actors[sentry_idx].alert_state = AlertState::Alerted;
 
-        let view_spotted = build_game_view(&state, &reg, Vec::new());
+        let view_spotted = build_game_view(&state, &reg);
         assert_eq!(view_spotted.stealth_status, "SPOTTED");
         assert!(
             !view_spotted.player_in_shadow,
@@ -2657,7 +2487,7 @@ mod tests {
             state.actors[0].gold = 500;
             state.recompute_fov();
 
-            let view = build_game_view(&state, &reg, Vec::new());
+            let view = build_game_view(&state, &reg);
             assert_eq!(view.run_origin, "Village");
             assert_eq!(view.player_buy_pct, exp_buy_pct);
             assert_eq!(view.player_sell_pct, exp_sell_pct);
@@ -2689,7 +2519,7 @@ mod tests {
                 "BuyItem gold deduction must match GameView quoted buy_price 1:1"
             );
 
-            let view_after_buy = build_game_view(&state, &reg, Vec::new());
+            let view_after_buy = build_game_view(&state, &reg);
             let shop_after = view_after_buy
                 .actors
                 .iter()
@@ -2726,24 +2556,32 @@ mod tests {
         spec.skills.insert(SkillKind::Persuasion, 92);
         let mut state = GameState::new_village_with_character(42, &spec, &reg).unwrap();
         // Unequip any starter persuasion accessory so we can verify both raw base (92) and equipped (+bonus)
-        let starter_persuasion_ids: Vec<u64> = state
+        let starter_persuasion_slots: Vec<PaperdollSlot> = state
             .player()
             .unwrap()
             .equipment
             .accessories
-            .values()
-            .filter(|it| {
+            .iter()
+            .filter(|(_, it)| {
                 reg.accessories
                     .get(it.def_id())
                     .is_some_and(|d| d.persuasion_bonus > 0)
             })
-            .map(|it| it.instance_id)
+            .map(|(&slot, _)| PaperdollSlot::Accessory { slot })
             .collect();
-        for sid in starter_persuasion_ids {
-            step_action(&mut state, &reg, PlayerAction::UnequipItem { instance_id: sid });
+        for slot in starter_persuasion_slots {
+            step_action(
+                &mut state,
+                &reg,
+                PlayerAction::UnequipSlotToGrid {
+                    source_slot: slot,
+                    to_x: None,
+                    to_y: None,
+                },
+            );
         }
 
-        let view_before = build_game_view(&state, &reg, Vec::new());
+        let view_before = build_game_view(&state, &reg);
         let base_persuasion = view_before
             .player_skills
             .iter()
@@ -2803,7 +2641,7 @@ mod tests {
                 target_slot: None,
             },
         );
-        let view_after = build_game_view(&state, &reg, Vec::new());
+        let view_after = build_game_view(&state, &reg);
         let boosted_persuasion = view_after
             .player_skills
             .iter()
@@ -2838,7 +2676,7 @@ mod tests {
             .expect("walkable 2x2 near quest giver");
         state.actors[0].footprint = near_qg;
         step_action(&mut state, &reg, PlayerAction::TalkTo { target_id: qg_id });
-        let view_dlg = build_game_view(&state, &reg, Vec::new());
+        let view_dlg = build_game_view(&state, &reg);
         let max_bounty = view_dlg
             .active_dialogue
             .as_ref()
@@ -2867,7 +2705,7 @@ mod tests {
             .footprint;
         ds.actors[0].footprint = Footprint::new(warden_fp.x, warden_fp.y + 3, 2, 2);
         ds.recompute_fov();
-        let wview = build_game_view(&ds, &reg, Vec::new());
+        let wview = build_game_view(&ds, &reg);
         assert!(
             !wview.actors.iter().any(|a| a.role == "dungeon_warlord"),
             "Unseen Warlord Varek must be hidden by FOW in GameView"
@@ -2891,7 +2729,7 @@ mod tests {
             .footprint;
         ds.actors[0].footprint = Footprint::new(varek_fp.x, varek_fp.y + 5, 2, 2);
         ds.recompute_fov();
-        let dview = build_game_view(&ds, &reg, Vec::new());
+        let dview = build_game_view(&ds, &reg);
         let varek_view = dview
             .actors
             .iter()
@@ -2907,7 +2745,7 @@ mod tests {
     fn test_game_view_fow_filtering_and_shadow_tiles_parity() {
         let reg = load_reg();
         let mut state = GameState::new_dungeon(42, Some("thief"), &reg).unwrap();
-        let view = build_game_view(&state, &reg, Vec::new());
+        let view = build_game_view(&state, &reg);
 
         // 1. FOW filtering: unseen actors and distant ground items (e.g. Ironcrown Seal) must not leak
         assert!(
@@ -2958,7 +2796,7 @@ mod tests {
         let (bx, by) = (state.props[prop_idx].x, state.props[prop_idx].y);
         state.actors[0].footprint = Footprint::new(bx, by + 2, 2, 2);
         state.recompute_fov();
-        let before = build_game_view(&state, &reg, Vec::new());
+        let before = build_game_view(&state, &reg);
         let check_idx = ((by + 2) as usize) * w + (bx as usize);
         assert!(
             !before.shadow_tiles[check_idx],
@@ -2966,7 +2804,7 @@ mod tests {
         );
         state.props[prop_idx].extinguished = true;
         state.props[prop_idx].light_radius = 0.0;
-        let after = build_game_view(&state, &reg, Vec::new());
+        let after = build_game_view(&state, &reg);
         assert_eq!(
             after.shadow_tiles[check_idx],
             state.is_tile_in_shadow(bx, by + 2),
@@ -2996,7 +2834,7 @@ mod tests {
 
             // At spawn (before exploring behind the shop), GameView.doors must already expose
             // every village LinkedDoor tile including the locked owned shop backroom door.
-            let view_spawn = build_game_view(&state, &reg, Vec::new());
+            let view_spawn = build_game_view(&state, &reg);
             let mut tile_door_ids = std::collections::BTreeSet::new();
             for tile in &state.grid.tiles {
                 if let rpg_core::grid::TileKind::LinkedDoor { door_id, .. } = tile {
@@ -3036,7 +2874,7 @@ mod tests {
             state.actors[0].footprint = near_shop;
             state.recompute_fov();
 
-            let view = build_game_view(&state, &reg, Vec::new());
+            let view = build_game_view(&state, &reg);
             let persuasion = state
                 .player()
                 .unwrap()
@@ -3084,7 +2922,7 @@ mod tests {
             rpg_core::assert_village_invariants(&state, &reg);
 
             // At spawn, GameView.doors must expose every village LinkedDoor tile matching state.doors 1:1
-            let view_spawn = build_game_view(&state, &reg, Vec::new());
+            let view_spawn = build_game_view(&state, &reg);
             let mut tile_door_ids = std::collections::BTreeSet::new();
             for tile in &state.grid.tiles {
                 if let rpg_core::grid::TileKind::LinkedDoor { door_id, .. } = tile {
@@ -3133,7 +2971,7 @@ mod tests {
             state.actors[0].footprint = near_shop;
             state.recompute_fov();
 
-            let view = build_game_view(&state, &reg, Vec::new());
+            let view = build_game_view(&state, &reg);
             let persuasion = state
                 .player()
                 .unwrap()
@@ -3186,7 +3024,7 @@ mod tests {
         }
 
         // At spawn: every door in GameView.doors must correspond to a known explored/visible tile door
-        let view_spawn = build_game_view(&state, &reg, Vec::new());
+        let view_spawn = build_game_view(&state, &reg);
         for d in &view_spawn.doors {
             assert!(
                 tile_door_ids.contains(&d.door_id),
@@ -3204,7 +3042,7 @@ mod tests {
         for e in &mut state.explored {
             *e = true;
         }
-        let view_explored = build_game_view(&state, &reg, Vec::new());
+        let view_explored = build_game_view(&state, &reg);
         let explored_door_ids: std::collections::BTreeSet<u32> =
             view_explored.doors.iter().map(|d| d.door_id).collect();
         assert_eq!(

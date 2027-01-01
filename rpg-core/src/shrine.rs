@@ -232,7 +232,6 @@ pub fn generate_shrine_from_config(
         h: cfg.exit_portal.h,
         target_zone: ZoneId::Village,
         target_spawn: (0, 0),
-        target_macro: None,
         opens_overworld: true,
         label: cfg.return_portal_label.clone(),
     }];

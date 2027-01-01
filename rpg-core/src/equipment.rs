@@ -109,10 +109,6 @@ impl InventoryGrid {
         self.placements.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.placements.is_empty()
-    }
-
     pub fn iter_items(&self) -> impl Iterator<Item = &ItemInstance> {
         self.placements.iter().map(|p| &p.item)
     }
@@ -634,11 +630,6 @@ impl Equipment {
         None
     }
 
-    /// Iterates worn armour as `(zone, instance)` pairs in deterministic zone order.
-    pub fn armour_pieces(&self) -> impl Iterator<Item = (&HitZone, &ItemInstance)> {
-        self.armour.iter()
-    }
-
     /// Sum of all worn accessory modifiers.
     pub fn accessory_totals(&self, reg: &ContentRegistry) -> AccessoryTotals {
         let mut totals = AccessoryTotals::default();
@@ -800,10 +791,6 @@ impl Equipment {
                 }
             })
             .sum()
-    }
-
-    pub fn stamina_penalty(&self, reg: &ContentRegistry) -> i32 {
-        self.stamina_penalty_with_skill(reg.progression.starting_skill, reg)
     }
 
     pub fn allowed_slots_for_item(

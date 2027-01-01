@@ -243,7 +243,6 @@ fn mix_actors(h: &mut u64, actors: &[Actor]) {
         mix_u64(h, a.challenge_until_tick);
         if let Some(pa) = &a.pending_attack {
             mix_bytes(h, &[1, u8::from(pa.resolved), u8::from(pa.is_backstab)]);
-            mix_u64(h, pa.attack_id);
             mix_u64(h, pa.start_tick);
             mix_u64(h, pa.impact_tick);
             mix_u64(h, pa.end_tick);
@@ -281,15 +280,12 @@ fn mix_actors(h: &mut u64, actors: &[Actor]) {
             mix_i32(h, ch.aim_dir.1);
             mix_i32(h, ch.force_dx);
             mix_i32(h, ch.force_dy);
-            mix_u64(h, ch.opened_at_tick);
-            mix_u64(h, ch.last_fed_tick);
         } else {
             mix_bytes(h, &[0]);
         }
         if let Some(tel) = &a.telegraph {
             mix_bytes(h, &[1]);
             mix_u64(h, tel.executes_at_tick);
-            mix_i32(h, tel.raw_blunt);
             mix_i32(h, tel.stagger_power);
             mix_str(h, &tel.shape);
             mix_str(h, &tel.weapon_def_id);
@@ -417,23 +413,13 @@ fn mix_portals(h: &mut u64, portals: &[ZonePortal]) {
         mix_bytes(
             h,
             &[match pt.target_zone {
-                ZoneId::Keep => 0,
                 ZoneId::Village => 1,
-                ZoneId::Frontier => 2,
-                ZoneId::World => 3,
                 ZoneId::Dungeon => 4,
                 ZoneId::Shrine => 5,
             }],
         );
         mix_i32(h, pt.target_spawn.0);
         mix_i32(h, pt.target_spawn.1);
-        if let Some((mx, my)) = pt.target_macro {
-            mix_bytes(h, &[1]);
-            mix_i32(h, mx);
-            mix_i32(h, my);
-        } else {
-            mix_bytes(h, &[0]);
-        }
         mix_bytes(h, &[u8::from(pt.opens_overworld)]);
         mix_str(h, &pt.label);
     }
@@ -457,25 +443,18 @@ pub fn state_hash(state: &GameState) -> u64 {
     mix_u64(&mut h, state.last_action_ticks);
     mix_u64(&mut h, state.next_actor_id);
     mix_u64(&mut h, state.next_item_id);
-    mix_u64(&mut h, state.next_attack_id);
     mix_u64(&mut h, state.rng.get_stream());
     mix_u64(&mut h, state.rng.get_word_pos() as u64);
     mix_bytes(
         &mut h,
         &[
             match state.zone_id {
-                ZoneId::Keep => 0,
                 ZoneId::Village => 1,
-                ZoneId::Frontier => 2,
-                ZoneId::World => 3,
                 ZoneId::Dungeon => 4,
                 ZoneId::Shrine => 5,
             },
             match state.run_origin {
-                ZoneId::Keep => 0,
                 ZoneId::Village => 1,
-                ZoneId::Frontier => 2,
-                ZoneId::World => 3,
                 ZoneId::Dungeon => 4,
                 ZoneId::Shrine => 5,
             },
@@ -553,7 +532,6 @@ pub fn state_hash(state: &GameState) -> u64 {
             mix_str(&mut h, &hz.hazard_id);
             mix_bytes(&mut h, &[hz.intensity, u8::from(hz.is_player_sourced)]);
             mix_u64(&mut h, hz.remaining_ticks);
-            mix_u64(&mut h, hz.last_pulse_tick);
             mix_u64(&mut h, hz.source_actor_id.unwrap_or(u64::MAX));
         }
     }
@@ -572,10 +550,7 @@ pub fn state_hash(state: &GameState) -> u64 {
         mix_bytes(
             &mut h,
             &[match zid {
-                ZoneId::Keep => 0,
                 ZoneId::Village => 1,
-                ZoneId::Frontier => 2,
-                ZoneId::World => 3,
                 ZoneId::Dungeon => 4,
                 ZoneId::Shrine => 5,
             }],
@@ -623,30 +598,6 @@ pub fn state_hash(state: &GameState) -> u64 {
     mix_u64(&mut h, state.overworld_visited.len() as u64);
     for loc_id in &state.overworld_visited {
         mix_str(&mut h, loc_id);
-    }
-
-    if let Some(world) = &state.world {
-        mix_bytes(&mut h, &[1]);
-        mix_i32(&mut h, world.current_cell.x);
-        mix_i32(&mut h, world.current_cell.y);
-        mix_u64(&mut h, state.cached_chunks.len() as u64);
-        for (mc, snap) in &state.cached_chunks {
-            mix_i32(&mut h, mc.x);
-            mix_i32(&mut h, mc.y);
-            mix_zone_snapshot(&mut h, snap);
-        }
-        for site in &world.sites {
-            mix_u64(&mut h, site.id as u64);
-            mix_bytes(&mut h, &[u8::from(site.boss_defeated)]);
-        }
-        for cell in &world.cells {
-            mix_bytes(
-                &mut h,
-                &[u8::from(cell.discovered) | (u8::from(cell.visited) << 1)],
-            );
-        }
-    } else {
-        mix_bytes(&mut h, &[0]);
     }
 
     h

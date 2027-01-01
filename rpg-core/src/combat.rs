@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::actor::{Actor, PARRY_COOLDOWN_TICKS, PARRY_STAMINA_COST};
 use crate::grid::{Footprint, TileGrid, TileKind};
 use crate::items::{
-    ArmourClass, CombatRules, ContentRegistry, HitZone, SkillKind, StanceDef, WeaponDef,
+    ArmourClass, ContentRegistry, HitZone, SkillKind, StanceDef, WeaponDef,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -16,8 +16,6 @@ pub struct ArmourResolution {
     pub absorbed_slash: f32,
     pub absorbed_pierce: f32,
     pub absorbed_blunt: f32,
-    pub shock_generated: f32,
-    pub durability_lost: i32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -42,7 +40,6 @@ pub struct AttackOutcome {
     pub total_damage: i32,
     pub shock_damage: i32,
     pub impact_force: f32,
-    pub stagger_applied: u32,
     pub bleed_applied: u32,
     pub armour: Option<ArmourResolution>,
     pub notes: Vec<String>,
@@ -71,48 +68,6 @@ pub enum DefenseResult {
     Blocked { with_shield: bool },
     /// Defender cleanly parried the strike (0 damage, staggers attacker).
     Parried,
-}
-
-/// Computes `(block_chance, parry_chance)` from data-driven `CombatRules` and skill difference.
-/// `parry_chance` is conditional on the block succeeding.
-pub fn block_and_parry_chances(
-    attacker_skill: u32,
-    defender_skill: u32,
-    guard_item_block_chance: f32,
-    rules: &CombatRules,
-) -> (f32, f32) {
-    let delta = defender_skill as f32 - attacker_skill as f32;
-    let block_chance = (rules.block_base + guard_item_block_chance + rules.block_skill_scale * delta)
-        .clamp(rules.block_min, rules.block_max);
-    let parry_chance = (rules.parry_base
-        + rules.parry_skill_diff_scale * delta
-        + rules.parry_def_skill_scale * (defender_skill as f32 - rules.parry_def_skill_pivot as f32))
-        .clamp(rules.parry_min, rules.parry_max);
-    (block_chance, parry_chance)
-}
-
-/// Rolls automatic block/parry defense for an idle, facing defender using `rng`.
-pub fn roll_defense(
-    attacker: &Actor,
-    defender: &Actor,
-    reg: &ContentRegistry,
-    rng: &mut ChaCha8Rng,
-) -> DefenseResult {
-    roll_defense_for_attack(attacker, defender, false, reg, rng)
-}
-
-/// Deterministic defense resolution when an idle, facing defender is attacked.
-/// - Parry: melee attack against a `parry_window` weapon when attacker's `stagger_power <= defender.combat_skill() / 5`,
-///   defender has `>= PARRY_STAMINA_COST` stamina, and parry cooldown (`PARRY_COOLDOWN_TICKS`) has elapsed.
-/// - Block: fixed mitigation from equipped shield or guarding weapon (ranged attacks require a shield).
-pub fn roll_defense_for_attack(
-    attacker: &Actor,
-    defender: &Actor,
-    is_ranged: bool,
-    reg: &ContentRegistry,
-    rng: &mut ChaCha8Rng,
-) -> DefenseResult {
-    roll_defense_for_attack_at(attacker, defender, is_ranged, u64::MAX, reg, rng)
 }
 
 /// Tick-aware deterministic defense resolution enforcing parry stamina and cooldown.
@@ -185,30 +140,6 @@ pub fn defender_poise(defender: &Actor, reg: &ContentRegistry) -> i32 {
     let innate_resist = cdef.map_or(0, |c| c.interrupt_resist_pct) as i32;
     let acc_resist = defender.equipment.accessory_totals(reg).stagger_resist_pct as i32;
     (base + innate_resist / 2 + acc_resist / 5).max(1)
-}
-
-/// Computes the probability of interrupting a mid-attack defender given skill difference,
-/// damage relative to max HP, weapon stagger power, and defender stagger resistance.
-pub fn interrupt_chance(
-    attacker_skill: u32,
-    defender_skill: u32,
-    damage: i32,
-    defender_max_hp: i32,
-    weapon_stagger_power: i32,
-    stagger_resist_pct: u32,
-    rules: &CombatRules,
-) -> f32 {
-    if damage <= 0 {
-        return 0.0;
-    }
-    let delta = defender_skill as f32 - attacker_skill as f32;
-    let dmg_ratio = damage as f32 / defender_max_hp.max(1) as f32;
-    let raw = (rules.interrupt_base - rules.interrupt_skill_scale * delta
-        + rules.interrupt_damage_hp_scale * dmg_ratio
-        + rules.interrupt_stagger_power_scale * weapon_stagger_power as f32)
-        .clamp(rules.interrupt_min, rules.interrupt_max);
-    let resist = 1.0 - (stagger_resist_pct.min(100) as f32 / 100.0);
-    (raw * resist).clamp(0.0, 1.0)
 }
 
 /// Deterministically checks whether a hit dealing `damage > 0` interrupts a winding-up defender.
@@ -288,87 +219,6 @@ pub fn pick_hit_zone(
     }
 }
 
-/// Resolves an open attack through the single armour piece covering the struck zone
-/// (Slash/Pierce/Blunt, Gap-Seeker coverage, blunt shock transmission) and the global accessory ward.
-pub fn resolve_attack(
-    attacker: &Actor,
-    defender: &mut Actor,
-    weapon: &WeaponDef,
-    attacker_stance: Option<&StanceDef>,
-    defender_stance: Option<&StanceDef>,
-    flanking_bonus: bool,
-    reg: &ContentRegistry,
-    rng: &mut ChaCha8Rng,
-) -> AttackOutcome {
-    resolve_attack_with_defense(
-        attacker,
-        defender,
-        weapon,
-        attacker_stance,
-        defender_stance,
-        flanking_bonus,
-        DefenseResult::Open,
-        reg,
-        rng,
-    )
-}
-
-/// Resolves an attack with an already-rolled `DefenseResult`.
-#[allow(clippy::too_many_arguments)]
-pub fn resolve_attack_with_defense(
-    attacker: &Actor,
-    defender: &mut Actor,
-    weapon: &WeaponDef,
-    attacker_stance: Option<&StanceDef>,
-    defender_stance: Option<&StanceDef>,
-    flanking_bonus: bool,
-    defense: DefenseResult,
-    reg: &ContentRegistry,
-    rng: &mut ChaCha8Rng,
-) -> AttackOutcome {
-    resolve_attack_full(
-        attacker,
-        defender,
-        weapon,
-        attacker_stance,
-        defender_stance,
-        flanking_bonus,
-        defense,
-        None,
-        reg,
-        rng,
-    )
-}
-
-/// Resolves an attack with optional deterministic stealth backstab multiplier.
-#[allow(clippy::too_many_arguments)]
-pub fn resolve_attack_full(
-    attacker: &Actor,
-    defender: &mut Actor,
-    weapon: &WeaponDef,
-    attacker_stance: Option<&StanceDef>,
-    defender_stance: Option<&StanceDef>,
-    flanking_bonus: bool,
-    defense: DefenseResult,
-    backstab_mult: Option<f32>,
-    reg: &ContentRegistry,
-    rng: &mut ChaCha8Rng,
-) -> AttackOutcome {
-    resolve_attack_with_mult(
-        attacker,
-        defender,
-        weapon,
-        attacker_stance,
-        defender_stance,
-        flanking_bonus,
-        defense,
-        backstab_mult,
-        1.0,
-        reg,
-        rng,
-    )
-}
-
 /// Fully deterministic attack resolution with optional backstab and graze multiplier (`0.5` for graze).
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_attack_with_mult(
@@ -408,7 +258,6 @@ pub fn resolve_attack_with_mult(
                 total_damage: 0,
                 shock_damage: 0,
                 impact_force: 0.0,
-                stagger_applied: 0,
                 bleed_applied: 0,
                 armour: None,
                 notes,
@@ -486,7 +335,6 @@ pub fn resolve_attack_with_mult(
             total_damage: 0,
             shock_damage: 0,
             impact_force: 0.2,
-            stagger_applied: 0,
             bleed_applied: 0,
             armour: None,
             notes,
@@ -575,7 +423,6 @@ pub fn resolve_attack_with_mult(
             let mut abs_slash = 0.0f32;
             let mut abs_pierce = 0.0f32;
             let mut abs_blunt = 0.0f32;
-            let mut shock_gen = 0.0f32;
 
             if is_backstab {
                 notes.push(format!("Gap bypass ({})", def.armour_class.label()));
@@ -601,7 +448,7 @@ pub fn resolve_attack_with_mult(
                 } else {
                     abs_blunt = rem_blunt.min(r_blunt * 0.45);
                     rem_blunt -= abs_blunt;
-                    shock_gen = rem_blunt * def.blunt_transmission * 0.65;
+                    let shock_gen = rem_blunt * def.blunt_transmission * 0.65;
                     rem_blunt *= 1.0 - def.blunt_transmission * 0.5;
                     blunt_shock += shock_gen;
                 }
@@ -625,8 +472,6 @@ pub fn resolve_attack_with_mult(
                 absorbed_slash: abs_slash,
                 absorbed_pierce: abs_pierce,
                 absorbed_blunt: abs_blunt,
-                shock_generated: shock_gen,
-                durability_lost: dur_loss,
             });
         }
     }
@@ -696,7 +541,6 @@ pub fn resolve_attack_with_mult(
         total_damage,
         shock_damage,
         impact_force,
-        stagger_applied: 0,
         bleed_applied,
         armour: armour_res,
         notes,

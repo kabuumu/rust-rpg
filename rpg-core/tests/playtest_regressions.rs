@@ -375,66 +375,6 @@ fn unlocking_door_via_dialogue_recomputes_fov() {
 }
 
 #[test]
-fn macro_chunk_doors_and_spawn_persist_independently() {
-    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
-    let mut s = GameState::new_world(42, &reg).unwrap();
-    let start_cell = s.world.as_ref().unwrap().current_cell;
-    // Pick a dungeon site cell in the generated world
-    let dungeon_site = s
-        .world
-        .as_ref()
-        .unwrap()
-        .sites
-        .iter()
-        .find(|site| site.kind == rpg_core::world::SiteKind::Dungeon)
-        .expect("world should contain a dungeon site")
-        .coord;
-
-    // Smash door 101 in the starting village (if present)
-    let door_101 = s.grid.door_tiles(101);
-    if let Some(&(dx, dy)) = door_101.first() {
-        let p_idx = s.player_idx().unwrap();
-        s.actors[p_idx].footprint = Footprint::new(dx, dy + 1, 2, 2);
-        s.doors.insert(
-            101,
-            rpg_core::grid::DoorState {
-                door_id: 101,
-                label: "Village Door".into(),
-                locked: false,
-                lock_dc: 0,
-                key_tag: None,
-                hp: 0,
-                max_hp: 10,
-                broken: true,
-                owner_id: None,
-            },
-        );
-    }
-
-    // Travel to dungeon, record its initial spawn, leave and return
-    s.transition_to_macro_cell(dungeon_site, None, &reg).unwrap();
-    assert!(
-        !s.doors.get(&101).is_some_and(|d| d.broken),
-        "broken door 101 from starting village must not leak into dungeon chunk"
-    );
-    let first_spawn = s.player().unwrap().footprint;
-
-    // Move player away from entrance inside the dungeon, leave, then fast-travel back
-    s.transition_to_macro_cell(start_cell, None, &reg).unwrap();
-    assert!(
-        s.doors.get(&101).is_some_and(|d| d.broken),
-        "returning to starting village should preserve its broken door 101"
-    );
-    s.transition_to_macro_cell(dungeon_site, None, &reg).unwrap();
-    let second_spawn = s.player().unwrap().footprint;
-    assert_eq!(
-        (second_spawn.x, second_spawn.y),
-        (first_spawn.x, first_spawn.y),
-        "returning to a cached dungeon chunk should reuse its entrance spawn, not (23, 25)"
-    );
-}
-
-#[test]
 fn duplicate_content_id_fails_registry_load() {
     let dir = std::env::temp_dir().join("frontier_rpg_dup_id_test");
     let _ = std::fs::remove_dir_all(&dir);

@@ -58,11 +58,6 @@
       background: transparent;
       pointer-events: auto;
     }
-    .hit-btn.stealth-active,
-    .hit-btn.stealth-active.stealth-caution,
-    .hit-btn.stealth-active.stealth-spotted {
-      box-shadow: none;
-    }
     .retro-stage {
       cursor: default;
     }
@@ -295,24 +290,49 @@
       let overworldBaseCanvas = null;
       let overworldBaseKey = "";
       let overworldTravelAnim = null; // { fromLoc, toLoc, waypoints, startMs, durationMs, sent }
-      let overworldHoverLocId = null;
       let autoWalkQueue = [];
-      let autoWalkTimer = null;
+      let autoWalkCurrentStep = null;
       let autoWalkLastHp = null;
       let autoWalkWasSpotted = false;
+      let cachedWalkPathKey = "";
+      let cachedWalkPath = [];
 
       function cancelAutoWalk() {
         autoWalkQueue = [];
-        if (autoWalkTimer !== null) {
-          clearTimeout(autoWalkTimer);
-          autoWalkTimer = null;
-        }
+        autoWalkCurrentStep = null;
+      }
+
+      function getActiveWalkPath() {
+        if (!autoWalkCurrentStep && autoWalkQueue.length === 0) return null;
+        const steps = [];
+        if (autoWalkCurrentStep) steps.push(autoWalkCurrentStep);
+        for (const st of autoWalkQueue) steps.push(st);
+        return steps.length > 0 ? steps : null;
       }
 
       function computeClickToWalkPath(goalTx, goalTy) {
         const p = getPlayer();
         if (!p || !p.alive || !state) return [];
         const w = state.width, h = state.height;
+        if (goalTx < 0 || goalTy < 0 || goalTx >= w || goalTy >= h) return [];
+        const cacheKey = `${state.state_hash || state.world_tick}:${p.x},${p.y},${p.w}x${p.h}:${goalTx},${goalTy}`;
+        if (cacheKey === cachedWalkPathKey) {
+          return cachedWalkPath.map((s) => ({ x: s.x, y: s.y, dx: s.dx, dy: s.dy }));
+        }
+        const vis = state.visible || [];
+        const exp = state.explored || [];
+        const hasFov = vis.length === w * h || exp.length === w * h;
+        const isTileWalkable = (tx, ty) => {
+          const idx = ty * w + tx;
+          if (hasFov && !vis[idx] && !exp[idx]) return false;
+          const t = state.tiles[idx];
+          return (
+            t === "Floor"
+            || t === "Rubble"
+            || (t === "Grate1x1" && p.w === 1 && p.h === 1)
+            || (typeof t === "object" && t && t.LinkedDoor && t.LinkedDoor.open)
+          );
+        };
         const fireSet = new Set();
         for (const hz of (state.tile_hazards || [])) {
           if (hz && hz.hazard_id === "fire") fireSet.add(`${hz.x},${hz.y}`);
@@ -320,25 +340,32 @@
         const occSet = new Set();
         for (const a of (state.actors || [])) {
           if (a.is_player || !a.alive) continue;
+          if (hasFov && !isActorFootprintVisible(a)) continue;
           for (let dy = 0; dy < a.h; dy++) {
             for (let dx = 0; dx < a.w; dx++) occSet.add(`${a.x + dx},${a.y + dy}`);
           }
+        }
+        const storeAndReturn = (steps) => {
+          cachedWalkPathKey = cacheKey;
+          cachedWalkPath = steps;
+          return steps.map((s) => ({ x: s.x, y: s.y, dx: s.dx, dy: s.dy }));
+        };
+        if (!isTileWalkable(goalTx, goalTy) || occSet.has(`${goalTx},${goalTy}`) || fireSet.has(`${goalTx},${goalTy}`)) {
+          return storeAndReturn([]);
         }
         const canStand = (fx, fy) => {
           if (fx < 0 || fy < 0 || fx + p.w > w || fy + p.h > h) return false;
           for (let dy = 0; dy < p.h; dy++) {
             for (let dx = 0; dx < p.w; dx++) {
               const tx = fx + dx, ty = fy + dy;
-              const t = state.tiles[ty * w + tx];
-              const ok = t === "Floor" || t === "Rubble" || (typeof t === "object" && t && t.LinkedDoor && t.LinkedDoor.open);
-              if (!ok || occSet.has(`${tx},${ty}`) || fireSet.has(`${tx},${ty}`)) return false;
+              if (!isTileWalkable(tx, ty) || occSet.has(`${tx},${ty}`) || fireSet.has(`${tx},${ty}`)) return false;
             }
           }
           return true;
         };
         const goalContains = (fx, fy) =>
           goalTx >= fx && goalTx < fx + p.w && goalTy >= fy && goalTy < fy + p.h;
-        if (goalContains(p.x, p.y)) return [];
+        if (goalContains(p.x, p.y)) return storeAndReturn([]);
         const minGx = goalTx - (p.w - 1);
         const maxGx = goalTx;
         const minGy = goalTy - (p.h - 1);
@@ -392,27 +419,27 @@
             const tentativeG = cur.g + stepCost + turnPenalty;
             if (tentativeG < (gScore.get(nk) ?? Infinity)) {
               gScore.set(nk, tentativeG);
-              parent.set(nk, { prev: cur.key, dx, dy });
+              parent.set(nk, { prev: cur.key, x: nx, y: ny, dx, dy });
               const h = hOctile(nx, ny);
               open.push({ x: nx, y: ny, key: nk, g: tentativeG, h, f: tentativeG + h, pdx: dx, pdy: dy });
             }
           }
         }
-        if (!foundKey) return [];
+        if (!foundKey) return storeAndReturn([]);
         const steps = [];
         let cur = foundKey;
         while (cur && cur !== startKey) {
           const rec = parent.get(cur);
           if (!rec) break;
-          steps.push({ dx: rec.dx, dy: rec.dy });
+          steps.push({ x: rec.x, y: rec.y, dx: rec.dx, dy: rec.dy });
           cur = rec.prev;
         }
         steps.reverse();
-        return steps.slice(0, 40);
+        return storeAndReturn(steps.slice(0, 40));
       }
 
-      function scheduleNextAutoWalkStep() {
-        if (autoWalkQueue.length === 0) return;
+      function advanceAutoWalkStep() {
+        if (autoWalkQueue.length === 0 || busy) return;
         const p = getPlayer();
         if (
           !state || !p || !p.alive || isAnyModalOpen() ||
@@ -430,25 +457,29 @@
           cancelAutoWalk();
           return;
         }
-        const next = autoWalkQueue.shift();
+        const next = autoWalkQueue[0];
+        const nextDest = { x: p.x + next.dx, y: p.y + next.dy, w: p.w, h: p.h };
+        if (nextDest.x !== next.x || nextDest.y !== next.y || !canPlaceFootprint(nextDest)) {
+          cancelAutoWalk();
+          return;
+        }
         const fireSet = new Set();
         for (const hz of (state.tile_hazards || [])) {
           if (hz && hz.hazard_id === "fire") fireSet.add(`${hz.x},${hz.y}`);
         }
         for (let dy = 0; dy < p.h; dy++) {
           for (let dx = 0; dx < p.w; dx++) {
-            if (fireSet.has(`${p.x + next.dx + dx},${p.y + next.dy + dy}`)) {
+            if (fireSet.has(`${nextDest.x + dx},${nextDest.y + dy}`)) {
               cancelAutoWalk();
               return;
             }
           }
         }
+        autoWalkQueue.shift();
+        autoWalkCurrentStep = next;
         autoWalkLastHp = p.hp;
         autoWalkWasSpotted = state.stealth_status === "SPOTTED";
-        autoWalkTimer = setTimeout(() => {
-          autoWalkTimer = null;
-          sendAction({ type: "Move", dx: next.dx, dy: next.dy });
-        }, 90);
+        sendAction({ type: "Move", dx: next.dx, dy: next.dy });
       }
       let shopMerchantId = null;
       let shopStockPage = 0;
@@ -525,16 +556,14 @@
         renderScene();
         renderHud();
       }
-      let cursorActionMode = "auto"; // "auto" | "attack" | "talk" | "thievery"
+      let cursorActionMode = "auto"; // "auto" | "attack"
       let shiftHeld = false;
       let altHeld = false;
       let lastBannerRegion = "";
       let roomBannerStartMs = -1;
       const ROOM_BANNER_DURATION_MS = 2650;
       let dollFacingIdx = 4; // front-facing default
-      let invScroll = 0;
       let dragState = null; // { source, item, sourceSlot, originX, originY, startVx, startVy, active }
-      let hoverGearTarget = null; // { kind: "pack"|"slot"|"ground", item, slot }
       let camX = 0;
       let camZ = 0;
       let camInit = false;
@@ -664,17 +693,6 @@
         }
       }
 
-      function inferFrameVariant(border, opts) {
-        if (opts && opts.variant) return opts.variant;
-        const b = String(border || "").toLowerCase();
-        if (b === "#b83b3b" || b === "#e85d4a" || b === "#8f3c38" || b === "#8c4a42") return "alert";
-        if (b === "#5499d4" || b === "#5486a8" || b === "#4a739c") return "stealth";
-        if (b === "#6c8c58" || b === "#79c98f" || b === "#457a55") return "sage";
-        if (b === "#f2c14e" || b === "#c9a84c" || b === "#d9a94b" || b === "#ffe078" || b === "#b58b42" || b === "#d9a84e") return "active";
-        return "iron";
-      }
-
-      // Reusable native-resolution 9-slice dark-iron / beveled-slate frame with rivets
       function drawNineSliceFrame(vx, vy, vw, vh, opts = {}) {
         const nx = Math.round(vx * HUD_SCALE);
         const ny = Math.round(vy * HUD_SCALE);
@@ -802,16 +820,6 @@
         hudCtx.restore();
       }
 
-      function drawPanel(x, y, w, h, bg = UI_PAL.fill, border = UI_PAL.bevelMid, _hi = null, opts = {}) {
-        const variant = inferFrameVariant(border, opts);
-        drawNineSliceFrame(x, y, w, h, {
-          variant,
-          bg: (bg && typeof bg === "string" && !bg.includes("rgba(10, 11, 16")) ? bg : undefined,
-          rivets: opts.rivets !== undefined ? opts.rivets : (w >= 28 && h >= 18),
-          thin: opts.thin || w < 22 || h < 14,
-        });
-      }
-
       function drawDivider(x, y, w) {
         const nx = Math.round(x * HUD_SCALE);
         const ny = Math.round(y * HUD_SCALE);
@@ -888,20 +896,6 @@
         drawText(line1, tx + padX, ty + padY, opts.line1Color || UI_PAL.bone, "#07080c", "left");
         if (line2) {
           drawText(line2, tx + padX, ty + padY + 8, opts.line2Color || UI_PAL.muted, "#07080c", "left");
-        }
-      }
-
-      function drawBar(x, y, w, h, val, maxVal, fillCol, backCol = "#1a1f2b") {
-        x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
-        hudCtx.fillStyle = "#080a10";
-        hudCtx.fillRect(x, y, w, h);
-        hudCtx.fillStyle = backCol;
-        hudCtx.fillRect(x + 1, y + 1, w - 2, h - 2);
-        const pct = maxVal > 0 ? Math.max(0, Math.min(1, val / maxVal)) : 0;
-        const fw = Math.round((w - 2) * pct);
-        if (fw > 0) {
-          hudCtx.fillStyle = fillCol;
-          hudCtx.fillRect(x + 1, y + 1, fw, h - 2);
         }
       }
 
@@ -1264,8 +1258,6 @@
             }
             return `${att} -> ${def} ${dmg}DMG`;
           }
-          case "ActorMoved":
-            return `${ev.actor_name || "ACTOR"} MOVED`;
           case "ActorDied":
             return `${ev.name || ev.actor_name || "FOE"} SLAIN!`;
           case "ItemPickedUp":
@@ -1946,10 +1938,8 @@
           seed: state.seed,
           zoneId: state.zone_id || "",
           runOrigin: state.run_origin || "",
-          currentCell: state.world_map ? { x: state.world_map.current_x, y: state.world_map.current_y } : null,
-          globalPos: state.world_map ? { x: state.world_map.global_x, y: state.world_map.global_y } : null,
           regionName: state.region_name || "",
-          sites: state.world_map ? state.world_map.sites : [],
+          overworldLocationId: state.overworld ? state.overworld.current_location_id : null,
           portals: state.portals || [],
           quests: state.quests || [],
         };
@@ -2109,19 +2099,6 @@
         ".#########.",
         "...........",
       ];
-      const GLYPH_SPELL_CONE = [
-        "......####.",
-        "....##BRR#.",
-        "..##BWWBR#.",
-        ".#BBWWRRR#.",
-        "#BWWWRRBR#.",
-        "#WWBBRRRR#.",
-        "#BWWWRRBR#.",
-        ".#BBWWRRR#.",
-        "..##BWWBR#.",
-        "....##BRR#.",
-        "......####.",
-      ];
       const GLYPH_SPELL_BURST = [
         "....###....",
         "..##BRB##..",
@@ -2146,19 +2123,6 @@
         "#B.#BBB#.B#",
         "#BR#...#RB#",
         ".##BWWWB##.",
-        "...#####...",
-      ];
-      const GLYPH_SPELL_NOVA = [
-        "...#####...",
-        ".##B#R#B##.",
-        "#B#R###R#B#",
-        "#R#BWWWB#R#",
-        "#.#W###W#.#",
-        "#R#W#W#W#R#",
-        "#.#W###W#.#",
-        "#R#BWWWB#R#",
-        "#B#R###R#B#",
-        ".##B#R#B##.",
         "...#####...",
       ];
       const GLYPH_SPELL_FEED = [
@@ -2372,17 +2336,6 @@
         "...........",
       ];
 
-      function getPlayerEffectiveStealth() {
-        if (state && typeof state.player_effective_stealth === "number") {
-          return state.player_effective_stealth;
-        }
-        if (state && Array.isArray(state.archetypes) && state.archetype_id) {
-          const arch = state.archetypes.find((a) => a.role === state.archetype_id || a.id === state.archetype_id);
-          if (arch && typeof arch.stealth_skill === "number") return arch.stealth_skill;
-        }
-        return 0;
-      }
-
       function getPlayerPersuasionSkill(p) {
         if (p && typeof p.persuasion_skill === "number") {
           return p.persuasion_skill;
@@ -2392,14 +2345,6 @@
           if (arch && typeof arch.persuasion_skill === "number") return arch.persuasion_skill;
         }
         return 0;
-      }
-
-      function getLockpickOdds(doorInfo) {
-        const dc = doorInfo && typeof doorInfo.lock_dc === "number" ? doorInfo.lock_dc : 50;
-        const eff = getPlayerEffectiveStealth();
-        if (eff >= dc) return { tier: "reliable", main: "#79c98f", hi: "#d8f0df" };
-        if (eff + 10 >= dc) return { tier: "risky", main: "#e0a943", hi: "#f5dc9c" };
-        return { tier: "unlikely", main: "#cf4e42", hi: "#f2a298" };
       }
 
       function drawPixelCursor(vx, vy, intent) {
@@ -2436,14 +2381,6 @@
           drawGlyphPixels(cx, cy, GLYPH_RETICLE, dPal, null);
         } else if (kind === "talk") {
           drawGlyphPixels(cx, cy, GLYPH_TALK, pal, null);
-        } else if (kind === "pick") {
-          const odds = getLockpickOdds(intent && intent.doorInfo);
-          const pickPal = {
-            "#": "#07080c",
-            "B": odds.main,
-            "W": odds.hi,
-          };
-          drawGlyphPixels(cx, cy, GLYPH_PICK, pickPal, null);
         } else if (kind === "door") {
           drawGlyphPixels(cx, cy, GLYPH_DOOR, pal, null);
         } else if (kind === "pickup") {
@@ -3336,149 +3273,6 @@
         hudCtx.restore();
       }
 
-      function drawBottomLeftDock(p, tooltipAnchorY = 202) {
-        const pal = {
-          "#": "#07080c",
-          "W": UI_PAL.bone,
-          "G": UI_PAL.sage,
-          "S": "#489162",
-          "R": UI_PAL.crimson,
-          "B": UI_PAL.amber,
-          "P": "#b37338",
-          "D": UI_PAL.muted,
-          "I": UI_PAL.indigo,
-          "A": "#e0a943",
-        };
-        drawNineSliceFrame(BL_DOCK_RECT.x, BL_DOCK_RECT.y, BL_DOCK_RECT.w, BL_DOCK_RECT.h, {
-          variant: "iron",
-          bg: "rgba(18, 20, 26, 0.94)",
-          rivets: true,
-        });
-
-        // 1. Stealth-Eye indicator (Tab) — 3 distinct active states + relaxed standing state
-        const rawStatus = state.stealth_status || "OFF";
-        const sneaking = Boolean(p && p.stealth_active);
-        const inShadow = isPlayerInShadow(p);
-        let eyeGlyph = GLYPH_EYE_OFF;
-        let eyeVariant = "recessed";
-        let eyeBg = "#12141b";
-        let eyeLabel = "STANDING";
-        let eyeColor = UI_PAL.bone;
-        let eyeBtnClass = "";
-        if (rawStatus === "SPOTTED") {
-          eyeGlyph = GLYPH_EYE_SPOTTED;
-          eyeVariant = "alert";
-          eyeBg = "#341414";
-          eyeLabel = "SPOTTED";
-          eyeColor = "#f08276";
-          if (sneaking) eyeBtnClass = "stealth-active stealth-spotted";
-        } else if (sneaking) {
-          if (inShadow && rawStatus !== "CAUTION") {
-            eyeGlyph = GLYPH_EYE_HIDDEN;
-            eyeVariant = "stealth";
-            eyeBg = "#1b2746";
-            eyeLabel = "HIDDEN";
-            eyeColor = UI_PAL.indigo;
-            eyeBtnClass = "stealth-active";
-          } else {
-            eyeGlyph = GLYPH_EYE_CAUTION;
-            eyeVariant = "active";
-            eyeBg = "#302412";
-            eyeLabel = "IN LIGHT";
-            eyeColor = UI_PAL.amber;
-            eyeBtnClass = "stealth-active stealth-caution";
-          }
-        }
-        const ex = 46, ey = 214, ew = 16, eh = 16;
-        const eyeHov = Boolean(mouseVirtual && vxInRect(mouseVirtual.vx, mouseVirtual.vy, { x: ex, y: ey, w: ew, h: eh }));
-        drawNineSliceFrame(ex, ey, ew, eh, {
-          variant: eyeHov && eyeVariant === "recessed" ? "iron" : eyeVariant,
-          bg: eyeBg,
-          rivets: false,
-          thin: true,
-        });
-        drawGlyphPixels(ex + 8, ey + 8, eyeGlyph, pal, null);
-        hitButtons.push({
-          id: "toggle-stealth",
-          x: ex,
-          y: ey,
-          w: ew,
-          h: eh,
-          className: eyeBtnClass,
-          pressed: sneaking,
-          onClick: () => sendAction({ type: "ToggleStealth" }),
-        });
-        if (eyeHov) {
-          drawTwoTierTooltip("STEALTH", `[TAB] \u00b7 ${eyeLabel}`, BL_DOCK_RECT.x, tooltipAnchorY - 3, { align: "left", line1Color: eyeColor });
-        }
-
-        // Subtle iron divider between Stealth Eye and Action Modes
-        hudCtx.fillStyle = "#0b0c10";
-        hudCtx.fillRect(65, 214, 1, 16);
-        hudCtx.fillStyle = "#3a3f4d";
-        hudCtx.fillRect(66, 214, 1, 16);
-
-        // 2. Action Modes: Attack, Talk, Lockpick
-        const modes = [
-          {
-            id: "mode-attack",
-            mode: "attack",
-            x: 68,
-            glyph: SWORD_DIAG_NE,
-            variant: "alert",
-            bg: "#341414",
-            title: "FORCE ATTACK",
-            meta: "STRIKE OR SMASH",
-          },
-          {
-            id: "mode-talk",
-            mode: "talk",
-            x: 87,
-            glyph: GLYPH_TALK,
-            variant: "sage",
-            bg: "#16281c",
-            title: "TALK",
-            meta: "SPEAK OR PARLEY",
-          },
-          {
-            id: "mode-thievery",
-            mode: "thievery",
-            x: 106,
-            glyph: GLYPH_PICK,
-            variant: "active",
-            bg: "#302412",
-            title: "LOCKPICK",
-            meta: "CLICK LOCKED DOOR",
-          },
-        ];
-        for (const m of modes) {
-          const isAct = cursorActionMode === m.mode;
-          const isHov = Boolean(mouseVirtual && vxInRect(mouseVirtual.vx, mouseVirtual.vy, { x: m.x, y: ey, w: 16, h: 16 }));
-          drawNineSliceFrame(m.x, ey, 16, 16, {
-            variant: isAct ? m.variant : (isHov ? "iron" : "recessed"),
-            bg: isAct ? m.bg : (isHov ? "#222630" : "#12141b"),
-            rivets: false,
-            thin: true,
-          });
-          drawGlyphPixels(m.x + 8, ey + 8, m.glyph, pal, null);
-          hitButtons.push({
-            id: m.id,
-            x: m.x,
-            y: ey,
-            w: 16,
-            h: 16,
-            onClick: () => {
-              cursorActionMode = cursorActionMode === m.mode ? "auto" : m.mode;
-              refreshMouseIntent(true);
-              renderHud();
-            },
-          });
-          if (isHov) {
-            drawTwoTierTooltip(m.title, isAct ? "ACTIVE \u00b7 CLICK TO CLEAR" : m.meta, m.x + 8, tooltipAnchorY - 3, { align: "center" });
-          }
-        }
-      }
-
       function drawBottomRightDock() {
         const pal = {
           "#": "#07080c",
@@ -3557,12 +3351,6 @@
             drawTwoTierTooltip(b.title, b.meta, BR_DOCK_RECT.x + BR_DOCK_RECT.w, by - 3, { align: "right" });
           }
         }
-      }
-
-      function spellShapeGlyph(shape) {
-        if (shape === "Cone") return GLYPH_SPELL_CONE;
-        if (shape === "SelfNova") return GLYPH_SPELL_NOVA;
-        return GLYPH_SPELL_BURST;
       }
 
       function drawAbilitySlotButton(opts) {
@@ -4739,7 +4527,7 @@
           }
         }
         // Persistent DC badges removed; door details render strictly on hover in a two-tier 9-slice tooltip.
-        if (mouseIntent && (mouseIntent.kind === "door" || mouseIntent.kind === "pick" || (mouseIntent.kind === "attack" && mouseIntent.doorInfo)) && mouseIntent.doorInfo && !mouseIntent.doorInfo.broken && !state.active_dialogue) {
+        if (mouseIntent && (mouseIntent.kind === "door" || (mouseIntent.kind === "attack" && mouseIntent.doorInfo)) && mouseIntent.doorInfo && !mouseIntent.doorInfo.broken && !state.active_dialogue) {
           const di = mouseIntent.doorInfo;
           const dIdx = mouseIntent.tile.y * state.width + mouseIntent.tile.x;
           const dSeen = Boolean((state.visible && state.visible[dIdx]) || (state.explored && state.explored[dIdx]));
@@ -4747,20 +4535,13 @@
           if (pt) {
             const isOwnedDoor = di.owner_id != null;
             const line1 = isOwnedDoor ? `${String(di.label || "DOOR")} · OWNED` : String(di.label || "DOOR");
-            const isSpottedPick = Boolean(di.locked && mouseIntent.kind === "pick" && state.stealth_status === "SPOTTED");
             const stealSuffix = isOwnedDoor && di.locked ? " · STEAL" : "";
-            const line2 = isSpottedPick
-              ? "SPOTTED \u00b7 CANNOT PICK IN COMBAT"
-              : (di.locked
-                ? `LOCKED \u00b7 DC ${di.lock_dc} \u00b7 ${di.hp}/${di.max_hp} HP${stealSuffix}`
-                : (mouseIntent.open ? `OPEN \u00b7 ${di.hp}/${di.max_hp} HP` : `UNLOCKED \u00b7 ${di.hp}/${di.max_hp} HP`));
-            let variant = isOwnedDoor && di.locked ? "active" : "iron";
-            if (isSpottedPick || (isOwnedDoor && di.locked && (mouseIntent.kind === "pick" || mouseIntent.kind === "attack"))) {
-              variant = "alert";
-            } else if (di.locked && mouseIntent.kind === "pick") {
-              const odds = getLockpickOdds(di);
-              variant = odds.tier === "unlikely" ? "alert" : (odds.tier === "risky" ? "active" : "iron");
-            }
+            const line2 = di.locked
+              ? `LOCKED \u00b7 DC ${di.lock_dc} \u00b7 ${di.hp}/${di.max_hp} HP${stealSuffix}`
+              : (mouseIntent.open ? `OPEN \u00b7 ${di.hp}/${di.max_hp} HP` : `UNLOCKED \u00b7 ${di.hp}/${di.max_hp} HP`);
+            const variant = (isOwnedDoor && di.locked && mouseIntent.kind === "attack")
+              ? "alert"
+              : (isOwnedDoor && di.locked ? "active" : "iron");
             drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 4, { align: "center", variant });
           }
         }
@@ -5992,173 +5773,22 @@
           drawParchmentOverworldMap(state.overworld);
           return;
         }
-        const wm = state.world_map;
-        if (!wm) {
-          const isVillage = state.zone_id === "Village";
-          const mx = 68, my = 72, mw = 292, mh = 94;
-          drawNineSliceFrame(mx, my, mw, mh, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
-          drawText(isVillage ? "OAKHAVEN VILLAGE - MAP" : "IRONCROWN KEEP - MAP", mx + 12, my + 10, UI_PAL.bone);
-          drawButton("close-map", mx + mw - 24, my + 7, 16, 12, "X", {
-            onClick: () => { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); },
-          });
-          drawDivider(mx + 10, my + 22, mw - 20);
-          if (isVillage) {
-            drawText("NORTH: KEEP ROAD GATE -> IRONCROWN KEEP", 214, my + 36, UI_PAL.amber, "#07080c", "center");
-            drawText("NW: REEVE'S HALL · E: GRETA'S SMITHY", 214, my + 50, UI_PAL.muted, "#07080c", "center");
-            drawText("SE: SISTER MAREN'S APOTHECARY · [J] JOURNAL", 214, my + 64, UI_PAL.dim, "#07080c", "center");
-          } else {
-            drawText("OVERWORLD MAP UNAVAILABLE INSIDE THE KEEP.", 214, my + 42, UI_PAL.muted, "#07080c", "center");
-            drawText("EXPLORE ROOMS OR CHECK [J] VAULT JOURNAL.", 214, my + 58, UI_PAL.dim, "#07080c", "center");
-          }
-          return;
-        }
-
-        drawNineSliceFrame(18, 16, 392, 206, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
-        drawText(`FRONTIER WORLD MAP  (SEED ${state.seed})`, 28, 23, UI_PAL.bone);
-        drawButton("close-map", 386, 20, 16, 12, "X", {
+        const isVillage = state.zone_id === "Village";
+        const mx = 68, my = 72, mw = 292, mh = 94;
+        drawNineSliceFrame(mx, my, mw, mh, { variant: "iron", bg: "rgba(16, 18, 24, 0.97)", rivets: true });
+        drawText(isVillage ? "OAKHAVEN VILLAGE - MAP" : "IRONCROWN KEEP - MAP", mx + 12, my + 10, UI_PAL.bone);
+        drawButton("close-map", mx + mw - 24, my + 7, 16, 12, "X", {
           onClick: () => { modalMode = null; syncCursorVisibility(); renderScene(); renderHud(); },
         });
-        drawDivider(26, 35, 376);
-
-        const cellSize = 18;
-        const mapX = 28;
-        const mapY = 42;
-        const terrainCol = {
-          Meadow: "#3a5a34",
-          Forest: "#264028",
-          Hills: "#5a5347",
-          Marsh: "#2e4444",
-        };
-        const cellMap = new Map();
-        for (const c of (wm.cells || [])) {
-          cellMap.set(`${c.x},${c.y}`, c);
-        }
-
-        // Draw macro terrain grid
-        for (let gy = 0; gy < wm.height; gy++) {
-          for (let gx = 0; gx < wm.width; gx++) {
-            const c = cellMap.get(`${gx},${gy}`);
-            const px = mapX + gx * cellSize;
-            const py = mapY + gy * cellSize;
-            const fill = c ? (c.discovered ? (terrainCol[c.terrain] || "#384048") : "#161922") : "#161922";
-            hudCtx.fillStyle = fill;
-            hudCtx.fillRect(px, py, cellSize - 1, cellSize - 1);
-
-            if (c && c.discovered && c.road_mask) {
-              hudCtx.fillStyle = "#c29b57";
-              const cx = px + 7;
-              const cy = py + 7;
-              hudCtx.fillRect(cx, cy, 3, 3);
-              if (c.road_mask & 1) hudCtx.fillRect(cx, py, 3, 8);       // N
-              if (c.road_mask & 2) hudCtx.fillRect(cx, cy, 11, 3);      // E
-              if (c.road_mask & 4) hudCtx.fillRect(cx, cy, 3, 11);      // S
-              if (c.road_mask & 8) hudCtx.fillRect(px, cy, 8, 3);       // W
-            }
-
-            if (c && c.site_id !== null && c.site_id !== undefined) {
-              if (c.site_kind === "Village") {
-                hudCtx.fillStyle = "#e6c36e";
-                hudCtx.fillRect(px + 4, py + 4, 9, 9);
-                hudCtx.fillStyle = "#5a3c16";
-                hudCtx.fillRect(px + 6, py + 6, 5, 5);
-              } else {
-                hudCtx.fillStyle = "#c94a38";
-                hudCtx.fillRect(px + 4, py + 4, 9, 9);
-                hudCtx.fillStyle = "#2b0d0d";
-                hudCtx.fillRect(px + 6, py + 6, 5, 5);
-              }
-              if (c.quest_marker) {
-                hudCtx.fillStyle = c.quest_marker === "ready" ? "#ffe28a" : "#7ef0b0";
-                hudCtx.fillRect(px + 12, py + 1, 4, 4);
-              }
-            }
-
-            if (gx === wm.current_x && gy === wm.current_y) {
-              const pulse = (Math.floor(performance.now() / 320) % 2) === 0;
-              hudCtx.strokeStyle = pulse ? "#ffffff" : "#ffe078";
-              hudCtx.lineWidth = 1;
-              hudCtx.strokeRect(px + 0.5, py + 0.5, cellSize - 2, cellSize - 2);
-            }
-
-            if (c && c.discovered) {
-              hitButtons.push({
-                id: `map-cell-${gx}-${gy}`,
-                x: px,
-                y: py,
-                w: cellSize - 1,
-                h: cellSize - 1,
-                onClick: () => {
-                  if (gx === wm.current_x && gy === wm.current_y) return;
-                  hoverTile = null;
-                  mouseIntent = null;
-                  lastIntentKey = "";
-                  sendAction({ type: "TravelToMacroCell", x: gx, y: gy });
-                  modalMode = null;
-          shopMerchantId = null;
-          toastBanner = null;
-          cursorActionMode = "auto";
-                  renderHud();
-                },
-              });
-            }
-          }
-        }
-
-        // Right-hand site list & macro/micro alignment telemetry
-        const rx = 234;
-        drawText(`CELL: (${wm.current_x},${wm.current_y})`, rx, 40, UI_PAL.bone);
-        drawText(`GLOBAL: (${wm.global_x},${wm.global_y})`, rx, 49, UI_PAL.muted);
-        drawText(`CHUNK: ${wm.chunk_size}X${wm.chunk_size} TILES`, rx, 58, UI_PAL.dim);
-
-        if (!state.can_rest) {
-          drawText("FOES NEARBY - CLEAR TO TRAVEL", rx, 69, UI_PAL.crimson);
+        drawDivider(mx + 10, my + 22, mw - 20);
+        if (isVillage) {
+          drawText("NORTH: KEEP ROAD GATE -> IRONCROWN KEEP", 214, my + 36, UI_PAL.amber, "#07080c", "center");
+          drawText("NW: REEVE'S HALL · E: GRETA'S SMITHY", 214, my + 50, UI_PAL.muted, "#07080c", "center");
+          drawText("SE: SISTER MAREN'S APOTHECARY · [J] JOURNAL", 214, my + 64, UI_PAL.dim, "#07080c", "center");
         } else {
-          drawText("CLICK A SITE OR ROAD TO TRAVEL", rx, 69, UI_PAL.sage);
+          drawText("OVERWORLD MAP UNAVAILABLE INSIDE THE KEEP.", 214, my + 42, UI_PAL.muted, "#07080c", "center");
+          drawText("EXPLORE ROOMS OR CHECK [J] VAULT JOURNAL.", 214, my + 58, UI_PAL.dim, "#07080c", "center");
         }
-
-        let sy = 80;
-        drawText("VILLAGES & DUNGEONS:", rx, sy, UI_PAL.amber);
-        sy += 9;
-        for (const site of (wm.sites || []).slice(0, 7)) {
-          const isHere = site.x === wm.current_x && site.y === wm.current_y;
-          const isVillage = site.kind === "Village";
-          const prefix = isVillage ? "V" : `D${site.danger_band}`;
-          const lbl = fitLabel(`${prefix}: ${site.name}`, 24);
-          drawButton(`travel-site-${site.id}`, rx, sy, 166, 13, lbl, {
-            active: isHere,
-            variant: isHere ? "active" : (isVillage ? "sage" : "alert"),
-            bg: isHere ? "#2d2618" : (isVillage ? "#162219" : "#261416"),
-            color: isHere ? UI_PAL.bone : (isVillage ? "#cde3d3" : "#ebd0cc"),
-            onClick: () => {
-              hoverTile = null;
-              mouseIntent = null;
-              lastIntentKey = "";
-              if (!isHere) {
-                sendAction({ type: "TravelToMacroCell", x: site.x, y: site.y });
-              }
-              modalMode = null;
-          shopMerchantId = null;
-          toastBanner = null;
-          cursorActionMode = "auto";
-              renderHud();
-            },
-          });
-          sy += 15;
-        }
-
-        // Seed switcher row (great for testing & replayability)
-        drawText("SEEDS:", rx, 194, UI_PAL.muted);
-        drawButton("seed-42", rx + 34, 191, 34, 13, "42", {
-          active: state.seed === 42,
-          onClick: () => resetGame(42),
-        });
-        drawButton("seed-1337", rx + 72, 191, 42, 13, "1337", {
-          active: state.seed === 1337,
-          onClick: () => resetGame(1337),
-        });
-        drawButton("seed-rnd", rx + 118, 191, 48, 13, "RANDOM", {
-          onClick: () => resetGame(Math.floor(Math.random() * 90000) + 1000),
-        });
       }
 
       function owSeededRand(seed) {
@@ -6486,7 +6116,7 @@
             entry.loaded = true;
             overworldArtRevision++;
             overworldBaseKey = "";
-            if (modalMode === "overworld" || (state && state.overworld && state.overworld.active)) {
+            if (modalMode === "map" || (state && state.overworld && state.overworld.active)) {
               renderHud();
             }
           };
@@ -7111,7 +6741,6 @@
             },
           });
         }
-        overworldHoverLocId = hoveredLoc ? hoveredLoc.id : null;
 
         // Subtle inked hover preview trail along exact Catmull-Rom route spline
         if (hoveredLoc && !hoveredLoc.is_current && !overworldTravelAnim && hoveredLoc.route_waypoints && hoveredLoc.route_waypoints.length >= 2) {
@@ -7543,14 +7172,6 @@
               });
             }
             tracksById.set(ev.attacker_id, list);
-          } else if (ev.type === "GuardRaised") {
-            const list = tracksById.get(ev.actor_id) || [];
-            list.push({
-              kind: "Guard",
-              startTick: ev.tick,
-              endTick: Math.max(ev.tick + 1, ev.end_tick || (ev.tick + 24)),
-            });
-            tracksById.set(ev.actor_id, list);
           } else if (ev.type === "TelegraphStarted") {
             const list = tracksById.get(ev.actor_id) || [];
             list.push({
@@ -7868,6 +7489,8 @@
           corpseCount,
           deathBannerPending,
           deathBannerVisible: shouldShowDeathBanner(),
+          autoWalkActive: Boolean(autoWalkCurrentStep || autoWalkQueue.length > 0),
+          autoWalkRemaining: (autoWalkCurrentStep ? 1 : 0) + autoWalkQueue.length,
           ragdoll: window.RagdollPhysics ? window.RagdollPhysics.getStatus() : null,
         };
         gameCanvas.setAttribute("data-world-tick", String(state.world_tick));
@@ -7875,6 +7498,8 @@
         gameCanvas.setAttribute("data-frozen", String(frozen));
         gameCanvas.setAttribute("data-corpse-count", String(corpseCount));
         gameCanvas.setAttribute("data-death-banner-visible", String(shouldShowDeathBanner()));
+        gameCanvas.setAttribute("data-auto-walk-active", String(Boolean(autoWalkCurrentStep || autoWalkQueue.length > 0)));
+        gameCanvas.setAttribute("data-auto-walk-remaining", String((autoWalkCurrentStep ? 1 : 0) + autoWalkQueue.length));
         if (window.RagdollPhysics) {
           const rs = window.RagdollPhysics.getStatus();
           const summary = rs.corpses
@@ -7955,6 +7580,7 @@
           displayTick,
           animOverrides: buildAnimOverrides(),
           mouseIntent: isAnyModalOpen() ? null : mouseIntent,
+          activeWalkPath: isAnyModalOpen() ? null : getActiveWalkPath(),
           liveDeathIds,
           showVisionCones: shiftHeld || altHeld,
           activeNoiseWaves,
@@ -8158,9 +7784,7 @@
           );
           const verb = cursorActionMode === "attack"
             ? "attack"
-            : cursorActionMode === "talk"
-              ? "talk"
-              : (shouldAutoTalk ? "talk" : "attack");
+            : (shouldAutoTalk ? "talk" : "attack");
           if (verb === "talk") {
             const talkRange = (targetActor.is_friendly_npc || targetActor.disposition === "Pacified") ? 2 : 6;
             if (eDist <= talkRange) {
@@ -8397,12 +8021,11 @@
             const isAdj = dDist <= 1;
             const canSmash = dDist <= Math.max(1, p.weapon_reach || 1);
             const screenDir = computeScreenDir(px, pz, doorHitTx + 0.5, doorHitTy + 0.5);
-            if (!isBroken && isLocked && !tile.LinkedDoor.open && (cursorActionMode === "attack" || cursorActionMode === "thievery")) {
-              const inModeRange = cursorActionMode === "attack" ? canSmash : isAdj;
-              if (!inModeRange) {
+            if (!isBroken && isLocked && !tile.LinkedDoor.open && cursorActionMode === "attack") {
+              if (!canSmash) {
                 const step = stepTowardActor(p, { x: doorHitTx, y: doorHitTy, w: 1, h: 1 });
                 return {
-                  kind: cursorActionMode === "attack" ? "attack" : "pick",
+                  kind: "attack",
                   tile: { x: doorHitTx, y: doorHitTy },
                   open: false,
                   doorInfo: dInfo || null,
@@ -8410,25 +8033,19 @@
                   dy: step ? step.dy : Math.sign(doorHitTy + 0.5 - pz),
                   screenDir,
                   action: step ? { type: "Move", dx: step.dx, dy: step.dy } : null,
-                  label: cursorActionMode === "attack"
-                    ? `SMASH ${dInfo.hp}/${dInfo.max_hp}`
-                    : (state.stealth_status === "SPOTTED" ? "SPOTTED (NO PICK)" : `PICK DC${dInfo.lock_dc}`),
+                  label: `SMASH ${dInfo.hp}/${dInfo.max_hp}`,
                 };
               }
               return {
-                kind: cursorActionMode === "attack" ? "attack" : "pick",
+                kind: "attack",
                 tile: { x: doorHitTx, y: doorHitTy },
                 open: false,
                 doorInfo: dInfo || null,
                 dx: Math.sign(doorHitTx + 0.5 - px),
                 dy: Math.sign(doorHitTy + 0.5 - pz),
                 screenDir,
-                action: cursorActionMode === "attack"
-                  ? { type: "SmashDoor", door_id: dId }
-                  : { type: "PickLock", door_id: dId },
-                label: cursorActionMode === "attack"
-                  ? `SMASH ${dInfo.hp}/${dInfo.max_hp}`
-                  : (state.stealth_status === "SPOTTED" ? "SPOTTED (NO PICK)" : `PICK DC${dInfo.lock_dc}`),
+                action: { type: "SmashDoor", door_id: dId },
+                label: `SMASH ${dInfo.hp}/${dInfo.max_hp}`,
               };
             }
             if (!isBroken && (isAdj || isLocked)) {
@@ -8499,7 +8116,32 @@
           };
         }
 
-        // 5. Exact 8-way isometric movement
+        // 5. Projected multi-tile pathfinding (with fallback to exact 8-way single-step movement)
+        if (cursorActionMode === "auto" && !spellAimId && !state.channeling) {
+          const walkPath = computeClickToWalkPath(tx, ty);
+          if (walkPath.length > 0) {
+            const firstStep = walkPath[0];
+            const lastStep = walkPath[walkPath.length - 1];
+            const dest = { x: lastStep.x, y: lastStep.y, w: p.w, h: p.h };
+            const stepDest = { x: firstStep.x, y: firstStep.y, w: p.w, h: p.h };
+            const screenDir = computeScreenDir(px, pz, px + firstStep.dx, pz + firstStep.dy);
+            return {
+              kind: "move",
+              tile: { x: tx, y: ty },
+              dx: firstStep.dx,
+              dy: firstStep.dy,
+              dest,
+              stepDest,
+              walkPath,
+              screenDir,
+              action: { type: "Move", dx: firstStep.dx, dy: firstStep.dy },
+              label: hoveredPortal ? "TRAVEL" : "MOVE",
+              hoveredGroundItem,
+              hoveredPortal,
+            };
+          }
+        }
+
         const ang = Math.atan2(w.wz - pz, w.wx - px);
         const oct = ((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8;
         const [dx, dy] = OCT_DIRS[oct];
@@ -8548,19 +8190,6 @@
                 const dId = ct.LinkedDoor.door_id;
                 const dInfo = (state.doors || []).find((d) => d.door_id === dId);
                 const isLocked = dInfo && dInfo.locked && !dInfo.broken;
-                if (isLocked && cursorActionMode === "thievery") {
-                  return {
-                    kind: "pick",
-                    tile: { x: cx, y: cy },
-                    open: false,
-                    doorInfo: dInfo || null,
-                    dx,
-                    dy,
-                    screenDir,
-                    action: { type: "PickLock", door_id: dId },
-                    label: state.stealth_status === "SPOTTED" ? "SPOTTED (NO PICK)" : `PICK DC${dInfo.lock_dc}`,
-                  };
-                }
                 if (isLocked && cursorActionMode === "attack") {
                   return {
                     kind: "attack",
@@ -8647,11 +8276,13 @@
         const dir = (intent && intent.screenDir) || "";
         const dx = (intent && intent.dx) || 0;
         const dy = (intent && intent.dy) || 0;
-        window.__CURSOR_STATUS = { kind: k, screenDir: dir, dx, dy, label: (intent && intent.label) || "" };
+        const walkPathLen = (intent && Array.isArray(intent.walkPath)) ? intent.walkPath.length : 0;
+        window.__CURSOR_STATUS = { kind: k, screenDir: dir, dx, dy, walkPathLen, label: (intent && intent.label) || "" };
         gameCanvas.setAttribute("data-cursor-kind", k);
         gameCanvas.setAttribute("data-cursor-dir", dir);
         gameCanvas.setAttribute("data-cursor-dx", String(dx));
         gameCanvas.setAttribute("data-cursor-dy", String(dy));
+        gameCanvas.setAttribute("data-walk-path-len", String(walkPathLen));
       }
 
       function refreshMouseIntent(forceScene) {
@@ -8674,7 +8305,7 @@
           : "";
         mouseIntent.preview = (expectedKey && expectedKey === hoverPreviewKey) ? hoverPreview : null;
         updateCursorStatus(nextIntent);
-        const intentKey = `${nextIntent.kind}:${nextIntent.dx}:${nextIntent.dy}:${nextIntent.screenDir}:${nextIntent.dest ? `${nextIntent.dest.x},${nextIntent.dest.y}` : ""}:${nextIntent.target ? nextIntent.target.id : ""}:${nextIntent.tile ? `${nextIntent.tile.x},${nextIntent.tile.y}` : ""}:${nextIntent.forceDx || 0},${nextIntent.forceDy || 0}:${hoverTile ? `${hoverTile.x},${hoverTile.y}` : ""}`;
+        const intentKey = `${nextIntent.kind}:${nextIntent.dx}:${nextIntent.dy}:${nextIntent.screenDir}:${nextIntent.dest ? `${nextIntent.dest.x},${nextIntent.dest.y}` : ""}:${nextIntent.walkPath ? nextIntent.walkPath.length : 0}:${nextIntent.target ? nextIntent.target.id : ""}:${nextIntent.tile ? `${nextIntent.tile.x},${nextIntent.tile.y}` : ""}:${nextIntent.forceDx || 0},${nextIntent.forceDy || 0}:${hoverTile ? `${hoverTile.x},${hoverTile.y}` : ""}`;
         if (forceScene || intentKey !== lastIntentKey) {
           lastIntentKey = intentKey;
           requestHoverPreview(nextIntent);
@@ -8695,9 +8326,6 @@
         const modelsData = await modelsRes.json();
         if (modelsData && modelsData.models && window.ModelEngine) {
           window.ModelEngine.setBlueprints(modelsData.models);
-          if (modelsData.armour_shapes) {
-            window.ModelEngine.setArmourShapes(modelsData.armour_shapes);
-          }
         }
         const itemModelsData = await itemModelsRes.json();
         if (itemModelsData && itemModelsData.item_models && window.ItemIconBaker) {
@@ -8708,8 +8336,8 @@
           window.TileModelEngine.register(
             tileModelsData.tile_models,
             tileModelsData.theme,
-            tileModelsData.tiles_group,
-            tileModelsData.weird_props_group,
+            [],
+            [],
             tileModelsData.all_ids
           );
         }
@@ -8721,12 +8349,6 @@
         clearHoverPreview(true);
         if (window.QuaterniusAssets && window.SceneRenderer && window.SceneRenderer.getGL) {
           await window.QuaterniusAssets.preload(window.SceneRenderer.getGL());
-          if (state && Array.isArray(state.static_meshes) && state.static_meshes.length > 0) {
-            await window.QuaterniusAssets.preloadStaticUrls(
-              window.SceneRenderer.getGL(),
-              state.static_meshes.map((m) => m.url)
-            );
-          }
           if (window.SpriteBaker && window.SpriteBaker.cache) window.SpriteBaker.cache.clear();
           if (window.ItemIconBaker && window.ItemIconBaker.cache) window.ItemIconBaker.cache.clear();
         }
@@ -8761,17 +8383,13 @@
       async function sendAction(action) {
         if (busy) return;
         busy = true;
+        let actionCompleted = false;
         const preSnapshot = {};
         const preActors = state ? (state.actors || []) : [];
         const preDecals = state ? (state.decals || []) : [];
         const preGroundItems = state ? (state.ground_items || []) : [];
         const prePlayer = getPlayer();
         const wasInStealth = Boolean(prePlayer && prePlayer.stealth_active);
-        const preInvIds = new Set(
-          prePlayer && Array.isArray(prePlayer.inventory)
-            ? prePlayer.inventory.map((it) => it.instance_id)
-            : []
-        );
         if (state && Array.isArray(state.actors)) {
           for (const a of state.actors) {
             preSnapshot[a.id] = {
@@ -8794,6 +8412,7 @@
             body: JSON.stringify(action),
           });
           if (!res.ok) {
+            cancelAutoWalk();
             let errMsg = `Action failed (HTTP ${res.status})`;
             try {
               const errData = await res.json();
@@ -8805,6 +8424,7 @@
           }
           const data = await res.json();
           if (!data || typeof data.error === "string") {
+            cancelAutoWalk();
             eventLog.push(String((data && data.error) || "Action failed").toUpperCase());
             renderHud();
             return;
@@ -8813,7 +8433,6 @@
             ? data.prev_world_tick
             : (state ? state.world_tick : 0);
           const prevZone = state ? state.zone_id : null;
-          const prevMacro = state && state.world_map ? `${state.world_map.current_x},${state.world_map.current_y}` : null;
           if (data.state && Array.isArray(data.state.actors)) {
             state = data.state;
             if (state.channeling) {
@@ -8843,18 +8462,7 @@
               pendingAlertSignals = pendingAlertSignals.filter((sig) => sig.isDistraction);
             }
           }
-          // Auto-clear lockpick mode once the targeted door is unlocked
-          if (cursorActionMode === "thievery" && Array.isArray(data.events)) {
-            const pickedEv = data.events.some((ev) => ev && ev.type === "DoorLockPicked");
-            const targetUnlocked = action && action.type === "PickLock" && action.door_id !== null && action.door_id !== undefined
-              && Array.isArray(state && state.doors)
-              && state.doors.some((d) => d.door_id === action.door_id && (!d.locked || d.broken));
-            if (pickedEv || targetUnlocked) {
-              cursorActionMode = "auto";
-            }
-          }
-          const nextMacro = state && state.world_map ? `${state.world_map.current_x},${state.world_map.current_y}` : null;
-          const changedMap = Boolean(state && ((prevZone && state.zone_id !== prevZone) || (prevMacro && nextMacro && prevMacro !== nextMacro)));
+          const changedMap = Boolean(state && prevZone && state.zone_id !== prevZone);
           if (changedMap) {
             cancelAutoWalk();
             hoverTile = null;
@@ -8871,34 +8479,10 @@
             attackZoneByKey.clear();
             lastStrikeZones.length = 0;
             if (window.RagdollPhysics) window.RagdollPhysics.clear();
-            if (window.QuaterniusAssets && window.SceneRenderer && window.SceneRenderer.getGL && Array.isArray(state.static_meshes) && state.static_meshes.length > 0) {
-              await window.QuaterniusAssets.preloadStaticUrls(
-                window.SceneRenderer.getGL(),
-                state.static_meshes.map((m) => m.url)
-              );
-            }
             const zp = getPlayer();
             if (zp) {
               camX = zp.x + zp.w * 0.5;
               camZ = zp.y + zp.h * 0.5;
-            }
-          }
-
-          if (modalMode === "paperdoll" && (action.type === "UnequipItem" || action.type === "EquipItem")) {
-            const postPlayer = getPlayer();
-            const postInv = postPlayer && Array.isArray(postPlayer.inventory) ? postPlayer.inventory : [];
-            let newIdx = -1;
-            for (let i = 0; i < postInv.length; i++) {
-              if (!preInvIds.has(postInv[i].instance_id)) {
-                newIdx = i;
-              }
-            }
-            if (newIdx >= 0) {
-              if (newIdx >= invScroll + 7) {
-                invScroll = newIdx - 6;
-              } else if (newIdx < invScroll) {
-                invScroll = newIdx;
-              }
             }
           }
 
@@ -9015,19 +8599,39 @@
             displayTick = state ? state.world_tick : 0;
           }
 
+          if (action && action.type === "Move" && (autoWalkCurrentStep || autoWalkQueue.length > 0)) {
+            const postP = getPlayer();
+            const reachedStep = Boolean(
+              postP && autoWalkCurrentStep
+              && postP.x === autoWalkCurrentStep.x && postP.y === autoWalkCurrentStep.y
+            );
+            const tookDamage = Boolean(postP && autoWalkLastHp !== null && postP.hp < autoWalkLastHp);
+            const gotSpotted = Boolean(!autoWalkWasSpotted && state && state.stealth_status === "SPOTTED");
+            if (
+              !playbackTimeline || !postP || !postP.alive || !reachedStep ||
+              isAnyModalOpen() || (state && (state.active_dialogue || (state.overworld && state.overworld.active) || state.channeling)) ||
+              spellAimId
+            ) {
+              cancelAutoWalk();
+            } else if (tookDamage || gotSpotted) {
+              // Finish animating the current step so the hit/detection is clearly visible, then stop.
+              autoWalkQueue = [];
+            }
+          }
+
           renderScene();
           refreshMouseIntent(true);
           renderHud();
+          actionCompleted = true;
         } finally {
+          if (!actionCompleted) cancelAutoWalk();
           busy = false;
-          if (action && action.type === "Move" && autoWalkQueue.length > 0) {
-            scheduleNextAutoWalkStep();
-          }
         }
       }
 
       async function resetGame(seed, zone = null, characterSpec = null) {
         if (busy) return;
+        cancelAutoWalk();
         busy = true;
         try {
           const payload = { seed };
@@ -9065,16 +8669,8 @@
           clearHoverPreview(true);
           mouseIntent = null;
           lastIntentKey = "";
-          if (state && window.QuaterniusAssets && window.SceneRenderer && window.SceneRenderer.getGL && Array.isArray(state.static_meshes) && state.static_meshes.length > 0) {
-            await window.QuaterniusAssets.preloadStaticUrls(
-              window.SceneRenderer.getGL(),
-              state.static_meshes.map((m) => m.url)
-            );
-          }
           eventLog = [
-            state && state.zone_id === "Keep"
-              ? "DESCENDED INTO THE KEEP."
-              : `ARRIVED IN ${(state && state.region_name ? state.region_name : "THE FRONTIER").toUpperCase()}.`,
+            `ARRIVED IN ${(state && state.region_name ? state.region_name : "THE FRONTIER").toUpperCase()}.`,
           ];
           modalMode = null;
           shopMerchantId = null;
@@ -9317,11 +8913,13 @@
         }
         if (intent && intent.kind === "move" && intent.tile && cursorActionMode === "auto" && !spellAimId && !(state && state.channeling)) {
           cancelAutoWalk();
+          if (busy) return;
           const p = getPlayer();
           const path = computeClickToWalkPath(intent.tile.x, intent.tile.y);
           if (path.length > 1 && p) {
             const first = path.shift();
             autoWalkQueue = path;
+            autoWalkCurrentStep = first;
             autoWalkLastHp = p.hp;
             autoWalkWasSpotted = state.stealth_status === "SPOTTED";
             sendAction({ type: "Move", dx: first.dx, dy: first.dy });
@@ -9566,8 +9164,18 @@
       }
 
       window.addEventListener("keydown", (e) => {
-        if (autoWalkQueue.length > 0) cancelAutoWalk();
         const k = e.key;
+        const isModifierOrPin = k === "Shift" || k === "Alt" || k === "Control" || k === "Meta" || k === "F9";
+        const wasAutoWalking = Boolean(autoWalkCurrentStep || autoWalkQueue.length > 0);
+        if (wasAutoWalking && !isModifierOrPin) {
+          cancelAutoWalk();
+          if (k === "Escape" && !bugPinOpen && !modalMode && !(state && state.active_dialogue)) {
+            e.preventDefault();
+            renderScene();
+            renderHud();
+            return;
+          }
+        }
         if (k === "F9") {
           e.preventDefault();
           if (bugPinOpen) {
@@ -9908,7 +9516,11 @@
           if (displayTick >= playbackTimeline.endTick) {
             displayTick = playbackTimeline.endTick;
             playbackTimeline = null;
+            autoWalkCurrentStep = null;
             needsHud = true;
+            if (!busy && autoWalkQueue.length > 0) {
+              advanceAutoWalkStep();
+            }
           }
         } else if (floatingPopups.length > 0) {
           needsHud = true;

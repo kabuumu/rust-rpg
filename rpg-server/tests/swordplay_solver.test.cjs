@@ -95,8 +95,9 @@ function parseGlbModel(relPath) {
   };
 }
 
-const humanModel = parseGlbModel("asset-forge/dist/creatures/human_fighter.glb");
-const goblinModel = parseGlbModel("asset-forge/dist/creatures/goblin.glb");
+const glbDir = process.env.FORGE_GLB_DIR || path.join(root, "asset-forge/dist/creatures");
+const humanModel = parseGlbModel(path.relative(root, path.join(glbDir, "human_fighter.glb")));
+const goblinModel = parseGlbModel(path.relative(root, path.join(glbDir, "goblin.glb")));
 goblinModel.height = 1.152;
 goblinModel.maxY = 1.152;
 

@@ -74,23 +74,12 @@ pub fn export_static_web_data(data_dir: &Path, registry: &ContentRegistry, out_d
         item_count += 1;
     }
 
-    // 3. Emit a Quaternius-free forge manifest with relative URLs
-    let data_manifest = data_dir.join("asset_manifest.json");
-    let manifest_src = if data_manifest.is_file() {
-        data_manifest
-    } else {
-        data_dir
-            .parent()
-            .map(|p| p.join("assets/quaternius/quaternius_manifest.json"))
-            .unwrap_or_else(|| Path::new("assets/quaternius/quaternius_manifest.json").to_path_buf())
-    };
+    // 3. Emit forge manifest with relative URLs from tracked data/asset_manifest.json
+    let manifest_src = data_dir.join("asset_manifest.json");
     let manifest_text = fs::read_to_string(&manifest_src)
         .map_err(|e| format!("read {}: {e}", manifest_src.display()))?;
     let mut manifest: serde_json::Value =
         serde_json::from_str(&manifest_text).map_err(|e| e.to_string())?;
-    if let Some(obj) = manifest.as_object_mut() {
-        obj.remove("animations");
-    }
     rewrite_forge_urls(&mut manifest);
     fs::write(
         forge_dir.join("manifest.json"),

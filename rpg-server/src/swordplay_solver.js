@@ -660,20 +660,23 @@
     const isBludgeon = style === "bludgeon_1h" || style === "bludgeon_2h";
     const is2H = Boolean(guard.twoHanded);
 
-    // Compute exact lunge & hand Z so the weapon contact point stops cleanly at the opponent's body or shield face
-    const stopOffset = opts.targetBlocked ? 0.48 : 0.20;
+    // Compute exact lunge & hand Z so the weapon contact point drives cleanly into the opponent's body or shield face
+    const isSlash1H = style === "slash_1h";
+    const stopOffset = opts.targetBlocked
+      ? (isSlash1H ? 0.42 : 0.48)
+      : (isSlash1H ? 0.14 : 0.20);
     const targetSurfaceZ = Math.max(0.58, targetDist - stopOffset);
-    const bladeForwardFactor = isThrust ? 0.96 : 0.82;
+    const bladeForwardFactor = isThrust ? 0.96 : (isSlash1H ? 0.88 : 0.82);
     const desiredHandWorldZ = (targetSurfaceZ - contactY * bladeForwardFactor) / Math.max(0.4, armS);
-    const neutralHandReach = is2H ? 0.40 : 0.46;
-    const minLunge = style === "thrust_2h" ? 0.02 : 0.10;
-    const maxLunge = style === "thrust_2h" ? 0.26 : (isThrust ? 0.42 : 0.34);
+    const neutralHandReach = is2H ? 0.40 : (isSlash1H ? 0.50 : 0.46);
+    const minLunge = style === "thrust_2h" ? 0.02 : (isSlash1H ? 0.16 : 0.10);
+    const maxLunge = style === "thrust_2h" ? 0.26 : (isSlash1H ? 0.78 : (isThrust ? 0.42 : 0.34));
     const baseLunge = clamp(desiredHandWorldZ - neutralHandReach + 0.08, minLunge, maxLunge);
     // Relative hand Z (we add rootDz directly in evaluateFighterPose, so total world Z = handImpactZ + baseLunge)
     const handImpactZ = clamp(
       desiredHandWorldZ - baseLunge,
       style === "thrust_2h" ? -0.40 : 0.24,
-      is2H ? 0.46 : 0.50
+      is2H ? 0.46 : (isSlash1H ? 0.56 : 0.50)
     );
 
     // Weighty timing offset for 2H / bludgeon weapons
@@ -945,161 +948,163 @@
       };
     } else {
       // --- SWORDPLAY / SLASHING CUTS (slash_1h, slash_2h) ---
+      const leadStepScale = isSlash1H ? 1.12 : 0.92;
+      const followLungeScale = isSlash1H ? 0.84 : 0.68;
       if (zKey === "high") {
-        // Oberhau / Zornhau: high Vom-Tag chamber forward-clear of helm -> explosive descending diagonal cut across head/neck
+        // Oberhau / Zornhau: deep back-loaded Vom-Tag chamber -> explosive driving diagonal cut through head/shoulder
         wind1 = {
           t: wPeak * 0.55,
-          hand: [is2H ? 0.18 : 0.36, 1.54, is2H ? 0.26 : 0.14],
-          blade: [0.36, 0.74, -0.56],
+          hand: [is2H ? 0.18 : 0.38, 1.56, is2H ? 0.26 : 0.06],
+          blade: [0.38, 0.72, -0.58],
           edge: [-0.45, -0.35, 0.82],
-          torso: [-6, 30, -5],
-          lunge: -0.06,
-          drop: 0.03,
-          leadStep: -0.02,
+          torso: [-9, 34, -6],
+          lunge: isSlash1H ? -0.09 : -0.06,
+          drop: 0.04,
+          leadStep: -0.03,
         };
         wind2 = {
           t: wPeak,
-          hand: [is2H ? 0.16 : 0.38, 1.64, is2H ? 0.26 : 0.12],
-          blade: [0.36, 0.66, -0.66],
+          hand: [is2H ? 0.16 : 0.42, 1.66, is2H ? 0.26 : -0.04],
+          blade: [0.40, 0.60, -0.69],
           edge: [-0.52, -0.32, 0.79],
-          torso: [-10, 38, -7],
-          lunge: -0.08,
-          drop: 0.03,
-          leadStep: -0.03,
+          torso: [isSlash1H ? -14 : -10, isSlash1H ? 48 : 38, -8],
+          lunge: isSlash1H ? -0.14 : -0.08,
+          drop: isSlash1H ? 0.05 : 0.03,
+          leadStep: isSlash1H ? -0.05 : -0.03,
         };
         hit = {
           t: hitT,
-          hand: [-0.02, 1.28, handImpactZ],
-          blade: [-0.20, 0.16, 0.96],
+          hand: [isSlash1H ? 0.04 : -0.02, 1.28, handImpactZ],
+          blade: [isSlash1H ? -0.12 : -0.20, 0.18, 0.97],
           edge: [-0.68, -0.70, -0.18],
-          torso: [12, -26, 6],
+          torso: [isSlash1H ? 18 : 12, isSlash1H ? -34 : -26, 8],
           lunge: baseLunge,
-          drop: 0.09,
-          leadStep: baseLunge * 0.92,
+          drop: isSlash1H ? 0.15 : 0.09,
+          leadStep: baseLunge * leadStepScale,
         };
         hold = {
           t: holdT,
-          hand: [-0.12, 1.18, handImpactZ - 0.02],
-          blade: [-0.36, 0.02, 0.93],
+          hand: [-0.12, 1.16, handImpactZ - 0.02],
+          blade: [-0.34, 0.00, 0.94],
           edge: [-0.64, -0.72, -0.26],
-          torso: [14, -30, 6],
-          lunge: baseLunge + 0.01,
-          drop: 0.10,
-          leadStep: baseLunge * 0.92,
+          torso: [isSlash1H ? 20 : 14, isSlash1H ? -40 : -30, 8],
+          lunge: baseLunge + (isSlash1H ? 0.03 : 0.01),
+          drop: isSlash1H ? 0.16 : 0.10,
+          leadStep: baseLunge * leadStepScale,
         };
         follow = {
           t: followT,
-          hand: [-0.32, 0.86, 0.24],
-          blade: [-0.74, -0.44, 0.51],
+          hand: [isSlash1H ? -0.38 : -0.32, 0.80, isSlash1H ? 0.28 : 0.24],
+          blade: [-0.76, -0.44, 0.48],
           edge: [-0.48, -0.68, -0.55],
-          torso: [12, -36, 4],
-          lunge: baseLunge * 0.68,
-          drop: 0.10,
-          leadStep: baseLunge * 0.65,
+          torso: [isSlash1H ? 17 : 12, isSlash1H ? -48 : -36, 5],
+          lunge: baseLunge * followLungeScale,
+          drop: isSlash1H ? 0.14 : 0.10,
+          leadStep: baseLunge * (isSlash1H ? 0.92 : 0.65),
         };
       } else if (zKey === "mid") {
-        // Mittelhau: wide horizontal cleave across chest/ribs at mid height
+        // Mittelhau: high-to-low 25-deg diagonal forehand cleave across chest/ribs (clear arc from every angle!)
         wind1 = {
           t: wPeak * 0.55,
-          hand: [is2H ? 0.34 : 0.42, 1.12, -0.02],
-          blade: [0.80, 0.18, -0.57],
-          edge: [0.57, 0.0, 0.82],
-          torso: [4, 38, -4],
-          lunge: -0.05,
-          drop: 0.06,
-          leadStep: -0.02,
-        };
-        wind2 = {
-          t: wPeak,
-          hand: [is2H ? 0.38 : 0.46, 1.10, -0.12],
-          blade: [0.84, 0.10, -0.53],
-          edge: [0.53, 0.0, 0.85],
-          torso: [5, 46, -6],
-          lunge: -0.08,
+          hand: [is2H ? 0.34 : 0.42, isSlash1H ? 1.24 : 1.12, -0.04],
+          blade: [isSlash1H ? 0.72 : 0.80, isSlash1H ? 0.42 : 0.18, -0.55],
+          edge: [0.55, -0.22, 0.80],
+          torso: [isSlash1H ? -2 : 4, isSlash1H ? 42 : 38, -6],
+          lunge: isSlash1H ? -0.09 : -0.05,
           drop: 0.07,
           leadStep: -0.03,
         };
+        wind2 = {
+          t: wPeak,
+          hand: [is2H ? 0.38 : 0.46, isSlash1H ? 1.32 : 1.10, isSlash1H ? -0.10 : -0.12],
+          blade: [isSlash1H ? 0.68 : 0.84, isSlash1H ? 0.50 : 0.10, -0.54],
+          edge: [0.52, -0.28, 0.81],
+          torso: [isSlash1H ? -4 : 5, isSlash1H ? 54 : 46, -8],
+          lunge: isSlash1H ? -0.14 : -0.08,
+          drop: isSlash1H ? 0.09 : 0.07,
+          leadStep: isSlash1H ? -0.05 : -0.03,
+        };
         hit = {
           t: hitT,
-          hand: [-0.04, targetY + 0.02, handImpactZ],
-          blade: [-0.18, 0.02, 0.98],
-          edge: [-0.98, 0.0, -0.18],
-          torso: [13, -30, 5],
+          hand: [isSlash1H ? 0.02 : -0.04, targetY + (isSlash1H ? 0.04 : 0.02), handImpactZ],
+          blade: [isSlash1H ? -0.12 : -0.18, isSlash1H ? -0.04 : 0.02, 0.99],
+          edge: [-0.94, -0.32, -0.12],
+          torso: [isSlash1H ? 19 : 13, isSlash1H ? -34 : -30, 8],
           lunge: baseLunge,
-          drop: 0.10,
-          leadStep: baseLunge * 0.92,
+          drop: isSlash1H ? 0.16 : 0.10,
+          leadStep: baseLunge * leadStepScale,
         };
         hold = {
           t: holdT,
-          hand: [-0.16, targetY, handImpactZ - 0.02],
-          blade: [-0.36, -0.02, 0.93],
-          edge: [-0.93, 0.0, -0.36],
-          torso: [14, -34, 5],
-          lunge: baseLunge + 0.01,
-          drop: 0.10,
-          leadStep: baseLunge * 0.92,
+          hand: [isSlash1H ? -0.14 : -0.16, targetY - (isSlash1H ? 0.04 : 0.0), handImpactZ - 0.02],
+          blade: [-0.34, isSlash1H ? -0.14 : -0.02, 0.93],
+          edge: [-0.88, -0.34, -0.32],
+          torso: [isSlash1H ? 21 : 14, isSlash1H ? -42 : -34, 8],
+          lunge: baseLunge + (isSlash1H ? 0.03 : 0.01),
+          drop: isSlash1H ? 0.17 : 0.10,
+          leadStep: baseLunge * leadStepScale,
         };
         follow = {
           t: followT,
-          hand: [-0.36, 0.98, 0.24],
-          blade: [-0.86, -0.10, 0.50],
-          edge: [-0.50, 0.0, -0.86],
-          torso: [10, -40, 3],
-          lunge: baseLunge * 0.68,
-          drop: 0.08,
-          leadStep: baseLunge * 0.65,
+          hand: [isSlash1H ? -0.40 : -0.36, isSlash1H ? 0.80 : 0.98, isSlash1H ? 0.28 : 0.24],
+          blade: [isSlash1H ? -0.78 : -0.86, isSlash1H ? -0.34 : -0.10, 0.52],
+          edge: [-0.48, -0.38, -0.79],
+          torso: [isSlash1H ? 16 : 10, isSlash1H ? -52 : -40, 5],
+          lunge: baseLunge * followLungeScale,
+          drop: isSlash1H ? 0.14 : 0.08,
+          leadStep: baseLunge * (isSlash1H ? 0.92 : 0.65),
         };
       } else {
-        // Unterhau / Low Sweep: drop center of gravity deeply and whip a low cut across thighs/knees
+        // Unterhau / Low Sweep: deep athletic crouch-load and driving low cut across thighs/knees with grounded carry-through
         wind1 = {
           t: wPeak * 0.55,
-          hand: [is2H ? 0.32 : 0.38, 0.78, -0.02],
+          hand: [is2H ? 0.32 : 0.40, 0.78, -0.04],
           blade: [0.76, -0.44, -0.48],
           edge: [0.48, 0.28, 0.83],
-          torso: [16, 36, -6],
-          lunge: -0.04,
-          drop: 0.14,
-          leadStep: -0.02,
+          torso: [18, isSlash1H ? 40 : 36, -7],
+          lunge: isSlash1H ? -0.07 : -0.04,
+          drop: isSlash1H ? 0.16 : 0.14,
+          leadStep: -0.03,
         };
         wind2 = {
           t: wPeak,
-          hand: [is2H ? 0.34 : 0.42, 0.68, -0.10],
+          hand: [is2H ? 0.34 : 0.44, 0.66, -0.12],
           blade: [0.74, -0.52, -0.42],
           edge: [0.42, 0.34, 0.84],
-          torso: [20, 44, -8],
-          lunge: -0.06,
-          drop: 0.19,
-          leadStep: -0.02,
+          torso: [isSlash1H ? 23 : 20, isSlash1H ? 52 : 44, -9],
+          lunge: isSlash1H ? -0.11 : -0.06,
+          drop: isSlash1H ? 0.22 : 0.19,
+          leadStep: -0.04,
         };
         hit = {
           t: hitT,
-          hand: [-0.04, targetY + 0.16, handImpactZ],
-          blade: [-0.16, -0.30, 0.94],
-          edge: [-0.90, 0.36, -0.16],
-          torso: [22, -28, 6],
+          hand: [isSlash1H ? 0.02 : -0.04, targetY + 0.16, handImpactZ],
+          blade: [isSlash1H ? -0.10 : -0.16, -0.30, 0.95],
+          edge: [-0.90, 0.36, -0.14],
+          torso: [isSlash1H ? 26 : 22, isSlash1H ? -34 : -28, 8],
           lunge: baseLunge,
-          drop: 0.22,
-          leadStep: baseLunge * 0.95,
+          drop: isSlash1H ? 0.25 : 0.22,
+          leadStep: baseLunge * (isSlash1H ? 1.12 : 0.95),
         };
         hold = {
           t: holdT,
-          hand: [-0.16, targetY + 0.22, handImpactZ - 0.03],
-          blade: [-0.36, -0.18, 0.91],
+          hand: [-0.14, targetY + 0.22, handImpactZ - 0.02],
+          blade: [-0.34, -0.16, 0.92],
           edge: [-0.88, 0.40, -0.26],
-          torso: [20, -34, 6],
-          lunge: baseLunge + 0.01,
-          drop: 0.20,
-          leadStep: baseLunge * 0.95,
+          torso: [isSlash1H ? 24 : 20, isSlash1H ? -42 : -34, 7],
+          lunge: baseLunge + (isSlash1H ? 0.03 : 0.01),
+          drop: isSlash1H ? 0.24 : 0.20,
+          leadStep: baseLunge * (isSlash1H ? 1.12 : 0.95),
         };
         follow = {
           t: followT,
-          hand: [-0.34, 1.06, 0.26],
-          blade: [-0.78, 0.34, 0.52],
+          hand: [isSlash1H ? -0.38 : -0.34, 1.06, isSlash1H ? 0.28 : 0.26],
+          blade: [-0.78, 0.36, 0.50],
           edge: [-0.52, 0.46, -0.72],
-          torso: [12, -36, 4],
-          lunge: baseLunge * 0.65,
-          drop: 0.12,
-          leadStep: baseLunge * 0.60,
+          torso: [isSlash1H ? 17 : 12, isSlash1H ? -46 : -36, 5],
+          lunge: baseLunge * (isSlash1H ? 0.82 : 0.65),
+          drop: isSlash1H ? 0.18 : 0.12,
+          leadStep: baseLunge * (isSlash1H ? 0.90 : 0.60),
         };
       }
       rec = {
@@ -1111,10 +1116,10 @@
         ],
         blade: vecLerp(follow.blade, guard.blade, 0.68),
         edge: guard.edge,
-        torso: [guard.torso[0] + 2, guard.torso[1] * 0.6, 0],
-        lunge: baseLunge * 0.16,
-        drop: guard.drop + 0.01,
-        leadStep: baseLunge * 0.14,
+        torso: [guard.torso[0] + 3, guard.torso[1] * 0.55, 0],
+        lunge: baseLunge * 0.22,
+        drop: guard.drop + 0.02,
+        leadStep: baseLunge * 0.20,
       };
     }
 
@@ -1257,9 +1262,16 @@
     while (i < keys.length - 2 && t > keys[i + 1].t) i++;
     const a = keys[i];
     const b = keys[i + 1];
-    // Use sharper smootherstep during the strike acceleration segment for crisp snap
-    const isStrikeSeg = i === 2;
-    const k = isStrikeSeg ? smootherstep(a.t, b.t, t) : smoothstep(a.t, b.t, t);
+    const raw = b.t > a.t ? clamp((t - a.t) / (b.t - a.t), 0, 1) : 1;
+    // Explosive power-in acceleration into impact (i===2), weighty ease-out momentum carry into follow-through (i===4)
+    let k;
+    if (i === 2) {
+      k = Math.pow(raw, 1.75);
+    } else if (i === 4) {
+      k = 1 - Math.pow(1 - raw, 2.1);
+    } else {
+      k = smoothstep(0, 1, raw);
+    }
     return {
       hand: vecLerp(a.hand, b.hand, k),
       blade: vecNormalize(vecLerp(a.blade, b.blade, k)),
@@ -1402,8 +1414,9 @@
         contactY,
       });
       hitT = built.hitT;
-      // Kinetic chain phase lead: hips/feet lead slightly, torso follows, hand snaps last!
-      const uBody = clamp(u + (u > 0.22 && u < 0.60 ? 0.03 : 0), 0, 1);
+      // Kinetic chain phase lead: hips/feet lead into the lunge, torso unwinds next, sword hand whips last!
+      const leadShift = style === "slash_1h" ? 0.045 : 0.03;
+      const uBody = clamp(u + (u > 0.20 && u < 0.62 ? leadShift : 0), 0, 1);
       const bodySample = sampleKeyframes(built.keys, uBody);
       const armSample = sampleKeyframes(built.keys, u);
 
@@ -1415,9 +1428,18 @@
 
       leadFootZ = guard.stanceSplit * legS + bodySample.leadStep;
       // Ballistic lift on lead foot while stepping forward into the strike
-      if (u > built.wPeak * 0.85 && u < built.hitT) {
-        const stepU = (u - built.wPeak * 0.85) / Math.max(0.05, built.hitT - built.wPeak * 0.85);
-        leadFootLift = Math.sin(stepU * Math.PI) * 0.07 * legS;
+      if (u > built.wPeak * 0.80 && u < built.hitT) {
+        const stepU = (u - built.wPeak * 0.80) / Math.max(0.05, built.hitT - built.wPeak * 0.80);
+        leadFootLift = Math.sin(stepU * Math.PI) * 0.08 * legS;
+      }
+      // Keep rear foot gliding forward naturally during deep lunges so neither leg over-extends
+      const maxTrailStride = 0.46 * legS;
+      if (rootDz - rearFootZ > maxTrailStride) {
+        rearFootZ = rootDz - maxTrailStride;
+        if (u > built.wPeak && u < built.followT) {
+          const dragU = (u - built.wPeak) / Math.max(0.08, built.followT - built.wPeak);
+          rearFootLift = Math.sin(dragU * Math.PI) * 0.045 * legS;
+        }
       }
 
       handTarget = [
@@ -1476,38 +1498,70 @@
       cloakLagYaw = (lagSample.torso[1] - torsoCoilDeg) * 0.65 * DEG2RAD;
       cloakLagPitch = (rootDz - lagSample.lunge) * 1.4;
     } else if (mode === "hit_react") {
-      // Zone-specific procedural hit flinch (peaks rapidly at u = 0.22, recovers by u = 1.0)
-      const recoil = u < 0.22
-        ? smootherstep(0, 0.22, u)
-        : 1 - smoothstep(0.22, 1.0, u);
+      // Active-ragdoll damped spring hit impulse: rapid torso snap + phase-lagged head whip & weapon/shield knockback
+      const evalImpulse = (p) => {
+        const c = clamp(p, 0, 1);
+        if (c < 0.16) return Math.pow(c / 0.16, 0.55);
+        const d = (c - 0.16) / 0.84;
+        // Damped spring decay with subtle elastic rebound near recovery
+        const env = Math.pow(1 - d, 1.55);
+        const osc = Math.cos(d * Math.PI * 1.35) * 0.16 + 0.84;
+        return Math.max(0, env * osc);
+      };
+      const recoil = evalImpulse(u);
+      const lagRecoil = evalImpulse(clamp((u - 0.055) / 0.945, 0, 1));
+
       if (zone === "high") {
-        rootDz = -0.10 * legS * recoil;
-        rootDy = -guard.drop * legS - 0.03 * legS * recoil;
-        torsoPitchDeg = guard.torso[0] - 20 * recoil;
-        torsoCoilDeg = guard.torso[1] - 18 * recoil;
-        headExtraPitchDeg = -28 * recoil;
-        headExtraYawDeg = -22 * S * recoil;
-        handTarget = vecAdd(handTarget, [0.10 * armS * S * recoil, 0.10 * H * recoil, -0.12 * armS * recoil]);
-        offHandTarget = vecAdd(offHandTarget, [-0.08 * armS * S * recoil, 0.08 * H * recoil, -0.10 * armS * recoil]);
+        rootDz = -0.20 * legS * recoil;
+        rootDy = -guard.drop * legS - 0.05 * legS * recoil;
+        torsoPitchDeg = guard.torso[0] - 26 * recoil;
+        torsoCoilDeg = guard.torso[1] - 28 * recoil;
+        torsoRollDeg = -9 * recoil;
+        headExtraPitchDeg = -36 * lagRecoil;
+        headExtraYawDeg = -32 * S * lagRecoil;
+        handTarget = vecAdd(handTarget, [0.16 * armS * S * lagRecoil, 0.12 * H * lagRecoil, -0.14 * armS * lagRecoil]);
+        bladeDir = vecNormalize(vecLerp(bladeDir, [0.46 * S, 0.72, 0.52], lagRecoil * 0.65));
+        offHandTarget = vecAdd(offHandTarget, [-0.12 * armS * S * lagRecoil, 0.10 * H * lagRecoil, -0.10 * armS * lagRecoil]);
+        shieldNormal = vecNormalize(vecLerp(shieldNormal, [-0.55 * S, 0.34, 0.76], lagRecoil * 0.60));
       } else if (zone === "mid") {
-        rootDz = -0.13 * legS * recoil;
-        rootDy = -guard.drop * legS - 0.07 * legS * recoil;
-        torsoPitchDeg = guard.torso[0] + 24 * recoil;
-        torsoCoilDeg = guard.torso[1] - 12 * recoil;
-        headExtraPitchDeg = 14 * recoil;
-        handTarget = vecAdd(handTarget, [-0.04 * armS * S * recoil, -0.08 * H * recoil, -0.08 * armS * recoil]);
-        offHandTarget = vecAdd(offHandTarget, [0.06 * armS * S * recoil, -0.06 * H * recoil, -0.06 * armS * recoil]);
+        rootDz = -0.24 * legS * recoil;
+        rootDy = -guard.drop * legS - 0.12 * legS * recoil;
+        torsoPitchDeg = guard.torso[0] + (is2H ? 24 : 30) * recoil;
+        torsoCoilDeg = guard.torso[1] - (is2H ? 12 : 32) * recoil;
+        torsoRollDeg = (is2H ? 0 : 11) * recoil;
+        headExtraPitchDeg = (is2H ? 14 : 20) * lagRecoil;
+        headExtraYawDeg = (is2H ? -8 : -20) * S * lagRecoil;
+        handTarget = vecAdd(handTarget, [
+          (is2H ? -0.04 : 0.18) * armS * S * lagRecoil,
+          (is2H ? -0.08 : -0.14) * H * lagRecoil,
+          (is2H ? -0.08 : -0.14) * armS * lagRecoil,
+        ]);
+        if (!is2H) {
+          bladeDir = vecNormalize(vecLerp(bladeDir, [0.58 * S, 0.24, 0.78], lagRecoil * 0.72));
+        }
+        offHandTarget = vecAdd(offHandTarget, [-0.14 * armS * S * lagRecoil, -0.10 * H * lagRecoil, -0.10 * armS * lagRecoil]);
+        shieldNormal = vecNormalize(vecLerp(shieldNormal, [-0.72 * S, -0.12, 0.68], lagRecoil * 0.68));
       } else {
-        rootDz = -0.08 * legS * recoil;
-        rootDy = -guard.drop * legS - 0.16 * legS * recoil;
-        torsoPitchDeg = guard.torso[0] + 14 * recoil;
-        torsoCoilDeg = guard.torso[1] + 22 * recoil;
-        torsoRollDeg = -10 * recoil;
-        leadFootZ = (guard.stanceSplit - 0.10 * recoil) * legS;
-        leadFootLift = 0.06 * legS * recoil;
-        handTarget = vecAdd(handTarget, [0.08 * armS * S * recoil, -0.14 * H * recoil, -0.06 * armS * recoil]);
+        rootDz = -0.16 * legS * recoil;
+        rootDy = -guard.drop * legS - 0.24 * legS * recoil;
+        torsoPitchDeg = guard.torso[0] + 24 * recoil;
+        torsoCoilDeg = guard.torso[1] + 32 * recoil;
+        torsoRollDeg = -13 * recoil;
+        headExtraPitchDeg = 18 * lagRecoil;
+        headExtraYawDeg = 18 * S * lagRecoil;
+        leadFootZ = (guard.stanceSplit - 0.18 * recoil) * legS;
+        leadFootLift = 0.14 * legS * recoil;
+        handTarget = vecAdd(handTarget, [0.18 * armS * S * lagRecoil, -0.18 * H * lagRecoil, -0.06 * armS * lagRecoil]);
+        bladeDir = vecNormalize(vecLerp(bladeDir, [0.62 * S, 0.12, 0.78], lagRecoil * 0.68));
+        offHandTarget = vecAdd(offHandTarget, [-0.16 * armS * S * lagRecoil, -0.14 * H * lagRecoil, -0.08 * armS * lagRecoil]);
+        shieldNormal = vecNormalize(vecLerp(shieldNormal, [-0.66 * S, -0.24, 0.71], lagRecoil * 0.65));
       }
-      cloakLagPitch = -0.35 * recoil;
+      // Keep rear foot comfortably supporting weight during knockback
+      if (rearFootZ - rootDz > 0.34 * legS) {
+        rearFootZ = rootDz - 0.14 * legS;
+      }
+      cloakLagPitch = -0.58 * lagRecoil;
+      cloakLagYaw = -0.32 * S * lagRecoil;
     } else if (mode === "block" || mode === "parry" || mode === "guard_hold") {
       // Procedural active defense: held High/Mid/Low guard, or dynamic weapon-intercepting Parry/Block!
       const isGuardHold = mode === "guard_hold";
@@ -1587,7 +1641,9 @@
               ? vecNormalize([(0.68 - 0.32 * deflectBeat) * S, 0.62, 0.38 + 0.18 * deflectBeat])
               : vecNormalize([(-0.86 + 0.48 * deflectBeat) * S, 0.32 + 0.16 * deflectBeat, 0.34 + 0.20 * deflectBeat]))
           : isLowDef
-          ? vecNormalize([(-0.30 + 0.42 * deflectBeat) * S, -0.88, 0.34 + 0.14 * deflectBeat])
+          ? (is2H && offhandGripY < 0
+              ? vecNormalize([(0.28 + 0.32 * deflectBeat) * S, -0.86, 0.42 + 0.14 * deflectBeat])
+              : vecNormalize([(-0.30 + 0.42 * deflectBeat) * S, -0.88, 0.34 + 0.14 * deflectBeat]))
           : vecNormalize([(-0.14 + 0.44 * deflectBeat) * S, 0.92 - 0.18 * deflectBeat, 0.32 + 0.18 * deflectBeat]);
         const pEdge = [0, 0, 1];
         handTarget = vecLerp(handTarget, pHand, parryW);

@@ -20,7 +20,6 @@ fn main() {
         ("quests", "quests.toml"),
         ("dialogues", "dialogues.toml"),
         ("combat", "combat.toml"),
-        ("worldgen", "worldgen.toml"),
         ("overworld", "overworld.toml"),
         ("dungeon", "dungeon.toml"),
         ("village_gen", "village_gen.toml"),

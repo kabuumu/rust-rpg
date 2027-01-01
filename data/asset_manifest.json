@@ -54,39 +54,6 @@
       ],
       "attach_weapons": false
     },
-    "goblin": {
-      "url": "/api/forge/creature/goblin.glb",
-      "use_native_scale": true,
-      "layer_mode": "tagged",
-      "hand_r": "weapon_main",
-      "hand_l": "weapon_off",
-      "scale_mult": 1.0,
-      "tint": [
-        242,
-        250,
-        232
-      ],
-      "attach_weapons": true,
-      "clip_map": {
-        "idle": "Idle",
-        "walk": "Walk",
-        "attack": "Attack",
-        "windup": "Attack",
-        "stagger": "Hit",
-        "dead": "Death"
-      }
-    },
-    "hound": {
-      "url": "/api/forge/creature/wolf.glb",
-      "use_native_scale": true,
-      "scale_mult": 1.25,
-      "tint": [
-        245,
-        232,
-        218
-      ],
-      "attach_weapons": false
-    },
     "skirmisher": {
       "url": "/api/forge/creature/human_fighter.glb",
       "layer_mode": "tagged",
@@ -99,137 +66,6 @@
         210
       ],
       "attach_weapons": true
-    },
-    "captain": {
-      "url": "/api/forge/creature/human_fighter.glb",
-      "layer_mode": "tagged",
-      "hand_r": "weapon_main",
-      "hand_l": "weapon_off",
-      "scale_mult": 1.05,
-      "tint": [
-        245,
-        220,
-        210
-      ],
-      "attach_weapons": true
-    },
-    "boss": {
-      "url": "/api/forge/creature/asymmetric_brute.glb",
-      "layer_mode": "tagged",
-      "scale_mult": 1.0,
-      "tint": [
-        210,
-        235,
-        198
-      ],
-      "attach_weapons": false
-    },
-    "bear": {
-      "url": "/api/forge/creature/asymmetric_brute.glb",
-      "layer_mode": "tagged",
-      "scale_mult": 0.9,
-      "tint": [
-        185,
-        145,
-        115
-      ],
-      "attach_weapons": false
-    },
-    "spider_knight": {
-      "url": "/api/forge/creature/triped_stalker.glb",
-      "use_native_scale": true,
-      "scale_mult": 1.55,
-      "tint": [
-        215,
-        200,
-        240
-      ],
-      "attach_weapons": false
-    },
-    "serpent_guard": {
-      "url": "/api/forge/creature/snake.glb",
-      "use_native_scale": true,
-      "scale_mult": 1.75,
-      "tint": [
-        220,
-        240,
-        222
-      ],
-      "attach_weapons": false
-    },
-    "gargoyle": {
-      "url": "/api/forge/creature/asymmetric_brute.glb",
-      "layer_mode": "tagged",
-      "scale_mult": 0.78,
-      "tint": [
-        165,
-        175,
-        198
-      ],
-      "attach_weapons": false
-    },
-    "npc_elder": {
-      "url": "/api/forge/creature/human_fighter.glb",
-      "layer_mode": "tagged",
-      "hand_r": "weapon_main",
-      "hand_l": "weapon_off",
-      "scale_mult": 1.0,
-      "tint": [
-        235,
-        222,
-        198
-      ],
-      "attach_weapons": true,
-      "clip_map": {
-        "idle": "Idle",
-        "walk": "Walk",
-        "attack": "Attack",
-        "windup": "Attack",
-        "stagger": "Hit",
-        "dead": "Death"
-      }
-    },
-    "npc_smith": {
-      "url": "/api/forge/creature/human_fighter.glb",
-      "layer_mode": "tagged",
-      "hand_r": "weapon_main",
-      "hand_l": "weapon_off",
-      "scale_mult": 1.02,
-      "tint": [
-        242,
-        214,
-        188
-      ],
-      "attach_weapons": true,
-      "clip_map": {
-        "idle": "Idle",
-        "walk": "Walk",
-        "attack": "Attack",
-        "windup": "Attack",
-        "stagger": "Hit",
-        "dead": "Death"
-      }
-    },
-    "npc_warden": {
-      "url": "/api/forge/creature/human_fighter.glb",
-      "layer_mode": "tagged",
-      "hand_r": "weapon_main",
-      "hand_l": "weapon_off",
-      "scale_mult": 1.03,
-      "tint": [
-        210,
-        228,
-        244
-      ],
-      "attach_weapons": true,
-      "clip_map": {
-        "idle": "Idle",
-        "walk": "Walk",
-        "attack": "Attack",
-        "windup": "Attack",
-        "stagger": "Hit",
-        "dead": "Death"
-      }
     }
   },
   "enemies_by_model_id": {
@@ -265,17 +101,6 @@
       ],
       "attach_weapons": false
     },
-    "dog": {
-      "url": "/api/forge/creature/wolf.glb",
-      "use_native_scale": true,
-      "scale_mult": 1.25,
-      "tint": [
-        245,
-        232,
-        218
-      ],
-      "attach_weapons": false
-    },
     "ogre": {
       "url": "/api/forge/creature/asymmetric_brute.glb",
       "layer_mode": "tagged",
@@ -284,28 +109,6 @@
         210,
         235,
         198
-      ],
-      "attach_weapons": false
-    },
-    "spider_centaur": {
-      "url": "/api/forge/creature/triped_stalker.glb",
-      "use_native_scale": true,
-      "scale_mult": 1.55,
-      "tint": [
-        215,
-        200,
-        240
-      ],
-      "attach_weapons": false
-    },
-    "serpent_kin": {
-      "url": "/api/forge/creature/snake.glb",
-      "use_native_scale": true,
-      "scale_mult": 1.75,
-      "tint": [
-        220,
-        240,
-        222
       ],
       "attach_weapons": false
     },

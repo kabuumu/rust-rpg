@@ -17,7 +17,6 @@ pub mod shrine;
 pub mod village_gen;
 pub mod village_invariants;
 pub mod world;
-pub mod world_gen;
 
 pub use actor::{
     preview_character_creation, AlertState, CharacterCreationPreview, CharacterCreationSpec,
@@ -25,15 +24,15 @@ pub use actor::{
 };
 pub use dialogue::{
     ActiveDialogue, DialogueChoiceDef, DialogueCondition, DialogueDef, DialogueEffect,
-    DialogueNodeDef, DialogueSkillCheck, QuestDef, QuestObjective, QuestStatus,
+    DialogueNodeDef, DialogueSkillCheck, QuestDef, QuestStatus,
 };
 pub use equipment::{AccessorySlot, EquipSlot, GridItemPlacement, InventoryGrid, PaperdollSlot};
 pub use game::{
     actor_hearing_radius, can_backstab_target, can_enemy_see_player,
-    can_enemy_see_player_with_props, compute_enemy_hearing_range, compute_enemy_vision_cone,
+    can_enemy_see_player_with_props, compute_enemy_hearing_range,
     compute_enemy_vision_cone_with_props, compute_noise_tiles, emit_distraction_noise, emit_noise,
     emit_noise_with_volume, is_footprint_in_shadow_with_props, is_in_vision_cone,
-    is_tile_in_shadow_with_props, merchant_catalog_items, move_noise_profile, move_noise_radius,
+    is_tile_in_shadow_with_props, merchant_catalog_items, move_noise_profile,
     noise_turn_threshold, step_action, CampaignResolution, GameEvent, GameState, InitiativeEntry,
     NoiseReaction, PlayerAction, PlaythroughTelemetry, VictorySummary, VILLAGE_HEALER_BASE_COST,
 };
@@ -46,8 +45,8 @@ pub use items::{
     PatronVowRule, ProgressionConfig, ShrineConfig, SkillKind, StartingKitDef,
 };
 pub use magic::{
-    compute_backlash, compute_detonation_tiles, compute_shaping_strain, compute_spell_damage,
-    compute_spell_damage_at_distance, compute_spell_tiles, compute_spell_tiles_scaled,
+    compute_detonation_tiles, compute_shaping_strain, compute_spell_damage,
+    compute_spell_damage_at_distance, compute_spell_tiles_scaled,
     distance_attenuation_multipliers, effective_containment_skill,
     effective_shaped_containment_skill, max_cast_reach, min_breakthrough_tier,
     safe_containment_tier, ActiveTileHazard, AttenuationConfig, ChannelingState,
@@ -66,7 +65,4 @@ pub use village_invariants::{
     assert_village_invariants, validate_village_invariants, village_bfs_reachable,
     village_layout_fingerprint, VillageLayoutFingerprint,
 };
-pub use world::{
-    CardinalDir, GlobalTileCoord, MacroCell, MacroCoord, MacroTerrain, SiteKind, SubRegionBox,
-    WorldMap, WorldSite,
-};
+pub use world::{CardinalDir, SubRegionBox};

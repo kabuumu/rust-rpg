@@ -86,7 +86,6 @@ fn test_telegraph_graze_friendly_fire_and_fixed_block() {
     state.actors[att_idx].telegraph = Some(TelegraphedAttack {
         attack_name: "Test Slam".to_string(),
         target_tiles: tiles,
-        raw_blunt: 24,
         stagger_power: 30,
         executes_at_tick: exec_tick,
         shape: "slam".to_string(),
@@ -376,11 +375,11 @@ fn test_strength_scales_melee_and_captain_axe_uses_arc_telegraph() {
     let p_hi = s_hi.player().unwrap().clone();
     let mut d1 = s_low.actors.iter().find(|a| a.role == "dungeon_warlord").unwrap().clone();
     let mut d2 = d1.clone();
-    let o_low = rpg_core::combat::resolve_attack_full(
-        &p_low, &mut d1, sword, stance, None, false, rpg_core::combat::DefenseResult::Open, None, &reg, &mut s_low.rng,
+    let o_low = rpg_core::combat::resolve_attack_with_mult(
+        &p_low, &mut d1, sword, stance, None, false, rpg_core::combat::DefenseResult::Open, None, 1.0, &reg, &mut s_low.rng,
     );
-    let o_hi = rpg_core::combat::resolve_attack_full(
-        &p_hi, &mut d2, sword, stance, None, false, rpg_core::combat::DefenseResult::Open, None, &reg, &mut s_hi.rng,
+    let o_hi = rpg_core::combat::resolve_attack_with_mult(
+        &p_hi, &mut d2, sword, stance, None, false, rpg_core::combat::DefenseResult::Open, None, 1.0, &reg, &mut s_hi.rng,
     );
     assert!(
         o_hi.total_damage > o_low.total_damage,
@@ -496,7 +495,6 @@ fn test_telegraph_cannot_project_or_hit_through_wall_or_closed_door() {
     state.actors[e_idx].telegraph = Some(TelegraphedAttack {
         attack_name: "Door-Blocked Slam".to_string(),
         target_tiles: vec![(26, 25), (27, 25), (26, 26), (27, 26)],
-        raw_blunt: 24,
         stagger_power: 30,
         executes_at_tick: exec_tick,
         shape: "slam".to_string(),
@@ -539,7 +537,6 @@ fn test_telegraph_wall_slam_staggers_player_and_parry_grants_counter_window() {
     state.actors[e_idx].telegraph = Some(TelegraphedAttack {
         attack_name: "Slam".to_string(),
         target_tiles: vec![(26, 28), (27, 28), (26, 29), (27, 29)],
-        raw_blunt: 12,
         stagger_power: 25,
         executes_at_tick: exec_tick,
         shape: "slam".to_string(),
@@ -578,7 +575,6 @@ fn test_telegraph_wall_slam_staggers_player_and_parry_grants_counter_window() {
     parry_state.actors[ei].telegraph = Some(TelegraphedAttack {
         attack_name: "Arming Sword Slash".to_string(),
         target_tiles: vec![(26, 28), (27, 28), (26, 29), (27, 29)],
-        raw_blunt: 4,
         stagger_power: 8,
         executes_at_tick: parry_exec,
         shape: "front".to_string(),
@@ -656,7 +652,6 @@ fn test_state_hash_sensitive_to_facing_action_and_telegraph_metadata() {
     m_tel1.actors[1].telegraph = Some(TelegraphedAttack {
         attack_name: "Slash".to_string(),
         target_tiles: vec![(10, 10)],
-        raw_blunt: 5,
         stagger_power: 8,
         executes_at_tick: 100,
         shape: "front".to_string(),

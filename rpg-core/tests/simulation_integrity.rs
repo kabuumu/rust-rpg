@@ -162,9 +162,9 @@ fn test_packed_inventory_2h_and_1h_shield_swap_and_priority_quest_pickup() {
         step_action(
             &mut state,
             &reg,
-            PlayerAction::EquipItem {
-                instance_id: sword_id,
-                slot: None,
+            PlayerAction::EquipItemToSlot {
+                item_id: sword_id,
+                target_slot: None,
             },
         );
     }
@@ -223,9 +223,9 @@ fn test_packed_inventory_2h_and_1h_shield_swap_and_priority_quest_pickup() {
     let evs1 = step_action(
         &mut state,
         &reg,
-        PlayerAction::EquipItem {
-            instance_id: warhammer_id,
-            slot: None,
+        PlayerAction::EquipItemToSlot {
+            item_id: warhammer_id,
+            target_slot: None,
         },
     );
     assert!(
@@ -781,9 +781,9 @@ fn test_extinguished_brazier_clears_light_radius() {
         step_action(
             &mut state,
             &reg,
-            PlayerAction::EquipItem {
-                instance_id: bow_id,
-                slot: None,
+            PlayerAction::EquipItemToSlot {
+                item_id: bow_id,
+                target_slot: None,
             },
         );
     }
@@ -875,9 +875,9 @@ fn test_cleave_clips_around_solid_wall_corner() {
         step_action(
             &mut state,
             &reg,
-            PlayerAction::EquipItem {
-                instance_id: axe_id,
-                slot: None,
+            PlayerAction::EquipItemToSlot {
+                item_id: axe_id,
+                target_slot: None,
             },
         );
     }
@@ -960,9 +960,9 @@ fn test_preview_does_not_show_push_dest_on_blocked_knockback_hit() {
         step_action(
             &mut state,
             &reg,
-            PlayerAction::EquipItem {
-                instance_id: wh_id,
-                slot: None,
+            PlayerAction::EquipItemToSlot {
+                item_id: wh_id,
+                target_slot: None,
             },
         );
     }
@@ -1118,7 +1118,6 @@ fn test_balanced_4_3_3_vs_brawler_loadout_tiers_and_varek_guard_crush() {
     s.actors[boss_idx].telegraph = Some(rpg_core::actor::TelegraphedAttack {
         attack_name: "Ironbound Greatclub Sweep".into(),
         target_tiles: vec![(28, 15), (29, 15), (28, 16), (29, 16)],
-        raw_blunt: 28,
         stagger_power: 34,
         executes_at_tick: exec_tick,
         shape: "slam".into(),

@@ -655,7 +655,6 @@ fn check_no_hostile_combat_stalls(
             .map(|e| (e.id, e.action_kind.as_str()))
             .collect();
 
-        let mut decided_this_turn: BTreeSet<u64> = BTreeSet::new();
         for ev in &turn.events {
             if let GameEvent::EnemyDecisionMade {
                 tick,
@@ -667,7 +666,6 @@ fn check_no_hostile_combat_stalls(
                 ..
             } = ev
             {
-                decided_this_turn.insert(*actor_id);
                 let ak = action_kinds.get(actor_id).copied().unwrap_or("");
                 let incapacitated = ak.eq_ignore_ascii_case("Stagger")
                     || ak.eq_ignore_ascii_case("Windup")

@@ -165,19 +165,6 @@
     return ((h ^ (h >> 16)) >>> 0) / 4294967295;
   }
 
-  // --- Second-Order Damped Spring Stepper ---
-  function evalSpring(target, freqHz, zeta, rInit, tSec) {
-    if (tSec <= 0) return 0;
-    const w = 2 * Math.PI * freqHz;
-    const exp = Math.exp(-zeta * w * tSec);
-    if (zeta < 1.0) {
-      const wd = w * Math.sqrt(1.0 - zeta * zeta);
-      const osc = Math.cos(wd * tSec) + ((zeta * w + rInit) / wd) * Math.sin(wd * tSec);
-      return target * (1.0 - exp * osc);
-    }
-    return target * (1.0 - exp);
-  }
-
   // --- Flat-Shaded 13-Float Procedural Mesh Builder ---
   // Vertex format: x, y, z, nx, ny, nz, r, g, b, metalness, visState, surfaceClass, texId
   class MeshBuilder {
@@ -235,21 +222,6 @@
       this.pushQuad(b0, b3, t3, t0, rgb, metalness);
       this.pushQuad(t3, t2, t1, t0, rgb, metalness);
       this.pushQuad(b0, b1, b2, b3, rgb, metalness);
-    }
-
-    addBeveledOctaBox(mat, w, h, d, yOffset, bevel, rgb, metalness) {
-      const hx = w * 0.5, hz = d * 0.5;
-      const bx = Math.max(0.01, hx - bevel);
-      const bz = Math.max(0.01, hz - bevel);
-      const y0 = yOffset, y1 = yOffset + h;
-      const ym0 = y0 + bevel, ym1 = y1 - bevel;
-      this.addTaperedBox(mat, bx * 2, bz * 2, w, d, Math.max(0.02, y1 - ym1), ym1, rgb, metalness);
-      this.addTaperedBox(mat, w, d, w, d, Math.max(0.02, ym1 - ym0), ym0, rgb, metalness);
-      this.addTaperedBox(mat, w, d, bx * 2, bz * 2, Math.max(0.02, ym0 - y0), y0, rgb, metalness);
-    }
-
-    addHorn(mat, baseR, len, rgb, metalness) {
-      this.addTaperedBox(mat, baseR * 0.3, baseR * 0.3, baseR, baseR, len, 0, rgb, metalness);
     }
 
     addFlatRect(x0, y, z0, x1, z1, rgb, metalness = 0.0) {
@@ -526,71 +498,7 @@
     }
     compiled.idleHeight = Math.max(0.45, (maxY - minY) * (raw.scale || 1.0));
     compiled.idleWidth = Math.max(0.5, maxR * 2.0 * (raw.scale || 1.0));
-    compiled.rigProfile = analyzeRig(compiled);
     return compiled;
-  }
-
-  function analyzeRig(bp) {
-    const bones = bp.sortedBones || [];
-    const byId = new Map();
-    const children = new Map();
-    for (const b of bones) {
-      byId.set(b.id, b);
-      children.set(b.id, []);
-    }
-    for (const b of bones) {
-      if (b.parent && children.has(b.parent)) {
-        children.get(b.parent).push(b);
-      }
-    }
-    const rootBone = bones.find((b) => !b.parent) || bones[0];
-    const ikChains = (bp.ik_chains || []).map((chain) => ({
-      ...chain,
-      rootBone: byId.get(chain.root),
-      midBone: byId.get(chain.mid),
-      tipBone: byId.get(chain.tip),
-    })).filter((chain) => chain.rootBone && chain.midBone && chain.tipBone);
-    const limbBones = new Set(ikChains.flatMap((chain) => [chain.root, chain.mid, chain.tip]));
-    const spineChain = [];
-    let spineNode = rootBone;
-    while (spineNode) {
-      spineChain.push(spineNode.id);
-      const candidates = (children.get(spineNode.id) || []).filter((child) => !limbBones.has(child.id));
-      if (candidates.length === 0) break;
-      const descendantCount = (node) => {
-        const pending = [...(children.get(node.id) || [])];
-        let count = 0;
-        while (pending.length) {
-          const current = pending.pop();
-          if (limbBones.has(current.id)) continue;
-          count++;
-          pending.push(...(children.get(current.id) || []));
-        }
-        return count;
-      };
-      spineNode = candidates.sort((a, b) => descendantCount(b) - descendantCount(a))[0];
-    }
-
-    const mainArmChain = ikChains.find((chain) => chain.socket_role === "MainHand") || null;
-    const offArmChain = ikChains.find((chain) => chain.socket_role === "OffHand") || null;
-    const legChains = ikChains.filter((chain) => chain.role === "leg");
-    const mainHandBone = bones.find((bone) => bone.socket === "MainHand");
-    const offHandBone = bones.find((bone) => bone.socket === "OffHand");
-
-    return {
-      rootBone: rootBone ? rootBone.id : null,
-      spineChain,
-      mainArmChain,
-      offArmChain,
-      ikChains,
-      legChains,
-      hasMainHand: Boolean(mainHandBone),
-      hasOffHand: Boolean(offHandBone),
-      legCount: legChains.length,
-      isQuadruped: legChains.length === 4,
-      isArachnid: legChains.length >= 6,
-      isSerpentine: legChains.length === 0,
-    };
   }
 
   function smoothstep(edge0, edge1, x) {
@@ -658,758 +566,31 @@
     return Math.hypot(v[0], v[1], v[2]);
   }
 
+  function vecCross(a, b) {
+    return [
+      a[1] * b[2] - a[2] * b[1],
+      a[2] * b[0] - a[0] * b[2],
+      a[0] * b[1] - a[1] * b[0],
+    ];
+  }
+
   function vecNormalize(v) {
     const length = vecLength(v);
     return length > 1e-8 ? v.map((value) => value / length) : [0, 1, 0];
   }
 
-  function vecDot(a, b) {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  }
-
-  function inverseDirection(matrix, vector) {
-    const axes = [
-      [matrix[0], matrix[1], matrix[2]],
-      [matrix[4], matrix[5], matrix[6]],
-      [matrix[8], matrix[9], matrix[10]],
-    ];
-    return axes.map((axis) => {
-      const length = vecLength(axis) || 1;
-      return vecDot(vector, axis.map((value) => value / length));
-    });
-  }
-
-  function inversePoint(matrix, point) {
-    const scale = vecLength([matrix[0], matrix[1], matrix[2]]) || 1;
-    return inverseDirection(matrix, [
-      point[0] - matrix[12],
-      point[1] - matrix[13],
-      point[2] - matrix[14],
-    ]).map((value) => value / scale);
-  }
-
-  function solveTwoBoneChain(bp, chain, target, poseEval, matrices, baseRoot, timeSec, phaseOffset) {
-    const rootBone = bp.boneById.get(chain.root);
-    const midBone = bp.boneById.get(chain.mid);
-    const tipBone = bp.boneById.get(chain.tip);
-    const rootMat = matrices.get(chain.root);
-    const midMat = matrices.get(chain.mid);
-    const tipMat = matrices.get(chain.tip);
-    if (!rootBone || !midBone || !tipBone || !rootMat || !midMat || !tipMat) return;
-
-    const rootPos = [rootMat[12], rootMat[13], rootMat[14]];
-    const midPos = [midMat[12], midMat[13], midMat[14]];
-    const tipPos = [tipMat[12], tipMat[13], tipMat[14]];
-    const upper = midPos.map((value, index) => value - rootPos[index]);
-    const lower = tipPos.map((value, index) => value - midPos[index]);
-    const length1 = vecLength(upper);
-    const length2 = vecLength(lower);
-    if (length1 < 1e-5 || length2 < 1e-5) return;
-
-    const targetWorld = transformVec3(baseRoot, target[0], target[1], target[2]);
-    const toTarget = targetWorld.map((value, index) => value - rootPos[index]);
-    const rawDistance = vecLength(toTarget);
-    const distance = Math.max(Math.abs(length1 - length2) + 1e-4,
-      Math.min(length1 + length2 - 1e-4, rawDistance));
-    const worldDirection = vecNormalize(toTarget);
-    const parentMat = rootBone.parent ? matrices.get(rootBone.parent) : baseRoot;
-    const targetDirection = vecNormalize(inverseDirection(parentMat, worldDirection));
-    const currentDirection = vecNormalize(inverseDirection(parentMat, upper));
-
-    const hinge = midBone.joint || { type: "fixed" };
-    const minAngle = hinge.type === "hinge" ? hinge.min_deg : 0;
-    const maxAngle = hinge.type === "hinge" ? hinge.max_deg : 0;
-    const flexSign = minAngle <= 0 && maxAngle >= 0
-      ? (Math.abs(minAngle) >= Math.abs(maxAngle) ? -1 : 1)
-      : (minAngle < 0 ? -1 : 1);
-    const cosine = Math.max(-1, Math.min(1,
-      (length1 * length1 + length2 * length2 - distance * distance) / (2 * length1 * length2)));
-    const interiorDeg = Math.acos(cosine) / DEG2RAD;
-    let desiredFlex = flexSign * (180 - interiorDeg);
-    if (hinge.type === "hinge" && minAngle < 0 && maxAngle > 0) {
-      const axis = hinge.axis || [1, 0, 0];
-      const axisEnd = transformVec3(midMat, ...axis);
-      const axisWorld = axisEnd.map((value, i) => value - midPos[i]);
-      const cross = [
-        upper[1] * lower[2] - upper[2] * lower[1],
-        upper[2] * lower[0] - upper[0] * lower[2],
-        upper[0] * lower[1] - upper[1] * lower[0],
-      ];
-      const signedBend = vecDot(cross, axisWorld);
-      const currentBend = Math.acos(Math.max(-1, Math.min(1,
-        vecDot(upper, lower) / (length1 * length2)))) / DEG2RAD;
-      if (Math.abs(signedBend) > 1e-6 && currentBend > 5) {
-        desiredFlex = Math.sign(signedBend) * (180 - interiorDeg - currentBend);
-      }
-    } else if (hinge.type === "hinge") {
-      // One-sided hinge: the mid rotation accumulates, so only add the flex still missing beyond the rest bend.
-      const currentBend = Math.acos(Math.max(-1, Math.min(1,
-        vecDot(upper, lower) / (length1 * length2)))) / DEG2RAD;
-      desiredFlex = flexSign * (180 - interiorDeg - currentBend);
-    }
-    desiredFlex = Math.max(minAngle, Math.min(maxAngle, desiredFlex));
-
-    const shoulderCos = Math.max(-1, Math.min(1,
-      (length1 * length1 + distance * distance - length2 * length2) / (2 * length1 * distance)));
-    const shoulderSin = Math.sqrt(Math.max(0, 1 - shoulderCos * shoulderCos));
-    const poleHint = chain.pole_hint || [0, 0, 1];
-    const poleWorldOrigin = transformVec3(baseRoot, 0, 0, 0);
-    const poleWorldTip = transformVec3(baseRoot, poleHint[0], poleHint[1], poleHint[2]);
-    let pole = inverseDirection(parentMat, poleWorldTip.map((value, index) => value - poleWorldOrigin[index]));
-    const poleAlongTarget = vecDot(pole, targetDirection);
-    pole = pole.map((value, index) => value - targetDirection[index] * poleAlongTarget);
-    if (vecLength(pole) < 1e-5) {
-      const fallback = Math.abs(targetDirection[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-      const projection = vecDot(fallback, targetDirection);
-      pole = fallback.map((value, index) => value - targetDirection[index] * projection);
-    }
-    pole = vecNormalize(pole);
-    const desiredDirection = vecNormalize(targetDirection.map((value, index) =>
-      value * shoulderCos + pole[index] * shoulderSin));
-    const directionAngles = (v) => {
-      const ySign = currentDirection[1] < 0 ? -1 : 1;
-      return ySign < 0
-        ? [Math.atan2(-v[2], -v[1]) / DEG2RAD, Math.atan2(v[0], -v[1]) / DEG2RAD]
-        : [Math.atan2(v[2], v[1]) / DEG2RAD, Math.atan2(-v[0], v[1]) / DEG2RAD];
-    };
-    const currentAngles = directionAngles(currentDirection);
-    const desiredAngles = directionAngles(desiredDirection);
-    const rootRotation = (poseEval.bones[chain.root] || rootBone.rot_deg || [0, 0, 0]).slice();
-    rootRotation[0] += desiredAngles[0] - currentAngles[0];
-    rootRotation[2] += desiredAngles[1] - currentAngles[1];
-    poseEval.bones[chain.root] = clampJointRotation(rootBone, rootRotation);
-
-    const axis = hinge.axis || [1, 0, 0];
-    const axisLength = vecLength(axis) || 1;
-    poseEval.bones[chain.mid] = clampJointRotation(midBone,
-      (poseEval.bones[chain.mid] || midBone.rot_deg || [0, 0, 0]).map((value, index) =>
-        value + axis[index] / axisLength * desiredFlex));
-
-    // Refine against the actual FK chain, including rest rotations and joint limits.
-    const tipOffset = tipBone.socket_offset || [0, 0, 0];
-    const tipPosition = () => {
-      const root = applyLocalTransform(parentMat, rootBone.offset, poseEval.bones[chain.root]);
-      const mid = applyLocalTransform(root, midBone.offset, poseEval.bones[chain.mid]);
-      const tip = applyLocalTransform(mid, tipBone.offset, poseEval.bones[chain.tip] || tipBone.rot_deg);
-      return transformVec3(tip, ...tipOffset);
-    };
-    const error = () => {
-      const point = tipPosition();
-      return point.reduce((sum, value, i) => sum + (value - targetWorld[i]) ** 2, 0);
-    };
-    const refine = () => {
-      let best = error();
-      for (const step of [24, 12, 6, 3, 1.5, 0.75]) {
-        for (let pass = 0; pass < 5; pass++) {
-          const previousBest = best;
-          for (const [bone, id, index] of [
-            [rootBone, chain.root, 0], [rootBone, chain.root, 1], [rootBone, chain.root, 2],
-            [midBone, chain.mid, null],
-          ]) {
-            const original = poseEval.bones[id].slice();
-            let selected = original;
-            for (const sign of [-1, 1]) {
-              const candidate = original.slice();
-              if (index === null) {
-                for (let i = 0; i < 3; i++) candidate[i] += sign * step * axis[i] / axisLength;
-              } else {
-                candidate[index] += sign * step;
-              }
-              poseEval.bones[id] = clampJointRotation(bone, candidate);
-              const score = error();
-              if (score < best) {
-                best = score;
-                selected = poseEval.bones[id];
-              }
-            }
-            poseEval.bones[id] = selected;
-          }
-          if (previousBest - best < 1e-10 || best < 1e-8) break;
-        }
-      }
-      return best;
-    };
-    let best = refine();
-    let bestRoot = poseEval.bones[chain.root].slice();
-    let bestMid = poseEval.bones[chain.mid].slice();
-    if ((chain.role === "leg" || chain.socket_role === "OffHand")
-        && best > ((length1 + length2) * 0.08) ** 2) {
-      const rest = rootBone.rot_deg || [0, 0, 0];
-      for (const offset of [[-60, 0, 0], [60, 0, 0], [0, -60, 0], [0, 60, 0], [0, 0, -60], [0, 0, 60]]) {
-        poseEval.bones[chain.root] = clampJointRotation(rootBone, rest.map((value, i) => value + offset[i]));
-        poseEval.bones[chain.mid] = bestMid.slice();
-        const score = refine();
-        if (score < best) {
-          best = score;
-          bestRoot = poseEval.bones[chain.root].slice();
-          bestMid = poseEval.bones[chain.mid].slice();
-        }
-        if (best < 1e-8) break;
-      }
-    }
-    poseEval.bones[chain.root] = bestRoot;
-    poseEval.bones[chain.mid] = bestMid;
-  }
-
-  function alignTipToGround(bp, chain, pose, matrices) {
-    const tip = bp.boneById.get(chain.tip);
-    const parent = tip && matrices.get(tip.parent);
-    if (!tip || !parent || !tip.joint || tip.joint.type === "fixed") return;
-    if (tip.joint.type === "ball") {
-      let rotation = clampJointRotation(tip, pose.bones[chain.tip] || tip.rot_deg || [0, 0, 0]);
-      const score = (candidate) => {
-        const matrix = applyLocalTransform(parent, tip.offset, candidate);
-        return matrix[5] / (Math.hypot(matrix[4], matrix[5], matrix[6]) || 1);
-      };
-      let best = score(rotation);
-      for (const step of [45, 22.5, 11.25, 5.625, 2.8125, 1.40625]) {
-        for (const index of [0, 2]) {
-          for (const sign of [-1, 1]) {
-            const candidate = rotation.slice();
-            candidate[index] += sign * step;
-            const limited = clampJointRotation(tip, candidate);
-            const value = score(limited);
-            if (value > best) {
-              rotation = limited;
-              best = value;
-            }
-          }
-        }
-      }
-      pose.bones[chain.tip] = rotation;
-      return;
-    }
-    if (tip.joint.type !== "hinge") return;
-    const axis = vecNormalize(tip.joint.axis || [1, 0, 0]);
-    const rest = tip.rot_deg || [0, 0, 0];
-    let bestAngle = 0;
-    let bestScore = -Infinity;
-    const scoreAngle = (angle) => {
-      const rotation = rest.map((value, i) => value + axis[i] * angle);
-      const matrix = applyLocalTransform(parent, tip.offset, rotation);
-      return matrix[5] / (Math.hypot(matrix[4], matrix[5], matrix[6]) || 1);
-    };
-    const min = tip.joint.min_deg;
-    const max = tip.joint.max_deg;
-    for (let i = 0; i <= 24; i++) {
-      const angle = min + (max - min) * i / 24;
-      const score = scoreAngle(angle);
-      if (score > bestScore) {
-        bestScore = score;
-        bestAngle = angle;
-      }
-    }
-    let step = (max - min) / 24;
-    for (let i = 0; i < 8; i++) {
-      step *= 0.5;
-      for (const angle of [Math.max(min, bestAngle - step), Math.min(max, bestAngle + step)]) {
-        const score = scoreAngle(angle);
-        if (score > bestScore) {
-          bestScore = score;
-          bestAngle = angle;
-        }
-      }
-    }
-    pose.bones[chain.tip] = clampJointRotation(tip, rest.map((value, i) => value + axis[i] * bestAngle));
-  }
-
-  // --- Declarative Weapon attack_style Profiles ---
-  // Keys over attack progress u (F3 contact = 0.42). `hand`: mount-hand IK offset from its guard target in
-  // units of the rig's arm length (x mirrored toward the mount-hand side). `aim`: desired grip->tip direction
-  // in model space (x mirrored toward the mount-hand side). `torso`: [pitch, coil] degrees (positive coil turns
-  // the main-hand shoulder back). `lunge`/`step`: root and lead-foot travel in arm lengths. `draw`: bow draw 0..1.
-  const ATTACK_STYLE_PROFILES = {
-    slash_1h: [
-      { t: 0.00, hand: [0, 0, 0], aim: [-0.15, 0.80, 0.58], torso: [0, 0] },
-      { t: 0.16, hand: [0.30, 0.75, -0.30], aim: [0.45, 0.70, -0.55], torso: [-6, 22], lunge: -0.05 },
-      { t: 0.28, hand: [0.32, 0.82, -0.26], aim: [0.55, 0.62, -0.55], torso: [-8, 28], lunge: -0.06 },
-      { t: 0.42, hand: [-0.25, 0.42, 0.80], aim: [-0.40, 0.08, 0.91], torso: [10, -24], lunge: 0.22, step: 0.35 },
-      { t: 0.54, hand: [-0.55, 0.25, 0.55], aim: [-0.80, -0.05, 0.60], torso: [12, -30], lunge: 0.22, step: 0.35 },
-      { t: 0.70, hand: [-0.50, 0.10, 0.35], aim: [-0.75, -0.30, 0.45], torso: [8, -22], lunge: 0.15, step: 0.30 },
-      { t: 0.85, hand: [-0.15, 0.05, 0.12], aim: [-0.30, 0.60, 0.50], torso: [3, -6], lunge: 0.05, step: 0.10 },
-      { t: 1.00, hand: [0, 0, 0], aim: [-0.15, 0.80, 0.58], torso: [0, 0] },
-    ],
-    thrust_1h: [
-      { t: 0.00, hand: [0, 0, 0], aim: [0, 0.35, 0.94], torso: [0, 0] },
-      { t: 0.16, hand: [0.15, 0.12, -0.35], aim: [0.05, 0.15, 0.99], torso: [-4, 18], lunge: -0.06 },
-      { t: 0.30, hand: [0.18, 0.15, -0.40], aim: [0.05, 0.15, 0.99], torso: [-5, 22], lunge: -0.06 },
-      { t: 0.42, hand: [-0.05, 0.38, 0.85], aim: [-0.05, 0.02, 1.0], torso: [12, -22], lunge: 0.30, step: 0.45 },
-      { t: 0.54, hand: [-0.03, 0.36, 0.80], aim: [-0.05, 0.02, 1.0], torso: [10, -18], lunge: 0.28, step: 0.45 },
-      { t: 0.70, hand: [0, 0.12, 0.25], aim: [0, 0.20, 0.98], torso: [4, -6], lunge: 0.10, step: 0.20 },
-      { t: 1.00, hand: [0, 0, 0], aim: [0, 0.35, 0.94], torso: [0, 0] },
-    ],
-    bludgeon_1h: [
-      { t: 0.00, hand: [0, 0, 0], aim: [-0.10, 0.85, 0.50], torso: [0, 0] },
-      { t: 0.16, hand: [0.15, 0.95, -0.25], aim: [0.15, 0.55, -0.82], torso: [-12, 14], lunge: -0.05 },
-      { t: 0.30, hand: [0.18, 1.05, -0.30], aim: [0.15, 0.40, -0.90], torso: [-14, 16], lunge: -0.05 },
-      { t: 0.42, hand: [-0.05, 0.35, 0.75], aim: [-0.08, -0.22, 0.97], torso: [16, -14], lunge: 0.25, step: 0.35 },
-      { t: 0.54, hand: [-0.05, 0.10, 0.62], aim: [-0.05, -0.55, 0.83], torso: [18, -12], lunge: 0.25, step: 0.35 },
-      { t: 0.70, hand: [-0.02, 0.02, 0.40], aim: [0, -0.60, 0.80], torso: [12, -6], lunge: 0.16, step: 0.30 },
-      { t: 0.85, hand: [0, 0, 0.12], aim: [-0.05, 0.40, 0.90], torso: [4, -2], lunge: 0.05 },
-      { t: 1.00, hand: [0, 0, 0], aim: [-0.10, 0.85, 0.50], torso: [0, 0] },
-    ],
-    slash_2h: [
-      { t: 0.00, hand: [0, 0, 0], aim: [-0.25, 0.75, 0.62], torso: [0, 0] },
-      { t: 0.16, hand: [0.45, 0.35, -0.15], aim: [0.75, 0.45, -0.48], torso: [-4, 30], lunge: -0.05 },
-      { t: 0.30, hand: [0.50, 0.40, -0.18], aim: [0.80, 0.45, -0.40], torso: [-6, 36], lunge: -0.05 },
-      { t: 0.42, hand: [-0.05, 0.35, 0.72], aim: [-0.30, 0.05, 0.95], torso: [10, -26], lunge: 0.25, step: 0.40 },
-      { t: 0.54, hand: [-0.35, 0.25, 0.55], aim: [-0.75, -0.05, 0.65], torso: [12, -34], lunge: 0.25, step: 0.40 },
-      { t: 0.70, hand: [-0.40, 0.05, 0.35], aim: [-0.85, -0.25, 0.45], torso: [8, -30], lunge: 0.18, step: 0.30 },
-      { t: 0.85, hand: [-0.15, 0, 0.10], aim: [-0.40, 0.50, 0.60], torso: [3, -10], lunge: 0.05 },
-      { t: 1.00, hand: [0, 0, 0], aim: [-0.25, 0.75, 0.62], torso: [0, 0] },
-    ],
-    thrust_2h: [
-      { t: 0.00, hand: [0.05, 0, 0], aim: [-0.22, 0.10, 0.97], torso: [0, 8] },
-      { t: 0.16, hand: [0.20, -0.08, -0.30], aim: [-0.15, 0.08, 0.98], torso: [-3, 20], lunge: -0.06 },
-      { t: 0.30, hand: [0.22, -0.08, -0.34], aim: [-0.12, 0.06, 0.99], torso: [-4, 22], lunge: -0.06 },
-      { t: 0.42, hand: [0, 0.25, 0.75], aim: [-0.04, 0, 1.0], torso: [10, -12], lunge: 0.35, step: 0.50 },
-      { t: 0.54, hand: [0, 0.24, 0.70], aim: [-0.04, 0, 1.0], torso: [9, -10], lunge: 0.33, step: 0.50 },
-      { t: 0.70, hand: [0.05, 0.05, 0.25], aim: [-0.15, 0.06, 0.98], torso: [4, 2], lunge: 0.12, step: 0.20 },
-      { t: 1.00, hand: [0.05, 0, 0], aim: [-0.22, 0.10, 0.97], torso: [0, 8] },
-    ],
-    bludgeon_2h: [
-      { t: 0.00, hand: [0, 0, 0], aim: [-0.20, 0.85, 0.45], torso: [0, 0] },
-      { t: 0.16, hand: [0.10, 1.00, -0.20], aim: [0.05, 0.45, -0.89], torso: [-14, 10], lunge: -0.05 },
-      { t: 0.30, hand: [0.10, 1.10, -0.25], aim: [0.05, 0.30, -0.95], torso: [-16, 12], lunge: -0.05 },
-      { t: 0.42, hand: [0, 0.40, 0.70], aim: [-0.05, -0.30, 0.95], torso: [20, -8], lunge: 0.25, step: 0.40 },
-      { t: 0.54, hand: [0, 0.12, 0.60], aim: [0, -0.60, 0.80], torso: [24, -6], lunge: 0.25, step: 0.40 },
-      { t: 0.70, hand: [0, 0, 0.40], aim: [0, -0.70, 0.70], torso: [16, -4], lunge: 0.18, step: 0.30 },
-      { t: 0.85, hand: [0, 0, 0.12], aim: [-0.10, 0.40, 0.90], torso: [6, 0], lunge: 0.05 },
-      { t: 1.00, hand: [0, 0, 0], aim: [-0.20, 0.85, 0.45], torso: [0, 0] },
-    ],
-    bow_2h: [
-      { t: 0.00, hand: [0, 0.10, 0.20], aim: [0.10, -0.30, 0.95], up: [0, 1, 0], torso: [0, 10], draw: 0.0 },
-      { t: 0.16, hand: [-0.05, 0.45, 0.55], aim: [0, 0.05, 1.0], up: [0.2, 1, 0], torso: [0, 30], draw: 0.35 },
-      { t: 0.30, hand: [-0.10, 0.50, 0.70], aim: [0, 0.02, 1.0], up: [0.2, 1, 0], torso: [0, 40], draw: 0.85 },
-      { t: 0.42, hand: [-0.10, 0.50, 0.70], aim: [0, 0.02, 1.0], up: [0.2, 1, 0], torso: [2, 42], draw: 1.0 },
-      { t: 0.50, hand: [-0.10, 0.52, 0.74], aim: [0, 0.04, 1.0], up: [0.2, 1, 0], torso: [2, 40], draw: 0.15 },
-      { t: 0.70, hand: [-0.08, 0.45, 0.65], aim: [0, 0.02, 1.0], up: [0.2, 1, 0], torso: [1, 30], draw: 0.10 },
-      { t: 0.85, hand: [0, 0.25, 0.40], aim: [0.05, -0.15, 0.98], up: [0.1, 1, 0], torso: [0, 16], draw: 0.05 },
-      { t: 1.00, hand: [0, 0.10, 0.20], aim: [0.10, -0.30, 0.95], up: [0, 1, 0], torso: [0, 10], draw: 0.0 },
-    ],
-  };
-
-  function sampleAttackStyle(style, u) {
-    const keys = ATTACK_STYLE_PROFILES[style];
-    if (!keys) return null;
-    const t = Math.max(0, Math.min(1, u || 0));
-    let i = 0;
-    while (i < keys.length - 2 && t > keys[i + 1].t) i++;
-    const a = keys[i];
-    const b = keys[i + 1];
-    const k = smoothstep(a.t, b.t, t);
-    const mix = (x, y) => (x ?? 0) + ((y ?? 0) - (x ?? 0)) * k;
-    const mixVec = (x, y) => (x || y) ? [0, 1, 2].map((j) => mix((x || y)[j], (y || x)[j])) : null;
-    return {
-      hand: mixVec(a.hand, b.hand),
-      aim: vecNormalize(mixVec(a.aim, b.aim)),
-      up: mixVec(a.up, b.up),
-      torso: [mix(a.torso && a.torso[0], b.torso && b.torso[0]), mix(a.torso && a.torso[1], b.torso && b.torso[1])],
-      lunge: mix(a.lunge, b.lunge),
-      step: mix(a.step, b.step),
-      draw: mix(a.draw, b.draw),
-    };
-  }
-
-  function unitOf(bp, chain) {
-    return chain ? chainLength(bp, chain) : (bp.idleHeight || 1) * 0.3;
-  }
-
-  function chainLength(bp, chain) {
-    const mid = bp.boneById.get(chain.mid);
-    const tip = bp.boneById.get(chain.tip);
-    return (mid ? vecLength(mid.offset || [0, 0, 0]) : 0) + (tip ? vecLength(tip.offset || [0, 0, 0]) : 0);
-  }
-
-  // Nearest rotatable ancestor of a chain root (the torso/spine that twists a strike).
-  function strikeSpineBone(bp, chain) {
-    let bone = chain && bp.boneById.get(chain.root);
-    bone = bone && bone.parent ? bp.boneById.get(bone.parent) : null;
-    while (bone) {
-      if (bone.joint && bone.joint.type && bone.joint.type !== "fixed") return bone.id;
-      bone = bone.parent ? bp.boneById.get(bone.parent) : null;
-    }
-    return null;
-  }
-
-  function evaluateProceduralPose(bp, animType, u, opts = {}) {
-    const idlePose = (bp.poses && bp.poses.idle) || { bones: {} };
-    let basePose = idlePose;
-    if (animType === "idle" && opts.poseName && bp.poses && bp.poses[opts.poseName]) {
-      basePose = bp.poses[opts.poseName];
-    } else if (animType === "dead" || animType === "stagger") {
-      const targetPose = (bp.poses && bp.poses[animType]) || idlePose;
-      const blend = animType === "dead" ? smoothstep(0, 0.55, u) : smoothstep(0, 0.28, u);
-      const blended = blendPoses(bp, idlePose, targetPose, animType === "stagger" && u > 0.28
-        ? 1 - smoothstep(0.28, 1, u)
-        : blend, null);
-      basePose = { root_offset: blended.rootOffset, bones: blended.bones };
-    }
-    const stanceName = opts.stancePose || "balanced";
-    const stanceOverride = (bp.pose_overrides && bp.pose_overrides[stanceName]) || null;
-    const rig = bp.rigProfile || analyzeRig(bp);
-    const t = Math.max(0, Math.min(1, u || 0));
-    const pose = blendPoses(bp, basePose, basePose, 0, stanceOverride);
-    const initialRootY = pose.rootOffset[1];
-    const initialRootZ = pose.rootOffset[2];
-    pose.ikTargets = {};
-    pose.twoHanded = Boolean(opts.twoHanded);
-    const baseRoot = mat4Translate(mat4Identity(), ...pose.rootOffset);
-    const matrices = buildBoneMatrices(bp, pose, baseRoot, opts.timeSec || 0, 0);
-    const position = (id) => {
-      const matrix = matrices.get(id);
-      return matrix ? inversePoint(baseRoot, [matrix[12], matrix[13], matrix[14]]) : [0, 0, 0];
-    };
-
-    const mountRole = opts.mountSocket || "MainHand";
-    const mountChain = rig.ikChains.find((chain) => chain.socket_role === mountRole) || null;
-    const styleSample = opts.attackStyle && mountChain && ATTACK_STYLE_PROFILES[opts.attackStyle]
-      ? sampleAttackStyle(opts.attackStyle, animType === "attack" ? t : 0)
-      : null;
-    const unit = mountChain ? chainLength(bp, mountChain)
-      : (rig.legChains[0] ? chainLength(bp, rig.legChains[0]) : (bp.idleHeight || 1) * 0.3);
-    const mainChain = rig.mainArmChain;
-    const mainLat = mainChain ? Math.sign(position(mainChain.root)[0]) || 1 : 1;
-    const mountLat = mountChain ? Math.sign(position(mountChain.root)[0]) || 1 : 1;
-    // Pitch melee strikes toward the victim's body height (model space) so low or tall targets are met.
-    let strikePitch = 0;
-    if (styleSample && animType === "attack" && opts.strikeTarget && !(styleSample.draw > 0)) {
-      const shoulder = position(mountChain.root);
-      const shoulderY = shoulder[1] + initialRootY;
-      const reach = Math.max(unitOf(bp, mountChain) * 0.9 + (opts.strikeTarget.weaponLength || 0) * 0.95,
-        opts.strikeTarget.distance || 0);
-      const angle = Math.atan2((opts.strikeTarget.height || shoulderY) - shoulderY, reach);
-      const contact = sampleAttackStyle(opts.attackStyle, 0.42);
-      const naturalPitch = Math.min(0, Math.atan2(contact.aim[1], Math.hypot(contact.aim[0], contact.aim[2])));
-      const weight = smoothstep(0.08, 0.38, t) * (1 - smoothstep(0.62, 0.95, t));
-      strikePitch = Math.max(-1.0, Math.min(0.35, Math.min(0, angle - naturalPitch) + Math.max(0, angle))) * weight;
-    }
-    const pitchAboutShoulder = (vec, origin) => {
-      if (!strikePitch) return vec;
-      const c = Math.cos(-strikePitch);
-      const sn = Math.sin(-strikePitch);
-      const y = vec[1] - origin[1];
-      const z = vec[2] - origin[2];
-      return [vec[0], origin[1] + y * c - z * sn, origin[2] + y * sn + z * c];
-    };
-
-    for (const chain of rig.ikChains) {
-      const target = position(chain.tip);
-      if (chain.role === "leg" && (animType === "idle" || animType === "walk")
-          && (chain.tipBone.joint || { type: "fixed" }).type === "fixed") {
-        target[1] = -initialRootY;
-      }
-      const phase = ((t + (chain.phase || 0)) % 1) * Math.PI * 2;
-      if (chain.role === "leg" && animType === "walk") {
-        const swing = Math.sin(phase);
-        const root = position(chain.root);
-        const mid = position(chain.mid);
-        const length = vecLength(mid.map((value, i) => value - root[i]))
-          + vecLength(target.map((value, i) => value - mid[i]));
-        target[1] += Math.max(0, swing) ** 2 * length * 0.075 * (chain.lift_scale ?? 1);
-        target[2] += swing * (swing > 0 ? 0.45 : 1.2) * length * 0.30 * (chain.stride_scale ?? 1);
-      } else if (chain.role === "arm") {
-        target[0] += chain.side === "left" ? 0.025 : chain.side === "right" ? -0.025 : 0;
-        target[1] += 0.10;
-        target[2] += 0.16;
-        const otherChain = chain.socket_role === "MainHand" ? rig.offArmChain : rig.mainArmChain;
-        if (opts.twoHanded && chain === mountChain && otherChain) {
-          const mountShoulder = position(chain.root);
-          const otherShoulder = position(otherChain.root);
-          target[0] += (otherShoulder[0] - mountShoulder[0]) * 0.45;
-        }
-        if (animType === "walk" && chain !== mountChain && !(opts.twoHanded && chain === otherChain)) {
-          target[2] += Math.sin(phase) * 0.06 * (chain.stride_scale || 1);
-        }
-        if (chain === mountChain && styleSample) {
-          target[0] += styleSample.hand[0] * unit * mountLat;
-          target[1] += styleSample.hand[1] * unit;
-          target[2] += styleSample.hand[2] * unit;
-          const pitched = pitchAboutShoulder(target, position(chain.root));
-          target[1] = pitched[1];
-          target[2] = pitched[2];
-        } else if (chain.socket_role === "MainHand" && animType === "attack") {
-          if (t < 0.30) {
-            const progress = smoothstep(0, 0.30, t);
-            target[1] += 0.38 * progress;
-            target[2] -= 0.28 * progress;
-          } else if (t < 0.52) {
-            const progress = smoothstep(0.30, 0.52, t);
-            target[1] += 0.38 * (1 - progress) - 0.12 * progress;
-            target[2] += -0.28 * (1 - progress) + 0.48 * progress;
-          } else if (t < 0.80) {
-            const progress = smoothstep(0.52, 0.80, t);
-            target[0] += (chain.side === "right" ? 1 : -1) * 0.24 * progress;
-            target[1] -= 0.12 * (1 - progress) + 0.08 * progress;
-            target[2] += 0.48 * (1 - progress) + 0.18 * progress;
-          } else {
-            const progress = smoothstep(0.80, 1, t);
-            target[0] += (chain.side === "right" ? 1 : -1) * 0.24 * (1 - progress);
-            target[1] -= 0.08 * (1 - progress);
-            target[2] += 0.18 * (1 - progress);
-          }
-        }
-      }
-      pose.ikTargets[chain.id] = target;
-    }
-
-    if (styleSample) {
-      pose.weaponAim = pitchAboutShoulder([styleSample.aim[0] * mountLat, styleSample.aim[1], styleSample.aim[2]], [0, 0, 0]);
-      pose.weaponUp = styleSample.up ? [styleSample.up[0] * mountLat, styleSample.up[1], styleSample.up[2]] : null;
-      pose.drawAmount = Math.max(0, Math.min(1, styleSample.draw));
-    }
-
-    const bodyBone = rig.spineChain[1] || rig.rootBone;
-    if (animType === "walk") {
-      pose.rootOffset[1] += Math.abs(Math.sin(t * Math.PI * 2)) * (rig.legCount >= 4 ? 0.025 : 0.04);
-      let drop = 0;
-      for (const chain of rig.legChains) {
-        const swing = Math.sin(((t + (chain.phase || 0)) % 1) * Math.PI * 2);
-        if (swing > 0) continue;
-        const hip = position(chain.root);
-        const knee = position(chain.mid);
-        const foot = position(chain.tip);
-        const target = pose.ikTargets[chain.id];
-        const length = vecLength(knee.map((value, i) => value - hip[i]))
-          + vecLength(foot.map((value, i) => value - knee[i]));
-        const horizontal = Math.hypot(target[0] - hip[0], target[2] - hip[2]);
-        const vertical = Math.sqrt(Math.max(0, length * length * 0.99 - horizontal * horizontal));
-        drop = Math.max(drop, hip[1] + pose.rootOffset[1] - target[1] - initialRootY - vertical);
-      }
-      pose.rootOffset[1] -= drop;
-      if (bodyBone && pose.bones[bodyBone]) pose.bones[bodyBone][0] += Math.sin(t * Math.PI * 2) * 3.0;
-    } else if (animType === "attack" && styleSample) {
-      const spine = strikeSpineBone(bp, mountChain) || bodyBone;
-      if (spine && pose.bones[spine]) {
-        pose.bones[spine][0] += styleSample.torso[0] - (strikePitch / DEG2RAD) * 0.35;
-        pose.bones[spine][1] += styleSample.torso[1] * mainLat;
-      }
-      pose.rootOffset[2] += styleSample.lunge * unit;
-      pose.rootOffset[1] -= Math.abs(styleSample.lunge) * unit * 0.18;
-      const leadSide = rig.offArmChain ? rig.offArmChain.side : null;
-      const leadLeg = rig.legChains.find((chain) => leadSide && chain.side === leadSide) || null;
-      for (const chain of rig.legChains) {
-        const target = pose.ikTargets[chain.id];
-        target[1] -= pose.rootOffset[1] - initialRootY;
-        target[2] -= pose.rootOffset[2] - initialRootZ;
-        if (chain === leadLeg) {
-          target[2] += styleSample.step * unit;
-          target[1] += Math.sin(Math.PI * Math.max(0, Math.min(1, t / 0.42))) * styleSample.step * unit * 0.25
-            * (t < 0.42 ? 1 : 0);
-        }
-      }
-    } else if (animType === "attack" && bodyBone && pose.bones[bodyBone]) {
-      const wind = 1 - smoothstep(0, 0.42, t);
-      const strike = smoothstep(0.22, 0.42, t) * (1 - smoothstep(0.58, 0.82, t));
-      pose.bones[bodyBone][0] += -10 * wind + 8 * strike;
-      pose.rootOffset[2] += 0.10 * strike;
-    } else if ((!animType || animType === "idle") && bodyBone && pose.bones[bodyBone]) {
-      pose.bones[bodyBone][0] += Math.sin(t * Math.PI * 2) * 1.2;
-    }
-    if (styleSample && animType !== "attack") {
-      const spine = strikeSpineBone(bp, mountChain);
-      if (spine && pose.bones[spine]) pose.bones[spine][1] += styleSample.torso[1] * mainLat;
-    }
-    if (animType === "walk") {
-      for (const chain of rig.legChains) {
-        pose.ikTargets[chain.id][1] -= pose.rootOffset[1] - initialRootY;
-      }
-    }
-    return pose;
-  }
-
-  function evaluateBoneMatrices(bp, poseEval, rootMat, timeSec = 0, phaseOffset = 0, out = null) {
+  function evaluateBoneMatrices(bp, poseEval, rootMat, timeSec = 0, phaseOffset = 0) {
     const rootOffset = (poseEval && poseEval.rootOffset) || [0, 0, 0];
-    const workingPose = poseEval ? { ...poseEval, bones: { ...poseEval.bones } } : null;
     let baseRoot = rootMat;
     if (rootOffset[0] || rootOffset[1] || rootOffset[2]) {
       baseRoot = mat4Translate(baseRoot, rootOffset[0], rootOffset[1], rootOffset[2]);
     }
-    let matrices = buildBoneMatrices(bp, workingPose, baseRoot, timeSec, phaseOffset);
-    for (const chain of (bp.ik_chains || [])) {
-      const target = workingPose && workingPose.ikTargets && workingPose.ikTargets[chain.id];
-      if (!target) continue;
-      solveTwoBoneChain(bp, chain, target, workingPose, matrices, baseRoot, timeSec, phaseOffset);
-      matrices = buildBoneMatrices(bp, workingPose, baseRoot, timeSec, phaseOffset);
-      if (chain.align_tip_to_ground ?? chain.role === "leg") {
-        alignTipToGround(bp, chain, workingPose, matrices);
-        matrices = buildBoneMatrices(bp, workingPose, baseRoot, timeSec, phaseOffset);
-      }
-    }
-    if (out) {
-      out.pose = workingPose;
-      out.baseRoot = baseRoot;
-    }
-    return matrices;
-  }
-
-  // --- Held-Weapon Solve: wrist aim, grip pivot, secondary grip / bow draw ---
-  function weaponAxes(weapon) {
-    const grip = weapon.grip_anchor || [0, 0, 0];
-    const tip = weapon.tip_anchor || [grip[0], grip[1] + 1, grip[2]];
-    return { grip, tip, axis: vecNormalize(tip.map((value, i) => value - grip[i])) };
-  }
-
-  function secondaryGripAnchor(weapon, draw) {
-    const anchor = weapon.offhand_grip_anchor;
-    const string = weapon.bowstring;
-    if (!anchor || !string || !draw) return anchor;
-    const { axis } = weaponAxes(weapon);
-    return anchor.map((value, i) => value - axis[i] * string.max_draw * draw);
-  }
-
-  function matrixDirection(matrix, v) {
-    return vecNormalize([
-      matrix[0] * v[0] + matrix[4] * v[1] + matrix[8] * v[2],
-      matrix[1] * v[0] + matrix[5] * v[1] + matrix[9] * v[2],
-      matrix[2] * v[0] + matrix[6] * v[1] + matrix[10] * v[2],
-    ]);
-  }
-
-  function vecCross(a, b) {
-    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  }
-
-  function rotateVec(v, axis, angle) {
-    const c = Math.cos(angle), s = Math.sin(angle);
-    const cross = vecCross(axis, v);
-    const dot = vecDot(axis, v);
-    return [0, 1, 2].map((i) => v[i] * c + cross[i] * s + axis[i] * dot * (1 - c));
-  }
-
-  // Rotates a matrix's basis and origin about a world pivot.
-  function rotateMatrixAbout(matrix, axis, angle, pivot) {
-    if (!(Math.abs(angle) > 1e-7)) return matrix;
-    const out = Array.from(matrix);
-    for (const base of [0, 4, 8]) {
-      const r = rotateVec([matrix[base], matrix[base + 1], matrix[base + 2]], axis, angle);
-      out[base] = r[0]; out[base + 1] = r[1]; out[base + 2] = r[2];
-    }
-    const p = rotateVec([0, 1, 2].map((i) => matrix[12 + i] - pivot[i]), axis, angle);
-    out[12] = pivot[0] + p[0]; out[13] = pivot[1] + p[1]; out[14] = pivot[2] + p[2];
-    return out;
-  }
-
-  function aimMountedWeapon(bp, working, baseRoot, bone, weapon, baker, aim, up, timeSec, phaseOffset) {
-    let matrices = buildBoneMatrices(bp, working, baseRoot, timeSec, phaseOffset);
-    const view = { icon_model_id: weapon.id };
-    const { grip, tip } = weaponAxes(weapon);
-    const parent = bone.parent ? matrices.get(bone.parent) : baseRoot;
-    const socketOf = (rotation) => applyLocalTransform(
-      applyLocalTransform(parent, bone.offset, rotation), bone.socket_offset, bone.socket_rot_deg);
-    const directionOf = (socket) => {
-      const mount = baker.getMountMatrix(socket, view, "hand");
-      const a = transformVec3(mount, ...grip);
-      const b = transformVec3(mount, ...tip);
-      return vecNormalize(b.map((value, i) => value - a[i]));
-    };
-    let rotation = clampJointRotation(bone, working.bones[bone.id] || bone.rot_deg || [0, 0, 0]);
-    let socket = socketOf(rotation);
-    if (aim) {
-      const desired = matrixDirection(baseRoot, aim);
-      let best = vecDot(directionOf(socket), desired);
-      for (const step of [32, 16, 8, 4, 2, 1]) {
-        for (let index = 0; index < 3; index++) {
-          for (const sign of [-1, 1]) {
-            const candidate = rotation.slice();
-            candidate[index] += sign * step;
-            const limited = clampJointRotation(bone, candidate);
-            const score = vecDot(directionOf(socketOf(limited)), desired);
-            if (score > best + 1e-9) {
-              best = score;
-              rotation = limited;
-            }
-          }
-        }
-      }
-      working.bones[bone.id] = rotation;
-      matrices = buildBoneMatrices(bp, working, baseRoot, timeSec, phaseOffset);
-      socket = socketOf(rotation);
-      const pivot = transformVec3(baker.getMountMatrix(socket, view, "hand"), ...grip);
-      const current = directionOf(socket);
-      const cross = vecCross(current, desired);
-      const crossLength = vecLength(cross);
-      const angle = Math.atan2(crossLength, vecDot(current, desired));
-      const axis = crossLength > 1e-8 ? cross.map((value) => value / crossLength)
-        : vecNormalize(vecCross(current, Math.abs(current[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
-      socket = rotateMatrixAbout(socket, axis, angle, pivot);
-      if (up) {
-        const mount = baker.getMountMatrix(socket, view, "hand");
-        const project = (v) => vecNormalize(v.map((value, i) => value - desired[i] * vecDot(v, desired)));
-        const currentUp = project(matrixDirection(mount, [0, 1, 0]));
-        const targetUp = project(matrixDirection(baseRoot, up));
-        const rollAngle = Math.atan2(vecDot(vecCross(currentUp, targetUp), desired), vecDot(currentUp, targetUp));
-        socket = rotateMatrixAbout(socket, desired, rollAngle, pivot);
-      }
-    }
-    return { matrices, socket, mount: baker.getMountMatrix(socket, view, "hand") };
-  }
-
-  function solveWeaponRig(bp, poseEval, root, weapon, baker, timeSec = 0, phaseOffset = 0) {
-    const out = {};
-    let matrices = evaluateBoneMatrices(bp, poseEval, root, timeSec, phaseOffset, out);
-    if (!weapon || !baker || !poseEval) return { matrices, weapon: null };
-    const rig = bp.rigProfile || analyzeRig(bp);
-    const mountRole = weapon.mount_socket || "MainHand";
-    const secondaryRole = mountRole === "MainHand" ? "OffHand" : "MainHand";
-    const mountBone = bp.sortedBones.find((bone) => bone.socket === mountRole);
-    if (!mountBone) return { matrices, weapon: null };
-    const mountChain = rig.ikChains.find((chain) => chain.socket_role === mountRole);
-    const secondaryChain = rig.ikChains.find((chain) => chain.socket_role === secondaryRole);
-    const useSecondary = Boolean(poseEval.twoHanded && weapon.offhand_grip_anchor && secondaryChain);
-    const draw = poseEval.drawAmount || 0;
-    const secondaryLocal = useSecondary ? secondaryGripAnchor(weapon, draw) : null;
-    const pose = { ...poseEval, ikTargets: { ...(poseEval.ikTargets || {}) } };
-    let state = null;
-    let secondaryWorld = null;
-    for (let attempt = 0; attempt < 10; attempt++) {
-      state = aimMountedWeapon(bp, out.pose, out.baseRoot, mountBone, weapon, baker,
-        poseEval.weaponAim, poseEval.weaponUp, timeSec, phaseOffset);
-      matrices = state.matrices;
-      if (!useSecondary || !mountChain) break;
-      secondaryWorld = transformVec3(state.mount, ...secondaryLocal);
-      const shoulder = matrices.get(secondaryChain.root);
-      const elbow = matrices.get(secondaryChain.mid);
-      const hand = matrices.get(secondaryChain.tip);
-      const towardShoulder = [0, 1, 2].map((i) => shoulder[12 + i] - secondaryWorld[i]);
-      const reach = vecLength(towardShoulder);
-      const length = Math.hypot(...[0, 1, 2].map((i) => shoulder[12 + i] - elbow[12 + i]))
-        + Math.hypot(...[0, 1, 2].map((i) => elbow[12 + i] - hand[12 + i]));
-      if (reach <= length * 0.88 || attempt === 9) break;
-      const scale = vecLength([out.baseRoot[0], out.baseRoot[1], out.baseRoot[2]]) || 1;
-      const adjustment = inverseDirection(out.baseRoot, towardShoulder)
-        .map((value) => value / reach * (reach - length * 0.88) * 1.2 / scale);
-      pose.ikTargets[mountChain.id] = pose.ikTargets[mountChain.id].map((value, i) => value + adjustment[i]);
-      matrices = evaluateBoneMatrices(bp, pose, root, timeSec, phaseOffset, out);
-    }
-    if (useSecondary) {
-      if (!secondaryWorld) secondaryWorld = transformVec3(state.mount, ...secondaryLocal);
-      const target = inversePoint(out.baseRoot, secondaryWorld);
-      solveTwoBoneChain(bp, secondaryChain, target, out.pose, matrices, out.baseRoot, timeSec, phaseOffset);
-      matrices = buildBoneMatrices(bp, out.pose, out.baseRoot, timeSec, phaseOffset);
-    }
-    const { grip, tip } = weaponAxes(weapon);
-    return {
-      matrices,
-      weapon: {
-        socket: state.socket,
-        mount: state.mount,
-        mountRole,
-        secondaryRole: useSecondary ? secondaryRole : null,
-        draw,
-        gripWorld: transformVec3(state.mount, ...grip),
-        tipWorld: transformVec3(state.mount, ...tip),
-        secondaryWorld,
-      },
-    };
+    return buildBoneMatrices(bp, poseEval, baseRoot, timeSec, phaseOffset);
   }
 
   class ModelRegistry {
     constructor() {
       this.blueprints = new Map();
-      this.armourShapes = new Map();
-      this.armourByZoneClass = new Map();
-      this.armourByZoneClassSil = new Map();
     }
 
     setBlueprints(modelsMap) {
@@ -1420,46 +601,8 @@
       }
     }
 
-    setArmourShapes(shapesMap) {
-      this.armourShapes.clear();
-      this.armourByZoneClass.clear();
-      this.armourByZoneClassSil.clear();
-      if (!shapesMap) return;
-      for (const [id, shape] of Object.entries(shapesMap)) {
-        this.armourShapes.set(id, shape);
-        const slotKey = shape.zone || shape.accessory;
-        const zcKey = `${slotKey}:${shape.armour_class}`;
-        if (!this.armourByZoneClass.has(zcKey)) {
-          this.armourByZoneClass.set(zcKey, shape);
-        }
-        for (const sil of (shape.silhouettes || [])) {
-          this.armourByZoneClassSil.set(`${zcKey}:${sil}`, shape);
-        }
-      }
-    }
-
-    resolveArmourShape(zone, armourClass, silhouette) {
-      if (silhouette) {
-        const exact = this.armourByZoneClassSil.get(`${zone}:${armourClass}:${silhouette}`);
-        if (exact) return exact;
-      }
-      const direct = this.armourByZoneClass.get(`${zone}:${armourClass}`);
-      if (direct) return direct;
-      // Leather pieces without a dedicated shape borrow the padded silhouette of the same zone
-      if (armourClass === "leather") return this.armourByZoneClass.get(`${zone}:padded`) || null;
-      return null;
-    }
-
-    resolveCloakShape(silhouette) {
-      return this.resolveArmourShape("Cloak", "padded", silhouette);
-    }
-
     get(id) {
       return this.blueprints.get(id) || this.blueprints.values().next().value || null;
-    }
-
-    listIds() {
-      return Array.from(this.blueprints.keys());
     }
   }
 
@@ -1472,406 +615,6 @@
     const fy = facing[1] || 0;
     if (fx === 0 && fy === 0) return 0;
     return Math.atan2(fx, fy);
-  }
-
-  function resolveArmourMaterial(piece, role) {
-    const base = piece.color_rgb || [160, 165, 175];
-    const trim = piece.trim_rgb || [210, 178, 98];
-    const met = piece.metalness || 0.0;
-    if (role === "trim") {
-      return { rgb: trim, metalness: Math.max(0.35, met) };
-    }
-    if (role === "accent") {
-      return {
-        rgb: [Math.round(base[0] * 0.52), Math.round(base[1] * 0.52), Math.round(base[2] * 0.52)],
-        metalness: met * 0.4,
-      };
-    }
-    if (role === "highlight") {
-      return {
-        rgb: [
-          Math.min(255, Math.round(base[0] * 1.18 + 14)),
-          Math.min(255, Math.round(base[1] * 1.18 + 14)),
-          Math.min(255, Math.round(base[2] * 1.18 + 14)),
-        ],
-        metalness: Math.min(1.0, met + 0.08),
-      };
-    }
-    return { rgb: base, metalness: met };
-  }
-
-  function renderShapeBlueprint(mb, baseMat, bounds, piece, shape, isRightBone, scaleRef, attach = "primary", segment = null) {
-    if (!shape || !shape.parts) return;
-    const [bw, bh, bd] = bounds;
-    const inf = (CLASS_INFLATION[piece.armour_class] || 0.045) * (shape.inflate_scale ?? 1.0) * scaleRef;
-
-    const emitPart = (part, flipX) => {
-      const sx = part.inflate_radial === false ? bw : bw + inf;
-      const sy = bh;
-      const sz = part.inflate_radial === false ? bd : bd + inf;
-      const off = part.offset || [0, 0, 0];
-      const rot = part.rot_deg || [0, 0, 0];
-      const finalOff = [
-        (flipX ? -off[0] : off[0]) * sx,
-        off[1] * sy,
-        off[2] * sz,
-      ];
-      const finalRot = flipX ? [rot[0], -rot[1], -rot[2]] : rot;
-      const pMat = applyLocalTransform(baseMat, finalOff, finalRot);
-      const { rgb, metalness } = resolveArmourMaterial(piece, part.material_role);
-
-      if (part.kind === "frustum") {
-        mb.addFrustum(
-          pMat,
-          part.bottom[0] * sx, part.bottom[1] * sz,
-          part.top[0] * sx, part.top[1] * sz,
-          part.height * sy, part.sides || 4, rgb, metalness
-        );
-      } else if (part.kind === "ellipsoid") {
-        mb.addEllipsoid(
-          pMat,
-          part.radii[0] * sx, part.radii[1] * sy, part.radii[2] * sz,
-          part.segments || 6, rgb, metalness
-        );
-      } else if (part.kind === "cone") {
-        mb.addCone(
-          pMat,
-          part.base[0] * sx, part.base[1] * sz,
-          part.height * sy, part.sides || 4, rgb, metalness
-        );
-      } else if (part.kind === "chain") {
-        const yaw = flipX ? -(part.yaw_deg_per_seg || 0) : (part.yaw_deg_per_seg || 0);
-        mb.addChain(
-          pMat,
-          part.segments, part.seg_length * sy,
-          part.start_radius * sx, part.end_radius * sx,
-          part.pitch_deg_per_seg || 0, yaw, part.sides || 4, rgb, metalness
-        );
-      }
-    };
-
-    for (const part of shape.parts) {
-      if ((part.attach || "primary") !== attach) continue;
-      if (part.armour_segment && segment && part.armour_segment !== segment) continue;
-      const boneFlip = !!(part.mirror_on_right_bone && isRightBone);
-      emitPart(part, boneFlip);
-      if (part.mirror_x) {
-        emitPart(part, !boneFlip);
-      }
-    }
-  }
-
-  function appendArmourOnBone(mb, boneMat, bone, pieces, scaleRef) {
-    const bounds = bone.armour_bounds || [0.3, 0.3, 0.3];
-    const [ox, oy, oz] = bone.armour_offset || [0, 0, 0];
-    const zoneMat = mat4Translate(boneMat, ox, oy, oz);
-    const zone = bone.armour_zone;
-    const attach = bone.armour_attach || "primary";
-    const isRightBone = bone.id.endsWith("_r");
-
-    for (const p of pieces) {
-      const shape = ModelEngine.resolveArmourShape(zone, p.armour_class, p.silhouette);
-      if (!shape) continue;
-      renderShapeBlueprint(mb, zoneMat, bounds, p, shape, isRightBone, scaleRef, attach, bone.armour_segment);
-    }
-  }
-
-  // Fallback strike anchor for weaponless rigs: the forward-most bone (snout/fist) in model space.
-  function forwardStrikeAnchor(bp, matrices, rootMat) {
-    let best = null;
-    let bestZ = -Infinity;
-    for (const bone of bp.sortedBones) {
-      const matrix = matrices.get(bone.id);
-      if (!matrix) continue;
-      const local = inversePoint(rootMat, [matrix[12], matrix[13], matrix[14]]);
-      if (local[2] > bestZ) {
-        bestZ = local[2];
-        best = [matrix[12], matrix[13], matrix[14]];
-      }
-    }
-    return best;
-  }
-
-  // Tip-anchored swing trail + impact burst. Returns the world-space impact anchor (or null).
-  function appendCombatVfx(mb, animType, u, strike) {
-    if (animType !== "attack" || !strike || !strike.anchor) return null;
-    const prevClass = mb.surfaceClass;
-    const prevVis = mb.visState;
-    mb.visState = 1.0;
-    mb.surfaceClass = SURF_EMISSIVE;
-    const anchor = strike.anchor;
-    const size = Math.max(0.04, strike.size || 0.1);
-
-    if (u >= 0.30 && u <= 0.58 && Array.isArray(strike.trail) && strike.trail.length > 0) {
-      const points = [...strike.trail, anchor];
-      for (let i = 0; i < points.length - 1; i++) {
-        const a = points[i];
-        const b = points[i + 1];
-        const d = b.map((value, j) => value - a[j]);
-        const length = vecLength(d);
-        if (length < 1e-4) continue;
-        const y = d.map((value) => value / length);
-        const xRef = Math.abs(y[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-        const x = vecNormalize(vecCross(xRef, y));
-        const z = vecCross(x, y);
-        const m = [x[0], x[1], x[2], 0, y[0], y[1], y[2], 0, z[0], z[1], z[2], 0, a[0], a[1], a[2], 1];
-        const w = size * (0.35 + 0.65 * (i + 1) / points.length);
-        const col = i >= points.length - 2 ? [255, 246, 205] : [238, 165, 82];
-        mb.addFrustum(m, w * 0.5, w * 0.5, w, w, length, 4, col, 0.0);
-      }
-    }
-
-    if (strike.release && u >= 0.42 && u <= 0.62) {
-      const p = (u - 0.42) / 0.20;
-      const dir = strike.release.dir;
-      const start = strike.release.from.map((value, i) => value + dir[i] * p * 1.6);
-      const xRef = Math.abs(dir[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-      const x = vecNormalize(vecCross(xRef, dir));
-      const z = vecCross(x, dir);
-      const m = [x[0], x[1], x[2], 0, dir[0], dir[1], dir[2], 0, z[0], z[1], z[2], 0, start[0], start[1], start[2], 1];
-      mb.addFrustum(m, size * 0.25, size * 0.25, size * 0.6, size * 0.6, size * 9, 4, [255, 240, 190], 0.0);
-    }
-
-    if (u >= 0.40 && u <= 0.64) {
-      const p = (u - 0.40) / 0.24;
-      const spread = size * (0.6 + p * 2.6);
-      const sz = Math.max(0.025, size * 0.95 * (1.0 - p * 0.65));
-      const dirs = [
-        [1, 0.5, 0.4], [-1, 0.4, 0.3], [0.5, 1.0, -0.2], [-0.6, -0.4, 0.6],
-        [0.8, -0.3, -0.4], [-0.4, 0.8, 0.5], [0.1, 0.2, 1.0],
-      ];
-      mb.addEllipsoid(mat4Translate(mat4Identity(), ...anchor), sz * 1.3, sz * 1.3, sz * 1.3, 6, [255, 250, 220], 0.0);
-      for (let i = 0; i < dirs.length; i++) {
-        const d = dirs[i];
-        const col = i % 2 === 0 ? [255, 236, 150] : [228, 68, 52];
-        const pm = mat4Translate(mat4Identity(), anchor[0] + d[0] * spread, anchor[1] + d[1] * spread, anchor[2] + d[2] * spread);
-        mb.addEllipsoid(pm, sz, sz, sz, 4, col, 0.0);
-      }
-    }
-
-    mb.surfaceClass = prevClass;
-    mb.visState = prevVis;
-    return anchor;
-  }
-
-  function heldWeaponLength(blueprint) {
-    if (!blueprint || !blueprint.tip_anchor) return 0;
-    const grip = blueprint.grip_anchor || [0, 0, 0];
-    const span = vecLength(blueprint.tip_anchor.map((value, i) => value - grip[i]));
-    return span * (blueprint.hand_scale || 1) * (blueprint.scale || 1);
-  }
-
-  function resolveActorWeapon(actor, baker) {
-    const view = actor.visual_main_hand || null;
-    const blueprint = view && baker ? baker.getItemBlueprint(view) : null;
-    return {
-      view,
-      blueprint,
-      twoHanded: Boolean(blueprint && blueprint.offhand_grip_anchor && !actor.visual_off_hand),
-      attackStyle: (view && view.attack_style) || actor.attack_style || null,
-    };
-  }
-
-  // Shared actor rig solve used by rendering, VFX and tests.
-  function solveActorPose(bp, actor, animType, animProgress, root, baker, opts = {}) {
-    const held = resolveActorWeapon(actor, baker);
-    const stanceName = actor.stance_pose || "balanced";
-    const poseOpts = {
-      stancePose: stanceName,
-      twoHanded: held.twoHanded,
-      attackStyle: held.attackStyle,
-      mountSocket: held.blueprint && held.blueprint.mount_socket,
-      strikeTarget: opts.strikeTarget ? { ...opts.strikeTarget, weaponLength: heldWeaponLength(held.blueprint) } : null,
-    };
-    let poseEval;
-    if (animType && animType !== "static") {
-      poseEval = evaluateProceduralPose(bp, animType, animProgress || 0, poseOpts);
-    } else {
-      const animRaw = actor.anim_state || "idle";
-      const animMap = { staggered: "stagger", walk: "walk" };
-      const poseName = opts.poseOverride || animMap[animRaw] || animRaw;
-      const proceduralType = ["idle", "walk", "attack", "windup", "stagger", "dead"].includes(poseName)
-        ? poseName
-        : (poseName === "walk_a" || poseName === "walk_b" ? "walk" : "idle");
-      poseEval = evaluateProceduralPose(bp, proceduralType, animProgress || ((opts.frameIdx || 0) % 2) * 0.5,
-        { ...poseOpts, poseName });
-    }
-    const solved = solveWeaponRig(bp, poseEval, root, held.blueprint, baker, opts.timeSec || 0, opts.phaseOffset || 0);
-    return { ...solved, poseEval, held };
-  }
-
-  function appendBlueprintMesh(mb, actor, frameIdx, rootMat, visState, opts = {}) {
-    const isCorpse = !!opts.isCorpse;
-    const defaultSurf = isCorpse ? SURF_PROP : SURF_ACTOR;
-    mb.visState = visState;
-    mb.surfaceClass = defaultSurf;
-
-    const bp = ModelEngine.get(actor.model_id);
-    if (!bp) return;
-
-    const modelScale = (bp.scale || 1.0) * (actor.model_scale || 1.0);
-    const bodyYaw = opts.yawOverride !== undefined ? opts.yawOverride : facingToYaw(actor.facing);
-    let root = mat4RotateY(rootMat, bodyYaw);
-    root = mat4Scale(root, modelScale, modelScale, modelScale);
-
-    const animType = isCorpse ? "idle" : (opts.animType || null);
-    const timeSec = opts.timeSec || 0;
-    const baker = window.ItemIconBaker || null;
-    const solveAt = (progress) => solveActorPose(bp, actor, animType, progress, root, baker, {
-      poseOverride: isCorpse ? "idle" : opts.poseOverride,
-      frameIdx,
-      timeSec: isCorpse ? 0 : timeSec,
-      phaseOffset: opts.phaseOffset || 0,
-      strikeTarget: opts.strikeTarget
-        ? { height: opts.strikeTarget.height / modelScale, distance: opts.strikeTarget.distance / modelScale }
-        : null,
-    });
-    const ragEngine = (typeof window !== "undefined" && window.RagdollPhysics && window.RagdollPhysics.isAvailable())
-      ? window.RagdollPhysics
-      : null;
-    let ragInst = (isCorpse && ragEngine) ? ragEngine.get(actor.id) : null;
-    let boneMats;
-    let heldWeapon = null;
-    let solved = null;
-    if (ragInst) {
-      boneMats = ragInst.worldMatsById;
-    } else {
-      solved = solveAt(isCorpse ? 0 : (opts.animProgress || 0));
-      boneMats = solved.matrices;
-      heldWeapon = isCorpse ? null : solved.weapon;
-      if (isCorpse && ragEngine) {
-        ragInst = ragEngine.ensureForBlueprint(actor, bp, boneMats, opts.sceneState, {
-          fastForward: !!opts.fastForwardCorpse,
-        });
-        if (ragInst) boneMats = ragInst.worldMatsById;
-      }
-    }
-
-    const palOverrides = actor.palette_overrides || {};
-    const muteRgb = (rgb) => isCorpse
-      ? [Math.round(rgb[0] * 0.86), Math.round(rgb[1] * 0.86), Math.round(rgb[2] * 0.86)]
-      : rgb;
-    for (const part of bp.expandedParts) {
-      const bMat = boneMats.get(part.bone);
-      if (!bMat) continue;
-      const matDef = (bp.materials && bp.materials[part.material]) || { rgb: [180, 180, 180], metalness: 0.0 };
-      const resolved = resolveMaterialColorAndClass(matDef, palOverrides[part.material], defaultSurf, timeSec, opts.phaseOffset || 0);
-      mb.surfaceClass = isCorpse ? SURF_PROP : resolved.surfClass;
-      const pMat = applyLocalTransform(bMat, part.offset, part.rot_deg);
-      emitPartPrimitive(mb, pMat, part, muteRgb(resolved.rgb), resolved.metal);
-    }
-    mb.surfaceClass = defaultSurf;
-
-    const armourByZone = {};
-    for (const piece of (actor.visual_armour || [])) {
-      if (!armourByZone[piece.zone]) armourByZone[piece.zone] = [];
-      armourByZone[piece.zone].push(piece);
-    }
-
-    if (!isCorpse && heldWeapon && actor.visual_main_hand && baker) {
-      baker.appendItemBlueprintMesh(mb, heldWeapon.socket, actor.visual_main_hand, "hand", {
-        visState,
-        timeSec,
-        lights: opts.lights,
-        draw: heldWeapon.draw,
-      });
-    }
-    let mainSocketMat = null;
-    for (const b of bp.sortedBones) {
-      const bMat = boneMats.get(b.id);
-      if (!bMat) continue;
-      if (b.armour_zone && armourByZone[b.armour_zone]) {
-        appendArmourOnBone(mb, bMat, b, armourByZone[b.armour_zone], 1.0);
-      }
-      if (b.socket === "Cloak" && actor.visual_cloak) {
-        const c = actor.visual_cloak;
-        const cloakSwing = (animType === "walk") ? (-0.14 - Math.abs(Math.sin((opts.animProgress || 0) * Math.PI * 2)) * 0.08) : -0.10;
-        const cloakMat = mat4RotateX(applyLocalTransform(bMat, b.socket_offset, b.socket_rot_deg), cloakSwing);
-        const cloakShape = ModelEngine.resolveCloakShape(c.silhouette);
-        if (cloakShape) {
-          renderShapeBlueprint(mb, cloakMat, [1.0, 1.0, 1.0], c, cloakShape, false, 1.0);
-        }
-      }
-      if (b.socket === "MainHand") {
-        mainSocketMat = applyLocalTransform(bMat, b.socket_offset, b.socket_rot_deg);
-      }
-      if (!isCorpse && b.socket === "MainHand" && actor.visual_main_hand && !heldWeapon) {
-        const sockMat = applyLocalTransform(bMat, b.socket_offset, b.socket_rot_deg);
-        if (window.ItemIconBaker) {
-          window.ItemIconBaker.appendItemBlueprintMesh(mb, sockMat, actor.visual_main_hand, "hand", {
-            visState,
-            timeSec,
-            lights: opts.lights,
-          });
-        }
-      }
-      if (!isCorpse && b.socket === "OffHand" && actor.visual_off_hand && !(heldWeapon && heldWeapon.mountRole === "OffHand")) {
-        const sockMat = applyLocalTransform(bMat, b.socket_offset, b.socket_rot_deg);
-        if (window.ItemIconBaker) {
-          window.ItemIconBaker.appendItemBlueprintMesh(mb, sockMat, actor.visual_off_hand, "hand", {
-            visState,
-            timeSec,
-            lights: opts.lights,
-          });
-        }
-      }
-    }
-    if (opts.debugJoints) {
-      const previousSurface = mb.surfaceClass;
-      mb.surfaceClass = SURF_EMISSIVE;
-      for (const bone of bp.sortedBones) {
-        const matrix = boneMats.get(bone.id);
-        if (!matrix) continue;
-        const jointType = (bone.joint && bone.joint.type) || "fixed";
-        if (jointType === "fixed" && !bone.socket) continue;
-        const color = bone.socket === "MainHand" ? [80, 255, 120]
-          : bone.socket === "OffHand" ? [80, 180, 255]
-            : jointType === "hinge" ? [255, 150, 48] : [255, 220, 64];
-        const markerMatrix = bone.socket
-          ? applyLocalTransform(matrix, bone.socket_offset, bone.socket_rot_deg) : matrix;
-        const marker = mat4Translate(mat4Identity(), markerMatrix[12], markerMatrix[13], markerMatrix[14]);
-        mb.addEllipsoid(marker, 0.025, 0.025, 0.025, 4, color, 0.0);
-        if (jointType === "hinge") {
-          mb.addFrustum(mat4Translate(marker, 0, 0.025, 0), 0.012, 0.012, 0.008, 0.008, 0.055, 4, color, 0.0);
-        }
-      }
-      mb.surfaceClass = previousSurface;
-    }
-
-    if (bp.light_emitter && Array.isArray(opts.lights)) {
-      const le = bp.light_emitter;
-      const off = le.offset || [0, 1.0, 0];
-      const wPos = transformVec3(rootMat, off[0], off[1], off[2]);
-      opts.lights.push({
-        x: wPos[0], y: wPos[1], z: wPos[2],
-        radius: le.radius,
-        rgb: le.rgb || [255, 212, 160],
-        flicker: le.flicker || 0,
-        pulse_hz: le.pulse_hz || 0,
-        phase: opts.phaseOffset || 0,
-      });
-    }
-
-    if (!isCorpse && animType === "attack") {
-      const u = opts.animProgress || 0;
-      const scaleRef = modelScale * Math.max(0.6, (bp.idleHeight || 1.4) / Math.max(0.1, bp.scale || 1));
-      let anchor = heldWeapon ? heldWeapon.tipWorld : null;
-      if (!anchor && mainSocketMat) anchor = [mainSocketMat[12], mainSocketMat[13], mainSocketMat[14]];
-      if (!anchor) anchor = forwardStrikeAnchor(bp, boneMats, root);
-      const trail = [];
-      const ranged = Boolean(solved.held.blueprint && solved.held.blueprint.bowstring);
-      if (heldWeapon && !ranged && u >= 0.34 && u <= 0.58) {
-        for (const back of [0.06, 0.04, 0.02]) {
-          if (u - back < 0.32) continue;
-          const previous = solveAt(u - back).weapon;
-          if (previous) trail.push(previous.tipWorld);
-        }
-      }
-      const release = ranged && heldWeapon
-        ? { from: heldWeapon.tipWorld, dir: vecNormalize(heldWeapon.tipWorld.map((v, i) => v - heldWeapon.gripWorld[i])) }
-        : null;
-      appendCombatVfx(mb, animType, u, { anchor, trail, size: (ranged ? 0.035 : 0.07) * scaleRef, release });
-    }
   }
 
   class TileModelRegistry {
@@ -2792,7 +1535,7 @@
     mb.addFrustum(mat4Translate(arrowMat, 0, -0.92, 0), 0.012, 0.012, 0.03, 0.03, 0.5, 4, [255, 240, 180], 0.0);
   }
 
-  function buildDynamicScene(state, envData, hoverTile, displayTick, animOverrides, mouseIntent, liveDeathIds, showVisionCones, activeNoiseWaves, waveNowMs, activeProjectiles, spellPreviewTiles, spellPreviewOverchannel, channelHoverMode, spellOrigin, spellForce, spellMaxReach, spellOutOfReach, spellUnformed, spellKineticPreview) {
+  function buildDynamicScene(state, envData, hoverTile, displayTick, animOverrides, mouseIntent, liveDeathIds, showVisionCones, activeNoiseWaves, waveNowMs, activeProjectiles, spellPreviewTiles, spellPreviewOverchannel, channelHoverMode, spellOrigin, spellForce, spellMaxReach, spellOutOfReach, spellUnformed, spellKineticPreview, sceneOpts) {
     const mb = new MeshBuilder();
     const w = state.width;
     const h = state.height;
@@ -2803,6 +1546,14 @@
     const curTick = (displayTick !== undefined && displayTick !== null) ? displayTick : (state.world_tick || 0);
     const timeSec = curTick * 0.01;
     const overrides = animOverrides || {};
+    const sOpts = sceneOpts || {};
+    const camYawRad = sOpts.camYawRad !== undefined ? sOpts.camYawRad : SCENE_YAW_RAD;
+    const showFootprints = sOpts.showFootprints !== undefined ? Boolean(sOpts.showFootprints) : true;
+    const showHpBars = sOpts.showHpBars !== undefined ? Boolean(sOpts.showHpBars) : true;
+    const debugJoints = Boolean(sOpts.debugJoints);
+    const debugMarkers = Boolean(sOpts.debugMarkers);
+    const collectDebug = Boolean(sOpts.collectDebug);
+    const actorPoses = collectDebug ? {} : null;
     const collectedLights = [...((envData && envData.staticLights) || [])];
     if (window.RagdollPhysics) {
       window.RagdollPhysics.syncZone(state);
@@ -2825,11 +1576,12 @@
     }
 
     // Smooth daylight fill when outdoors in the Frontier/World village/road, fading into torchlight inside dungeons
-    if (state.zone_id === "World" && p && state.is_outdoor && activeBuildingId === null) {
+    const lightAnchor = p || (state.actors && state.actors[0]) || null;
+    if (state.zone_id === "World" && lightAnchor && state.is_outdoor && activeBuildingId === null) {
       collectedLights.push({
-        x: p.x + p.w * 0.5,
+        x: lightAnchor.x + lightAnchor.w * 0.5,
         y: 5.5,
-        z: p.y + p.h * 0.5,
+        z: lightAnchor.y + lightAnchor.h * 0.5,
         radius: 22.0,
         rgb: [255, 242, 210],
         flicker: 0.0,
@@ -2972,72 +1724,6 @@
       }
     }
 
-    // 1c. Static Quaternius .gltf Architecture, Props & Nature (only when procedural props are absent)
-    const staticGltfDraws = [];
-    if (
-      Array.isArray(state.static_meshes)
-      && state.static_meshes.length > 0
-      && !(Array.isArray(state.props) && state.props.length > 0)
-      && window.QuaterniusAssets
-    ) {
-      const doorOpenMap = new Map();
-      for (let i = 0; i < tiles.length; i++) {
-        const t = tiles[i];
-        if (t && typeof t === "object" && t.LinkedDoor) {
-          doorOpenMap.set(t.LinkedDoor.door_id, !!t.LinkedDoor.open);
-        }
-      }
-      const exploredArr = state.explored || [];
-      for (const m of state.static_meshes) {
-        const tx = Math.max(0, Math.min(w - 1, Math.floor(m.x)));
-        const tz = Math.max(0, Math.min(h - 1, Math.floor(m.z)));
-        const tidx = tz * w + tx;
-        const isVis = !!visible[tidx];
-        const isExp = !!exploredArr[tidx];
-        if (!isVis && !isExp) continue;
-        const visVal = isVis ? 1.0 : 0.45;
-
-        if (m.light_rgb && m.light_radius && visVal >= 0.7) {
-          const off = m.light_offset || [0, 0.4, 0.5];
-          collectedLights.push({
-            x: m.x + off[0],
-            y: m.y + off[1],
-            z: m.z + off[2],
-            radius: m.light_radius,
-            rgb: m.light_rgb,
-            flicker: 0.08,
-            pulse_hz: 2.2,
-            phase: (m.x * 0.7 + m.z * 0.3),
-          });
-        }
-
-        let scaleYMult = 1.0;
-        if (activeBuildingId !== null && m.building_id === activeBuildingId) {
-          if (m.cutaway_role === "roof") continue;
-          if (m.cutaway_role === "front_wall") {
-            if (m.light_rgb) continue;
-            scaleYMult = 0.11;
-          }
-        }
-
-        let extraRotYDeg = 0;
-        if (m.cutaway_role === "door_leaf" && m.door_id !== null && m.door_id !== undefined) {
-          const isOpen = !!doorOpenMap.get(m.door_id);
-          const swingT = DoorSwing.progress(m.door_id, isOpen, nowMs);
-          extraRotYDeg = swingT * (m.hinge_swing_deg || 0);
-        }
-
-        const draws = window.QuaterniusAssets.buildStaticMeshDraws(m, visVal, {
-          scaleYMult,
-          extraRotYDeg,
-          allowOcclusion: true,
-        });
-        if (draws && draws.length > 0) {
-          staticGltfDraws.push(...draws);
-        }
-      }
-    }
-
     // 1b. Dynamic point lights from glowing tile hazards and active channeling casters
     if (Array.isArray(state.tile_hazards)) {
       for (const hz of state.tile_hazards) {
@@ -3083,6 +1769,24 @@
 
     // 2. Soft Guard Vision Cones (gated by Sneak or Shift/Alt) & Telegraph Danger Zones
     // Natural shadow tiles are rendered directly as cool, darkened flagstones in buildStaticEnvironment.
+    const addFloorTriUp = (ax, az, bx, bz, cx, cz, y, col) => {
+      const crossY = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+      if (crossY <= 0) {
+        mb.pushTri([ax, y, az], [bx, y, bz], [cx, y, cz], col, 0.0);
+      } else {
+        mb.pushTri([ax, y, az], [cx, y, cz], [bx, y, bz], col, 0.0);
+      }
+    };
+    const addFloorBar = (x0, z0, x1, z1, halfW, y, col) => {
+      const dx = x1 - x0;
+      const dz = z1 - z0;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.001) return;
+      const nx = (-dz / len) * halfW;
+      const nz = (dx / len) * halfW;
+      addFloorTriUp(x0 + nx, z0 + nz, x1 + nx, z1 + nz, x1 - nx, z1 - nz, y, col);
+      addFloorTriUp(x0 + nx, z0 + nz, x1 - nx, z1 - nz, x0 - nx, z0 - nz, y, col);
+    };
     const addFloorBrackets = (fx, fz, fw, fh, col, b = 0.06, leg = 0.28, yOff = 0.03) => {
       const x0 = fx + 0.05, x1 = fx + fw - 0.05;
       const z0 = fz + 0.05, z1 = fz + fh - 0.05;
@@ -3199,24 +1903,6 @@
     // Subtle directional floor wedge/chevron for unaware patrolling actors when full cones are off,
     // plus faint dotted patrol route markers when Shift/Alt is held or a patrolling actor is hovered.
     {
-      const addFloorTriUp = (ax, az, bx, bz, cx, cz, y, col) => {
-        const crossY = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
-        if (crossY <= 0) {
-          mb.pushTri([ax, y, az], [bx, y, bz], [cx, y, cz], col, 0.0);
-        } else {
-          mb.pushTri([ax, y, az], [cx, y, cz], [bx, y, bz], col, 0.0);
-        }
-      };
-      const addFloorBar = (x0, z0, x1, z1, halfW, y, col) => {
-        const dx = x1 - x0;
-        const dz = z1 - z0;
-        const len = Math.hypot(dx, dz);
-        if (len < 0.001) return;
-        const nx = (-dz / len) * halfW;
-        const nz = (dx / len) * halfW;
-        addFloorTriUp(x0 + nx, z0 + nz, x1 + nx, z1 + nz, x1 - nx, z1 - nz, y, col);
-        addFloorTriUp(x0 + nx, z0 + nz, x1 - nx, z1 - nz, x0 - nx, z0 - nz, y, col);
-      };
       const isTileSeen = (tx, ty) => {
         if (tx < 0 || ty < 0 || tx >= w || ty >= h) return false;
         if (!state.visible && (!state.explored || state.explored.length === 0)) return true;
@@ -3812,15 +2498,82 @@
       mb.addCone(tipMat, 0.24, 0.04, 0.26, 4, tipCol || col, 0.0);
     };
 
+    const drawProjectedWalkPath = (steps, startX, startY, pw, ph, pathOpts) => {
+      if (!Array.isArray(steps) || steps.length === 0) return;
+      const isActive = Boolean(pathOpts && pathOpts.isActive);
+      const trailCol = isActive ? [108, 226, 170] : [78, 188, 134];
+      const pipCol = isActive ? [228, 255, 238] : [174, 244, 206];
+      const fillCol = isActive ? [92, 208, 156] : [68, 168, 122];
+      const bracketCol = isActive ? [134, 244, 188] : [92, 214, 152];
+      const tipCol = isActive ? [240, 255, 244] : [220, 255, 228];
+      const lineY = isActive ? 0.030 : 0.028;
+      const pipY = isActive ? 0.035 : 0.033;
+      const halfW = isActive ? 0.052 : 0.044;
+
+      const pts = [[startX + pw * 0.5, startY + ph * 0.5]];
+      for (const st of steps) {
+        pts.push([st.x + pw * 0.5, st.y + ph * 0.5]);
+      }
+
+      mb.texId = TEX_NONE;
+      for (let i = 0; i + 1 < pts.length; i++) {
+        addFloorBar(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], halfW, lineY, trailCol);
+      }
+      for (let i = 1; i + 1 < pts.length; i++) {
+        const prevSt = steps[i - 1];
+        const nextSt = steps[i];
+        const isTurn = Boolean(prevSt && nextSt && (prevSt.dx !== nextSt.dx || prevSt.dy !== nextSt.dy));
+        const r = isTurn ? 0.115 : 0.085;
+        mb.addFlatRect(pts[i][0] - r, pipY, pts[i][1] - r, pts[i][0] + r, pts[i][1] + r, pipCol);
+      }
+
+      const last = steps[steps.length - 1];
+      const lastCx = last.x + pw * 0.5;
+      const lastCz = last.y + ph * 0.5;
+      mb.texId = TEX_DITHER_OVERLAY;
+      mb.addFlatRect(last.x + 0.08, isActive ? 0.024 : 0.022, last.y + 0.08, last.x + pw - 0.08, last.y + ph - 0.08, fillCol);
+      mb.texId = TEX_NONE;
+      addFloorBrackets(last.x, last.y, pw, ph, bracketCol, isActive ? 0.068 : 0.06, 0.34, isActive ? 0.035 : 0.032);
+      if (last.dx !== 0 || last.dy !== 0) {
+        const dirLen = Math.hypot(last.dx, last.dy) || 1;
+        const maxInset = Math.max(0, Math.min(pw, ph) * 0.5 - 0.38);
+        const leadOff = Math.min(0.18, maxInset);
+        const leadX = lastCx + (last.dx / dirLen) * leadOff;
+        const leadZ = lastCz + (last.dy / dirLen) * leadOff;
+        addFloorArrow(leadX, leadZ, last.dx, last.dy, bracketCol, tipCol);
+      } else {
+        mb.addFlatRect(lastCx - 0.10, pipY + 0.001, lastCz - 0.10, lastCx + 0.10, lastCz + 0.10, pipCol);
+      }
+    };
+
     mb.visState = 1.0;
     mb.surfaceClass = SURF_EMISSIVE;
+    const activeWalkSteps = (p && p.alive && Array.isArray(sOpts.activeWalkPath) && sOpts.activeWalkPath.length > 0)
+      ? sOpts.activeWalkPath
+      : null;
+    if (activeWalkSteps) {
+      const pOv = overrides[p.id] || null;
+      const pDrawX = (pOv && pOv.hasTimeline && pOv.drawX !== undefined) ? pOv.drawX : p.x;
+      const pDrawY = (pOv && pOv.hasTimeline && pOv.drawY !== undefined) ? pOv.drawY : p.y;
+      drawProjectedWalkPath(activeWalkSteps, pDrawX, pDrawY, p.w, p.h, { isActive: true });
+    }
     if (mouseIntent && mouseIntent.kind && mouseIntent.kind !== "ui") {
       if (mouseIntent.kind === "move" && mouseIntent.dest) {
-        const d = mouseIntent.dest;
-        addFloorBrackets(d.x, d.y, d.w, d.h, [92, 214, 152], 0.06, 0.34, 0.03);
-        const leadX = d.x + d.w * 0.5 + mouseIntent.dx * (d.w * 0.42);
-        const leadZ = d.y + d.h * 0.5 + mouseIntent.dy * (d.h * 0.42);
-        addFloorArrow(leadX, leadZ, mouseIntent.dx, mouseIntent.dy, [92, 214, 152], [220, 255, 228]);
+        const activeLast = activeWalkSteps ? activeWalkSteps[activeWalkSteps.length - 1] : null;
+        const sameAsActiveDest = Boolean(
+          activeLast && activeLast.x === mouseIntent.dest.x && activeLast.y === mouseIntent.dest.y
+        );
+        if (!sameAsActiveDest) {
+          if (p && Array.isArray(mouseIntent.walkPath) && mouseIntent.walkPath.length > 1) {
+            drawProjectedWalkPath(mouseIntent.walkPath, p.x, p.y, p.w, p.h, { isActive: false });
+          } else {
+            const d = mouseIntent.dest;
+            addFloorBrackets(d.x, d.y, d.w, d.h, [92, 214, 152], 0.06, 0.34, 0.03);
+            const leadX = d.x + d.w * 0.5 + mouseIntent.dx * (d.w * 0.42);
+            const leadZ = d.y + d.h * 0.5 + mouseIntent.dy * (d.h * 0.42);
+            addFloorArrow(leadX, leadZ, mouseIntent.dx, mouseIntent.dy, [92, 214, 152], [220, 255, 228]);
+          }
+        }
       } else if (mouseIntent.kind === "attack" && mouseIntent.target) {
         const tgt = mouseIntent.target;
         addFloorBrackets(tgt.x, tgt.y, tgt.w, tgt.h, [234, 72, 56], 0.08, 0.34, 0.032);
@@ -3941,7 +2694,7 @@
 
     // 4. Visible Multi-Tile 3D Actors + Persistent Ragdoll Corpses + Contact Shadows
     let actorDrawCount = 0;
-    const gltfDraws = [...staticGltfDraws];
+    const gltfDraws = [];
     const contactShadows = [];
     for (const a of state.actors) {
       const ov = overrides[a.id] || {};
@@ -4024,7 +2777,7 @@
       if (!isCorpse) actorDrawCount += 1;
 
       // Understated pixel-locked floor footprint corner ticks (living actors only)
-      if (!isCorpse) {
+      if (!isCorpse && showFootprints) {
         mb.visState = 1.0;
         mb.surfaceClass = SURF_EMISSIVE;
         const fCol = a.is_player
@@ -4121,8 +2874,10 @@
             if (animType === "attack" || animType === "windup") {
               const zone = ov.strikeZone
                 || ["high", "mid", "low"][Math.abs((a.id * 7 + (a.action_start_tick || 0) * 13)) % 3];
+              // Standard 2x2 humanoids already account for torso radius inside SwordplaySolver's stopOffset;
+              // only subtract extra body radius for larger multi-tile monsters (3x3+).
               const extraVictimRad = attackVictim
-                ? Math.max(0, Math.min(attackVictim.w, attackVictim.h) * 0.5 - 0.5)
+                ? Math.max(0, (Math.min(attackVictim.w, attackVictim.h) - 2) * 0.30)
                 : 0;
               const effDist = sw.isArchery
                 ? Math.max(0.8, attackRawDist)
@@ -4167,12 +2922,15 @@
                 ? "parry"
                 : ov.reactMode === "block"
                   ? "block"
-                  : ov.reactMode === "hit_react"
-                    ? "hit_react"
-                    : "stagger";
+                  : ov.reactMode === "dodge"
+                    ? "dodge"
+                    : ov.reactMode === "hit_react"
+                      ? "hit_react"
+                      : "stagger";
               swOpts = {
                 mode: reactMode,
                 zone: ov.reactZone || "mid",
+                dodgeDir: ov.dodgeDir || "back",
                 progress: Math.max(0, Math.min(1, animProgress)),
                 attackStyle: sw.attackStyle,
                 contactY: sw.contactY,
@@ -4214,6 +2972,119 @@
                 } else if (animType === "attack") {
                   appendMainGameSwordplayVfx(mb, solver, sw.gltfModel, wModelMat, poseOverride, swOpts, actorVisState);
                 }
+                if (debugMarkers || actorPoses) {
+                  const weaponGripW = poseOverride.weaponGripLocal
+                    ? transformVec3(wModelMat, ...poseOverride.weaponGripLocal)
+                    : null;
+                  const weaponContactW = poseOverride.weaponContactLocal
+                    ? transformVec3(wModelMat, ...poseOverride.weaponContactLocal)
+                    : null;
+                  const weaponTipW = poseOverride.weaponTipLocal
+                    ? transformVec3(wModelMat, ...poseOverride.weaponTipLocal)
+                    : null;
+                  const shieldCenterW = (poseOverride.offhandIsShield && poseOverride.weaponOffWorld)
+                    ? transformVec3(
+                        wModelMat,
+                        poseOverride.weaponOffWorld[12],
+                        poseOverride.weaponOffWorld[13],
+                        poseOverride.weaponOffWorld[14]
+                      )
+                    : null;
+                  const targetWorldY = (swOpts.targetY !== undefined)
+                    ? (swOpts.targetY - (sw.gltfModel.minY || 0)) * sw.scale
+                    : null;
+                  const targetZoneW = (targetWorldY !== null && Array.isArray(activeTarget))
+                    ? [activeTarget[0], targetWorldY, activeTarget[1]]
+                    : null;
+                  const collisions = (solver && solver.detectPoseSelfCollisions)
+                    ? solver.detectPoseSelfCollisions(sw.gltfModel, poseOverride)
+                    : { violations: [], maxPenetration: 0 };
+
+                  if (debugMarkers) {
+                    const prevSurf = mb.surfaceClass;
+                    const prevVis = mb.visState;
+                    const prevTex = mb.texId;
+                    mb.visState = 1.0;
+                    mb.surfaceClass = SURF_EMISSIVE;
+                    mb.texId = TEX_NONE;
+                    if (weaponContactW) {
+                      mb.addEllipsoid(mat4Translate(mat4Identity(), ...weaponContactW), 0.048, 0.048, 0.048, 5, [255, 224, 92], 0.0);
+                    }
+                    if (weaponTipW) {
+                      mb.addEllipsoid(mat4Translate(mat4Identity(), ...weaponTipW), 0.036, 0.036, 0.036, 4, [110, 232, 255], 0.0);
+                    }
+                    if (shieldCenterW) {
+                      mb.addEllipsoid(mat4Translate(mat4Identity(), ...shieldCenterW), 0.048, 0.048, 0.048, 5, [96, 174, 255], 0.0);
+                    }
+                    if (targetZoneW) {
+                      mb.addEllipsoid(mat4Translate(mat4Identity(), ...targetZoneW), 0.056, 0.056, 0.056, 5, [255, 92, 198], 0.0);
+                      if (weaponContactW) {
+                        for (let s = 1; s <= 4; s++) {
+                          const f = s / 5;
+                          const gx = weaponContactW[0] + (targetZoneW[0] - weaponContactW[0]) * f;
+                          const gy = weaponContactW[1] + (targetZoneW[1] - weaponContactW[1]) * f;
+                          const gz = weaponContactW[2] + (targetZoneW[2] - weaponContactW[2]) * f;
+                          mb.addEllipsoid(mat4Translate(mat4Identity(), gx, gy, gz), 0.020, 0.020, 0.020, 4, [255, 148, 220], 0.0);
+                        }
+                      }
+                    }
+                    if (collisions && Array.isArray(collisions.violations)) {
+                      for (let vi = 0; vi < Math.min(4, collisions.violations.length); vi++) {
+                        const v = collisions.violations[vi];
+                        if (Array.isArray(v.pointA)) {
+                          const cw = transformVec3(wModelMat, ...v.pointA);
+                          mb.addEllipsoid(mat4Translate(mat4Identity(), ...cw), 0.058, 0.058, 0.058, 5, [255, 52, 52], 0.0);
+                        }
+                      }
+                    }
+                    mb.surfaceClass = prevSurf;
+                    mb.visState = prevVis;
+                    mb.texId = prevTex;
+                  }
+
+                  if (actorPoses) {
+                    const legIds = new Set();
+                    if (sw.rig && sw.rig.leadLeg) legIds.add(sw.rig.leadLeg.id);
+                    if (sw.rig && sw.rig.mainLeg) legIds.add(sw.rig.mainLeg.id);
+                    let footMinY = null;
+                    if (Array.isArray(poseOverride.debugBones) && legIds.size > 0) {
+                      for (const b of poseOverride.debugBones) {
+                        if (!legIds.has(b.chain)) continue;
+                        const ew = transformVec3(wModelMat, ...b.end);
+                        if (footMinY === null || ew[1] < footMinY) footMinY = ew[1];
+                      }
+                    }
+                    const bodyTargetsW = {};
+                    if (poseOverride.bodyTargets) {
+                      for (const zKey of ["high", "mid", "low"]) {
+                        const pt = poseOverride.bodyTargets[zKey];
+                        if (Array.isArray(pt)) {
+                          bodyTargetsW[zKey] = transformVec3(wModelMat, ...pt);
+                        }
+                      }
+                    }
+                    actorPoses[a.id] = {
+                      gltfModel: sw.gltfModel,
+                      pose: poseOverride,
+                      modelMat: wModelMat,
+                      mode: swOpts.mode,
+                      zone: swOpts.zone,
+                      progress: swOpts.progress,
+                      hitT: poseOverride.hitT,
+                      attackStyle: sw.attackStyle,
+                      centerW: [cx, 0.016, cz],
+                      weaponGripW,
+                      weaponContactW,
+                      weaponTipW,
+                      shieldCenterW,
+                      targetWorldY,
+                      targetZoneW,
+                      bodyTargetsW,
+                      footMinY,
+                      collisions,
+                    };
+                  }
+                }
               }
             }
           }
@@ -4233,33 +3104,7 @@
         });
         if (qDraws && qDraws.length > 0) {
           gltfDraws.push(...qDraws);
-        } else {
-          appendBlueprintMesh(mb, actorForRender, 0, rootMat, actorVisState, {
-            animType,
-            animProgress,
-            yawOverride,
-            strikeTarget,
-            timeSec,
-            phaseOffset: a.id * 0.61,
-            lights: collectedLights,
-            isCorpse,
-            sceneState: state,
-            fastForwardCorpse,
-          });
         }
-      } else {
-        appendBlueprintMesh(mb, actorForRender, 0, rootMat, actorVisState, {
-          animType,
-          animProgress,
-          yawOverride,
-          strikeTarget,
-          timeSec,
-          phaseOffset: a.id * 0.61,
-          lights: collectedLights,
-          isCorpse,
-          sceneState: state,
-          fastForwardCorpse,
-        });
       }
 
       // 3D projectile flight VFX for ranged attacks
@@ -4300,7 +3145,7 @@
       contactShadows.push({ x: scx, y: 0.014, z: scz, rx: sw, rz: sz, strength: sStrength });
 
       // Tiny pixel-locked HP bar above wounded or hovered living actor
-      if (!isCorpse) {
+      if (!isCorpse && showHpBars) {
         const dispHp = ov.hp !== undefined ? ov.hp : a.hp;
         const isHov = hoverTile && hoverTile.x >= a.x && hoverTile.x < a.x + a.w && hoverTile.y >= a.y && hoverTile.y < a.y + a.h;
         if (dispHp < a.max_hp || isHov) {
@@ -4310,7 +3155,7 @@
           const barW = Math.max(0.75, a.w * 0.65);
           const barY = (bp ? bp.idleHeight * (a.model_scale || 1.0) : 1.6) + 0.25;
           const hpRatio = Math.max(0.0, dispHp / Math.max(1, a.max_hp));
-          const bgMat = mat4RotateY(mat4Translate(mat4Identity(), cx, barY, cz), -SCENE_YAW_RAD);
+          const bgMat = mat4RotateY(mat4Translate(mat4Identity(), cx, barY, cz), -camYawRad);
           mb.addTaperedBox(bgMat, barW + 0.08, 0.06, barW + 0.08, 0.06, 0.14, 0, [14, 16, 22], 0.0);
           const fillW = Math.max(0.02, barW * hpRatio);
           const fillMat = mat4Translate(bgMat, -(barW - fillW) * 0.5, 0.02, 0.04);
@@ -4356,7 +3201,7 @@
       }
     }
 
-    return { verts: new Float32Array(mb.verts), actorDrawCount, lights: collectedLights, gltfDraws, contactShadows };
+    return { verts: new Float32Array(mb.verts), actorDrawCount, lights: collectedLights, gltfDraws, contactShadows, actorPoses };
   }
 
   // --- Unified David Holland / t3ssel8r WebGL2 Shaders ---
@@ -5528,20 +4373,6 @@
           isScene: false,
           gltfDraws: qDraws,
         });
-      } else {
-        const mb = new MeshBuilder();
-        appendBlueprintMesh(mb, bakeActor, fIdx, mat4Identity(), 1.0, {
-          poseOverride,
-          animType: opts.animType || null,
-          animProgress: opts.animProgress || 0,
-        });
-        const verts = new Float32Array(mb.verts);
-        core.renderTwoPass(res, res, mv, proj, [verts], {
-          useTorches: false,
-          lightLevel: 1.0,
-          depthThresh: 0.022,
-          isScene: false,
-        });
       }
 
       const out = document.createElement("canvas");
@@ -5607,10 +4438,15 @@
       this.cachedHash = null;
       this.cachedEnv = null;
       this.lastCam = null;
+      this.lastActorPoses = null;
     }
 
     getGL() {
       return core.gl;
+    }
+
+    getLastActorPoses() {
+      return this.lastActorPoses;
     }
 
     isAnimating() {
@@ -5648,31 +4484,40 @@
       const preset = ZOOM_PRESETS[opts.zoomPreset] || ZOOM_PRESETS.Medium;
       const pixelScale = opts.pixelScale || 3;
 
-      // Fixed 856x480 (16:9 widescreen 480p retro PC) internal framebuffer
-      const intW = RENDER_W;
-      const intH = RENDER_H;
-      const canvasScale = Math.max(1, Math.floor(pixelScale / 2));
+      // Fixed 856x480 (16:9 widescreen 480p retro PC) internal framebuffer by default;
+      // callers (e.g. multi-angle camera panes) may override intW/intH/canvasScale/camera angles.
+      const intW = opts.intW || RENDER_W;
+      const intH = opts.intH || RENDER_H;
+      const canvasScale = opts.canvasScale !== undefined
+        ? opts.canvasScale
+        : Math.max(1, Math.floor(pixelScale / 2));
       const displayW = intW * canvasScale;
       const displayH = intH * canvasScale;
       const renderW = intW + 2;
       const renderH = intH + 2;
 
-      const orthoH = preset.orthoH;
+      const orthoH = opts.orthoH !== undefined ? opts.orthoH : preset.orthoH;
       const orthoW = orthoH * (intW / intH);
       const texelW = orthoW / intW;
       const texelH = orthoH / intH;
 
       const camX = opts.camX;
       const camZ = opts.camZ;
-      const camY = 0.0;
+      const camY = opts.camY !== undefined ? opts.camY : 0.0;
+      const camPitchRad = opts.camPitchRad !== undefined
+        ? opts.camPitchRad
+        : (opts.camPitchDeg !== undefined ? opts.camPitchDeg * DEG2RAD : SCENE_PITCH_RAD);
+      const camYawRad = opts.camYawRad !== undefined
+        ? opts.camYawRad
+        : (opts.camYawDeg !== undefined ? opts.camYawDeg * DEG2RAD : SCENE_YAW_RAD);
 
-      const sinP = Math.sin(SCENE_PITCH_RAD);
-      const cosP = Math.cos(SCENE_PITCH_RAD);
-      const sinY = Math.sin(SCENE_YAW_RAD);
-      const cosY = Math.cos(SCENE_YAW_RAD);
+      const sinP = Math.sin(camPitchRad);
+      const cosP = Math.cos(camPitchRad);
+      const sinY = Math.sin(camYawRad);
+      const cosY = Math.cos(camYawRad);
       const viewProjX = cosY * camX + sinY * camZ;
-      const viewProjY = (sinY * camX - cosY * camZ) * sinP - camY * cosP;
-      const viewProjZ = (-sinY * camX + cosY * camZ) * cosP;
+      const viewProjY = (sinY * camX - cosY * camZ) * sinP + camY * cosP;
+      const viewProjZ = (-sinY * camX + cosY * camZ) * cosP + camY * sinP;
 
       const snappedX = Math.round(viewProjX / texelW) * texelW;
       const snappedY = Math.round(viewProjY / texelH) * texelH;
@@ -5680,8 +4525,8 @@
       const fracTexelY = (viewProjY - snappedY) / texelH;
 
       let mv = mat4Translate(mat4Identity(), -snappedX, -snappedY, -42.0 - viewProjZ);
-      mv = mat4RotateX(mv, SCENE_PITCH_RAD);
-      mv = mat4RotateY(mv, SCENE_YAW_RAD);
+      mv = mat4RotateX(mv, camPitchRad);
+      mv = mat4RotateY(mv, camYawRad);
 
       const halfW = (orthoW * (renderW / intW)) * 0.5;
       const halfH = (orthoH * (renderH / intH)) * 0.5;
@@ -5707,8 +4552,20 @@
         opts.spellMaxReach,
         opts.spellOutOfReach,
         opts.spellUnformed,
-        opts.spellKineticPreview
+        opts.spellKineticPreview,
+        {
+          camYawRad,
+          showFootprints: opts.showFootprints,
+          showHpBars: opts.showHpBars,
+          debugJoints: opts.debugJoints,
+          debugMarkers: opts.debugMarkers,
+          collectDebug: opts.collectDebug,
+          activeWalkPath: opts.activeWalkPath || null,
+        }
       );
+      if (opts.collectDebug) {
+        this.lastActorPoses = dyn.actorPoses;
+      }
 
       const p = state.actors.find((a) => a.is_player);
       const curTick = opts.displayTick !== undefined ? opts.displayTick : (state.world_tick || 0);
@@ -5739,11 +4596,11 @@
       const cOcc = opts.hoverTile ? projectOcclusionTarget(opts.hoverTile.x + 0.5, 0.45, opts.hoverTile.y + 0.5) : null;
 
       core.renderTwoPass(renderW, renderH, mv, proj, [this.cachedEnv.verts, dyn.verts], {
-        useTorches: true,
+        useTorches: opts.useTorches !== undefined ? Boolean(opts.useTorches) : true,
         lightPosRad,
         lightColor,
-        lightLevel: 1.0,
-        depthThresh: 0.0085,
+        lightLevel: opts.lightLevel !== undefined ? opts.lightLevel : 1.0,
+        depthThresh: opts.depthThresh !== undefined ? opts.depthThresh : 0.0085,
         isScene: true,
         occlusion: {
           playerScreenPos: pOcc ? pOcc.screenPos : [0, 0],
@@ -5771,7 +4628,7 @@
         offsetX, offsetY, renderW * canvasScale, renderH * canvasScale
       );
 
-      this.lastCam = { camX, camZ, orthoW, orthoH, sinP, sinY, cosY };
+      this.lastCam = { camX, camY, camZ, orthoW, orthoH, sinP, cosP, sinY, cosY };
 
       core.status.pixelScale = pixelScale;
       core.status.fullScreenPixelHud = true;
@@ -5810,402 +4667,21 @@
       return w ? { x: w.tx, y: w.ty } : null;
     }
 
-    pickTile(clientX, clientY, rect) {
-      if (!this.lastCam || !rect || rect.width <= 0 || rect.height <= 0) return null;
-      const vx = ((clientX - rect.left) / rect.width) * VIRTUAL_W;
-      const vy = ((clientY - rect.top) / rect.height) * VIRTUAL_H;
-      return this.pickTileVirtual(vx, vy);
-    }
-
     worldToVirtual(wx, wy, wz) {
       if (!this.lastCam) return null;
       const dx = wx - this.lastCam.camX;
+      const dy = wy - (this.lastCam.camY || 0);
       const dz = wz - this.lastCam.camZ;
       const u = this.lastCam.cosY * dx + this.lastCam.sinY * dz;
       const v = this.lastCam.sinY * dx - this.lastCam.cosY * dz;
-      const cosP = Math.cos(SCENE_PITCH_RAD);
-      const vyWorld = wy * cosP + v * this.lastCam.sinP;
+      const cosP = this.lastCam.cosP !== undefined ? this.lastCam.cosP : Math.cos(SCENE_PITCH_RAD);
+      const vyWorld = dy * cosP + v * this.lastCam.sinP;
       const ndcX = u / (this.lastCam.orthoW * 0.5);
       const ndcY = vyWorld / (this.lastCam.orthoH * 0.5);
       return {
         vx: (ndcX * 0.5 + 0.5) * VIRTUAL_W,
         vy: (1 - (ndcY * 0.5 + 0.5)) * VIRTUAL_H,
       };
-    }
-  }
-
-  // --- /model-lab Multi-Angle Studio & Lineup Renderer ---
-  // Lab gear presets are served by `/api/lab_gear` (resolved from data/model_lab_gear.json + ContentRegistry).
-  function makeLabActor(bp, pose, gear) {
-    const preset = gear && typeof gear === "object" ? gear : null;
-    const isPlayer = !!(window.QuaterniusAssets && window.QuaterniusAssets.isPlayerModel(bp.id));
-    return {
-      model_id: bp.id,
-      model_scale: 1.0,
-      is_player: isPlayer,
-      anim_state: pose || "idle",
-      stance_pose: "balanced",
-      facing: [0, 1],
-      visual_armour: (preset && preset.armour) || [],
-      visual_cloak: (preset && preset.cloak) || null,
-      visual_main_hand: (preset && preset.mh) || null,
-      visual_off_hand: (preset && preset.oh) || null,
-      attack_style: (preset && preset.attack_style) || null,
-    };
-  }
-
-  function appendLabFloor(mb, minX, maxX, minZ, maxZ) {
-    mb.visState = 1.0;
-    mb.surfaceClass = SURF_ENV;
-    const x0 = Math.floor(minX);
-    const x1 = Math.ceil(maxX);
-    const z0 = Math.floor(minZ);
-    const z1 = Math.ceil(maxZ);
-    for (let z = z0; z < z1; z++) {
-      for (let x = x0; x < x1; x++) {
-        mb.addFlatRect(x, 0.0, z, x + 1, z + 1, [66, 72, 84], 0.0);
-        const h = tileHash(x + 17, z + 31);
-        const s = 104 + Math.floor(h * 16);
-        mb.addFlatRect(x + 0.04, 0.008, z + 0.04, x + 0.96, z + 0.96, [s, s + 6, s + 16], 0.04);
-      }
-    }
-  }
-
-  class ModelLabRenderer {
-    renderLineup(targetCanvas, modelIds, opts = {}) {
-      if (!core.gl) return [];
-      const intW = RENDER_W;
-      const intH = RENDER_H;
-      const pixelScale = opts.pixelScale || 2;
-      const pose = opts.pose || "idle";
-      const gear = opts.gear || null;
-
-      const bps = modelIds.map((id) => ModelEngine.get(id)).filter(Boolean);
-      if (bps.length === 0) return [];
-
-      // Lay out creatures side-by-side in world space scaled to their true 0.5m footprint widths
-      const positions = [];
-      let curX = 0;
-      let maxH = 1.6;
-      for (let i = 0; i < bps.length; i++) {
-        const bp = bps[i];
-        const w = Math.max(bp.footprint ? bp.footprint[0] : 2, bp.idleWidth || 1.0);
-        maxH = Math.max(maxH, bp.idleHeight || 1.6);
-        if (i > 0) curX += w * 0.5 + 0.95;
-        positions.push({ bp, x: curX, w });
-        curX += w * 0.5;
-      }
-      const centerShift = (positions[0].x + positions[positions.length - 1].x) * 0.5;
-      for (const p of positions) p.x -= centerShift;
-
-      const spanW = (positions[positions.length - 1].x - positions[0].x) + 4.4;
-      const minOrthoWFromH = Math.max(2.6, maxH * 1.65) * (intW / intH);
-      const orthoW = Math.max(8.5, spanW, minOrthoWFromH);
-      const orthoH = orthoW * (intH / intW);
-
-      const mb = new MeshBuilder();
-      appendLabFloor(mb, -orthoW * 0.55, orthoW * 0.55, -3.5, 3.5);
-      const gltfDraws = [];
-      const qReady = !!(window.QuaterniusAssets && window.QuaterniusAssets.isReady());
-
-      for (const item of positions) {
-        const actor = makeLabActor(item.bp, pose, gear);
-        const rootMat = mat4Translate(mat4Identity(), item.x, 0.012, 0.0);
-        const animType = opts.animMode && opts.animMode !== "static" ? opts.animMode : null;
-        const animProg = opts.animProgress || 0;
-        let poseOverride = pose;
-        if (qReady && window.SwordplaySolver && animType !== "walk") {
-          const sw = resolveActorSwordplaySpec(actor, window.QuaterniusAssets, window.SwordplaySolver, item.bp.idleHeight);
-          if (sw) {
-            const solved = window.SwordplaySolver.evaluateFighterPose(sw.gltfModel, {
-              mode: animType === "attack" ? "attack" : "guard",
-              zone: "mid",
-              progress: animProg,
-              attackStyle: sw.attackStyle,
-              contactY: sw.contactY,
-              tipY: sw.tipY,
-              hasOffhand: sw.hasOffhand,
-              offhandIsShield: sw.offhandIsShield,
-              hasCloak: sw.hasCloak,
-              targetDistance: (sw.isArchery ? 4.5 : 1.45) / Math.max(0.2, sw.scale),
-              bowstring: sw.bowstring,
-              bowRestNockZ: sw.bowRestNockZ,
-              bowMaxDraw: sw.bowMaxDraw,
-            });
-            if (solved) {
-              poseOverride = solved;
-              if (solved.archery) {
-                let wModelMat = mat4RotateY(rootMat, -0.42);
-                wModelMat = mat4Translate(wModelMat, 0, -(sw.gltfModel.minY || 0) * sw.scale, 0);
-                wModelMat = mat4Scale(wModelMat, sw.scale, sw.scale, sw.scale);
-                appendArcheryProps(mb, wModelMat, solved, actor.visual_main_hand, 1.0);
-              }
-            }
-          }
-        }
-        const qDraws = qReady ? window.QuaterniusAssets.buildActorDraws(actor, rootMat, 1.0, {
-          yawOverride: -0.42,
-          poseOverride,
-          animType,
-          animProgress: animProg,
-          timeSec: 0,
-          phaseOffset: 0,
-          idleHeight: item.bp.idleHeight,
-        }) : [];
-        if (qDraws && qDraws.length > 0) {
-          gltfDraws.push(...qDraws);
-        } else {
-          appendBlueprintMesh(mb, actor, 0, rootMat, 1.0, {
-            yawOverride: -0.42,
-            exactPose: true,
-            animType,
-            animProgress: animProg,
-            debugJoints: !!opts.debugJoints,
-          });
-        }
-      }
-
-      const pitchRad = 24 * DEG2RAD;
-      const texelH = orthoH / intH;
-      const rawCamY = -Math.max(0.92, maxH * 0.44);
-      const snappedY = Math.round(rawCamY / texelH) * texelH;
-      let mv = mat4Translate(mat4Identity(), 0, snappedY, -14.0);
-      mv = mat4RotateX(mv, pitchRad);
-      const proj = mat4Ortho(-orthoW * 0.5, orthoW * 0.5, -orthoH * 0.5, orthoH * 0.5, 0.5, 36.0);
-
-      core.renderTwoPass(intW, intH, mv, proj, [new Float32Array(mb.verts)], {
-        useTorches: false,
-        lightLevel: 1.05,
-        depthThresh: 0.016,
-        isScene: true,
-        gltfDraws,
-      });
-
-      const dispW = intW;
-      const dispH = intH;
-      if (targetCanvas.width !== dispW || targetCanvas.height !== dispH) {
-        targetCanvas.width = dispW;
-        targetCanvas.height = dispH;
-      }
-      const ctx = targetCanvas.getContext("2d");
-      ctx.imageSmoothingEnabled = false;
-      ctx.clearRect(0, 0, dispW, dispH);
-      ctx.drawImage(core.canvas, 0, 0, intW, intH, 0, 0, dispW, dispH);
-
-      return positions.map((p) => ({
-        id: p.bp.id,
-        name: p.bp.name,
-        footprint: p.bp.footprint,
-        vx: Math.round(((p.x / (orthoW * 0.5)) * 0.5 + 0.5) * VIRTUAL_W),
-      }));
-    }
-
-    renderTurntable(targetCanvas, modelId, opts = {}) {
-      if (!core.gl) return;
-      const bp = ModelEngine.get(modelId);
-      if (!bp) return;
-
-      const intW = RENDER_W;
-      const intH = RENDER_H;
-      const cellW = intW / 2;
-      const cellH = intH / 2;
-      const pose = opts.pose || "idle";
-      const gear = opts.gear || null;
-
-      const dispW = intW;
-      const dispH = intH;
-      if (targetCanvas.width !== dispW || targetCanvas.height !== dispH) {
-        targetCanvas.width = dispW;
-        targetCanvas.height = dispH;
-      }
-      const ctx = targetCanvas.getContext("2d");
-      ctx.imageSmoothingEnabled = false;
-      ctx.clearRect(0, 0, dispW, dispH);
-
-      const estH = Math.max(bp.idleHeight || 1.4, (bp.idleWidth || 1.0) * 0.78);
-      const orthoH = Math.max(1.35, estH * 1.68);
-      const orthoW = orthoH * (cellW / cellH);
-
-      const angles = [
-        { label: "FRONT 3/4", yaw: 32 * DEG2RAD, pitch: 22 * DEG2RAD, qx: 0, qy: 0 },
-        { label: "SIDE PROFILE", yaw: 90 * DEG2RAD, pitch: 10 * DEG2RAD, qx: 1, qy: 0 },
-        { label: "BACK 3/4", yaw: 148 * DEG2RAD, pitch: 22 * DEG2RAD, qx: 0, qy: 1 },
-        { label: "IN-GAME ISO", yaw: 45 * DEG2RAD, pitch: 30 * DEG2RAD, qx: 1, qy: 1 },
-      ];
-
-      const actor = makeLabActor(bp, pose, gear);
-      const floorExtent = Math.max(2, Math.ceil(orthoW * 0.55));
-      const qReady = !!(window.QuaterniusAssets && window.QuaterniusAssets.isReady());
-
-      for (const ang of angles) {
-        const mb = new MeshBuilder();
-        appendLabFloor(mb, -floorExtent, floorExtent, -floorExtent, floorExtent);
-        const rootMat = mat4Translate(mat4Identity(), 0, 0.012, 0);
-        const animType = opts.animMode && opts.animMode !== "static" ? opts.animMode : null;
-        const animProg = opts.animProgress || 0;
-        let poseOverride = pose;
-        if (qReady && window.SwordplaySolver && animType !== "walk") {
-          const sw = resolveActorSwordplaySpec(actor, window.QuaterniusAssets, window.SwordplaySolver, bp.idleHeight);
-          if (sw) {
-            const solved = window.SwordplaySolver.evaluateFighterPose(sw.gltfModel, {
-              mode: animType === "attack" ? "attack" : "guard",
-              zone: "mid",
-              progress: animProg,
-              attackStyle: sw.attackStyle,
-              contactY: sw.contactY,
-              tipY: sw.tipY,
-              hasOffhand: sw.hasOffhand,
-              offhandIsShield: sw.offhandIsShield,
-              hasCloak: sw.hasCloak,
-              targetDistance: (sw.isArchery ? 4.5 : 1.45) / Math.max(0.2, sw.scale),
-              bowstring: sw.bowstring,
-              bowRestNockZ: sw.bowRestNockZ,
-              bowMaxDraw: sw.bowMaxDraw,
-            });
-            if (solved) {
-              poseOverride = solved;
-              if (solved.archery) {
-                let wModelMat = mat4RotateY(rootMat, ang.yaw);
-                wModelMat = mat4Translate(wModelMat, 0, -(sw.gltfModel.minY || 0) * sw.scale, 0);
-                wModelMat = mat4Scale(wModelMat, sw.scale, sw.scale, sw.scale);
-                appendArcheryProps(mb, wModelMat, solved, actor.visual_main_hand, 1.0);
-              }
-            }
-          }
-        }
-        const gltfDraws = qReady ? window.QuaterniusAssets.buildActorDraws(actor, rootMat, 1.0, {
-          yawOverride: ang.yaw,
-          poseOverride,
-          animType,
-          animProgress: animProg,
-          timeSec: 0,
-          phaseOffset: 0,
-          idleHeight: bp.idleHeight,
-        }) : [];
-        if (!gltfDraws || gltfDraws.length === 0) {
-          appendBlueprintMesh(mb, actor, 0, rootMat, 1.0, {
-            yawOverride: ang.yaw,
-            exactPose: true,
-            animType,
-            animProgress: animProg,
-            debugJoints: !!opts.debugJoints,
-          });
-        }
-
-        const texelH = orthoH / cellH;
-        const rawY = -estH * 0.42;
-        const snappedY = Math.round(rawY / texelH) * texelH;
-        let mv = mat4Translate(mat4Identity(), 0, snappedY, -10.0);
-        mv = mat4RotateX(mv, ang.pitch);
-        const proj = mat4Ortho(-orthoW * 0.5, orthoW * 0.5, -orthoH * 0.5, orthoH * 0.5, 0.5, 28.0);
-
-        core.renderTwoPass(cellW, cellH, mv, proj, [new Float32Array(mb.verts)], {
-          useTorches: false,
-          lightLevel: 1.05,
-          depthThresh: 0.018,
-          isScene: true,
-          gltfDraws,
-        });
-
-        ctx.drawImage(
-          core.canvas,
-          0, 0, cellW, cellH,
-          ang.qx * cellW,
-          ang.qy * cellH,
-          cellW,
-          cellH
-        );
-      }
-      return angles;
-    }
-
-    renderEnvProps(targetCanvas, tileIds, opts = {}) {
-      if (!core.gl) return [];
-      const intW = RENDER_W;
-      const intH = RENDER_H;
-      const pixelScale = opts.pixelScale || 2;
-      const timeSec = opts.timeSec || 0;
-      const doorState = opts.doorState || "closed";
-      const wallState = opts.wallState || "full";
-
-      const bps = tileIds.map((id) => TileModelEngine.get(id)).filter(Boolean);
-      if (bps.length === 0) return [];
-
-      const cols = Math.min(6, Math.max(1, Math.ceil(bps.length / 2)));
-      const rows = Math.ceil(bps.length / cols);
-      const cellSpacingX = 2.95;
-      const cellSpacingZ = 3.2;
-
-      const positions = [];
-      for (let i = 0; i < bps.length; i++) {
-        const bp = bps[i];
-        const col = i % cols;
-        const row = Math.floor(i / cols);
-        const x = (col - (cols - 1) * 0.5) * cellSpacingX;
-        const z = (row - (rows - 1) * 0.5) * cellSpacingZ;
-        positions.push({ bp, x, z });
-      }
-
-      const spanW = cols * cellSpacingX + 2.4;
-      const orthoW = Math.max(11.0, spanW);
-      const orthoH = orthoW * (intH / intW);
-
-      const mb = new MeshBuilder();
-      appendLabFloor(mb, -orthoW * 0.6, orthoW * 0.6, -rows * cellSpacingZ * 0.7 - 2.0, rows * cellSpacingZ * 0.7 + 2.0);
-
-      const lights = [];
-      for (let i = 0; i < positions.length; i++) {
-        const item = positions[i];
-        let stateName = item.bp.default_state || null;
-        if (item.bp.states && item.bp.states[doorState]) stateName = doorState;
-        else if (item.bp.states && item.bp.states[wallState]) stateName = wallState;
-        const rootMat = mat4Translate(mat4Identity(), item.x, 0.012, item.z);
-        const le = appendTileBlueprintMesh(mb, item.bp, rootMat, 1.0, {
-          stateName,
-          timeSec,
-          phaseOffset: i * 0.85,
-          tileHashVal: 0.35,
-        });
-        if (le) lights.push(le);
-      }
-
-      const pitchRad = 28 * DEG2RAD;
-      const texelH = orthoH / intH;
-      const rawCamY = -0.85;
-      const snappedY = Math.round(rawCamY / texelH) * texelH;
-      let mv = mat4Translate(mat4Identity(), 0, snappedY, -16.0);
-      mv = mat4RotateX(mv, pitchRad);
-      const proj = mat4Ortho(-orthoW * 0.5, orthoW * 0.5, -orthoH * 0.5, orthoH * 0.5, 0.5, 40.0);
-
-      const { lightPosRad, lightColor } = packPointLights(null, lights, 0, 0, timeSec);
-      core.renderTwoPass(intW, intH, mv, proj, [new Float32Array(mb.verts)], {
-        useTorches: true,
-        lightPosRad,
-        lightColor,
-        lightLevel: 1.0,
-        depthThresh: 0.016,
-        isScene: true,
-      });
-
-      const dispW = intW;
-      const dispH = intH;
-      if (targetCanvas.width !== dispW || targetCanvas.height !== dispH) {
-        targetCanvas.width = dispW;
-        targetCanvas.height = dispH;
-      }
-      const ctx = targetCanvas.getContext("2d");
-      ctx.imageSmoothingEnabled = false;
-      ctx.clearRect(0, 0, dispW, dispH);
-      ctx.drawImage(core.canvas, 0, 0, intW, intH, 0, 0, dispW, dispH);
-
-      const sinP = Math.sin(pitchRad);
-      const cosP = Math.cos(pitchRad);
-      return positions.map((p) => {
-        const vyWorld = (-0.18) * cosP - p.z * sinP - snappedY;
-        const vx = Math.round(((p.x / (orthoW * 0.5)) * 0.5 + 0.5) * VIRTUAL_W);
-        const vy = Math.round((1 - (vyWorld / (orthoH * 0.5)) * 0.5 - 0.5) * VIRTUAL_H);
-        return { id: p.bp.id, name: p.bp.name, vx, vy };
-      });
     }
   }
 
@@ -6230,10 +4706,6 @@
 
     getAllIds() {
       return Object.keys(this.blueprints).sort();
-    }
-
-    getBlueprint(id) {
-      return this.blueprints[id] || null;
     }
 
     getItemBlueprint(itemView) {
@@ -6504,65 +4976,9 @@
       return out;
     }
 
-    renderGallery(targetCanvas, opts = {}) {
-      const cellPx = opts.cellPx || 20;
-      const pixelScale = opts.pixelScale || 2;
-      const virtW = opts.virtW || 428;
-      const virtH = opts.virtH || 240;
-      const dispW = virtW * pixelScale;
-      const dispH = virtH * pixelScale;
-      if (targetCanvas.width !== dispW || targetCanvas.height !== dispH) {
-        targetCanvas.width = dispW;
-        targetCanvas.height = dispH;
-      }
-      const ctx = targetCanvas.getContext("2d");
-      ctx.imageSmoothingEnabled = false;
-      ctx.clearRect(0, 0, dispW, dispH);
-
-      const ids = this.getAllIds();
-      const cols = 7;
-      const slotW = 58;
-      const slotH = 54;
-      const startX = 12;
-      const startY = 14;
-      const labels = [];
-
-      ids.forEach((id, idx) => {
-        const col = idx % cols;
-        const row = Math.floor(idx / cols);
-        const bx = startX + col * slotW;
-        const by = startY + row * slotH;
-        const cardW = slotW - 4;
-        const cardH = slotH - 12;
-
-        ctx.fillStyle = "#4b5d80";
-        ctx.fillRect(bx * pixelScale, by * pixelScale, cardW * pixelScale, cardH * pixelScale);
-        ctx.fillStyle = "#11151f";
-        ctx.fillRect((bx + 1) * pixelScale, (by + 1) * pixelScale, (cardW - 2) * pixelScale, (cardH - 2) * pixelScale);
-        ctx.fillStyle = "#232a3a";
-        ctx.fillRect((bx + 2) * pixelScale, (by + 2) * pixelScale, (cardW - 4) * pixelScale, (cardH - 4) * pixelScale);
-
-        const iconW = cardW - 4;
-        const iconH = cardH - 4;
-        const spr = this.getIcon({ icon_model_id: id, grid_w: 1, grid_h: 1 }, cellPx, iconW, iconH);
-        if (spr) {
-          const dx = Math.round(bx + (cardW - spr.width) * 0.5);
-          const dy = Math.round(by + (cardH - spr.height) * 0.5);
-          ctx.drawImage(
-            spr,
-            0, 0, spr.width, spr.height,
-            dx * pixelScale, dy * pixelScale, spr.width * pixelScale, spr.height * pixelScale
-          );
-        }
-        labels.push({ id, x: bx + cardW * 0.5, y: by + slotH - 10, gw: 1, gh: 1 });
-      });
-
-      return labels;
-    }
   }
 
   window.SpriteBaker = new SpriteBakerEngine();
   window.ItemIconBaker = new ItemIconBakerEngine();
   window.SceneRenderer = new UnifiedSceneRenderer();
-  window.ModelLabRenderer = new ModelLabRenderer();
 })();

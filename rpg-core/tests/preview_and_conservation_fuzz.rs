@@ -372,17 +372,34 @@ fn deterministic_preview_conservation_and_round_trip_stress() {
         step_idx += 1;
         if eq_evs.iter().any(|e| matches!(e, GameEvent::ItemEquipped { .. })) {
             saw_equip = true;
-            preview_and_execute(
-                &mut state,
-                &reg,
-                PlayerAction::UnequipItem {
-                    instance_id: buy_id,
-                },
-                step_idx,
-                &mut known_ids,
-                &mut recorded,
-            );
-            step_idx += 1;
+            let eq = &state.player().unwrap().equipment;
+            let equipped_slot = if eq.main_hand.as_ref().is_some_and(|i| i.instance_id == buy_id) {
+                Some(rpg_core::PaperdollSlot::MainHand)
+            } else if eq.off_hand.as_ref().is_some_and(|i| i.instance_id == buy_id) {
+                Some(rpg_core::PaperdollSlot::OffHand)
+            } else if let Some((&zone, _)) = eq.armour.iter().find(|(_, i)| i.instance_id == buy_id) {
+                Some(rpg_core::PaperdollSlot::Armour { zone })
+            } else {
+                eq.accessories
+                    .iter()
+                    .find(|(_, i)| i.instance_id == buy_id)
+                    .map(|(&slot, _)| rpg_core::PaperdollSlot::Accessory { slot })
+            };
+            if let Some(source_slot) = equipped_slot {
+                preview_and_execute(
+                    &mut state,
+                    &reg,
+                    PlayerAction::UnequipSlotToGrid {
+                        source_slot,
+                        to_x: None,
+                        to_y: None,
+                    },
+                    step_idx,
+                    &mut known_ids,
+                    &mut recorded,
+                );
+                step_idx += 1;
+            }
         }
 
         // Sell it back

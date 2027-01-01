@@ -190,23 +190,6 @@ light_radius_bonus = 2.5
 base_value = 38
 
 [[accessories]]
-id = "oakhaven_sun_relic"
-name = "Oakhaven Sun-Relic"
-description = "Gilded sun-chalice reliquary of the Sun-Oath Order, gifted to Oakhaven Square before the Abbey fell; radiates warm sanctuary light."
-slot_kind = "Focus"
-material_id = "silver"
-silhouette = "sun_relic"
-icon_model_id = "sun_relic"
-grid_w = 1
-grid_h = 1
-weight_kg = 0.35
-equip_ticks = 60
-loot_tier = 4
-stagger_resist_pct = 20
-light_radius_bonus = 2.2
-magic_hook = { power_source = "Divine", contract_tag = "oakhaven_sun", resonance_power = 2 }
-
-[[accessories]]
 id = "ironcrown_seal"
 name = "Ironcrown Seal"
 description = "Sovereign Charter Seal of old Sun-Oath Abbey, locked in Ironcrown's deepest vault and co-opted by Warlord Varek to enforce his valley levies."

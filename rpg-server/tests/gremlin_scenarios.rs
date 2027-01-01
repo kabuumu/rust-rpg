@@ -494,7 +494,7 @@ fn gremlin_overworld_round_trip_persistence() {
         .player()
         .and_then(|p| p.inventory.placements.first().map(|pl| pl.item.instance_id));
     if let Some(item_id) = drop_item_id {
-        h.step(&reg, PlayerAction::DropItem { instance_id: item_id });
+        h.step(&reg, PlayerAction::DropEquippedOrPackItem { item_id });
     }
     let keep_ground_count_after_alter = h.state.ground_items.len();
 

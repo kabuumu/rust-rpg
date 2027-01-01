@@ -1,0 +1,2127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Frontier RPG — /combat-lab Multi-Angle Animation Studio</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #070a10;
+      color: #dce4f2;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .bar {
+      width: 100%;
+      background: #0d121d;
+      border-bottom: 1px solid #253044;
+      padding: 5px 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+      font-size: 11px;
+      z-index: 10;
+    }
+    .bar.sub {
+      background: #0a0f18;
+      padding: 4px 10px;
+    }
+    .group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding-right: 7px;
+      border-right: 1px solid #253044;
+    }
+    .group:last-child { border-right: none; padding-right: 0; }
+    .lbl {
+      color: #8fa0bd;
+      font-weight: 700;
+      text-transform: uppercase;
+      font-size: 10px;
+      letter-spacing: 0.03em;
+    }
+    .val {
+      color: #ffe08a;
+      font-weight: 700;
+      min-width: 32px;
+      text-align: right;
+      font-size: 11px;
+    }
+    button, select {
+      background: #161f30;
+      color: #cfd9ea;
+      border: 1px solid #3c4c6a;
+      padding: 3px 7px;
+      font: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      border-radius: 2px;
+    }
+    button:hover, select:hover { background: #202d45; }
+    button.active {
+      background: #2f2514;
+      border-color: #f2c14e;
+      color: #ffe08a;
+      font-weight: 700;
+    }
+    button.fighter-a.active {
+      background: #13253a;
+      border-color: #56a8f5;
+      color: #9bd0ff;
+    }
+    button.fighter-b.active {
+      background: #36171a;
+      border-color: #e06a5a;
+      color: #ffb1a6;
+    }
+    select { max-width: 146px; }
+    select.equipped {
+      background: #2f2514;
+      border-color: #f2c14e;
+      color: #ffe08a;
+      font-weight: 700;
+    }
+    select:disabled { opacity: 0.45; cursor: not-allowed; }
+    input[type="range"] {
+      width: 96px;
+      accent-color: #f2c14e;
+      cursor: pointer;
+    }
+    input[type="range"].scrubber {
+      width: 150px;
+    }
+    .nav-links a {
+      color: #8cb8ff;
+      text-decoration: none;
+      font-size: 11px;
+      padding: 2px 4px;
+    }
+    .nav-links a:hover { text-decoration: underline; color: #c4dcff; }
+    #errBox {
+      display: none;
+      background: #331014;
+      color: #ffb4ac;
+      border-bottom: 1px solid #b83b3b;
+      padding: 5px 12px;
+      font-size: 11px;
+    }
+    .stage-wrap {
+      flex: 1;
+      width: 100%;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 6px;
+      overflow: hidden;
+      background: #05070c;
+    }
+    .viewport-grid {
+      width: 100%;
+      height: 100%;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+      gap: 6px;
+    }
+    .viewport-grid.single {
+      grid-template-columns: 1fr;
+      grid-template-rows: 1fr;
+    }
+    .cam-pane {
+      position: relative;
+      background: #07090e;
+      border: 1px solid #243047;
+      border-radius: 2px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: grab;
+      min-width: 0;
+      min-height: 0;
+    }
+    .cam-pane:active { cursor: grabbing; }
+    .cam-pane.selected {
+      border-color: #f2c14e;
+      box-shadow: inset 0 0 0 1px rgba(242, 193, 78, 0.35);
+    }
+    .cam-pane.hidden { display: none; }
+    .cam-pane canvas {
+      max-width: 100%;
+      max-height: 100%;
+      aspect-ratio: 16 / 9;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      object-position: center center;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      display: block;
+      margin: auto;
+    }
+    .pane-hud {
+      position: absolute;
+      top: 4px;
+      left: 6px;
+      right: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+      z-index: 3;
+      gap: 6px;
+    }
+    .pane-tag {
+      background: rgba(7, 10, 16, 0.84);
+      border: 1px solid #2c3952;
+      padding: 2px 6px;
+      border-radius: 2px;
+      font-size: 10px;
+      color: #e6eefc;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .pane-tag .cam-name { color: #f2c14e; font-weight: 700; }
+    .pane-tag .cam-meta { color: #95abc9; }
+    .pane-actions {
+      display: flex;
+      gap: 4px;
+      pointer-events: auto;
+    }
+    .pane-actions button {
+      padding: 2px 6px;
+      font-size: 10px;
+      background: rgba(16, 23, 36, 0.88);
+    }
+    .pane-footer {
+      position: absolute;
+      bottom: 4px;
+      left: 6px;
+      background: rgba(7, 10, 16, 0.78);
+      padding: 2px 5px;
+      border-radius: 2px;
+      font-size: 10px;
+      color: #9cb3d1;
+      pointer-events: none;
+    }
+    .status-bar {
+      width: 100%;
+      background: #0a0f18;
+      border-top: 1px solid #253044;
+      padding: 4px 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+    }
+    .diag-pair {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+    .diag-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .dot-a {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #4fa3e3;
+      display: inline-block;
+    }
+    .dot-b {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #d66853;
+      display: inline-block;
+    }
+    .ok-tag { color: #7cd896; font-weight: 700; }
+    .warn-tag { color: #ff8e7a; font-weight: 700; }
+    .hint { color: #7c90b0; font-size: 10px; }
+    .hidden-bar { display: none; }
+  </style>
+</head>
+<body>
+  <!-- Bar 1: View Layout, Fight Choreography & Timeline -->
+  <div class="bar">
+    <div class="group">
+      <span class="lbl">Layout</span>
+      <button id="layoutQuadBtn" class="active">4-Up Angles</button>
+      <button id="layoutStripBtn" title="4 key frames of active camera">4-Frame Strip</button>
+      <button id="layoutSingleBtn">Single View</button>
+    </div>
+    <div class="group">
+      <span class="lbl">Fight</span>
+      <select id="scenarioSel" aria-label="Combat scenario">
+        <option value="duel_loop">Duel Loop (Varied)</option>
+        <option value="hit">Strike -&gt; Hit</option>
+        <option value="block">Strike -&gt; Block</option>
+        <option value="parry">Strike -&gt; Parry</option>
+        <option value="dodge">Strike -&gt; Dodge</option>
+        <option value="stagger">Strike -&gt; Stagger</option>
+        <option value="guard">Strike -&gt; Guard Hold</option>
+        <option value="clash">Mutual Clash</option>
+        <option value="windup">Windup -&gt; Strike</option>
+        <option value="approach">Walk &amp; Strike</option>
+        <option value="faceoff">Idle Guard Faceoff</option>
+      </select>
+      <select id="turnSel" aria-label="Attacker direction">
+        <option value="alt">Alt A &lt;-&gt; B</option>
+        <option value="a">A -&gt; B</option>
+        <option value="b">B -&gt; A</option>
+      </select>
+      <select id="zoneSel" aria-label="Strike zone">
+        <option value="cycle">Zone: Cycle</option>
+        <option value="high">Zone: High</option>
+        <option value="mid">Zone: Mid</option>
+        <option value="low">Zone: Low</option>
+      </select>
+      <select id="dodgeDirSel" aria-label="Dodge direction" style="display:none;">
+        <option value="back">Backstep</option>
+        <option value="duck">Duck</option>
+        <option value="slip_left">Slip Left</option>
+        <option value="slip_right">Slip Right</option>
+      </select>
+    </div>
+    <div class="group">
+      <button id="playPauseBtn" class="active">Pause</button>
+      <select id="speedSel" aria-label="Playback speed">
+        <option value="0.1">0.1x</option>
+        <option value="0.25">0.25x</option>
+        <option value="0.5" selected>0.5x</option>
+        <option value="1">1.0x</option>
+        <option value="1.5">1.5x</option>
+      </select>
+      <button id="stepPrevBtn" title="Step back 2%">&lt;</button>
+      <input id="phaseSlider" class="scrubber" type="range" min="0" max="100" step="1" value="0" aria-label="Animation phase" />
+      <span id="phaseVal" class="val">0%</span>
+      <button id="stepNextBtn" title="Step forward 2%">&gt;</button>
+      <button data-jump="0.20" title="Jump to windup">Windup</button>
+      <button data-jump="0.37" title="Jump to impact frame">Impact*</button>
+      <button data-jump="0.54" title="Jump to follow-through">Follow</button>
+    </div>
+    <div class="group nav-links">
+      <button id="copyLinkBtn" title="Copy deep-link URL for exact current frame">Copy Link</button>
+      <button id="reloadBtn">Reload JSON</button>
+      <a href="/">[Dungeon]</a>
+    </div>
+  </div>
+
+  <!-- Bar 2: Camera Angles, Arena Spacing & Display Toggles -->
+  <div class="bar sub">
+    <div class="group">
+      <span class="lbl">Cam</span>
+      <span id="activeCamBadge" style="color:#ffe08a;font-weight:700;">Pane 1</span>
+      <select id="camPresetSel" aria-label="Camera angle preset">
+        <option value="iso">In-Game Iso (-45, 30)</option>
+        <option value="side">Side Profile (0, 10)</option>
+        <option value="rev_side">Reverse Side (180, 10)</option>
+        <option value="front_34">Front 3/4 (-28, 18)</option>
+        <option value="rev_34">Reverse 3/4 (142, 18)</option>
+        <option value="over_a">Over A (-78, 18)</option>
+        <option value="over_b">Over B (102, 18)</option>
+        <option value="overhead">Overhead (-16, 62)</option>
+        <option value="low_hero">Low Angle (-18, 4)</option>
+        <option value="custom">Custom Orbit</option>
+      </select>
+      <span class="lbl">Yaw</span>
+      <input id="camYawSlider" type="range" min="-180" max="180" step="1" value="-45" aria-label="Camera yaw" />
+      <span id="camYawVal" class="val">-45</span>
+      <span class="lbl">Pitch</span>
+      <input id="camPitchSlider" type="range" min="2" max="84" step="1" value="30" aria-label="Camera pitch" />
+      <span id="camPitchVal" class="val">30</span>
+      <span class="lbl">Zoom</span>
+      <input id="camZoomSlider" type="range" min="2.4" max="12.0" step="0.2" value="5.2" aria-label="Camera zoom ortho height" />
+      <span id="camZoomVal" class="val">5.2</span>
+      <button id="fitCamsBtn" title="Auto-frame both fighters in view">Fit</button>
+      <button id="resetCamsBtn">Reset Cams</button>
+    </div>
+    <div class="group">
+      <span class="lbl">Gap</span>
+      <input id="gapSlider" type="range" min="1.6" max="7.0" step="0.2" value="2.2" aria-label="Fighter separation in tiles" />
+      <span id="gapVal" class="val">2.2t</span>
+      <button data-gap="2.0">Melee</button>
+      <button data-gap="3.0">Reach</button>
+      <button data-gap="5.4">Ranged</button>
+      <select id="axisSel" aria-label="Duel facing axis">
+        <option value="ew">Axis: E-W</option>
+        <option value="ns">Axis: N-S</option>
+        <option value="diag">Axis: Diag</option>
+      </select>
+    </div>
+    <div class="group">
+      <select id="lightSel" aria-label="Arena lighting">
+        <option value="daylight">Light: Daylight</option>
+        <option value="dungeon">Light: Dungeon</option>
+        <option value="flat">Light: Studio</option>
+      </select>
+      <button id="toggleFootprintsBtn" class="active">Footprints</button>
+      <button id="toggleMarkersBtn" title="Show 3D weapon contact, tip, shield, target zone &amp; collision markers">Markers</button>
+      <button id="toggleHpBtn">HP Bars</button>
+      <button id="toggleJointsBtn">Joints</button>
+      <button id="toggleGearBarBtn" class="active">Gear Panel</button>
+    </div>
+  </div>
+
+  <!-- Bar 3: Fighter A / Fighter B Model & Equipment Controls -->
+  <div class="bar sub" id="fighterBar">
+    <div class="group">
+      <button id="editFighterABtn" class="fighter-a active">Fighter A (Blue)</button>
+      <button id="editFighterBBtn" class="fighter-b">Fighter B (Red)</button>
+      <button id="swapFightersBtn" title="Swap Fighter A and Fighter B loadouts">Swap A&lt;-&gt;B</button>
+      <button id="mirrorFightersBtn" title="Copy edited fighter loadout to opponent">Mirror</button>
+    </div>
+    <div class="group">
+      <span class="lbl">Model</span>
+      <select id="slotModel" aria-label="Fighter model"></select>
+      <span class="lbl">Preset</span>
+      <select id="slotPreset" aria-label="Gear preset"></select>
+    </div>
+    <div class="group">
+      <span class="lbl">Main</span>
+      <select id="slotMainHand" aria-label="Main hand weapon"></select>
+      <span class="lbl">Off</span>
+      <select id="slotOffHand" aria-label="Off hand item"></select>
+    </div>
+    <div class="group">
+      <span class="lbl">Head</span>
+      <select id="slotHead" aria-label="Head armour"></select>
+      <span class="lbl">Torso</span>
+      <select id="slotTorso" aria-label="Torso armour"></select>
+      <span class="lbl">Hands</span>
+      <select id="slotHands" aria-label="Hands armour"></select>
+      <span class="lbl">Legs</span>
+      <select id="slotLegs" aria-label="Legs armour"></select>
+      <span class="lbl">Feet</span>
+      <select id="slotFeet" aria-label="Feet armour"></select>
+      <span class="lbl">Cloak</span>
+      <select id="slotCloak" aria-label="Cloak"></select>
+      <span class="lbl">Mat</span>
+      <select id="slotMaterial" aria-label="Material override"></select>
+    </div>
+  </div>
+
+  <div id="errBox"></div>
+
+  <!-- Multi-Angle Synchronized 3D Viewport Grid (all driven by window.SceneRenderer) -->
+  <div class="stage-wrap">
+    <div id="viewportGrid" class="viewport-grid">
+      <div class="cam-pane selected" data-pane="0">
+        <div class="pane-hud">
+          <div class="pane-tag">
+            <span class="cam-name" data-role="name">IN-GAME ISO</span>
+            <span class="cam-meta" data-role="meta">Y:-45 P:30 Z:5.2</span>
+          </div>
+          <div class="pane-actions">
+            <button data-focus="0">Focus</button>
+          </div>
+        </div>
+        <canvas id="camCanvas0"></canvas>
+        <div class="pane-footer" data-role="footer">Shared SceneRenderer</div>
+      </div>
+      <div class="cam-pane" data-pane="1">
+        <div class="pane-hud">
+          <div class="pane-tag">
+            <span class="cam-name" data-role="name">SIDE PROFILE</span>
+            <span class="cam-meta" data-role="meta">Y:0 P:10 Z:4.4</span>
+          </div>
+          <div class="pane-actions">
+            <button data-focus="1">Focus</button>
+          </div>
+        </div>
+        <canvas id="camCanvas1"></canvas>
+        <div class="pane-footer" data-role="footer">Shared SceneRenderer</div>
+      </div>
+      <div class="cam-pane" data-pane="2">
+        <div class="pane-hud">
+          <div class="pane-tag">
+            <span class="cam-name" data-role="name">REVERSE 3/4</span>
+            <span class="cam-meta" data-role="meta">Y:142 P:18 Z:4.8</span>
+          </div>
+          <div class="pane-actions">
+            <button data-focus="2">Focus</button>
+          </div>
+        </div>
+        <canvas id="camCanvas2"></canvas>
+        <div class="pane-footer" data-role="footer">Shared SceneRenderer</div>
+      </div>
+      <div class="cam-pane" data-pane="3">
+        <div class="pane-hud">
+          <div class="pane-tag">
+            <span class="cam-name" data-role="name">OVERHEAD</span>
+            <span class="cam-meta" data-role="meta">Y:-16 P:62 Z:5.4</span>
+          </div>
+          <div class="pane-actions">
+            <button data-focus="3">Focus</button>
+          </div>
+        </div>
+        <canvas id="camCanvas3"></canvas>
+        <div class="pane-footer" data-role="footer">Shared SceneRenderer</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Diagnostics & Pose Collision Status Bar -->
+  <div class="status-bar">
+    <div class="diag-pair">
+      <span class="diag-pill"><span class="dot-a"></span><span id="diagA">A: loading...</span></span>
+      <span class="diag-pill"><span class="dot-b"></span><span id="diagB">B: loading...</span></span>
+      <span class="diag-pill" id="diagContact" style="color:#9bd0ff;"></span>
+      <span class="diag-pill" id="diagBeat" style="color:#ffe08a;"></span>
+    </div>
+    <div class="hint" id="hintText">Space: Play/Pause · &lt;/&gt;: Step · 1-4: Focus · 0: 4-Up · 5: Strip · Drag: Orbit · Wheel: Zoom</div>
+  </div>
+
+  <script src="/quaternius_loader.js"></script>
+  <script src="/swordplay_solver.js"></script>
+  <script src="/sprite_baker.js"></script>
+  <script>
+    (() => {
+      "use strict";
+
+      const ARENA_W = 24;
+      const ARENA_H = 24;
+      const ARENA_CX = 12.0;
+      const ARENA_CZ = 12.0;
+      const CYCLE_SECONDS = 1.65;
+      const STRIKE_ZONES = ["high", "mid", "low"];
+
+      const DUEL_LOOP_SEQUENCE = [
+        { scenario: "hit", attacker: "a", zone: "mid" },
+        { scenario: "block", attacker: "b", zone: "high" },
+        { scenario: "parry", attacker: "a", zone: "low" },
+        { scenario: "dodge", attacker: "b", zone: "high", dodgeDir: "duck" },
+        { scenario: "stagger", attacker: "a", zone: "mid" },
+        { scenario: "clash", attacker: "a", zone: "mid" },
+        { scenario: "dodge", attacker: "a", zone: "mid", dodgeDir: "back" },
+        { scenario: "parry", attacker: "b", zone: "high" },
+      ];
+
+      const CAMERA_PRESETS = {
+        iso: { name: "IN-GAME ISO", yaw: -45, pitch: 30, orthoH: 5.2, camY: 0.72 },
+        side: { name: "SIDE PROFILE", yaw: 0, pitch: 10, orthoH: 4.4, camY: 0.88 },
+        rev_side: { name: "REVERSE SIDE", yaw: 180, pitch: 10, orthoH: 4.4, camY: 0.88 },
+        front_34: { name: "FRONT 3/4", yaw: -28, pitch: 18, orthoH: 4.8, camY: 0.82 },
+        rev_34: { name: "REVERSE 3/4", yaw: 142, pitch: 18, orthoH: 4.8, camY: 0.80 },
+        over_a: { name: "OVER A", yaw: -78, pitch: 18, orthoH: 4.6, camY: 0.90 },
+        over_b: { name: "OVER B", yaw: 102, pitch: 18, orthoH: 4.6, camY: 0.90 },
+        overhead: { name: "OVERHEAD", yaw: -16, pitch: 62, orthoH: 5.4, camY: 0.25 },
+        low_hero: { name: "LOW ANGLE", yaw: -18, pitch: 4, orthoH: 4.2, camY: 0.92 },
+      };
+
+      const DEFAULT_PANE_PRESETS = ["iso", "side", "rev_34", "overhead"];
+
+      const ARMOUR_ZONE_SLOTS = [
+        ["head", "Head"],
+        ["torso", "Torso"],
+        ["hands", "Hands"],
+        ["legs", "Legs"],
+        ["feet", "Feet"],
+      ];
+
+      // DOM elements
+      const errBox = document.getElementById("errBox");
+      const viewportGrid = document.getElementById("viewportGrid");
+      const panes = Array.from(document.querySelectorAll(".cam-pane"));
+      const paneCanvases = [0, 1, 2, 3].map((i) => document.getElementById(`camCanvas${i}`));
+      const layoutQuadBtn = document.getElementById("layoutQuadBtn");
+      const layoutStripBtn = document.getElementById("layoutStripBtn");
+      const layoutSingleBtn = document.getElementById("layoutSingleBtn");
+      const scenarioSel = document.getElementById("scenarioSel");
+      const turnSel = document.getElementById("turnSel");
+      const zoneSel = document.getElementById("zoneSel");
+      const dodgeDirSel = document.getElementById("dodgeDirSel");
+      const playPauseBtn = document.getElementById("playPauseBtn");
+      const speedSel = document.getElementById("speedSel");
+      const stepPrevBtn = document.getElementById("stepPrevBtn");
+      const stepNextBtn = document.getElementById("stepNextBtn");
+      const phaseSlider = document.getElementById("phaseSlider");
+      const phaseVal = document.getElementById("phaseVal");
+      const copyLinkBtn = document.getElementById("copyLinkBtn");
+      const reloadBtn = document.getElementById("reloadBtn");
+
+      const activeCamBadge = document.getElementById("activeCamBadge");
+      const camPresetSel = document.getElementById("camPresetSel");
+      const camYawSlider = document.getElementById("camYawSlider");
+      const camYawVal = document.getElementById("camYawVal");
+      const camPitchSlider = document.getElementById("camPitchSlider");
+      const camPitchVal = document.getElementById("camPitchVal");
+      const camZoomSlider = document.getElementById("camZoomSlider");
+      const camZoomVal = document.getElementById("camZoomVal");
+      const fitCamsBtn = document.getElementById("fitCamsBtn");
+      const resetCamsBtn = document.getElementById("resetCamsBtn");
+
+      const gapSlider = document.getElementById("gapSlider");
+      const gapVal = document.getElementById("gapVal");
+      const axisSel = document.getElementById("axisSel");
+      const lightSel = document.getElementById("lightSel");
+      const toggleFootprintsBtn = document.getElementById("toggleFootprintsBtn");
+      const toggleMarkersBtn = document.getElementById("toggleMarkersBtn");
+      const toggleHpBtn = document.getElementById("toggleHpBtn");
+      const toggleJointsBtn = document.getElementById("toggleJointsBtn");
+      const toggleGearBarBtn = document.getElementById("toggleGearBarBtn");
+      const fighterBar = document.getElementById("fighterBar");
+
+      const editFighterABtn = document.getElementById("editFighterABtn");
+      const editFighterBBtn = document.getElementById("editFighterBBtn");
+      const swapFightersBtn = document.getElementById("swapFightersBtn");
+      const mirrorFightersBtn = document.getElementById("mirrorFightersBtn");
+      const slotModel = document.getElementById("slotModel");
+      const slotPreset = document.getElementById("slotPreset");
+      const slotMainHand = document.getElementById("slotMainHand");
+      const slotOffHand = document.getElementById("slotOffHand");
+      const slotHead = document.getElementById("slotHead");
+      const slotTorso = document.getElementById("slotTorso");
+      const slotHands = document.getElementById("slotHands");
+      const slotLegs = document.getElementById("slotLegs");
+      const slotFeet = document.getElementById("slotFeet");
+      const slotCloak = document.getElementById("slotCloak");
+      const slotMaterial = document.getElementById("slotMaterial");
+
+      const diagAEl = document.getElementById("diagA");
+      const diagBEl = document.getElementById("diagB");
+      const diagContactEl = document.getElementById("diagContact");
+      const diagBeatEl = document.getElementById("diagBeat");
+      const hintTextEl = document.getElementById("hintText");
+
+      const SLOT_SELECT_MAP = {
+        main_hand: slotMainHand,
+        off_hand: slotOffHand,
+        head: slotHead,
+        torso: slotTorso,
+        hands: slotHands,
+        legs: slotLegs,
+        feet: slotFeet,
+        cloak: slotCloak,
+      };
+
+      // Loaded data from /api/*
+      let modelsData = null;
+      let gearPresets = [];
+      let gearCatalog = { weapons: [], armour: [], accessories: [], materials: [] };
+
+      // Studio state
+      let layoutMode = "quad"; // "quad" | "strip" | "single"
+      let selectedPane = 0;
+      let cameras = DEFAULT_PANE_PRESETS.map((pid) => ({ preset: pid, ...CAMERA_PRESETS[pid] }));
+
+      let scenario = "duel_loop";
+      let turnMode = "alt"; // "alt" | "a" | "b"
+      let zoneMode = "cycle"; // "cycle" | "high" | "mid" | "low"
+      let dodgeDir = "back";
+      let isPlaying = true;
+      let playbackSpeed = 0.5;
+      let phase = 0.0; // 0..1 within current exchange
+      let exchangeIdx = 0;
+      let gapTiles = 2.2;
+      let facingAxis = "ew"; // "ew" | "ns" | "diag"
+      let lightingMode = "daylight"; // "daylight" | "dungeon" | "flat"
+      let showFootprints = true;
+      let showDebugMarkers = false;
+      let showHpBars = false;
+      let debugJoints = false;
+      let editedFighter = "a"; // "a" | "b"
+      let renderCount = 0;
+      let rafId = null;
+      let lastFrameMs = 0;
+      let lastTelemetry = null;
+
+      function getStripBeats(exKind) {
+        if (exKind === "windup") {
+          return [
+            { label: "WINDUP", phase: 0.22 },
+            { label: "STRIKE", phase: 0.52 },
+            { label: "IMPACT*", phase: 0.62 },
+            { label: "FOLLOW", phase: 0.78 },
+          ];
+        }
+        if (exKind === "approach") {
+          return [
+            { label: "STEP IN", phase: 0.18 },
+            { label: "WINDUP", phase: 0.46 },
+            { label: "IMPACT*", phase: 0.60 },
+            { label: "FOLLOW", phase: 0.76 },
+          ];
+        }
+        return [
+          { label: "WINDUP", phase: 0.20 },
+          { label: "PRE-HIT", phase: 0.31 },
+          { label: "IMPACT*", phase: 0.37 },
+          { label: "FOLLOW", phase: 0.52 },
+        ];
+      }
+
+      function emptySlots() {
+        return {
+          main_hand: "",
+          off_hand: "",
+          head: "",
+          torso: "",
+          hands: "",
+          legs: "",
+          feet: "",
+          cloak: "",
+        };
+      }
+
+      const fighters = {
+        a: {
+          id: 1,
+          name: "Fighter A",
+          modelId: "",
+          presetId: "",
+          slots: emptySlots(),
+          materialOverride: "",
+        },
+        b: {
+          id: 2,
+          name: "Fighter B",
+          modelId: "",
+          presetId: "",
+          slots: emptySlots(),
+          materialOverride: "",
+        },
+      };
+
+      // Reusable arena static grid (rendered through main-game UnifiedSceneRenderer)
+      const arenaTiles = new Array(ARENA_W * ARENA_H).fill("Floor");
+      const arenaVisible = new Array(ARENA_W * ARENA_H).fill(true);
+      const arenaExplored = new Array(ARENA_W * ARENA_H).fill(true);
+      const arenaSurfaces = new Array(ARENA_W * ARENA_H).fill(0);
+      for (let y = 0; y < ARENA_H; y++) {
+        for (let x = 0; x < ARENA_W; x++) {
+          const d = Math.hypot(x + 0.5 - ARENA_CX, y + 0.5 - ARENA_CZ);
+          // Subtle flagstone ring in center with wider cobble courtyard around it
+          arenaSurfaces[y * ARENA_W + x] = d <= 4.6 ? 0 : 1;
+        }
+      }
+
+      function clamp(v, lo, hi) {
+        return v < lo ? lo : v > hi ? hi : v;
+      }
+
+      function wrapDeg(d) {
+        let x = ((d + 180) % 360 + 360) % 360 - 180;
+        if (x === -180) x = 180;
+        return Math.round(x);
+      }
+
+      function isTwoHandedWeaponId(weaponId) {
+        if (!weaponId) return false;
+        const w = (gearCatalog.weapons || []).find((it) => it.id === weaponId);
+        return !!(w && w.hand_slot === "TwoHand");
+      }
+
+      function applyMaterialOverride(vis, mat) {
+        if (!vis || !mat) return vis;
+        return {
+          ...vis,
+          color_rgb: mat.color_rgb,
+          trim_rgb: mat.trim_rgb,
+          metalness: mat.metalness,
+          roughness: mat.roughness,
+        };
+      }
+
+      function applyPresetToFighter(f, presetId) {
+        const preset = gearPresets.find((g) => g.id === presetId) || gearPresets[0];
+        if (!preset) return;
+        f.presetId = preset.id;
+        const s = preset.slots || {};
+        f.slots = {
+          main_hand: s.main_hand || "",
+          off_hand: s.off_hand || "",
+          head: s.head || "",
+          torso: s.torso || "",
+          hands: s.hands || "",
+          legs: s.legs || "",
+          feet: s.feet || "",
+          cloak: s.cloak || "",
+        };
+        f.materialOverride = "";
+      }
+
+      function buildFighterVisuals(f) {
+        const weapons = gearCatalog.weapons || [];
+        const armourList = gearCatalog.armour || [];
+        const accessories = gearCatalog.accessories || [];
+        const materials = gearCatalog.materials || [];
+        const mat = f.materialOverride ? materials.find((m) => m.id === f.materialOverride) : null;
+
+        const mhEntry = f.slots.main_hand ? weapons.find((w) => w.id === f.slots.main_hand) : null;
+        const ohEntry = f.slots.off_hand && !isTwoHandedWeaponId(f.slots.main_hand)
+          ? weapons.find((w) => w.id === f.slots.off_hand)
+          : null;
+
+        let mh = mhEntry ? (ohEntry ? mhEntry.visual_1h : mhEntry.visual_2h) : null;
+        let oh = ohEntry ? ohEntry.visual_1h : null;
+
+        const armour = [];
+        for (const [slotKey] of ARMOUR_ZONE_SLOTS) {
+          const id = f.slots[slotKey];
+          if (!id) continue;
+          const entry = armourList.find((a) => a.id === id);
+          if (entry && entry.visual) {
+            armour.push(mat ? applyMaterialOverride(entry.visual, mat) : entry.visual);
+          }
+        }
+
+        let cloak = null;
+        if (f.slots.cloak) {
+          const cEntry = accessories.find((a) => a.id === f.slots.cloak);
+          if (cEntry && cEntry.visual) {
+            cloak = mat ? applyMaterialOverride(cEntry.visual, mat) : cEntry.visual;
+          }
+        }
+
+        if (mat) {
+          mh = applyMaterialOverride(mh, mat);
+          oh = applyMaterialOverride(oh, mat);
+        }
+
+        const attackStyle = mh ? mh.attack_style : "unarmed";
+        const isRanged = attackStyle === "bow_2h";
+        return { mh, oh, armour, cloak, attackStyle, isRanged };
+      }
+
+      function setSelectOptions(sel, items, emptyLabel = "None") {
+        sel.innerHTML = "";
+        if (emptyLabel !== null) {
+          const emptyOpt = document.createElement("option");
+          emptyOpt.value = "";
+          emptyOpt.textContent = emptyLabel;
+          sel.appendChild(emptyOpt);
+        }
+        for (const it of items) {
+          const opt = document.createElement("option");
+          opt.value = it.id;
+          opt.textContent = it.label;
+          sel.appendChild(opt);
+        }
+      }
+
+      function populateEquipmentSelects() {
+        const modelIds = (modelsData && modelsData.all_ids) || [];
+        setSelectOptions(
+          slotModel,
+          modelIds.map((id) => {
+            const bp = modelsData.models[id];
+            const fp = bp && bp.footprint ? ` (${bp.footprint[0]}x${bp.footprint[1]})` : "";
+            return { id, label: `${id}${fp}` };
+          }),
+          null
+        );
+        setSelectOptions(
+          slotPreset,
+          gearPresets.map((p) => ({ id: p.id, label: p.label })),
+          "Custom"
+        );
+
+        const weapons = gearCatalog.weapons || [];
+        const armour = gearCatalog.armour || [];
+        const accessories = gearCatalog.accessories || [];
+        const materials = gearCatalog.materials || [];
+
+        setSelectOptions(
+          slotMainHand,
+          weapons
+            .filter((w) => w.droppable !== false && w.hand_slot !== "OffHand")
+            .map((w) => ({
+              id: w.id,
+              label: w.hand_slot === "TwoHand" ? `${w.name} (2H)` : w.name,
+            })),
+          "Unarmed"
+        );
+        setSelectOptions(
+          slotOffHand,
+          weapons
+            .filter((w) => w.hand_slot === "OffHand")
+            .map((w) => ({ id: w.id, label: w.name })),
+          "None"
+        );
+        for (const [slotKey, zoneName] of ARMOUR_ZONE_SLOTS) {
+          setSelectOptions(
+            SLOT_SELECT_MAP[slotKey],
+            armour
+              .filter((a) => a.zone === zoneName)
+              .map((a) => ({ id: a.id, label: `${a.name} (${a.armour_class})` })),
+            "None"
+          );
+        }
+        setSelectOptions(
+          slotCloak,
+          accessories
+            .filter((a) => a.slot_kind === "Cloak")
+            .map((a) => ({ id: a.id, label: a.name })),
+          "None"
+        );
+        setSelectOptions(
+          slotMaterial,
+          materials.map((m) => ({ id: m.id, label: m.name })),
+          "Default"
+        );
+      }
+
+      function syncFighterControls() {
+        const f = fighters[editedFighter];
+        editFighterABtn.classList.toggle("active", editedFighter === "a");
+        editFighterBBtn.classList.toggle("active", editedFighter === "b");
+
+        const twoHand = isTwoHandedWeaponId(f.slots.main_hand);
+        if (twoHand && f.slots.off_hand) f.slots.off_hand = "";
+
+        slotModel.value = f.modelId || "";
+        slotPreset.value = gearPresets.some((p) => p.id === f.presetId) ? f.presetId : "";
+        for (const [key, sel] of Object.entries(SLOT_SELECT_MAP)) {
+          const val = f.slots[key] || "";
+          sel.value = val;
+          sel.classList.toggle("equipped", !!val);
+        }
+        slotOffHand.disabled = twoHand;
+        slotOffHand.title = twoHand ? "Disabled while a TwoHand weapon is equipped" : "";
+        slotMaterial.value = f.materialOverride || "";
+        slotMaterial.classList.toggle("equipped", !!f.materialOverride);
+      }
+
+      function syncCameraControls() {
+        const cam = cameras[selectedPane];
+        activeCamBadge.textContent = layoutMode === "strip" ? `Strip Cam (P${selectedPane + 1})` : `Pane ${selectedPane + 1}`;
+        camPresetSel.value = CAMERA_PRESETS[cam.preset] ? cam.preset : "custom";
+        camYawSlider.value = String(Math.round(cam.yaw));
+        camYawVal.textContent = `${Math.round(cam.yaw)}`;
+        camPitchSlider.value = String(Math.round(cam.pitch));
+        camPitchVal.textContent = `${Math.round(cam.pitch)}`;
+        camZoomSlider.value = cam.orthoH.toFixed(1);
+        camZoomVal.textContent = cam.orthoH.toFixed(1);
+
+        const ex = resolveActiveExchange();
+        const stripBeats = getStripBeats(ex.kind);
+
+        panes.forEach((pane, idx) => {
+          pane.classList.toggle("selected", layoutMode === "strip" ? idx === 2 : idx === selectedPane);
+          pane.classList.toggle("hidden", layoutMode === "single" && idx !== selectedPane);
+          const nameEl = pane.querySelector('[data-role="name"]');
+          const metaEl = pane.querySelector('[data-role="meta"]');
+          const focusBtn = pane.querySelector("[data-focus]");
+          if (layoutMode === "strip") {
+            const beat = stripBeats[idx];
+            if (nameEl) nameEl.textContent = `${beat.label} (${Math.round(beat.phase * 100)}%)`;
+            if (metaEl) metaEl.textContent = `${cam.name} · Y:${Math.round(cam.yaw)} P:${Math.round(cam.pitch)} Z:${cam.orthoH.toFixed(1)}`;
+            if (focusBtn) focusBtn.textContent = "Inspect";
+          } else {
+            const c = cameras[idx];
+            if (nameEl) nameEl.textContent = c.name;
+            if (metaEl) metaEl.textContent = `Y:${Math.round(c.yaw)} P:${Math.round(c.pitch)} Z:${c.orthoH.toFixed(1)}`;
+            if (focusBtn) {
+              focusBtn.textContent = (layoutMode === "single" && idx === selectedPane) ? "4-Up" : "Focus";
+            }
+          }
+        });
+        viewportGrid.classList.toggle("single", layoutMode === "single");
+        layoutQuadBtn.classList.toggle("active", layoutMode === "quad");
+        layoutStripBtn.classList.toggle("active", layoutMode === "strip");
+        layoutSingleBtn.classList.toggle("active", layoutMode === "single");
+      }
+
+      function resolveActiveExchange() {
+        if (scenario === "duel_loop") {
+          const step = DUEL_LOOP_SEQUENCE[exchangeIdx % DUEL_LOOP_SEQUENCE.length];
+          const resolvedAttacker = turnMode === "alt" ? step.attacker : turnMode;
+          const resolvedZone = zoneMode === "cycle" ? step.zone : zoneMode;
+          return {
+            kind: step.scenario,
+            attackerKey: resolvedAttacker,
+            zone: resolvedZone,
+            dodgeDir: step.dodgeDir || dodgeDir,
+          };
+        }
+        const resolvedAttacker = turnMode === "alt"
+          ? ((exchangeIdx % 2 === 0) ? "a" : "b")
+          : turnMode;
+        const resolvedZone = zoneMode === "cycle"
+          ? STRIKE_ZONES[exchangeIdx % STRIKE_ZONES.length]
+          : zoneMode;
+        return {
+          kind: scenario,
+          attackerKey: resolvedAttacker,
+          zone: resolvedZone,
+          dodgeDir,
+        };
+      }
+
+      function buildDuelArenaAndOverrides(phaseOverride = null) {
+        const t = phaseOverride !== null ? phaseOverride : phase;
+        const bpA = window.ModelEngine.get(fighters.a.modelId);
+        const bpB = window.ModelEngine.get(fighters.b.modelId);
+        const fpA = (bpA && bpA.footprint) || [2, 2];
+        const fpB = (bpB && bpB.footprint) || [2, 2];
+
+        const visA = buildFighterVisuals(fighters.a);
+        const visB = buildFighterVisuals(fighters.b);
+
+        // Compute fighter center positions along selected facing axis with exact edge/center spacing
+        const axisVec = facingAxis === "ns"
+          ? [0, 1]
+          : facingAxis === "diag"
+            ? [Math.SQRT1_2, Math.SQRT1_2]
+            : [1, 0];
+        const baseSep = Math.max(gapTiles, (fpA[0] + fpB[0]) * 0.42);
+        const aCenterX = ARENA_CX - axisVec[0] * (baseSep * 0.5);
+        const aCenterZ = ARENA_CZ - axisVec[1] * (baseSep * 0.5);
+        const bCenterX = ARENA_CX + axisVec[0] * (baseSep * 0.5);
+        const bCenterZ = ARENA_CZ + axisVec[1] * (baseSep * 0.5);
+
+        const aX = aCenterX - fpA[0] * 0.5;
+        const aY = aCenterZ - fpA[1] * 0.5;
+        const bX = bCenterX - fpB[0] * 0.5;
+        const bY = bCenterZ - fpB[1] * 0.5;
+
+        const facingA = [Math.round(axisVec[0]), Math.round(axisVec[1])];
+        const facingB = [-facingA[0], -facingA[1]];
+        const isAPlayerModel = !!(window.QuaterniusAssets && window.QuaterniusAssets.isPlayerModel(fighters.a.modelId));
+
+        const actorA = {
+          id: 1,
+          name: fighters.a.name,
+          role: "duelist_a",
+          model_id: fighters.a.modelId,
+          model_scale: 1.0,
+          is_player: isAPlayerModel,
+          is_friendly_npc: !isAPlayerModel,
+          disposition: "Friendly",
+          alive: true,
+          x: aX,
+          y: aY,
+          w: fpA[0],
+          h: fpA[1],
+          hp: 100,
+          max_hp: 100,
+          facing: facingA,
+          anim_state: "idle",
+          action_kind: "Idle",
+          action_start_tick: 0,
+          action_end_tick: 0,
+          stance_pose: "balanced",
+          light_radius: 10.0,
+          weapon_is_ranged: visA.isRanged,
+          weapon_reach: visA.isRanged ? 8 : 2,
+          attack_style: visA.attackStyle,
+          visual_armour: visA.armour,
+          visual_cloak: visA.cloak,
+          visual_main_hand: visA.mh,
+          visual_off_hand: visA.oh,
+        };
+
+        const actorB = {
+          id: 2,
+          name: fighters.b.name,
+          role: "duelist_b",
+          model_id: fighters.b.modelId,
+          model_scale: 1.0,
+          is_player: false,
+          is_friendly_npc: false,
+          disposition: "Hostile",
+          alive: true,
+          x: bX,
+          y: bY,
+          w: fpB[0],
+          h: fpB[1],
+          hp: 100,
+          max_hp: 100,
+          facing: facingB,
+          anim_state: "idle",
+          action_kind: "Idle",
+          action_start_tick: 0,
+          action_end_tick: 0,
+          stance_pose: "balanced",
+          light_radius: 0.0,
+          weapon_is_ranged: visB.isRanged,
+          weapon_reach: visB.isRanged ? 8 : 2,
+          attack_style: visB.attackStyle,
+          visual_armour: visB.armour,
+          visual_cloak: visB.cloak,
+          visual_main_hand: visB.mh,
+          visual_off_hand: visB.oh,
+        };
+
+        const ex = resolveActiveExchange();
+        const att = ex.attackerKey === "a" ? actorA : actorB;
+        const def = ex.attackerKey === "a" ? actorB : actorA;
+        const attPos = ex.attackerKey === "a" ? [aCenterX, aCenterZ] : [bCenterX, bCenterZ];
+        const defPos = ex.attackerKey === "a" ? [bCenterX, bCenterZ] : [aCenterX, aCenterZ];
+
+        const overrides = {
+          [actorA.id]: {
+            drawX: actorA.x,
+            drawY: actorA.y,
+            facing: actorA.facing,
+            yawOverride: Math.atan2(bCenterX - aCenterX, bCenterZ - aCenterZ),
+            animType: null,
+            animProgress: 0,
+            hasTimeline: true,
+            hp: 100,
+          },
+          [actorB.id]: {
+            drawX: actorB.x,
+            drawY: actorB.y,
+            facing: actorB.facing,
+            yawOverride: Math.atan2(aCenterX - bCenterX, aCenterZ - bCenterZ),
+            animType: null,
+            animProgress: 0,
+            hasTimeline: true,
+            hp: 100,
+          },
+        };
+
+        const attOv = overrides[att.id];
+        const defOv = overrides[def.id];
+        let beatLabel = `${ex.kind.toUpperCase()} (${ex.attackerKey.toUpperCase()} -> ${ex.attackerKey === "a" ? "B" : "A"} · ${ex.zone.toUpperCase()})`;
+
+        // Shared main-game attack/reaction timing (matches client.html pendingImpacts)
+        const ATK_START = 0.05;
+        const ATK_END = 0.75;
+        const IMPACT_T = ATK_START + (ATK_END - ATK_START) * 0.45; // 0.365
+
+        if (ex.kind === "faceoff") {
+          beatLabel = "IDLE GUARD FACEOFF";
+        } else if (ex.kind === "clash") {
+          beatLabel = `MUTUAL CLASH (${ex.zone.toUpperCase()})`;
+          if (t >= ATK_START && t <= ATK_END) {
+            const u = (t - ATK_START) / (ATK_END - ATK_START);
+            overrides[actorA.id].animType = "attack";
+            overrides[actorA.id].animProgress = u;
+            overrides[actorA.id].targetActorId = actorB.id;
+            overrides[actorA.id].targetPos = [bCenterX, bCenterZ];
+            overrides[actorA.id].strikeZone = ex.zone;
+            overrides[actorA.id].targetBlocked = true;
+
+            overrides[actorB.id].animType = "attack";
+            overrides[actorB.id].animProgress = u;
+            overrides[actorB.id].targetActorId = actorA.id;
+            overrides[actorB.id].targetPos = [aCenterX, aCenterZ];
+            overrides[actorB.id].strikeZone = ex.zone;
+            overrides[actorB.id].targetBlocked = true;
+          }
+        } else if (ex.kind === "windup") {
+          if (t < 0.36) {
+            attOv.animType = "windup";
+            attOv.animProgress = t / 0.36;
+            attOv.targetActorId = def.id;
+            attOv.targetPos = defPos;
+            attOv.strikeZone = ex.zone;
+            defOv.animType = "guard";
+            defOv.animProgress = clamp(t / 0.36, 0, 1);
+          } else if (t <= 0.94) {
+            const u = (t - 0.36) / 0.58;
+            attOv.animType = "attack";
+            attOv.animProgress = u;
+            attOv.targetActorId = def.id;
+            attOv.targetPos = defPos;
+            attOv.strikeZone = ex.zone;
+            const imp = 0.36 + 0.58 * 0.45;
+            if (t >= imp) {
+              defOv.staggerProgress = clamp((t - imp) / 0.32, 0, 1);
+              defOv.reactMode = "hit_react";
+              defOv.reactZone = ex.zone;
+              defOv.reactFromPos = attPos;
+              defOv.hp = 72;
+            } else {
+              defOv.animType = "guard";
+              defOv.animProgress = 0.8;
+            }
+          }
+        } else if (ex.kind === "approach") {
+          const stepBack = 1.6;
+          const dirSign = ex.attackerKey === "a" ? -1 : 1;
+          const startX = att.x + axisVec[0] * dirSign * stepBack;
+          const startY = att.y + axisVec[1] * dirSign * stepBack;
+          if (t < 0.34) {
+            const wU = t / 0.34;
+            attOv.drawX = startX + (att.x - startX) * wU;
+            attOv.drawY = startY + (att.y - startY) * wU;
+            attOv.animType = "walk";
+            attOv.animProgress = wU;
+          } else if (t <= 0.92) {
+            const aU = (t - 0.34) / 0.58;
+            attOv.animType = "attack";
+            attOv.animProgress = aU;
+            attOv.targetActorId = def.id;
+            attOv.targetPos = defPos;
+            attOv.strikeZone = ex.zone;
+            const imp = 0.34 + 0.58 * 0.45;
+            if (t >= imp) {
+              defOv.staggerProgress = clamp((t - imp) / 0.32, 0, 1);
+              defOv.reactMode = "hit_react";
+              defOv.reactZone = ex.zone;
+              defOv.reactFromPos = attPos;
+              defOv.hp = 74;
+            }
+          }
+        } else {
+          // Standard combat exchange: hit | block | parry | dodge | stagger | guard
+          const isBlocked = ex.kind === "block" || ex.kind === "parry" || ex.kind === "guard";
+          if (t >= ATK_START && t <= ATK_END) {
+            attOv.animType = "attack";
+            attOv.animProgress = (t - ATK_START) / (ATK_END - ATK_START);
+            attOv.targetActorId = def.id;
+            attOv.targetPos = defPos;
+            attOv.strikeZone = ex.zone;
+            attOv.targetBlocked = isBlocked;
+          }
+
+          if (ex.kind === "block" || ex.kind === "parry") {
+            const rStart = IMPACT_T - 0.15;
+            const rEnd = IMPACT_T + 0.32;
+            if (t >= rStart && t <= rEnd) {
+              defOv.staggerProgress = (t - rStart) / (rEnd - rStart);
+              defOv.reactMode = ex.kind;
+              defOv.reactZone = ex.zone;
+              defOv.reactFromPos = attPos;
+            }
+          } else if (ex.kind === "dodge") {
+            const rStart = IMPACT_T - 0.16;
+            const rEnd = IMPACT_T + 0.36;
+            if (t >= rStart && t <= rEnd) {
+              defOv.staggerProgress = (t - rStart) / (rEnd - rStart);
+              defOv.reactMode = "dodge";
+              defOv.dodgeDir = ex.dodgeDir || dodgeDir;
+              defOv.reactZone = ex.zone;
+              defOv.reactFromPos = attPos;
+            }
+          } else if (ex.kind === "guard") {
+            if (t >= 0.02 && t <= 0.85) {
+              defOv.animType = "guard";
+              defOv.animProgress = clamp((t - 0.02) / 0.83, 0, 1);
+            }
+          } else if (ex.kind === "stagger") {
+            const rStart = IMPACT_T;
+            const rEnd = 0.90;
+            if (t >= rStart && t <= rEnd) {
+              defOv.staggerProgress = (t - rStart) / (rEnd - rStart);
+              defOv.reactMode = "stagger";
+              defOv.reactZone = ex.zone;
+              defOv.reactFromPos = attPos;
+              defOv.hp = 68;
+            }
+          } else if (ex.kind === "hit") {
+            const rStart = IMPACT_T;
+            const rEnd = 0.78;
+            if (t >= rStart && t <= rEnd) {
+              defOv.staggerProgress = (t - rStart) / (rEnd - rStart);
+              defOv.reactMode = "hit_react";
+              defOv.reactZone = ex.zone;
+              defOv.reactFromPos = attPos;
+              defOv.hp = 76;
+            }
+          }
+        }
+
+        const isDaylight = lightingMode === "daylight";
+        const arenaState = {
+          seed: 777,
+          state_hash: `combat_lab_${lightingMode}_${ARENA_W}x${ARENA_H}`,
+          zone_id: isDaylight ? "World" : "Keep",
+          is_outdoor: isDaylight,
+          world_tick: Math.round(t * 100),
+          width: ARENA_W,
+          height: ARENA_H,
+          tiles: arenaTiles,
+          surfaces: arenaSurfaces,
+          visible: arenaVisible,
+          explored: arenaExplored,
+          building_ids: [],
+          shadow_tiles: [],
+          doors: [],
+          props: [],
+          decals: [],
+          ground_items: [],
+          static_meshes: [],
+          tile_hazards: [],
+          portals: [],
+          actors: [actorA, actorB],
+        };
+
+        return { arenaState, overrides, ex, beatLabel };
+      }
+
+      function dist3(p0, p1) {
+        if (!p0 || !p1) return null;
+        return Math.hypot(p0[0] - p1[0], p0[1] - p1[1], p0[2] - p1[2]);
+      }
+
+      function r2(n) {
+        return typeof n === "number" && Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+      }
+
+      function updateDiagnostics(poses, ex, beatLabel, evalPhase) {
+        diagBeatEl.textContent = beatLabel;
+        const summarizeActor = (label, actorId, fighter) => {
+          const entry = poses && poses[actorId];
+          if (!entry || !entry.pose) {
+            return {
+              html: `${label} (${fighter.modelId}): procedural/clip`,
+              data: { model: fighter.modelId, mode: "procedural" },
+            };
+          }
+          const col = entry.collisions || { violations: [], maxPenetration: 0 };
+          const topCol = col.violations && col.violations.length > 0 ? col.violations[0] : null;
+          const colHtml = topCol
+            ? `<span class="warn-tag">${col.violations.length} col (${topCol.kind} ${Math.round(topCol.penetration * 1000)}mm)</span>`
+            : `<span class="ok-tag">0 col</span>`;
+          const fyStr = entry.footMinY !== null && entry.footMinY !== undefined
+            ? ` · footY:${entry.footMinY.toFixed(2)}m`
+            : "";
+          const wyStr = entry.weaponContactW ? ` · wpY:${entry.weaponContactW[1].toFixed(2)}m` : "";
+          return {
+            html: `${label} (${fighter.modelId}): ${entry.mode} [${entry.attackStyle}] ${Math.round((entry.progress || 0) * 100)}%${wyStr}${fyStr} · ${colHtml}`,
+            data: {
+              model: fighter.modelId,
+              mode: entry.mode,
+              attackStyle: entry.attackStyle,
+              zone: entry.zone,
+              progress: r2(entry.progress),
+              footMinY_m: r2(entry.footMinY),
+              weaponContactY_m: entry.weaponContactW ? r2(entry.weaponContactW[1]) : null,
+              weaponTipY_m: entry.weaponTipW ? r2(entry.weaponTipW[1]) : null,
+              shieldY_m: entry.shieldCenterW ? r2(entry.shieldCenterW[1]) : null,
+              selfCollisionCount: col.violations ? col.violations.length : 0,
+              topCollision: topCol ? {
+                kind: topCol.kind,
+                aName: topCol.aName,
+                bName: topCol.bName,
+                mm: Math.round(topCol.penetration * 1000),
+              } : null,
+            },
+          };
+        };
+
+        const sumA = summarizeActor("A", 1, fighters.a);
+        const sumB = summarizeActor("B", 2, fighters.b);
+        diagAEl.innerHTML = sumA.html;
+        diagBEl.innerHTML = sumB.html;
+
+        // Cross-fighter contact metrics (weapon-to-target, blade-to-blade, blade-to-shield)
+        const attId = ex.attackerKey === "a" ? 1 : 2;
+        const defId = ex.attackerKey === "a" ? 2 : 1;
+        const attP = poses && poses[attId];
+        const defP = poses && poses[defId];
+        const contact = {};
+        const parts = [];
+        if (attP && defP) {
+          const tgtPt = attP.targetZoneW || (defP.bodyTargetsW && defP.bodyTargetsW[ex.zone]) || null;
+          if (attP.weaponContactW && tgtPt) {
+            const dCm = Math.round(dist3(attP.weaponContactW, tgtPt) * 100);
+            const dyCm = Math.round((attP.weaponContactW[1] - tgtPt[1]) * 100);
+            contact.targetDist_cm = dCm;
+            contact.targetDy_cm = dyCm;
+            contact.targetY_m = r2(tgtPt[1]);
+            parts.push(`HitΔ:${dCm}cm(dY:${dyCm >= 0 ? "+" : ""}${dyCm}cm)`);
+          }
+          if (attP.weaponContactW && defP.weaponContactW) {
+            const bCm = Math.round(dist3(attP.weaponContactW, defP.weaponContactW) * 100);
+            const bDyCm = Math.round((defP.weaponContactW[1] - attP.weaponContactW[1]) * 100);
+            contact.bladeToBlade_cm = bCm;
+            contact.bladeToBladeDy_cm = bDyCm;
+            parts.push(`Blade↔Blade:${bCm}cm(dY:${bDyCm >= 0 ? "+" : ""}${bDyCm}cm)`);
+          }
+          if (attP.weaponContactW && defP.shieldCenterW) {
+            const sCm = Math.round(dist3(attP.weaponContactW, defP.shieldCenterW) * 100);
+            contact.bladeToShield_cm = sCm;
+            parts.push(`ShieldΔ:${sCm}cm`);
+          }
+        }
+        diagContactEl.textContent = parts.join(" · ");
+
+        if (showDebugMarkers) {
+          hintTextEl.textContent = "Markers: Gold=Contact · Cyan=Tip · Blue=Shield · Pink=TargetZone · Red=Self-Col";
+        } else {
+          hintTextEl.textContent = "Space: Play/Pause · </>: Step · 1-4: Focus · 0: 4-Up · 5: Strip · Drag: Orbit · Wheel: Zoom";
+        }
+
+        lastTelemetry = {
+          layout: layoutMode,
+          scenario: ex.kind,
+          attacker: ex.attackerKey,
+          zone: ex.zone,
+          phase: r2(evalPhase),
+          gapTiles: r2(gapTiles),
+          debugMarkers: showDebugMarkers,
+          fighterA: sumA.data,
+          fighterB: sumB.data,
+          contact,
+        };
+        viewportGrid.setAttribute("data-telemetry", JSON.stringify(lastTelemetry));
+      }
+
+      function renderAllCameras() {
+        if (!modelsData || !window.SceneRenderer) return;
+        const useTorches = lightingMode !== "flat";
+        const lightLevel = lightingMode === "flat" ? 1.08 : (lightingMode === "dungeon" ? 1.05 : 1.0);
+
+        let capturedPoses = null;
+        let activeEx = null;
+        let activeBeatLabel = "";
+        let telemetryPhase = phase;
+
+        if (layoutMode === "strip") {
+          const ex = resolveActiveExchange();
+          activeEx = ex;
+          const beats = getStripBeats(ex.kind);
+          const cam = cameras[selectedPane];
+          syncCameraControls();
+          for (let i = 0; i < 4; i++) {
+            const beat = beats[i];
+            const built = buildDuelArenaAndOverrides(beat.phase);
+            const canvas = paneCanvases[i];
+            const collectDebug = i === 2; // Collect telemetry on Impact* frame in strip mode
+            window.SceneRenderer.render(canvas, built.arenaState, {
+              camX: ARENA_CX,
+              camY: cam.camY,
+              camZ: ARENA_CZ,
+              camYawDeg: cam.yaw,
+              camPitchDeg: cam.pitch,
+              orthoH: cam.orthoH,
+              intW: 428,
+              intH: 240,
+              canvasScale: 1,
+              pixelScale: 2,
+              displayTick: Math.round(beat.phase * 100),
+              animOverrides: built.overrides,
+              useTorches,
+              lightLevel,
+              showFootprints,
+              showHpBars,
+              debugJoints,
+              debugMarkers: showDebugMarkers,
+              collectDebug,
+            });
+            if (collectDebug) {
+              capturedPoses = window.SceneRenderer.getLastActorPoses();
+              activeBeatLabel = `${built.beatLabel} [STRIP @ IMPACT ${Math.round(beat.phase * 100)}%]`;
+              telemetryPhase = beat.phase;
+            }
+            const footer = panes[i].querySelector('[data-role="footer"]');
+            if (footer) {
+              footer.textContent = `${beat.label} · ${Math.round(beat.phase * 100)}%`;
+            }
+          }
+        } else {
+          const { arenaState, overrides, ex, beatLabel } = buildDuelArenaAndOverrides();
+          activeEx = ex;
+          activeBeatLabel = beatLabel;
+          const activeIndices = layoutMode === "single" ? [selectedPane] : [0, 1, 2, 3];
+          const intW = layoutMode === "single" ? 856 : 428;
+          const intH = layoutMode === "single" ? 480 : 240;
+
+          for (let i = 0; i < activeIndices.length; i++) {
+            const idx = activeIndices[i];
+            const cam = cameras[idx];
+            const canvas = paneCanvases[idx];
+            const collectDebug = i === 0;
+            window.SceneRenderer.render(canvas, arenaState, {
+              camX: ARENA_CX,
+              camY: cam.camY,
+              camZ: ARENA_CZ,
+              camYawDeg: cam.yaw,
+              camPitchDeg: cam.pitch,
+              orthoH: cam.orthoH,
+              intW,
+              intH,
+              canvasScale: 1,
+              pixelScale: 2,
+              displayTick: Math.round(phase * 100),
+              animOverrides: overrides,
+              useTorches,
+              lightLevel,
+              showFootprints,
+              showHpBars,
+              debugJoints,
+              debugMarkers: showDebugMarkers,
+              collectDebug,
+            });
+            if (collectDebug) {
+              capturedPoses = window.SceneRenderer.getLastActorPoses();
+            }
+            const footer = panes[idx].querySelector('[data-role="footer"]');
+            if (footer) {
+              footer.textContent = `${intW}x${intH} · ${beatLabel}`;
+            }
+          }
+        }
+
+        renderCount += 1;
+        updateDiagnostics(capturedPoses, activeEx, activeBeatLabel, telemetryPhase);
+
+        const pct = Math.round(phase * 100);
+        phaseSlider.value = String(pct);
+        phaseVal.textContent = `${pct}%`;
+
+        window.__COMBAT_LAB_STATUS = {
+          webgl2: !!(window.__SPRITE_BAKER_STATUS && window.__SPRITE_BAKER_STATUS.webgl2),
+          usesSharedSceneRenderer: true,
+          layoutMode,
+          selectedPane,
+          scenario,
+          activeExchange: activeEx,
+          turnMode,
+          zoneMode,
+          phase,
+          playing: isPlaying,
+          playbackSpeed,
+          gapTiles,
+          facingAxis,
+          lightingMode,
+          showFootprints,
+          showDebugMarkers,
+          showHpBars,
+          debugJoints,
+          renderCount,
+          telemetry: lastTelemetry,
+          fighterA: { modelId: fighters.a.modelId, presetId: fighters.a.presetId, slots: { ...fighters.a.slots } },
+          fighterB: { modelId: fighters.b.modelId, presetId: fighters.b.presetId, slots: { ...fighters.b.slots } },
+          cameras: cameras.map((c) => ({ name: c.name, yaw: c.yaw, pitch: c.pitch, orthoH: c.orthoH, camY: c.camY })),
+        };
+      }
+
+      function buildShareUrl() {
+        const p = new URLSearchParams();
+        p.set("layout", layoutMode);
+        p.set("pane", String(selectedPane));
+        const cam = cameras[selectedPane];
+        if (cam.preset && cam.preset !== "custom") {
+          p.set("cam", cam.preset);
+        } else {
+          p.set("yaw", String(Math.round(cam.yaw)));
+          p.set("pitch", String(Math.round(cam.pitch)));
+        }
+        p.set("zoom", cam.orthoH.toFixed(1));
+        p.set("scenario", scenario);
+        p.set("turn", turnMode);
+        p.set("zone", zoneMode);
+        if (scenario === "dodge") p.set("dodge", dodgeDir);
+        p.set("phase", phase.toFixed(2));
+        p.set("play", isPlaying ? "1" : "0");
+        p.set("speed", String(playbackSpeed));
+        p.set("gap", gapTiles.toFixed(1));
+        if (facingAxis !== "ew") p.set("axis", facingAxis);
+        if (lightingMode !== "daylight") p.set("light", lightingMode);
+        if (fighters.a.modelId) p.set("modelA", fighters.a.modelId);
+        if (fighters.b.modelId) p.set("modelB", fighters.b.modelId);
+        if (fighters.a.presetId && fighters.a.presetId !== "custom") p.set("a", fighters.a.presetId);
+        if (fighters.b.presetId && fighters.b.presetId !== "custom") p.set("b", fighters.b.presetId);
+        if (showDebugMarkers) p.set("markers", "1");
+        if (!showFootprints) p.set("footprints", "0");
+        if (showHpBars) p.set("hp", "1");
+        if (debugJoints) p.set("joints", "1");
+        return `${window.location.origin}${window.location.pathname}?${p.toString()}`;
+      }
+
+      function applyUrlParams() {
+        const qs = new URLSearchParams(window.location.search);
+        if (!qs || Array.from(qs.keys()).length === 0) return;
+
+        const validScenarios = new Set(Array.from(scenarioSel.options).map((o) => o.value));
+        if (qs.has("scenario") && validScenarios.has(qs.get("scenario"))) {
+          scenario = qs.get("scenario");
+          scenarioSel.value = scenario;
+          dodgeDirSel.style.display = scenario === "dodge" ? "" : "none";
+        }
+        if (qs.has("turn") && ["alt", "a", "b"].includes(qs.get("turn"))) {
+          turnMode = qs.get("turn");
+          turnSel.value = turnMode;
+        }
+        if (qs.has("zone") && ["cycle", "high", "mid", "low"].includes(qs.get("zone"))) {
+          zoneMode = qs.get("zone");
+          zoneSel.value = zoneMode;
+        }
+        if (qs.has("dodge") && ["back", "duck", "slip_left", "slip_right"].includes(qs.get("dodge"))) {
+          dodgeDir = qs.get("dodge");
+          dodgeDirSel.value = dodgeDir;
+        }
+        if (qs.has("phase")) {
+          const raw = Number(qs.get("phase"));
+          if (Number.isFinite(raw)) {
+            phase = clamp(raw > 1 ? raw / 100 : raw, 0, 1);
+          }
+        }
+        if (qs.has("play")) {
+          isPlaying = qs.get("play") !== "0" && qs.get("play") !== "false";
+          playPauseBtn.textContent = isPlaying ? "Pause" : "Play";
+          playPauseBtn.classList.toggle("active", isPlaying);
+        }
+        if (qs.has("speed")) {
+          const sp = Number(qs.get("speed"));
+          if (Number.isFinite(sp) && sp > 0) {
+            playbackSpeed = sp;
+            speedSel.value = String(sp);
+          }
+        }
+        if (qs.has("gap")) {
+          const g = Number(qs.get("gap"));
+          if (Number.isFinite(g)) {
+            gapTiles = clamp(g, 1.6, 7.0);
+            gapSlider.value = String(gapTiles);
+            gapVal.textContent = `${gapTiles.toFixed(1)}t`;
+          }
+        }
+        if (qs.has("axis") && ["ew", "ns", "diag"].includes(qs.get("axis"))) {
+          facingAxis = qs.get("axis");
+          axisSel.value = facingAxis;
+        }
+        if (qs.has("light") && ["daylight", "dungeon", "flat"].includes(qs.get("light"))) {
+          lightingMode = qs.get("light");
+          lightSel.value = lightingMode;
+        }
+        if (qs.has("layout") && ["quad", "strip", "single"].includes(qs.get("layout"))) {
+          layoutMode = qs.get("layout");
+        }
+        if (qs.has("pane")) {
+          const pi = Number(qs.get("pane"));
+          if (Number.isInteger(pi) && pi >= 0 && pi <= 3) selectedPane = pi;
+        }
+        if (qs.has("cam") && CAMERA_PRESETS[qs.get("cam")]) {
+          const cid = qs.get("cam");
+          cameras[selectedPane] = { preset: cid, ...CAMERA_PRESETS[cid] };
+        }
+        if (qs.has("yaw")) {
+          const y = Number(qs.get("yaw"));
+          if (Number.isFinite(y)) {
+            cameras[selectedPane].yaw = wrapDeg(y);
+            cameras[selectedPane].preset = "custom";
+            cameras[selectedPane].name = "CUSTOM ORBIT";
+          }
+        }
+        if (qs.has("pitch")) {
+          const pt = Number(qs.get("pitch"));
+          if (Number.isFinite(pt)) {
+            cameras[selectedPane].pitch = clamp(pt, 2, 84);
+            cameras[selectedPane].preset = "custom";
+            cameras[selectedPane].name = "CUSTOM ORBIT";
+          }
+        }
+        if (qs.has("zoom")) {
+          const z = Number(qs.get("zoom"));
+          if (Number.isFinite(z)) {
+            cameras[selectedPane].orthoH = clamp(z, 2.4, 12.0);
+          }
+        }
+        if (qs.has("markers")) {
+          showDebugMarkers = qs.get("markers") === "1" || qs.get("markers") === "true";
+          toggleMarkersBtn.classList.toggle("active", showDebugMarkers);
+        }
+        if (qs.has("footprints")) {
+          showFootprints = qs.get("footprints") !== "0" && qs.get("footprints") !== "false";
+          toggleFootprintsBtn.classList.toggle("active", showFootprints);
+        }
+        if (qs.has("hp")) {
+          showHpBars = qs.get("hp") === "1" || qs.get("hp") === "true";
+          toggleHpBtn.classList.toggle("active", showHpBars);
+        }
+        if (qs.has("joints")) {
+          debugJoints = qs.get("joints") === "1" || qs.get("joints") === "true";
+          toggleJointsBtn.classList.toggle("active", debugJoints);
+        }
+        const ids = (modelsData && modelsData.all_ids) || [];
+        if (qs.has("modelA") && ids.includes(qs.get("modelA"))) {
+          fighters.a.modelId = qs.get("modelA");
+        }
+        if (qs.has("modelB") && ids.includes(qs.get("modelB"))) {
+          fighters.b.modelId = qs.get("modelB");
+        }
+        if (qs.has("a") && gearPresets.some((g) => g.id === qs.get("a"))) {
+          applyPresetToFighter(fighters.a, qs.get("a"));
+        }
+        if (qs.has("b") && gearPresets.some((g) => g.id === qs.get("b"))) {
+          const prevMat = fighters.b.materialOverride;
+          applyPresetToFighter(fighters.b, qs.get("b"));
+          fighters.b.materialOverride = prevMat;
+        }
+      }
+
+      function tickLoop(nowMs) {
+        if (!lastFrameMs) lastFrameMs = nowMs;
+        const dt = Math.min(0.08, Math.max(0.0, (nowMs - lastFrameMs) / 1000));
+        lastFrameMs = nowMs;
+        if (isPlaying && modelsData) {
+          phase += (dt / CYCLE_SECONDS) * playbackSpeed;
+          if (phase >= 1.0) {
+            phase -= Math.floor(phase);
+            exchangeIdx += 1;
+          }
+          renderAllCameras();
+        }
+        rafId = requestAnimationFrame(tickLoop);
+      }
+
+      function setPlaying(next) {
+        isPlaying = Boolean(next);
+        playPauseBtn.textContent = isPlaying ? "Pause" : "Play";
+        playPauseBtn.classList.toggle("active", isPlaying);
+        lastFrameMs = performance.now();
+        renderAllCameras();
+      }
+
+      function autoFitCameras() {
+        const bpA = window.ModelEngine.get(fighters.a.modelId);
+        const bpB = window.ModelEngine.get(fighters.b.modelId);
+        const hA = (bpA && bpA.idleHeight) || 1.7;
+        const hB = (bpB && bpB.idleHeight) || 1.7;
+        const maxH = Math.max(hA, hB);
+        const fpA = (bpA && bpA.footprint) || [2, 2];
+        const fpB = (bpB && bpB.footprint) || [2, 2];
+        const spanW = Math.max(gapTiles, (fpA[0] + fpB[0]) * 0.42) + Math.max(fpA[0], fpB[0]) * 0.9 + 1.6;
+        const neededH = clamp(Math.max(maxH * 2.55, spanW * (9 / 16) * 1.15), 4.2, 10.5);
+        const centerY = clamp(maxH * 0.48, 0.72, 1.45);
+        for (const c of cameras) {
+          c.orthoH = Math.round(neededH * 5) / 5;
+          c.camY = c.pitch > 50 ? 0.30 : centerY;
+        }
+        syncCameraControls();
+        renderAllCameras();
+      }
+
+      function resetCameras() {
+        cameras = DEFAULT_PANE_PRESETS.map((pid) => ({ preset: pid, ...CAMERA_PRESETS[pid] }));
+        syncCameraControls();
+        renderAllCameras();
+      }
+
+      // Interactive orbit drag + wheel zoom + double-click focus on every camera pane
+      panes.forEach((pane, idx) => {
+        let dragging = false;
+        let lastX = 0;
+        let lastY = 0;
+
+        pane.addEventListener("pointerdown", (ev) => {
+          if (ev.target && ev.target.closest("button")) return;
+          if (layoutMode !== "strip") selectedPane = idx;
+          syncCameraControls();
+          dragging = true;
+          lastX = ev.clientX;
+          lastY = ev.clientY;
+          pane.setPointerCapture(ev.pointerId);
+        });
+        pane.addEventListener("pointermove", (ev) => {
+          if (!dragging) return;
+          const dx = ev.clientX - lastX;
+          const dy = ev.clientY - lastY;
+          lastX = ev.clientX;
+          lastY = ev.clientY;
+          const cam = cameras[layoutMode === "strip" ? selectedPane : idx];
+          cam.yaw = wrapDeg(cam.yaw + dx * 0.45);
+          cam.pitch = clamp(Math.round((cam.pitch + dy * 0.35) * 10) / 10, 2, 84);
+          cam.preset = "custom";
+          cam.name = "CUSTOM ORBIT";
+          syncCameraControls();
+          renderAllCameras();
+        });
+        const stopDrag = () => { dragging = false; };
+        pane.addEventListener("pointerup", stopDrag);
+        pane.addEventListener("pointercancel", stopDrag);
+
+        pane.addEventListener("wheel", (ev) => {
+          ev.preventDefault();
+          if (layoutMode !== "strip") selectedPane = idx;
+          const cam = cameras[layoutMode === "strip" ? selectedPane : idx];
+          const delta = ev.deltaY > 0 ? 0.3 : -0.3;
+          cam.orthoH = clamp(Math.round((cam.orthoH + delta) * 10) / 10, 2.4, 12.0);
+          syncCameraControls();
+          renderAllCameras();
+        }, { passive: false });
+
+        pane.addEventListener("dblclick", (ev) => {
+          if (ev.target && ev.target.closest("button")) return;
+          if (layoutMode === "strip") {
+            const beats = getStripBeats(resolveActiveExchange().kind);
+            setPlaying(false);
+            phase = beats[idx].phase;
+            layoutMode = "single";
+          } else {
+            selectedPane = idx;
+            layoutMode = layoutMode === "single" ? "quad" : "single";
+          }
+          syncCameraControls();
+          renderAllCameras();
+        });
+
+        const focusBtn = pane.querySelector("[data-focus]");
+        if (focusBtn) {
+          focusBtn.addEventListener("click", () => {
+            if (layoutMode === "strip") {
+              const beats = getStripBeats(resolveActiveExchange().kind);
+              setPlaying(false);
+              phase = beats[idx].phase;
+              layoutMode = "single";
+            } else if (layoutMode === "single" && selectedPane === idx) {
+              layoutMode = "quad";
+            } else {
+              selectedPane = idx;
+              layoutMode = "single";
+            }
+            syncCameraControls();
+            renderAllCameras();
+          });
+        }
+      });
+
+      // Toolbar event listeners
+      layoutQuadBtn.addEventListener("click", () => {
+        layoutMode = "quad";
+        syncCameraControls();
+        renderAllCameras();
+      });
+      layoutStripBtn.addEventListener("click", () => {
+        layoutMode = "strip";
+        syncCameraControls();
+        renderAllCameras();
+      });
+      layoutSingleBtn.addEventListener("click", () => {
+        layoutMode = "single";
+        syncCameraControls();
+        renderAllCameras();
+      });
+      copyLinkBtn.addEventListener("click", () => {
+        const url = buildShareUrl();
+        try {
+          window.history.replaceState(null, "", url);
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(url).catch(() => {});
+          }
+        } catch (_) {}
+        const prev = copyLinkBtn.textContent;
+        copyLinkBtn.textContent = "Copied!";
+        setTimeout(() => { copyLinkBtn.textContent = prev; }, 900);
+      });
+
+      scenarioSel.addEventListener("change", () => {
+        scenario = scenarioSel.value;
+        dodgeDirSel.style.display = scenario === "dodge" ? "" : "none";
+        renderAllCameras();
+      });
+      turnSel.addEventListener("change", () => {
+        turnMode = turnSel.value;
+        renderAllCameras();
+      });
+      zoneSel.addEventListener("change", () => {
+        zoneMode = zoneSel.value;
+        renderAllCameras();
+      });
+      dodgeDirSel.addEventListener("change", () => {
+        dodgeDir = dodgeDirSel.value;
+        renderAllCameras();
+      });
+
+      playPauseBtn.addEventListener("click", () => setPlaying(!isPlaying));
+      speedSel.addEventListener("change", () => {
+        playbackSpeed = Number(speedSel.value) || 0.5;
+        renderAllCameras();
+      });
+      phaseSlider.addEventListener("input", () => {
+        setPlaying(false);
+        phase = clamp(Number(phaseSlider.value) / 100, 0, 1);
+        renderAllCameras();
+      });
+      stepPrevBtn.addEventListener("click", () => {
+        setPlaying(false);
+        phase = (phase - 0.02 + 1) % 1;
+        renderAllCameras();
+      });
+      stepNextBtn.addEventListener("click", () => {
+        setPlaying(false);
+        phase = (phase + 0.02) % 1;
+        renderAllCameras();
+      });
+      document.querySelectorAll("[data-jump]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          setPlaying(false);
+          phase = clamp(Number(btn.dataset.jump), 0, 1);
+          renderAllCameras();
+        });
+      });
+
+      camPresetSel.addEventListener("change", () => {
+        const pid = camPresetSel.value;
+        if (CAMERA_PRESETS[pid]) {
+          cameras[selectedPane] = { preset: pid, ...CAMERA_PRESETS[pid] };
+          syncCameraControls();
+          renderAllCameras();
+        }
+      });
+      camYawSlider.addEventListener("input", () => {
+        cameras[selectedPane].yaw = Number(camYawSlider.value);
+        cameras[selectedPane].preset = "custom";
+        cameras[selectedPane].name = "CUSTOM ORBIT";
+        syncCameraControls();
+        renderAllCameras();
+      });
+      camPitchSlider.addEventListener("input", () => {
+        cameras[selectedPane].pitch = clamp(Number(camPitchSlider.value), 2, 84);
+        cameras[selectedPane].preset = "custom";
+        cameras[selectedPane].name = "CUSTOM ORBIT";
+        syncCameraControls();
+        renderAllCameras();
+      });
+      camZoomSlider.addEventListener("input", () => {
+        cameras[selectedPane].orthoH = Number(camZoomSlider.value);
+        syncCameraControls();
+        renderAllCameras();
+      });
+      fitCamsBtn.addEventListener("click", autoFitCameras);
+      resetCamsBtn.addEventListener("click", resetCameras);
+
+      gapSlider.addEventListener("input", () => {
+        gapTiles = Number(gapSlider.value);
+        gapVal.textContent = `${gapTiles.toFixed(1)}t`;
+        renderAllCameras();
+      });
+      document.querySelectorAll("[data-gap]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          gapTiles = Number(btn.dataset.gap);
+          gapSlider.value = String(gapTiles);
+          gapVal.textContent = `${gapTiles.toFixed(1)}t`;
+          renderAllCameras();
+        });
+      });
+      axisSel.addEventListener("change", () => {
+        facingAxis = axisSel.value;
+        renderAllCameras();
+      });
+      lightSel.addEventListener("change", () => {
+        lightingMode = lightSel.value;
+        renderAllCameras();
+      });
+      toggleFootprintsBtn.addEventListener("click", () => {
+        showFootprints = !showFootprints;
+        toggleFootprintsBtn.classList.toggle("active", showFootprints);
+        renderAllCameras();
+      });
+      toggleMarkersBtn.addEventListener("click", () => {
+        showDebugMarkers = !showDebugMarkers;
+        toggleMarkersBtn.classList.toggle("active", showDebugMarkers);
+        renderAllCameras();
+      });
+      toggleHpBtn.addEventListener("click", () => {
+        showHpBars = !showHpBars;
+        toggleHpBtn.classList.toggle("active", showHpBars);
+        renderAllCameras();
+      });
+      toggleJointsBtn.addEventListener("click", () => {
+        debugJoints = !debugJoints;
+        toggleJointsBtn.classList.toggle("active", debugJoints);
+        renderAllCameras();
+      });
+      toggleGearBarBtn.addEventListener("click", () => {
+        const nextShow = fighterBar.classList.contains("hidden-bar");
+        fighterBar.classList.toggle("hidden-bar", !nextShow);
+        toggleGearBarBtn.classList.toggle("active", nextShow);
+      });
+
+      editFighterABtn.addEventListener("click", () => {
+        editedFighter = "a";
+        syncFighterControls();
+      });
+      editFighterBBtn.addEventListener("click", () => {
+        editedFighter = "b";
+        syncFighterControls();
+      });
+      swapFightersBtn.addEventListener("click", () => {
+        const tmp = {
+          modelId: fighters.a.modelId,
+          presetId: fighters.a.presetId,
+          slots: { ...fighters.a.slots },
+          materialOverride: fighters.a.materialOverride,
+        };
+        fighters.a.modelId = fighters.b.modelId;
+        fighters.a.presetId = fighters.b.presetId;
+        fighters.a.slots = { ...fighters.b.slots };
+        fighters.a.materialOverride = fighters.b.materialOverride;
+        fighters.b.modelId = tmp.modelId;
+        fighters.b.presetId = tmp.presetId;
+        fighters.b.slots = tmp.slots;
+        fighters.b.materialOverride = tmp.materialOverride;
+        syncFighterControls();
+        renderAllCameras();
+      });
+      mirrorFightersBtn.addEventListener("click", () => {
+        const src = fighters[editedFighter];
+        const dst = fighters[editedFighter === "a" ? "b" : "a"];
+        dst.modelId = src.modelId;
+        dst.presetId = src.presetId;
+        dst.slots = { ...src.slots };
+        dst.materialOverride = src.materialOverride;
+        renderAllCameras();
+      });
+
+      slotModel.addEventListener("change", () => {
+        fighters[editedFighter].modelId = slotModel.value;
+        const bp = window.ModelEngine.get(slotModel.value);
+        if (bp && bp.idleHeight > 2.2) {
+          autoFitCameras();
+        } else {
+          renderAllCameras();
+        }
+      });
+      slotPreset.addEventListener("change", () => {
+        if (!slotPreset.value) return;
+        applyPresetToFighter(fighters[editedFighter], slotPreset.value);
+        const vis = buildFighterVisuals(fighters[editedFighter]);
+        if (vis.isRanged && gapTiles < 4.4) {
+          gapTiles = 5.4;
+          gapSlider.value = "5.4";
+          gapVal.textContent = "5.4t";
+        }
+        syncFighterControls();
+        renderAllCameras();
+      });
+      for (const [key, sel] of Object.entries(SLOT_SELECT_MAP)) {
+        sel.addEventListener("change", () => {
+          const f = fighters[editedFighter];
+          f.slots[key] = sel.value;
+          if (key === "main_hand" && isTwoHandedWeaponId(sel.value)) {
+            f.slots.off_hand = "";
+          }
+          f.presetId = "custom";
+          syncFighterControls();
+          renderAllCameras();
+        });
+      }
+      slotMaterial.addEventListener("change", () => {
+        fighters[editedFighter].materialOverride = slotMaterial.value;
+        syncFighterControls();
+        renderAllCameras();
+      });
+
+      // Keyboard shortcuts for fast frame-by-frame animation review
+      window.addEventListener("keydown", (ev) => {
+        if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "SELECT")) return;
+        if (ev.code === "Space") {
+          ev.preventDefault();
+          setPlaying(!isPlaying);
+        } else if (ev.key === "ArrowLeft") {
+          ev.preventDefault();
+          setPlaying(false);
+          phase = (phase - 0.02 + 1) % 1;
+          renderAllCameras();
+        } else if (ev.key === "ArrowRight") {
+          ev.preventDefault();
+          setPlaying(false);
+          phase = (phase + 0.02) % 1;
+          renderAllCameras();
+        } else if (ev.key === "0") {
+          layoutMode = "quad";
+          syncCameraControls();
+          renderAllCameras();
+        } else if (ev.key === "5") {
+          layoutMode = "strip";
+          syncCameraControls();
+          renderAllCameras();
+        } else if (ev.key >= "1" && ev.key <= "4") {
+          selectedPane = Number(ev.key) - 1;
+          layoutMode = "single";
+          syncCameraControls();
+          renderAllCameras();
+        }
+      });
+
+      reloadBtn.addEventListener("click", () => loadAssets(true));
+
+      async function loadAssets(isReload = false) {
+        errBox.style.display = "none";
+        try {
+          const [res, itemRes, tileRes, gearRes] = await Promise.all([
+            fetch("/api/models"),
+            fetch("/api/item_models"),
+            fetch("/api/tile_models"),
+            fetch("/api/lab_gear"),
+          ]);
+          const [data, itemData, tileData, gearData] = await Promise.all([
+            res.json(),
+            itemRes.json(),
+            tileRes.json(),
+            gearRes.json(),
+          ]);
+          if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+          if (!itemRes.ok || itemData.error) throw new Error(itemData.error || `HTTP ${itemRes.status}`);
+          if (!tileRes.ok || tileData.error) throw new Error(tileData.error || `HTTP ${tileRes.status}`);
+          if (!gearRes.ok || gearData.error) throw new Error(gearData.error || `HTTP ${gearRes.status}`);
+
+          modelsData = data;
+          gearPresets = gearData.presets || [];
+          gearCatalog = gearData.catalog || { weapons: [], armour: [], accessories: [], materials: [] };
+
+          if (window.QuaterniusAssets && window.SceneRenderer && window.SceneRenderer.getGL) {
+            await window.QuaterniusAssets.preload(window.SceneRenderer.getGL());
+          }
+          window.ModelEngine.setBlueprints(data.models);
+          if (window.ItemIconBaker && itemData.item_models) {
+            window.ItemIconBaker.register(itemData.item_models);
+          }
+          if (window.TileModelEngine && tileData.tile_models) {
+            window.TileModelEngine.register(
+              tileData.tile_models,
+              tileData.theme,
+              [],
+              [],
+              tileData.all_ids
+            );
+          }
+
+          populateEquipmentSelects();
+
+          if (!isReload || !fighters.a.modelId) {
+            const ids = data.all_ids || [];
+            const defaultModel = ids.find((id) => window.QuaterniusAssets && window.QuaterniusAssets.isPlayerModel(id)) || ids[0] || "";
+            fighters.a.modelId = defaultModel;
+            fighters.b.modelId = defaultModel;
+            if (gearPresets.length > 0) {
+              applyPresetToFighter(fighters.a, gearPresets[0].id);
+              const altPreset = gearPresets[2] || gearPresets[1] || gearPresets[0];
+              applyPresetToFighter(fighters.b, altPreset.id);
+              // Give Fighter B a distinct data-driven material tint by default so A vs B read clearly from every angle
+              const mats = gearCatalog.materials || [];
+              if (mats.length > 1) {
+                const warmOrDark = mats.find((m) => Array.isArray(m.color_rgb) && (m.color_rgb[0] > m.color_rgb[2] + 22 || m.color_rgb[0] < 95));
+                if (warmOrDark) {
+                  fighters.b.materialOverride = warmOrDark.id;
+                }
+              }
+            }
+            applyUrlParams();
+          }
+
+          syncFighterControls();
+          syncCameraControls();
+          renderAllCameras();
+
+          if (rafId === null) {
+            lastFrameMs = performance.now();
+            rafId = requestAnimationFrame(tickLoop);
+          }
+        } catch (err) {
+          errBox.textContent = `Combat Lab load error: ${err.message}`;
+          errBox.style.display = "block";
+        }
+      }
+
+      loadAssets(false);
+    })();
+  </script>
+</body>
+</html>

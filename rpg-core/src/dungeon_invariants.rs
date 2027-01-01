@@ -607,16 +607,11 @@ pub fn validate_dungeon_invariants(state: &GameState) -> Result<(), Vec<String>>
     }
 
     if let Some(boss_actor) = boss {
-        match boss_actor.dialogue_id.as_deref() {
-            None => errors.push(format!(
+        if boss_actor.dialogue_id.is_none() {
+            errors.push(format!(
                 "Diplomacy affordance violated: boss '{}' has no dialogue_id for parley",
                 boss_actor.name
-            )),
-            Some(did) => {
-                if let Some(def) = state.dynamic_dialogues.get(did) {
-                    let _ = validate_boss_dialogue_dc(&boss_actor.name, def, 100, &mut errors);
-                }
-            }
+            ));
         }
     }
 

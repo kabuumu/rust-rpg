@@ -5,5 +5,4 @@ members = [
     "crates/forge-geom",
     "crates/forge-anim",
     "crates/forge-export",
-    "crates/forge-cli",
 ]

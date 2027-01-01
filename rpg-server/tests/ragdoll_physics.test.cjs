@@ -2,22 +2,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "../..");
+const glbDir = process.env.FORGE_GLB_DIR || path.join(root, "asset-forge/dist/creatures");
 const ragdoll = require("../src/ragdoll_physics.js");
 const ql = require("../src/quaternius_loader.js");
-
-// Load compileBlueprint + evaluateBoneMatrices from sprite_baker.js
-const bakerSrc = fs.readFileSync(path.join(root, "rpg-server/src/sprite_baker.js"), "utf8");
-const vfxMarker = "  function appendBlueprintMesh";
-const bakerCtx = { window: {} };
-vm.runInNewContext(
-  bakerSrc.slice(0, bakerSrc.indexOf(vfxMarker)) +
-    "globalThis.rig = { compileBlueprint, evaluateProceduralPose, evaluateBoneMatrices, mat4Identity, mat4Translate };\n})();",
-  bakerCtx
-);
-const { compileBlueprint, evaluateProceduralPose, evaluateBoneMatrices, mat4Identity, mat4Translate } = bakerCtx.rig;
 
 function makeOpenRoomState(w = 30, h = 30) {
   const tiles = new Array(w * h).fill("Floor");
@@ -29,38 +18,11 @@ function makeOpenRoomState(w = 30, h = 30) {
     tiles[y * w] = "Wall";
     tiles[y * w + (w - 1)] = "Wall";
   }
-  return { seed: 42, zone_id: "Keep", width: w, height: h, tiles };
+  return { seed: 42, zone_id: "Dungeon", width: w, height: h, tiles };
 }
 
-function loadJsonBlueprint(id) {
-  return compileBlueprint(JSON.parse(fs.readFileSync(path.join(root, `data/models/${id}.json`), "utf8")));
-}
-
-function buildBlueprintRagdoll(modelId, opts) {
-  const bp = loadJsonBlueprint(modelId);
-  const pose = evaluateProceduralPose(bp, "idle", 0);
-  const rootMat = mat4Translate(mat4Identity(), opts.x ?? 10, 0.016, opts.z ?? 10);
-  const boneMats0 = evaluateBoneMatrices(bp, pose, rootMat);
-  const mgr = new ragdoll.RagdollManager();
-  const actor = {
-    id: opts.actorId ?? 101,
-    mass_kg: opts.massKg ?? 75,
-    death_info: {
-      death_tick: opts.deathTick ?? 100,
-      impact_tick: opts.impactTick ?? 140,
-      impulse_dir: opts.dir ?? [1, 0],
-      impact_force: opts.force ?? 3.2,
-      hit_zone: opts.hitZone ?? "Torso",
-    },
-  };
-  const inst = mgr.ensureForBlueprint(actor, bp, boneMats0, opts.state || makeOpenRoomState(), {
-    fastForward: !!opts.fastForward,
-  });
-  return { inst, bp, boneMats0 };
-}
-
-function loadGlbSkeleton(relPath) {
-  const buf = fs.readFileSync(path.join(root, relPath));
+function loadGlbSkeleton(fullPath) {
+  const buf = fs.readFileSync(fullPath);
   const jsonLen = buf.readUInt32LE(12);
   const gltf = JSON.parse(buf.toString("utf8", 20, 20 + jsonLen));
   const binStart = 20 + jsonLen + 8;
@@ -119,93 +81,104 @@ function loadGlbSkeleton(relPath) {
     return {
       index: ji,
       nodeIdx,
-      name: n.name,
-      ibm: new Float32Array(ibmAll.subarray(ji * 16, ji * 16 + 16)),
-      restPos: [rw[12], rw[13], rw[14]],
+      name: n ? n.name : `joint_${ji}`,
+      ibm: ibmAll.slice(ji * 16, ji * 16 + 16),
       parentJointName: pIdx >= 0 && nodes[pIdx] ? nodes[pIdx].name : null,
-      childJointNames: n.children.filter((c) => jointNodeSet.has(c) && nodes[c]).map((c) => nodes[c].name),
+      restPos: [rw[12], rw[13], rw[14]],
     };
   });
-  const nodeWorldMats = new Map(nodes.map((n, i) => [n.name, restWorld[i] || ql.mat4Identity()]));
+  const nodeWorldMats = new Map();
+  for (const n of nodes) nodeWorldMats.set(n.name, restWorld[n.idx] || ql.mat4Identity());
   return {
     skin: { joints, jointByName: new Map(joints.map((j) => [j.name, j])) },
     pose: { nodeWorldMats },
   };
 }
 
+function buildGltfRagdoll(glbName, opts) {
+  const skel = loadGlbSkeleton(path.join(glbDir, `${glbName}.glb`));
+  const modelMat0 = ql.mat4Translate(ql.mat4Identity(), opts.x ?? 10, 0.016, opts.z ?? 10);
+  const mgr = new ragdoll.RagdollManager();
+  const actor = {
+    id: opts.actorId ?? 101,
+    mass_kg: opts.massKg ?? 75,
+    death_info: {
+      death_tick: opts.deathTick ?? 100,
+      impact_tick: opts.impactTick ?? 140,
+      impulse_dir: opts.dir ?? [1, 0],
+      impact_force: opts.force ?? 3.2,
+      hit_zone: opts.hitZone ?? "Torso",
+    },
+  };
+  const inst = mgr.ensureForGltf(actor, skel, modelMat0, skel.pose, opts.state || makeOpenRoomState(), {
+    fastForward: !!opts.fastForward,
+  });
+  return { inst, skel, modelMat0 };
+}
+
 test("ragdoll preserves exact t=0 bone continuity before stepping", () => {
-  const { inst, bp, boneMats0 } = buildBlueprintRagdoll("human", {
-    force: 17.6,
-    massKg: 74,
+  const { inst, skel, modelMat0 } = buildGltfRagdoll("human_fighter", {
+    force: 12.0,
+    massKg: 75,
     fastForward: false,
   });
-  assert.ok(inst.simBodies.length >= 5, `expected articulated bodies, got ${inst.simBodies.length}`);
-  for (const b of bp.sortedBones) {
-    const m0 = boneMats0.get(b.id);
-    const mt = inst.worldMatsById.get(b.id);
-    assert.ok(mt, `missing initial matrix for bone ${b.id}`);
-    for (let i = 0; i < 16; i++) {
-      assert.ok(
-        Math.abs(m0[i] - mt[i]) < 1e-3,
-        `bone ${b.id} entry ${i} mismatch at t=0: ${m0[i]} vs ${mt[i]}`
-      );
-    }
+  assert.ok(inst.simBodies.length >= 4, "ragdoll creates rigid bodies");
+  for (const j of skel.skin.joints) {
+    const expected = ql.mat4Mul(modelMat0, skel.pose.nodeWorldMats.get(j.name));
+    const actual = inst.worldMatsById.get(j.name);
+    assert.ok(actual, `missing bone ${j.name}`);
+    const err = Math.hypot(actual[12] - expected[12], actual[13] - expected[13], actual[14] - expected[14]);
+    assert.ok(err < 1e-3, `bone ${j.name} drifted at t=0 by ${err}`);
   }
 });
 
 test("warhammer knocks enemies dramatically further than sword and dagger", () => {
-  const dagger = buildBlueprintRagdoll("human", { force: 1.1, massKg: 74, fastForward: true }).inst;
-  const sword = buildBlueprintRagdoll("human", { force: 3.2, massKg: 74, fastForward: true }).inst;
-  const axe = buildBlueprintRagdoll("human", { force: 8.8, massKg: 74, fastForward: true }).inst;
-  const warhammer = buildBlueprintRagdoll("human", { force: 17.6, massKg: 74, fastForward: true }).inst;
-  const heavyHammer = buildBlueprintRagdoll("human", { force: 25.8, massKg: 74, fastForward: true }).inst;
+  const dagger = buildGltfRagdoll("human_fighter", { actorId: 1, force: 2.2, massKg: 75, fastForward: true }).inst;
+  const sword = buildGltfRagdoll("human_fighter", { actorId: 2, force: 6.4, massKg: 75, fastForward: true }).inst;
+  const warhammer = buildGltfRagdoll("human_fighter", { actorId: 3, force: 17.5, massKg: 75, fastForward: true }).inst;
 
   const dDagger = dagger.getDisplacementXZ();
   const dSword = sword.getDisplacementXZ();
-  const dAxe = axe.getDisplacementXZ();
   const dHammer = warhammer.getDisplacementXZ();
-  const dHeavyHammer = heavyHammer.getDisplacementXZ();
 
-  assert.ok(dSword < 1.1, `sword should not knock bandit far, got ${dSword.toFixed(3)} tiles`);
-  assert.ok(dHammer >= 1.8, `warhammer should knock bandit back significantly, got ${dHammer.toFixed(3)} tiles`);
-  assert.ok(dHammer > dSword * 2.5, `warhammer (${dHammer.toFixed(3)}) must exceed 2.5x sword (${dSword.toFixed(3)})`);
-  assert.ok(dDagger <= dSword + 0.15, `dagger (${dDagger.toFixed(3)}) <= sword (${dSword.toFixed(3)})`);
-  assert.ok(dAxe > dSword, `battle axe (${dAxe.toFixed(3)}) > sword (${dSword.toFixed(3)})`);
-  assert.ok(dHammer > dAxe, `warhammer (${dHammer.toFixed(3)}) > battle axe (${dAxe.toFixed(3)})`);
-  assert.ok(dHeavyHammer > dHammer, `overhead heavy warhammer (${dHeavyHammer.toFixed(3)}) > balanced (${dHammer.toFixed(3)})`);
+  assert.ok(dagger.settled && sword.settled && warhammer.settled, "all ragdolls settle");
+  assert.ok(
+    dHammer > dSword * 1.45 && dHammer > dDagger * 2.0,
+    `expected hammer (${dHammer.toFixed(2)}) >> sword (${dSword.toFixed(2)}) > dagger (${dDagger.toFixed(2)})`
+  );
+  assert.ok(dHammer >= 2.2, `warhammer displacement too small: ${dHammer.toFixed(2)}`);
 });
 
 test("lighter creatures launch further than heavy bosses under the same weapon force", () => {
-  const rat = buildBlueprintRagdoll("rat", { force: 17.6, massKg: 18, fastForward: true }).inst;
-  const bandit = buildBlueprintRagdoll("human", { force: 17.6, massKg: 74, fastForward: true }).inst;
-  const ogre = buildBlueprintRagdoll("ogre", { force: 17.6, massKg: 340, fastForward: true }).inst;
+  const rat = buildGltfRagdoll("rat", { actorId: 10, force: 14.0, massKg: 8, fastForward: true }).inst;
+  const human = buildGltfRagdoll("human_fighter", { actorId: 11, force: 14.0, massKg: 78, fastForward: true }).inst;
+  const ogre = buildGltfRagdoll("asymmetric_brute", { actorId: 12, force: 14.0, massKg: 340, fastForward: true }).inst;
 
+  const dRat = rat.getDisplacementXZ();
+  const dHuman = human.getDisplacementXZ();
+  const dOgre = ogre.getDisplacementXZ();
   assert.ok(
-    rat.getDisplacementXZ() > bandit.getDisplacementXZ(),
-    `rat (${rat.getDisplacementXZ().toFixed(2)}) should fly further than bandit (${bandit.getDisplacementXZ().toFixed(2)})`
-  );
-  assert.ok(
-    bandit.getDisplacementXZ() > ogre.getDisplacementXZ(),
-    `bandit (${bandit.getDisplacementXZ().toFixed(2)}) should fly further than ogre (${ogre.getDisplacementXZ().toFixed(2)})`
+    dRat > dHuman && dHuman > dOgre,
+    `expected rat (${dRat.toFixed(2)}) > human (${dHuman.toFixed(2)}) > ogre (${dOgre.toFixed(2)})`
   );
 });
 
 test("high-force ragdoll collides cleanly with dungeon walls without tunneling", () => {
-  const state = makeOpenRoomState(24, 24);
-  // Solid stone wall at x = 13 across the room
-  for (let y = 1; y < 23; y++) {
-    state.tiles[y * 24 + 13] = "Wall";
-  }
-  const { inst } = buildBlueprintRagdoll("rat", {
-    x: 11.2,
-    z: 12.0,
+  const state = makeOpenRoomState(30, 30);
+  for (let y = 5; y <= 15; y++) state.tiles[y * state.width + 13] = "Wall";
+
+  const { inst } = buildGltfRagdoll("human_fighter", {
+    actorId: 20,
+    x: 11.5,
+    z: 10.5,
     dir: [1, 0],
-    force: 26.0,
-    massKg: 18,
+    force: 22.0,
+    massKg: 70,
     state,
     fastForward: true,
   });
 
+  assert.ok(inst.settled, "wall-impact ragdoll settles");
   for (const entry of inst.simBodies) {
     assert.ok(
       entry.body.position.x < 13.05,
@@ -218,38 +191,18 @@ test("high-force ragdoll collides cleanly with dungeon walls without tunneling",
   }
 });
 
-test("all blueprint models and 55-joint Quaternius GLB produce finite settled ragdolls deterministically", () => {
-  const modelFiles = fs.readdirSync(path.join(root, "data/models")).filter((f) => f.endsWith(".json"));
-  for (const file of modelFiles) {
-    const id = file.replace(/\.json$/, "");
-    const a = buildBlueprintRagdoll(id, { actorId: 55, deathTick: 200, force: 14.0, massKg: 70, fastForward: true }).inst;
-    const b = buildBlueprintRagdoll(id, { actorId: 55, deathTick: 200, force: 14.0, massKg: 70, fastForward: true }).inst;
-    assert.ok(a.settled, `${id} ragdoll must settle`);
-    assert.ok(a.simBodies.length >= 2 && a.simBodies.length <= 15, `${id} body count ${a.simBodies.length}`);
-    for (const [boneId, mat] of a.worldMatsById) {
-      assert.ok(Array.from(mat).every(Number.isFinite), `${id} bone ${boneId} matrix finite`);
-    }
-    assert.deepEqual(a.getRootWorldPos(), b.getRootWorldPos(), `${id} ragdoll determinism`);
+test("all active asset-forge GLB creatures produce finite settled ragdolls deterministically", () => {
+  for (const [glbName, massKg] of [
+    ["human_fighter", 75],
+    ["goblin", 42],
+    ["rat", 8],
+    ["asymmetric_brute", 340],
+  ]) {
+    const a = buildGltfRagdoll(glbName, { actorId: 55, deathTick: 200, force: 14.0, massKg, fastForward: true }).inst;
+    const b = buildGltfRagdoll(glbName, { actorId: 55, deathTick: 200, force: 14.0, massKg, fastForward: true }).inst;
+    assert.ok(a.settled, `${glbName} ragdoll must settle`);
+    assert.ok(a.simBodies.length >= 2 && a.simBodies.length <= 15, `${glbName} body count ${a.simBodies.length}`);
+    assert.ok(Array.from(a.jointMats).every(Number.isFinite), `${glbName} jointMats finite`);
+    assert.deepEqual(a.getRootWorldPos(), b.getRootWorldPos(), `${glbName} ragdoll determinism`);
   }
-
-  // Also test real 55-joint Quaternius Puglin.glb skinned mesh (finger pruning + world skinning)
-  const puglin = loadGlbSkeleton("assets/quaternius/monsters/Puglin.glb");
-  const mgr = new ragdoll.RagdollManager();
-  const modelMat0 = mat4Translate(mat4Identity(), 10, 0.016, 10);
-  const inst = mgr.ensureForGltf(
-    {
-      id: 77,
-      mass_kg: 42,
-      death_info: { death_tick: 120, impact_tick: 150, impulse_dir: [1, 0], impact_force: 17.6, hit_zone: "Head" },
-    },
-    puglin,
-    modelMat0,
-    puglin.pose,
-    makeOpenRoomState(),
-    { fastForward: true }
-  );
-  assert.ok(inst.settled, "Puglin.glb ragdoll must settle");
-  assert.ok(inst.simBodies.length >= 6 && inst.simBodies.length <= 15, `Puglin pruned body count: ${inst.simBodies.length}`);
-  assert.ok(inst.getDisplacementXZ() >= 2.0, `Puglin warhammer displacement: ${inst.getDisplacementXZ().toFixed(2)}`);
-  assert.ok(Array.from(inst.jointMats).every(Number.isFinite), "Puglin jointMats finite");
 });

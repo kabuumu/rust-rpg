@@ -79,7 +79,7 @@ fn main() {
             }
             other => {
                 eprintln!("Unknown argument: {other}");
-                eprintln!("Usage: rpg-server [--seed <u64>] [--port <u16>] [--data-dir <path>] [--zone <world|frontier|village|keep|dungeon>] [--archetype <id>] [--export-web <dir>]");
+                eprintln!("Usage: rpg-server [--seed <u64>] [--port <u16>] [--data-dir <path>] [--zone <village|dungeon|shrine>] [--archetype <id>] [--export-web <dir>]");
                 process::exit(1);
             }
         }
@@ -104,17 +104,6 @@ fn main() {
     });
     if let Err(err) = models::validate_creatures_reference_models(&registry, &loaded_models) {
         eprintln!("Creature/model cross-validation failed: {err}");
-        process::exit(1);
-    }
-    let loaded_shapes = models::load_and_validate_armour_shapes(&data_dir).unwrap_or_else(|err| {
-        eprintln!(
-            "Failed to validate armour shapes in {}: {err}",
-            data_dir.display()
-        );
-        process::exit(1);
-    });
-    if let Err(err) = models::validate_armour_defs_have_shapes(&registry, &loaded_shapes) {
-        eprintln!("Armour/shape cross-validation failed: {err}");
         process::exit(1);
     }
     let loaded_item_models =
@@ -151,13 +140,9 @@ fn main() {
     }
 
     let state = match zone_arg.as_str() {
-        "keep" => GameState::new_watchtower(seed, &registry),
-        "village" => {
-            GameState::new_village_with_preset(seed, archetype_arg.as_deref(), &registry)
-        }
-        "frontier" => GameState::new_frontier(seed, &registry),
         "dungeon" => GameState::new_dungeon(seed, archetype_arg.as_deref(), &registry),
-        _ => GameState::new_world(seed, &registry),
+        "shrine" => GameState::new_shrine(seed, archetype_arg.as_deref(), &registry),
+        _ => GameState::new_village_with_preset(seed, archetype_arg.as_deref(), &registry),
     }
     .unwrap_or_else(|err| {
         eprintln!("Failed to initialize game state: {err}");

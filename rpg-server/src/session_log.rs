@@ -127,10 +127,7 @@ fn read_git_version(repo_dir: &Path) -> (Option<String>, Option<bool>) {
 
 fn zone_str(z: ZoneId) -> &'static str {
     match z {
-        ZoneId::Keep => "keep",
         ZoneId::Village => "village",
-        ZoneId::Frontier => "frontier",
-        ZoneId::World => "world",
         ZoneId::Dungeon => "dungeon",
         ZoneId::Shrine => "shrine",
     }
@@ -366,7 +363,6 @@ fn write_json_line<T: Serialize>(
     Ok(())
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplayReport {
     pub turns_replayed: usize,
@@ -396,10 +392,7 @@ struct ReplayTurn {
 
 fn parse_zone_str(z: &str) -> Result<ZoneId, String> {
     match z {
-        "keep" => Ok(ZoneId::Keep),
         "village" => Ok(ZoneId::Village),
-        "frontier" => Ok(ZoneId::Frontier),
-        "world" => Ok(ZoneId::World),
         "dungeon" => Ok(ZoneId::Dungeon),
         "shrine" => Ok(ZoneId::Shrine),
         other => Err(format!("Unknown zone '{other}' in session_start record")),
@@ -423,16 +416,12 @@ fn build_state_from_start(
         ZoneId::Village => GameState::new_village(start.seed, reg),
         ZoneId::Dungeon => GameState::new_dungeon(start.seed, None, reg),
         ZoneId::Shrine => GameState::new_shrine(start.seed, None, reg),
-        ZoneId::Keep => GameState::new_watchtower(start.seed, reg),
-        ZoneId::Frontier => GameState::new_frontier(start.seed, reg),
-        ZoneId::World => GameState::new_world(start.seed, reg),
     }
 }
 
 /// Parses a `session_log` JSONL buffer from scratch, replays every `PlayerAction` against a
 /// fresh `GameState`, and verifies bit-for-bit identical `world_tick` and `state_hash_after`
 /// on every single turn.
-#[allow(dead_code)]
 pub fn replay_session_jsonl(jsonl: &str, reg: &ContentRegistry) -> Result<ReplayReport, String> {
     let mut state: Option<GameState> = None;
     let mut turns_replayed = 0usize;

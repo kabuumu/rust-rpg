@@ -106,8 +106,11 @@ fn test_dungeon_toml_loads_and_archetypes_distinct() {
         state_hash(&GameState::new_dungeon(42, Some("fighter"), &reg).unwrap())
     );
 
-    // Ensure legacy lookup roles remain untouched
-    assert_eq!(reg.first_creature_by_role("boss").unwrap().id, "hill_ogre");
+    // Ensure active lookup roles remain intact
+    assert_eq!(
+        reg.first_creature_by_role("dungeon_warlord").unwrap().id,
+        "dungeon_warlord"
+    );
     assert_eq!(
         reg.first_creature_by_role("player").unwrap().id,
         "frontier_mercenary"
@@ -304,7 +307,6 @@ fn test_state_hash_sensitive_to_all_new_dungeon_fields() {
     let mut m = s1.clone();
     m.victory = Some(VictorySummary {
         archetype_id: "thief".into(),
-        archetype_name: "Shadow Cutthroat".into(),
         goal_item_name: "Ironcrown Seal".into(),
         world_tick: 123,
         telemetry: m.telemetry.clone(),
@@ -703,9 +705,9 @@ fn test_sneak_thief_ghost_playthrough_zero_detection() {
     step_action(
         &mut state,
         &reg,
-        PlayerAction::EquipItem {
-            instance_id: bow_id,
-            slot: None,
+        PlayerAction::EquipItemToSlot {
+            item_id: bow_id,
+            target_slot: None,
         },
     );
     step_action(&mut state, &reg, PlayerAction::ShootProp { prop_id: brazier_id });
@@ -851,9 +853,9 @@ fn test_sneak_thief_unwitnessed_backstab_and_corpse_discovery_and_rule_4_11() {
     step_action(
         &mut s4,
         &reg,
-        PlayerAction::EquipItem {
-            instance_id: bow_id,
-            slot: None,
+        PlayerAction::EquipItemToSlot {
+            item_id: bow_id,
+            target_slot: None,
         },
     );
     let si4 = s4.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
@@ -2241,9 +2243,9 @@ fn test_thief_ghost_run_after_active_patrol_cycles_and_backstab_patrolling_guard
     step_action(
         &mut state,
         &reg,
-        PlayerAction::EquipItem {
-            instance_id: bow_id,
-            slot: None,
+        PlayerAction::EquipItemToSlot {
+            item_id: bow_id,
+            target_slot: None,
         },
     );
     step_action(&mut state, &reg, PlayerAction::ShootProp { prop_id: brazier_id });
@@ -2513,7 +2515,7 @@ fn test_murder_hobo_full_dungeon_clear_and_challenge_never_blocks_aggression() {
                         if p.footprint.edge_distance(gfp) <= 1 {
                             step_action(&mut state, &reg, PlayerAction::PickupItem { instance_id: iid });
                             if equip {
-                                step_action(&mut state, &reg, PlayerAction::EquipItem { instance_id: iid, slot: None });
+                                step_action(&mut state, &reg, PlayerAction::EquipItemToSlot { item_id: iid, target_slot: None });
                             }
                             break;
                         }
@@ -2704,9 +2706,9 @@ fn test_stealth_guard_requires_distraction() {
     step_action(
         &mut s,
         &reg,
-        PlayerAction::EquipItem {
-            instance_id: bow_id,
-            slot: None,
+        PlayerAction::EquipItemToSlot {
+            item_id: bow_id,
+            target_slot: None,
         },
     );
 

@@ -79,7 +79,7 @@ fn test_village_deterministic_state_hash() {
     assert_village_invariants(&s1, &reg);
     assert_ne!(
         state_hash(&s1),
-        state_hash(&GameState::new_watchtower(42, &reg).unwrap())
+        state_hash(&GameState::new_dungeon(42, None, &reg).unwrap())
     );
 }
 
@@ -320,9 +320,4 @@ fn test_village_keep_portal_round_trip() {
         Footprint::new(expected_return_spawn.0, expected_return_spawn.1, 2, 2)
     );
     assert_eq!(state.player().unwrap().hp, initial_hp);
-
-    // Verify Watchtower Keep (--zone keep) still loads cleanly unchanged
-    let keep = GameState::new_watchtower(42, &reg).unwrap();
-    assert_eq!(keep.zone_id, ZoneId::Keep);
-    assert_eq!(keep.run_origin, ZoneId::Keep);
 }

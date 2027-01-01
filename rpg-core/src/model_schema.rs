@@ -7,7 +7,7 @@ use serde::de::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::items::{AccessoryKind, ArmourClass, EquipSocket, HitZone};
+use crate::items::{EquipSocket, HitZone};
 
 pub const REQUIRED_POSES: [&str; 7] = [
     "idle", "walk_a", "walk_b", "windup", "attack", "stagger", "dead",
@@ -27,10 +27,6 @@ fn default_sides_4() -> u32 {
 
 fn default_segments_6() -> u32 {
     6
-}
-
-fn default_true() -> bool {
-    true
 }
 
 fn default_grip_rot_deg() -> [f32; 3] {
@@ -210,9 +206,6 @@ pub struct ModelBone {
     pub armour_zone: Option<HitZone>,
     #[serde(default)]
     pub armour_segment: Option<String>,
-    /// Which armour parts render on this bone: `primary` body parts or `sleeve` (upper-arm) parts of a Torso piece.
-    #[serde(default)]
-    pub armour_attach: ArmourAttach,
     #[serde(default)]
     pub armour_bounds: Option<[f32; 3]>,
     #[serde(default)]
@@ -311,51 +304,6 @@ pub struct ModelBlueprint {
     pub pose_overrides: BTreeMap<String, ModelPose>,
     #[serde(default)]
     pub light_emitter: Option<LightEmitterSpec>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ArmourAttach {
-    #[default]
-    Primary,
-    Sleeve,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ArmourShapePart {
-    #[serde(default)]
-    pub attach: ArmourAttach,
-    #[serde(default)]
-    pub armour_segment: Option<String>,
-    pub material_role: String,
-    #[serde(default)]
-    pub offset: [f32; 3],
-    #[serde(default)]
-    pub rot_deg: [f32; 3],
-    #[serde(default)]
-    pub mirror_x: bool,
-    #[serde(default)]
-    pub mirror_on_right_bone: bool,
-    #[serde(default = "default_true")]
-    pub inflate_radial: bool,
-    #[serde(flatten)]
-    pub shape: ModelPartShape,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ArmourShapeBlueprint {
-    pub id: String,
-    /// Body zone this shape dresses (exactly one of `zone` / `accessory` must be set).
-    #[serde(default)]
-    pub zone: Option<HitZone>,
-    #[serde(default)]
-    pub accessory: Option<AccessoryKind>,
-    pub armour_class: ArmourClass,
-    #[serde(default)]
-    pub silhouettes: Vec<String>,
-    #[serde(default = "default_scale")]
-    pub inflate_scale: f32,
-    pub parts: Vec<ArmourShapePart>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -587,7 +535,6 @@ pub fn expand_bones_slice(id: &str, bones: &[ModelBone]) -> Result<Vec<ModelBone
                 oscillate: bone.oscillate.clone(),
                 armour_zone: bone.armour_zone,
                 armour_segment: bone.armour_segment.clone(),
-                armour_attach: bone.armour_attach,
                 armour_bounds: bone.armour_bounds,
                 armour_offset: [
                     -bone.armour_offset[0],
@@ -1171,67 +1118,6 @@ fn validate_armour_segment(segment: &str, ctx: &str) -> Result<(), String> {
         return Err(format!(
             "{ctx} has invalid value '{segment}'; expected core, upper, lower, or tip"
         ));
-    }
-    Ok(())
-}
-
-/// Validates an `ArmourShapeBlueprint` for valid material roles and positive dimensions.
-pub fn validate_armour_shape(shape: &ArmourShapeBlueprint) -> Result<(), String> {
-    if shape.id.trim().is_empty() {
-        return Err("Armour shape id cannot be empty".to_string());
-    }
-    if !shape.inflate_scale.is_finite() || shape.inflate_scale < 0.0 {
-        return Err(format!(
-            "Armour shape '{}' inflate_scale must be finite and >= 0",
-            shape.id
-        ));
-    }
-    if shape.zone.is_some() == shape.accessory.is_some() {
-        return Err(format!(
-            "Armour shape '{}' must set exactly one of zone or accessory",
-            shape.id
-        ));
-    }
-    if let Some(kind) = shape.accessory {
-        if kind != AccessoryKind::Cloak {
-            return Err(format!(
-                "Armour shape '{}' accessory shapes are only supported for Cloak",
-                shape.id
-            ));
-        }
-    }
-    if shape.parts.is_empty() {
-        return Err(format!(
-            "Armour shape '{}' must define at least one part",
-            shape.id
-        ));
-    }
-    for (idx, part) in shape.parts.iter().enumerate() {
-        if let Some(segment) = &part.armour_segment {
-            validate_armour_segment(
-                segment,
-                &format!("Armour shape '{}' part[{idx}] armour_segment", shape.id),
-            )?;
-        }
-        if !VALID_MATERIAL_ROLES.contains(&part.material_role.as_str()) {
-            return Err(format!(
-                "Armour shape '{}' part[{idx}] has invalid material_role '{}'",
-                shape.id, part.material_role
-            ));
-        }
-
-        check_vec3_finite(
-            &part.offset,
-            &format!("Armour shape '{}' part[{idx}] offset", shape.id),
-        )?;
-        check_vec3_finite(
-            &part.rot_deg,
-            &format!("Armour shape '{}' part[{idx}] rot_deg", shape.id),
-        )?;
-        validate_part_shape(
-            &part.shape,
-            &format!("Armour shape '{}' part[{idx}]", shape.id),
-        )?;
     }
     Ok(())
 }
@@ -1963,7 +1849,6 @@ mod tests {
                 oscillate: None,
                 armour_zone: None,
                 armour_segment: None,
-                armour_attach: ArmourAttach::Primary,
                 armour_bounds: None,
                 armour_offset: [0.0, 0.0, 0.0],
                 socket: None,
@@ -1983,7 +1868,6 @@ mod tests {
                 oscillate: None,
                 armour_zone: Some(HitZone::Hands),
                 armour_segment: Some("upper".to_string()),
-                armour_attach: ArmourAttach::Primary,
                 armour_bounds: Some([0.14, 0.40, 0.14]),
                 armour_offset: [0.0, -0.20, 0.0],
                 socket: Some(ModelSocket::OffHand),
@@ -2078,53 +1962,6 @@ mod tests {
             segments: 6,
         };
         assert!(validate_blueprint(&bp).unwrap_err().contains("radii[1]"));
-    }
-
-    #[test]
-    fn test_armour_shape_validation() {
-        let mut shape = ArmourShapeBlueprint {
-            id: "test_cuirass".to_string(),
-            zone: Some(HitZone::Torso),
-            accessory: None,
-            armour_class: ArmourClass::Plate,
-            silhouettes: vec!["beveled_plate".to_string()],
-            inflate_scale: 1.0,
-            parts: vec![ArmourShapePart {
-                attach: ArmourAttach::Primary,
-                armour_segment: None,
-                material_role: "primary".to_string(),
-                offset: [0.0, -0.4, 0.0],
-                rot_deg: [0.0, 0.0, 0.0],
-                mirror_x: false,
-                mirror_on_right_bone: false,
-                inflate_radial: true,
-                shape: ModelPartShape::Frustum {
-                    bottom: [0.85, 0.85],
-                    top: [1.05, 1.05],
-                    height: 0.7,
-                    sides: 6,
-                },
-            }],
-        };
-        validate_armour_shape(&shape).expect("valid armour shape");
-
-        shape.parts[0].material_role = "invalid_role".to_string();
-        assert!(validate_armour_shape(&shape)
-            .unwrap_err()
-            .contains("material_role"));
-
-        shape.parts[0].material_role = "primary".to_string();
-        shape.parts[0].armour_segment = Some("middle".to_string());
-        assert!(validate_armour_shape(&shape)
-            .unwrap_err()
-            .contains("armour_segment"));
-
-        let legacy: ArmourShapeBlueprint = from_json_str(
-            r#"{"id":"legacy","zone":"Torso","armour_class":"plate","parts":[{"material_role":"primary","kind":"frustum","bottom":[1.0,1.0],"top":[1.0,1.0],"height":1.0}]}"#,
-        )
-        .expect("deserialize legacy unsegmented shape");
-        assert_eq!(legacy.parts[0].armour_segment, None);
-        validate_armour_shape(&legacy).expect("legacy shape remains valid");
     }
 
     #[test]

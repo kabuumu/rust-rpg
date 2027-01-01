@@ -466,7 +466,6 @@ pub enum ActorActionKind {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingAttack {
-    pub attack_id: u64,
     pub target_ids: Vec<u64>,
     pub start_tick: u64,
     pub impact_tick: u64,
@@ -475,7 +474,6 @@ pub struct PendingAttack {
     pub weapon_def_id: String,
     pub stance_id: String,
     pub flanking: bool,
-    pub outcome_tag: Option<String>,
     #[serde(default)]
     pub ammo_def_id: Option<String>,
     #[serde(default)]
@@ -488,7 +486,6 @@ pub struct PendingAttack {
 pub struct TelegraphedAttack {
     pub attack_name: String,
     pub target_tiles: Vec<(i32, i32)>,
-    pub raw_blunt: i32,
     pub stagger_power: i32,
     pub executes_at_tick: u64,
     #[serde(default)]
@@ -641,8 +638,6 @@ pub struct Actor {
     /// Visual snapshot `(zone, def_id, material_id)` of armour/cloak worn at death so persistent
     /// corpses retain their recognizable silhouette while dropped items live in `ground_items`.
     pub corpse_armour_visuals: Vec<(Option<HitZone>, String, String)>,
-    #[serde(default)]
-    pub quest_boss_site_id: Option<u32>,
 }
 
 impl Actor {
@@ -825,7 +820,6 @@ impl Actor {
             channeling: None,
             death_info: None,
             corpse_armour_visuals: Vec::new(),
-            quest_boss_site_id: None,
         };
         actor.refresh_derived_stats(reg);
         actor.hp = actor.max_hp;
@@ -915,16 +909,6 @@ impl Actor {
         safe_containment_tier(eff, &reg.magic.containment)
     }
 
-    /// Highest safe containment tier for an Arcane rift placed at `origin_dist` tiles with optional directional force.
-    pub fn safe_containment_tier_for(
-        &self,
-        origin_dist: u32,
-        has_force: bool,
-        reg: &ContentRegistry,
-    ) -> u8 {
-        self.safe_containment_tier_for_skill(SkillKind::Arcane, origin_dist, has_force, reg)
-    }
-
     /// Skill-scaled maximum origin reach for a given magic skill.
     pub fn max_spell_reach_for_skill(&self, skill: SkillKind, reg: &ContentRegistry) -> u32 {
         max_cast_reach(self.effective_magic_skill(skill, reg), &reg.magic.attenuation)
@@ -949,16 +933,6 @@ impl Actor {
             max_tier,
             &reg.magic.attenuation,
         )
-    }
-
-    /// Minimum charge tier required for an Arcane rift at `origin_dist` to break through and erupt.
-    pub fn min_breakthrough_tier_for(
-        &self,
-        origin_dist: u32,
-        max_tier: u8,
-        reg: &ContentRegistry,
-    ) -> u8 {
-        self.min_breakthrough_tier_for_skill(SkillKind::Arcane, origin_dist, max_tier, reg)
     }
 
     /// Highest safe containment tier for this actor's currently open rift (or base if not channeling).
@@ -1103,34 +1077,6 @@ impl Actor {
         } else {
             0
         }
-    }
-
-    /// Configures this actor as a Level 1 blank-canvas starting character from `data/progression.toml`.
-    pub fn apply_level1_blank_canvas(&mut self, reg: &ContentRegistry) {
-        let p = &reg.progression;
-        self.character_level = p.starting_level;
-        self.skill_ups_toward_level = 0;
-        self.base_max_hp = p.starting_max_hp;
-        self.base_max_stamina = p.starting_max_stamina;
-        self.base_speed = p.starting_base_speed;
-        self.base_move_ticks = p.starting_base_move_ticks;
-        self.base_attack_ticks = p.starting_base_attack_ticks;
-        self.perception_skill = p.starting_perception;
-        self.raw_strength = 10;
-        self.skills.clear();
-        for skill in SkillKind::ALL {
-            self.skills.insert(
-                skill,
-                SkillProgress {
-                    level: p.starting_skill,
-                    xp: 0,
-                },
-            );
-        }
-        self.sync_legacy_skill_mirrors();
-        self.refresh_derived_stats(reg);
-        self.hp = self.max_hp;
-        self.stamina = self.max_stamina;
     }
 
     /// Synchronizes legacy convenience skill fields with the canonical 6-skill map.
@@ -1304,19 +1250,6 @@ impl Actor {
 
     pub fn has_patron_effect(&self, effect_id: &str) -> bool {
         self.active_patron_effects.contains(effect_id)
-    }
-
-    pub fn has_patron_effect_kind(
-        &self,
-        patron_id: &str,
-        kind: PatronEffectKind,
-        reg: &ContentRegistry,
-    ) -> bool {
-        self.active_patron_effects.iter().any(|id| {
-            reg.patron_effects
-                .get(id)
-                .is_some_and(|def| def.patron_id == patron_id && def.kind == kind)
-        })
     }
 
     pub fn has_any_patron_effect_kind(

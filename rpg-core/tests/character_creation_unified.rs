@@ -20,7 +20,7 @@ fn test_all_unified_presets_load_and_match_preview_1_to_1_across_all_starting_ar
         "expected Traveller, Pyromancer, Fighter, Thief, Diplomat, Archmage presets"
     );
 
-    let zones = [ZoneId::Village, ZoneId::Dungeon, ZoneId::World, ZoneId::Frontier];
+    let zones = [ZoneId::Village, ZoneId::Dungeon, ZoneId::Shrine];
 
     for preset in &reg.progression.character_presets {
         let spec = CharacterCreationSpec::from_preset(&preset.id, &reg)

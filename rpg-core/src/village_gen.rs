@@ -277,7 +277,6 @@ fn build_validation_state(
         last_action_ticks: 0,
         next_actor_id: 1,
         next_item_id: 1,
-        next_attack_id: 1,
         rng: ChaCha8Rng::seed_from_u64(seed),
         zone_id: ZoneId::Village,
         run_origin: ZoneId::Village,
@@ -311,8 +310,6 @@ fn build_validation_state(
         default_spawn: village.gate_return_spawn,
         is_outdoor: true,
         cached_zones: BTreeMap::new(),
-        cached_chunks: BTreeMap::new(),
-        world: None,
         overworld_active: false,
         overworld_location_id: reg
             .overworld
@@ -321,8 +318,6 @@ fn build_validation_state(
             .unwrap_or_default(),
         overworld_visited: BTreeSet::new(),
         overworld_travel_count: 0,
-        dynamic_quests: BTreeMap::new(),
-        dynamic_dialogues: BTreeMap::new(),
         quests: BTreeMap::new(),
         village_bounty_gold: 0,
         village_stolen_item_ids: Vec::new(),
@@ -476,7 +471,6 @@ fn try_generate_village_candidate(
         h: 2,
         target_zone: ZoneId::Dungeon,
         target_spawn: (reg.dungeon.player_spawn[0], reg.dungeon.player_spawn[1]),
-        target_macro: None,
         opens_overworld: true,
         label: cfg.gate_label.clone(),
     };

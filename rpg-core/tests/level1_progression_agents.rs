@@ -4,7 +4,7 @@ use std::path::Path;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use rpg_core::combat::{resolve_attack_with_mult, DefenseResult};
-use rpg_core::equipment::EquipSlot;
+use rpg_core::equipment::PaperdollSlot;
 use rpg_core::game::{
     merchant_catalog_items, step_action, GameEvent, GameState, PlayerAction,
 };
@@ -290,9 +290,9 @@ fn test_level1_blank_canvas_skills_anti_cheese_and_dodge_graze() {
     let evs = step_action(
         &mut heavy,
         &reg,
-        PlayerAction::EquipItem {
-            instance_id: cuirass_id,
-            slot: None,
+        PlayerAction::EquipItemToSlot {
+            item_id: cuirass_id,
+            target_slot: None,
         },
     );
     assert!(evs
@@ -418,9 +418,9 @@ fn test_agent_level1_stealth_thief_completes_ironcrown_and_levels_up() {
             step_action(
                 &mut state,
                 &reg,
-                PlayerAction::EquipItem {
-                    instance_id: iid,
-                    slot: None,
+                PlayerAction::EquipItemToSlot {
+                    item_id: iid,
+                    target_slot: None,
                 },
             );
         }
@@ -454,9 +454,9 @@ fn test_agent_level1_stealth_thief_completes_ironcrown_and_levels_up() {
         step_action(
             &mut state,
             &reg,
-            PlayerAction::EquipItem {
-                instance_id: bow_id,
-                slot: None,
+            PlayerAction::EquipItemToSlot {
+                item_id: bow_id,
+                target_slot: None,
             },
         );
         let brazier_id = state
@@ -541,9 +541,9 @@ fn test_agent_level1_melee_heavy_armour_fighter_clears_ironcrown() {
     step_action(
         &mut state,
         &reg,
-        PlayerAction::EquipItem {
-            instance_id: mail_id,
-            slot: None,
+        PlayerAction::EquipItemToSlot {
+            item_id: mail_id,
+            target_slot: None,
         },
     );
     let shield_id = state.next_item_id;
@@ -553,9 +553,9 @@ fn test_agent_level1_melee_heavy_armour_fighter_clears_ironcrown() {
     step_action(
         &mut state,
         &reg,
-        PlayerAction::EquipItem {
-            instance_id: shield_id,
-            slot: Some(EquipSlot::OffHand),
+        PlayerAction::EquipItemToSlot {
+            item_id: shield_id,
+            target_slot: Some(PaperdollSlot::OffHand),
         },
     );
     for _ in 0..2 {
@@ -697,9 +697,9 @@ fn test_agent_level1_ranged_dodge_skirmisher_clears_ironcrown() {
         step_action(
             &mut state,
             &reg,
-            PlayerAction::EquipItem {
-                instance_id: bow_id,
-                slot: Some(EquipSlot::MainHand),
+            PlayerAction::EquipItemToSlot {
+                item_id: bow_id,
+                target_slot: Some(PaperdollSlot::MainHand),
             },
         );
     }
@@ -784,9 +784,9 @@ fn test_agent_level1_ranged_dodge_skirmisher_clears_ironcrown() {
                     step_action(
                         &mut state,
                         &reg,
-                        PlayerAction::EquipItem {
-                            instance_id: bid,
-                            slot: Some(EquipSlot::MainHand),
+                        PlayerAction::EquipItemToSlot {
+                            item_id: bid,
+                            target_slot: Some(PaperdollSlot::MainHand),
                         },
                     );
                     continue;
@@ -834,9 +834,9 @@ fn test_agent_level1_ranged_dodge_skirmisher_clears_ironcrown() {
                     step_action(
                         &mut state,
                         &reg,
-                        PlayerAction::EquipItem {
-                            instance_id: sw_id,
-                            slot: Some(EquipSlot::MainHand),
+                        PlayerAction::EquipItemToSlot {
+                            item_id: sw_id,
+                            target_slot: Some(PaperdollSlot::MainHand),
                         },
                     );
                 }
@@ -867,9 +867,9 @@ fn test_agent_level1_ranged_dodge_skirmisher_clears_ironcrown() {
                     step_action(
                         &mut state,
                         &reg,
-                        PlayerAction::EquipItem {
-                            instance_id: sw_id,
-                            slot: Some(EquipSlot::MainHand),
+                        PlayerAction::EquipItemToSlot {
+                            item_id: sw_id,
+                            target_slot: Some(PaperdollSlot::MainHand),
                         },
                     );
                 }
@@ -954,8 +954,10 @@ fn test_agent_level1_persuasion_diplomat_village_to_ironcrown() {
             step_action(
                 &mut state,
                 &reg,
-                PlayerAction::UnequipItem {
-                    instance_id: wid,
+                PlayerAction::UnequipSlotToGrid {
+                    source_slot: PaperdollSlot::MainHand,
+                    to_x: None,
+                    to_y: None,
                 },
             );
             step_action(
@@ -1006,9 +1008,9 @@ fn test_agent_level1_persuasion_diplomat_village_to_ironcrown() {
     step_action(
         &mut state,
         &reg,
-        PlayerAction::EquipItem {
-            instance_id: persuasion_item_id,
-            slot: None,
+        PlayerAction::EquipItemToSlot {
+            item_id: persuasion_item_id,
+            target_slot: None,
         },
     );
 

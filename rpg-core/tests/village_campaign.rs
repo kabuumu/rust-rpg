@@ -719,9 +719,9 @@ fn test_raw_strength_gating_both_equip_paths_and_starter_audit() {
     let evs_pack = step_action(
         &mut low_str,
         &reg,
-        PlayerAction::EquipItem {
-            instance_id: cuirass_id,
-            slot: None,
+        PlayerAction::EquipItemToSlot {
+            item_id: cuirass_id,
+            target_slot: None,
         },
     );
     assert!(

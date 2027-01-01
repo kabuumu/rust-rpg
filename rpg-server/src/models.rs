@@ -4,10 +4,10 @@ use std::path::Path;
 
 use rpg_core::items::{ArmourClass, HitZone};
 use rpg_core::model_schema::{
-    validate_armour_shape, validate_blueprint, validate_item_model, validate_tile_model,
-    ArmourShapeBlueprint, ItemModelBlueprint, ModelBlueprint, TileModelBlueprint, TileThemeDef,
+    validate_blueprint, validate_item_model, validate_tile_model, ItemModelBlueprint,
+    ModelBlueprint, TileModelBlueprint, TileThemeDef,
 };
-use rpg_core::{AccessoryKind, ContentRegistry};
+use rpg_core::ContentRegistry;
 use serde::{Deserialize, Serialize};
 
 use rpg_view::{
@@ -18,9 +18,6 @@ use rpg_view::{
 #[derive(Debug, Serialize)]
 pub struct ModelsResponse {
     pub models: BTreeMap<String, ModelBlueprint>,
-    pub armour_shapes: BTreeMap<String, ArmourShapeBlueprint>,
-    pub lineup: Vec<String>,
-    pub lineup_abominations: Vec<String>,
     pub all_ids: Vec<String>,
 }
 
@@ -95,118 +92,10 @@ pub fn validate_creatures_reference_models(
     Ok(())
 }
 
-pub fn load_and_validate_armour_shapes(
-    data_dir: &Path,
-) -> Result<BTreeMap<String, ArmourShapeBlueprint>, String> {
-    let shapes_dir = data_dir.join("armour_shapes");
-    let entries = fs::read_dir(&shapes_dir).map_err(|e| {
-        format!(
-            "Failed to read armour_shapes directory {}: {e}",
-            shapes_dir.display()
-        )
-    })?;
-
-    let mut paths = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("Failed reading armour_shapes dir entry: {e}"))?;
-        let p = entry.path();
-        if p.extension().and_then(|s| s.to_str()) == Some("json") {
-            paths.push(p);
-        }
-    }
-    paths.sort();
-
-    if paths.is_empty() {
-        return Err(format!(
-            "No JSON armour shape blueprints found in {}",
-            shapes_dir.display()
-        ));
-    }
-
-    let mut shapes = BTreeMap::new();
-    for path in paths {
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_string();
-        let text = fs::read_to_string(&path)
-            .map_err(|e| format!("Failed reading {}: {e}", path.display()))?;
-        let shape: ArmourShapeBlueprint = serde_json::from_str(&text)
-            .map_err(|e| format!("Invalid JSON in {}: {e}", path.display()))?;
-        if shape.id != stem {
-            return Err(format!(
-                "Armour shape file {} has mismatched id '{}' (expected '{}')",
-                path.display(),
-                shape.id,
-                stem
-            ));
-        }
-        validate_armour_shape(&shape)?;
-        if shapes.insert(shape.id.clone(), shape).is_some() {
-            return Err(format!("Duplicate armour shape id '{stem}'"));
-        }
-    }
-
-    Ok(shapes)
-}
-
-pub fn validate_armour_defs_have_shapes(
-    reg: &ContentRegistry,
-    shapes: &BTreeMap<String, ArmourShapeBlueprint>,
-) -> Result<(), String> {
-    for a in reg.armour.values() {
-        let found = shapes
-            .values()
-            .any(|s| s.zone == Some(a.zone) && s.armour_class == a.armour_class);
-        if !found {
-            return Err(format!(
-                "Armour '{}' ({:?}, {:?}) has no matching JSON armour shape",
-                a.id, a.zone, a.armour_class
-            ));
-        }
-    }
-    for acc in reg.accessories.values() {
-        if acc.slot_kind == AccessoryKind::Cloak
-            && !shapes
-                .values()
-                .any(|s| s.accessory == Some(AccessoryKind::Cloak))
-        {
-            return Err(format!(
-                "Cloak accessory '{}' has no matching JSON cloak shape",
-                acc.id
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn collect_showcase_ids(models: &BTreeMap<String, ModelBlueprint>, group: &str) -> Vec<String> {
-    let mut entries: Vec<(u32, String)> = models
-        .values()
-        .filter(|m| m.showcase_group.as_deref() == Some(group))
-        .map(|m| (m.showcase_order.unwrap_or(u32::MAX), m.id.clone()))
-        .collect();
-    entries.sort();
-    entries.into_iter().map(|(_, id)| id).collect()
-}
-
 pub fn build_models_response(data_dir: &Path) -> Result<ModelsResponse, String> {
     let models = load_and_validate_models(data_dir)?;
-    let armour_shapes = load_and_validate_armour_shapes(data_dir)?;
-    let mut lineup = collect_showcase_ids(&models, "core");
-    if lineup.is_empty() {
-        lineup = models.keys().cloned().collect();
-    }
-    let lineup_abominations = collect_showcase_ids(&models, "abominations");
     let all_ids: Vec<String> = models.keys().cloned().collect();
-    Ok(ModelsResponse {
-        models,
-        armour_shapes,
-        lineup,
-        lineup_abominations,
-        all_ids,
-    })
+    Ok(ModelsResponse { models, all_ids })
 }
 
 #[derive(Debug, Serialize)]
@@ -350,8 +239,6 @@ pub fn build_item_models_response(data_dir: &Path) -> Result<ItemModelsResponse,
 pub struct TileModelsResponse {
     pub tile_models: BTreeMap<String, TileModelBlueprint>,
     pub theme: TileThemeDef,
-    pub tiles_group: Vec<String>,
-    pub weird_props_group: Vec<String>,
     pub all_ids: Vec<String>,
 }
 
@@ -434,33 +321,16 @@ pub fn validate_tiles_reference_tile_models(
     Ok(())
 }
 
-fn collect_tile_showcase_ids(
-    tile_models: &BTreeMap<String, TileModelBlueprint>,
-    group: &str,
-) -> Vec<String> {
-    let mut entries: Vec<(u32, String)> = tile_models
-        .values()
-        .filter(|m| m.showcase_group.as_deref() == Some(group))
-        .map(|m| (m.showcase_order.unwrap_or(u32::MAX), m.id.clone()))
-        .collect();
-    entries.sort();
-    entries.into_iter().map(|(_, id)| id).collect()
-}
-
 pub fn build_tile_models_response(
     data_dir: &Path,
     reg: &ContentRegistry,
 ) -> Result<TileModelsResponse, String> {
     let tile_models = load_and_validate_tile_models(data_dir)?;
     validate_tiles_reference_tile_models(reg, &tile_models)?;
-    let tiles_group = collect_tile_showcase_ids(&tile_models, "tiles");
-    let weird_props_group = collect_tile_showcase_ids(&tile_models, "weird_props");
     let all_ids: Vec<String> = tile_models.keys().cloned().collect();
     Ok(TileModelsResponse {
         tile_models,
         theme: reg.tile_theme.clone(),
-        tiles_group,
-        weird_props_group,
         all_ids,
     })
 }
@@ -514,8 +384,6 @@ pub struct LabWeaponEntry {
     pub id: String,
     pub name: String,
     pub hand_slot: String,
-    pub weapon_class: String,
-    pub default_material: String,
     pub droppable: bool,
     pub visual_1h: WeaponVisual,
     pub visual_2h: WeaponVisual,
@@ -527,7 +395,6 @@ pub struct LabArmourEntry {
     pub name: String,
     pub zone: HitZone,
     pub armour_class: ArmourClass,
-    pub default_material: String,
     pub visual: EquippedVisualPiece,
 }
 
@@ -536,7 +403,6 @@ pub struct LabAccessoryEntry {
     pub id: String,
     pub name: String,
     pub slot_kind: String,
-    pub default_material: String,
     pub visual: Option<EquippedVisualPiece>,
 }
 
@@ -544,11 +410,9 @@ pub struct LabAccessoryEntry {
 pub struct LabMaterialEntry {
     pub id: String,
     pub name: String,
-    pub color_hex: String,
     pub color_rgb: [u8; 3],
     pub trim_rgb: [u8; 3],
     pub metalness: f32,
-    pub roughness: f32,
 }
 
 #[derive(Serialize)]
@@ -654,8 +518,6 @@ pub fn build_lab_gear_response(
             id: w.id.clone(),
             name: w.name.clone(),
             hand_slot: format!("{:?}", w.hand_slot),
-            weapon_class: w.weapon_class.clone(),
-            default_material: w.default_material.clone(),
             droppable: w.droppable,
             visual_1h,
             visual_2h,
@@ -673,7 +535,6 @@ pub fn build_lab_gear_response(
             name: a.name.clone(),
             zone: a.zone,
             armour_class: a.armour_class,
-            default_material: a.default_material.clone(),
             visual,
         });
     }
@@ -687,7 +548,6 @@ pub fn build_lab_gear_response(
             id: acc.id.clone(),
             name: acc.name.clone(),
             slot_kind: format!("{:?}", acc.slot_kind),
-            default_material: acc.material_id.clone(),
             visual,
         });
     }
@@ -698,11 +558,9 @@ pub fn build_lab_gear_response(
         .map(|m| LabMaterialEntry {
             id: m.id.clone(),
             name: m.name.clone(),
-            color_hex: m.color_hex.clone(),
             color_rgb: m.color_rgb,
             trim_rgb: m.trim_rgb,
             metalness: m.metalness,
-            roughness: m.roughness,
         })
         .collect();
 

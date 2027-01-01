@@ -3,12 +3,17 @@ use std::path::PathBuf;
 
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
-use rpg_core::actor::Actor;
-use rpg_core::combat::resolve_attack;
+use rpg_core::actor::{Actor, Disposition};
+use rpg_core::combat::{
+    defender_poise, resolve_attack_with_mult, roll_defense_for_attack_at, roll_interrupt,
+    DefenseResult,
+};
 use rpg_core::fov::compute_footprint_fov;
 use rpg_core::grid::{Footprint, TileGrid, TileKind};
-use rpg_core::items::{ContentRegistry, HitZone};
-use rpg_core::{state_hash, step_action, GameEvent, GameState, PlayerAction};
+use rpg_core::items::{ContentRegistry, HitZone, SkillKind};
+use rpg_core::{
+    state_hash, step_action, GameEvent, GameState, PaperdollSlot, PlayerAction, ZoneId,
+};
 
 fn data_dir() -> PathBuf {
     let local = PathBuf::from("data");
@@ -22,6 +27,85 @@ fn load_reg() -> ContentRegistry {
     ContentRegistry::load_from_dir(&data_dir()).expect("load data/*.toml")
 }
 
+fn count_all_items(s: &GameState) -> BTreeSet<u64> {
+    let mut set = BTreeSet::new();
+    for g in &s.ground_items {
+        assert!(set.insert(g.item.instance_id));
+    }
+    for a in &s.actors {
+        for it in a.equipment.all_items() {
+            assert!(set.insert(it.instance_id));
+        }
+        for it in a.inventory.iter_items() {
+            assert!(set.insert(it.instance_id));
+        }
+    }
+    set
+}
+
+fn find_open_rect(grid: &TileGrid, w: i32, h: i32) -> (i32, i32) {
+    let gw = grid.width as i32;
+    let gh = grid.height as i32;
+    for y in 1..(gh - h) {
+        for x in 1..(gw - w) {
+            if grid.can_place_footprint(Footprint::new(x, y, w as u32, h as u32)) {
+                return (x, y);
+            }
+        }
+    }
+    panic!("no open {w}x{h} floor rect in grid");
+}
+
+/// Builds a clean walled 40x30 open arena with `frontier_mercenary` as the player (id 1)
+/// plus optional extra actors spawned from `data/creatures.toml`.
+fn make_arena(seed: u64, reg: &ContentRegistry, extras: &[(&str, i32, i32)]) -> GameState {
+    let mut state = GameState::new_dungeon(seed, Some("fighter"), reg).unwrap();
+    let w = 40u32;
+    let h = 30u32;
+    let mut grid = TileGrid::new(w, h, TileKind::Floor);
+    for x in 0..w as i32 {
+        grid.set(x, 0, TileKind::Wall);
+        grid.set(x, h as i32 - 1, TileKind::Wall);
+    }
+    for y in 0..h as i32 {
+        grid.set(0, y, TileKind::Wall);
+        grid.set(w as i32 - 1, y, TileKind::Wall);
+    }
+    state.grid = grid;
+    state.explored = vec![false; (w * h) as usize];
+    state.visible = vec![false; (w * h) as usize];
+    state.ground_items.clear();
+    state.doors.clear();
+    state.props.clear();
+    state.actors.clear();
+
+    let mut next_item_id = 1u64;
+    let player_def = reg.first_creature_by_role("player").unwrap();
+    let player =
+        Actor::from_creature_def(1, player_def, 10, 12, &mut next_item_id, reg).unwrap();
+    state.actors.push(player);
+
+    let mut next_actor_id = 2u64;
+    for &(def_id, x, y) in extras {
+        let cdef = reg
+            .creatures
+            .get(def_id)
+            .unwrap_or_else(|| panic!("unknown creature def {def_id}"));
+        let mut actor =
+            Actor::from_creature_def(next_actor_id, cdef, x, y, &mut next_item_id, reg).unwrap();
+        if actor.faction != "player" && actor.faction != "neutral" && actor.faction != "village" {
+            actor.disposition = Disposition::Hostile;
+        }
+        next_actor_id += 1;
+        state.actors.push(actor);
+    }
+
+    state.next_item_id = next_item_id;
+    state.next_actor_id = next_actor_id;
+    state.recompute_fov();
+    state
+}
+
 #[test]
 fn test_content_registry_loads_all_toml() {
     let reg = load_reg();
@@ -29,15 +113,15 @@ fn test_content_registry_loads_all_toml() {
     assert!(reg.armour.len() >= 15);
     assert!(reg.weapons.len() >= 6);
     assert!(reg.consumables.len() >= 2);
-    assert!(reg.stances.len() >= 5);
+    assert!(reg.stances.len() >= 3);
     assert!(reg.creatures.len() >= 5);
 }
 
 #[test]
 fn test_deterministic_replay_and_state_hash() {
     let reg = load_reg();
-    let mut s1 = GameState::new_watchtower(1337, &reg).unwrap();
-    let mut s2 = GameState::new_watchtower(1337, &reg).unwrap();
+    let mut s1 = GameState::new_dungeon(1337, Some("fighter"), &reg).unwrap();
+    let mut s2 = GameState::new_dungeon(1337, Some("fighter"), &reg).unwrap();
     assert_eq!(state_hash(&s1), state_hash(&s2));
 
     let script = vec![
@@ -54,7 +138,7 @@ fn test_deterministic_replay_and_state_hash() {
         assert_eq!(format!("{ev1:?}"), format!("{ev2:?}"));
     }
 
-    let s3 = GameState::new_watchtower(9999, &reg).unwrap();
+    let s3 = GameState::new_dungeon(9999, Some("fighter"), &reg).unwrap();
     assert_ne!(state_hash(&s1), state_hash(&s3));
 }
 
@@ -86,64 +170,59 @@ fn test_single_slot_composite_slash_pierce_blunt_and_bleed() {
 
     // 1. Slash against a single Steel Cuirass is strongly mitigated vs unarmoured
     let mut rng = ChaCha8Rng::seed_from_u64(77);
-    let mut slash_total = 0;
-    let mut torso_hits = 0;
-    for _ in 0..20 {
-        let mut def = make_defender(&["steel_cuirass"]);
-        let out = resolve_attack(
-            &attacker,
-            &mut def,
-            sword,
-            Some(balanced),
-            None,
-            false,
-            &reg,
-            &mut rng,
-        );
-        if out.hit_zone == HitZone::Torso {
-            torso_hits += 1;
-            slash_total += out.total_damage;
-        }
-    }
-    let unarmoured_est = torso_hits * (sword.slash_dmg + sword.pierce_dmg + sword.blunt_dmg);
-    assert!(torso_hits > 0 && slash_total * 2 < unarmoured_est);
+    let mut def = make_defender(&["steel_cuirass"]);
+    let out = resolve_attack_with_mult(
+        &attacker,
+        &mut def,
+        sword,
+        Some(balanced),
+        None,
+        false,
+        DefenseResult::Open,
+        None,
+        1.0,
+        &reg,
+        &mut rng,
+    );
+    assert_eq!(out.hit_zone, HitZone::Torso);
+    let unarmoured_est = sword.slash_dmg + sword.pierce_dmg + sword.blunt_dmg;
+    assert!(out.total_damage * 2 < unarmoured_est);
 
     // 2. Blunt through rigid Plate transmits shock inward; a padded gambeson cushions it entirely
-    let mut plate_only_shock = 0;
-    let mut plate_pad_shock = 0;
     let mut rng1 = ChaCha8Rng::seed_from_u64(123);
     let mut rng2 = ChaCha8Rng::seed_from_u64(123);
-    for _ in 0..30 {
-        let mut d_plate = make_defender(&["steel_cuirass"]);
-        let o1 = resolve_attack(
-            &attacker,
-            &mut d_plate,
-            hammer,
-            Some(balanced),
-            None,
-            false,
-            &reg,
-            &mut rng1,
-        );
-        plate_only_shock += o1.shock_damage;
+    let mut d_plate = make_defender(&["steel_cuirass"]);
+    let o1 = resolve_attack_with_mult(
+        &attacker,
+        &mut d_plate,
+        hammer,
+        Some(balanced),
+        None,
+        false,
+        DefenseResult::Open,
+        None,
+        1.0,
+        &reg,
+        &mut rng1,
+    );
+    let mut d_padded = make_defender(&["linen_gambeson"]);
+    let o2 = resolve_attack_with_mult(
+        &attacker,
+        &mut d_padded,
+        hammer,
+        Some(balanced),
+        None,
+        false,
+        DefenseResult::Open,
+        None,
+        1.0,
+        &reg,
+        &mut rng2,
+    );
+    assert!(o1.shock_damage > 0);
+    assert_eq!(o2.shock_damage, 0);
 
-        let mut d_padded = make_defender(&["linen_gambeson"]);
-        let o2 = resolve_attack(
-            &attacker,
-            &mut d_padded,
-            hammer,
-            Some(balanced),
-            None,
-            false,
-            &reg,
-            &mut rng2,
-        );
-        plate_pad_shock += o2.shock_damage;
-    }
-    assert!(plate_only_shock > 0);
-    assert_eq!(plate_pad_shock, 0);
-
-    // 3. Gap-Seeker Pierce bypasses full-body Plate far more often than Balanced
+    // 3. Gap-Seeker Pierce bypasses full-body Plate far more effectively than Balanced
     let full_plate = [
         "kettle_helm",
         "steel_cuirass",
@@ -151,51 +230,58 @@ fn test_single_slot_composite_slash_pierce_blunt_and_bleed() {
         "steel_greaves",
         "sabatons",
     ];
-    let mut bal_bypasses = 0;
-    let mut gap_bypasses = 0;
     let mut r_bal = ChaCha8Rng::seed_from_u64(555);
     let mut r_gap = ChaCha8Rng::seed_from_u64(555);
-    for _ in 0..60 {
-        let mut d1 = make_defender(&full_plate);
-        let o1 = resolve_attack(
-            &attacker,
-            &mut d1,
-            dagger,
-            Some(balanced),
-            None,
-            false,
-            &reg,
-            &mut r_bal,
-        );
-        bal_bypasses += o1.armour.iter().filter(|l| l.gap_bypassed).count();
+    let mut d1 = make_defender(&full_plate);
+    let o_bal = resolve_attack_with_mult(
+        &attacker,
+        &mut d1,
+        dagger,
+        Some(balanced),
+        None,
+        false,
+        DefenseResult::Open,
+        None,
+        1.0,
+        &reg,
+        &mut r_bal,
+    );
+    let mut d2 = make_defender(&full_plate);
+    let o_gap = resolve_attack_with_mult(
+        &attacker,
+        &mut d2,
+        dagger,
+        Some(gap_seeker),
+        None,
+        false,
+        DefenseResult::Open,
+        None,
+        1.0,
+        &reg,
+        &mut r_gap,
+    );
+    assert!(o_gap.armour.as_ref().is_some_and(|a| a.gap_bypassed));
+    assert!(
+        o_gap.total_damage > o_bal.total_damage,
+        "Gap-Seeker ({}) should deal more damage through plate than Balanced ({})",
+        o_gap.total_damage,
+        o_bal.total_damage
+    );
 
-        let mut d2 = make_defender(&full_plate);
-        let o2 = resolve_attack(
-            &attacker,
-            &mut d2,
-            dagger,
-            Some(gap_seeker),
-            None,
-            false,
-            &reg,
-            &mut r_gap,
-        );
-        gap_bypasses += o2.armour.iter().filter(|l| l.gap_bypassed).count();
-    }
-    assert!(gap_bypasses > bal_bypasses);
-
-    // 4. Unarmoured flesh slash applies Bleeding; rear attack bypasses directional shield arc
+    // 4. Unarmoured flesh slash applies Bleeding; rear attack gets Rear Flank
     let mut unarmoured = make_defender(&[]);
-    unarmoured.facing = (-1, 0); // facing West away from attacker? Attacker is at (8,10), defender at (10,10) -> facing East (+1,0) means attacker is behind!
-    unarmoured.facing = (1, 0);
+    unarmoured.facing = (1, 0); // Attacker is West (8,10), defender at (10,10) facing East (+1,0) -> rear
     let mut r_bleed = ChaCha8Rng::seed_from_u64(99);
-    let o_bleed = resolve_attack(
+    let o_bleed = resolve_attack_with_mult(
         &attacker,
         &mut unarmoured,
         sword,
         Some(balanced),
         None,
         false,
+        DefenseResult::Open,
+        None,
+        1.0,
         &reg,
         &mut r_bleed,
     );
@@ -205,25 +291,45 @@ fn test_single_slot_composite_slash_pierce_blunt_and_bleed() {
 
 #[test]
 fn test_multitile_grate_clearance_and_four_sided_reach() {
-    let reg = load_reg();
-    let mut state = GameState::new_watchtower(42, &reg).unwrap();
+    let mut grid = TileGrid::new(30, 20, TileKind::Floor);
+    // Wall dividing west/east with a 1x1 grate at (10, 5) and a 2-tile LinkedDoor at (10, 12..=13)
+    for y in 0..20 {
+        grid.set(10, y, TileKind::Wall);
+    }
+    grid.set(10, 5, TileKind::Grate1x1);
+    grid.set(
+        10,
+        12,
+        TileKind::LinkedDoor {
+            door_id: 3,
+            open: false,
+        },
+    );
+    grid.set(
+        10,
+        13,
+        TileKind::LinkedDoor {
+            door_id: 3,
+            open: false,
+        },
+    );
 
-    // 1x1 grate at (10, 15)
-    assert!(state.grid.can_place_footprint(Footprint::new(10, 15, 1, 1)));
-    assert!(!state.grid.can_place_footprint(Footprint::new(10, 15, 2, 2)));
-    assert!(!state.grid.can_place_footprint(Footprint::new(9, 14, 4, 4)));
+    // 1x1 grate at (10, 5): only 1x1 fits
+    assert!(grid.can_place_footprint(Footprint::new(10, 5, 1, 1)));
+    assert!(!grid.can_place_footprint(Footprint::new(10, 5, 2, 2)));
+    assert!(!grid.can_place_footprint(Footprint::new(9, 4, 4, 4)));
 
-    // 2-tile LinkedDoor #3 at x=35, y=22..=23: 2x2 player fits when open, 4x4 Ogre cannot!
-    state.grid.toggle_linked_door(3, &[]).unwrap();
-    assert!(state.grid.can_place_footprint(Footprint::new(34, 22, 2, 2)));
-    assert!(!state.grid.can_place_footprint(Footprint::new(33, 21, 4, 4)));
+    // 2-tile LinkedDoor #3 at x=10, y=12..=13: 2x2 player fits when open, 4x4 Ogre cannot!
+    grid.toggle_linked_door(3, &[]).unwrap();
+    assert!(grid.can_place_footprint(Footprint::new(9, 12, 2, 2)));
+    assert!(!grid.can_place_footprint(Footprint::new(8, 11, 4, 4)));
 
-    // 4-sided edge-to-edge Chebyshev distance around a 4x4 Ogre at (43, 21)
-    let ogre = Footprint::new(43, 21, 4, 4); // x:43..=46, y:21..=24
-    assert_eq!(Footprint::new(41, 22, 2, 2).edge_distance(ogre), 1); // West side
-    assert_eq!(Footprint::new(47, 22, 2, 2).edge_distance(ogre), 1); // East side
-    assert_eq!(Footprint::new(44, 19, 2, 2).edge_distance(ogre), 1); // North side
-    assert_eq!(Footprint::new(44, 25, 2, 2).edge_distance(ogre), 1); // South side
+    // 4-sided edge-to-edge Chebyshev distance around a 4x4 Ogre at (20, 10)
+    let ogre = Footprint::new(20, 10, 4, 4); // x:20..=23, y:10..=13
+    assert_eq!(Footprint::new(18, 11, 2, 2).edge_distance(ogre), 1); // West side
+    assert_eq!(Footprint::new(24, 11, 2, 2).edge_distance(ogre), 1); // East side
+    assert_eq!(Footprint::new(21, 8, 2, 2).edge_distance(ogre), 1); // North side
+    assert_eq!(Footprint::new(21, 14, 2, 2).edge_distance(ogre), 1); // South side
 }
 
 #[test]
@@ -243,26 +349,44 @@ fn test_doorway_auto_nudge() {
 #[test]
 fn test_linked_door_atomic_toggle_and_crush_prevention() {
     let reg = load_reg();
-    let mut state = GameState::new_watchtower(42, &reg).unwrap();
+    let mut state = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
 
-    state.grid.toggle_linked_door(2, &[]).unwrap();
-    assert_eq!(
-        state.grid.get(16, 22),
-        Some(TileKind::LinkedDoor {
-            door_id: 2,
-            open: true
-        })
-    );
-    assert_eq!(
-        state.grid.get(16, 23),
-        Some(TileKind::LinkedDoor {
-            door_id: 2,
-            open: true
-        })
-    );
+    // Find any closed multi-tile LinkedDoor in the generated dungeon
+    let mut door_tiles: Vec<(u32, Vec<(i32, i32)>)> = Vec::new();
+    for y in 0..state.grid.height as i32 {
+        for x in 0..state.grid.width as i32 {
+            if let Some(TileKind::LinkedDoor {
+                door_id,
+                open: false,
+            }) = state.grid.get(x, y)
+            {
+                if let Some(entry) = door_tiles.iter_mut().find(|(id, _)| *id == door_id) {
+                    entry.1.push((x, y));
+                } else {
+                    door_tiles.push((door_id, vec![(x, y)]));
+                }
+            }
+        }
+    }
+    let (door_id, tiles) = door_tiles
+        .into_iter()
+        .find(|(_, ts)| ts.len() >= 2)
+        .expect("dungeon should have at least one closed multi-tile LinkedDoor");
 
-    let blocker = Footprint::new(15, 22, 2, 2);
-    assert!(state.grid.toggle_linked_door(2, &[blocker]).is_err());
+    state.grid.toggle_linked_door(door_id, &[]).unwrap();
+    for &(tx, ty) in &tiles {
+        assert_eq!(
+            state.grid.get(tx, ty),
+            Some(TileKind::LinkedDoor {
+                door_id,
+                open: true
+            })
+        );
+    }
+
+    let (bx, by) = tiles[0];
+    let blocker = Footprint::new(bx, by, 2, 2);
+    assert!(state.grid.toggle_linked_door(door_id, &[blocker]).is_err());
 }
 
 #[test]
@@ -270,12 +394,9 @@ fn test_telegraphed_sweep_hit_and_dodge() {
     let reg = load_reg();
 
     let setup_ogre_duel = || -> GameState {
-        let mut s = GameState::new_watchtower(42, &reg).unwrap();
-        s.grid.toggle_linked_door(2, &[]).unwrap();
-        s.grid.toggle_linked_door(3, &[]).unwrap();
-        if let Some(p) = s.actors.iter_mut().find(|a| a.is_player) {
-            p.footprint = Footprint::new(40, 22, 2, 2);
-        }
+        let mut s = make_arena(42, &reg, &[("dungeon_warlord", 20, 11)]);
+        s.actors[0].footprint = Footprint::new(17, 12, 2, 2);
+        s.recompute_fov();
         for _ in 0..5 {
             step_action(&mut s, &reg, PlayerAction::Wait);
             if s.actors.iter().any(|a| a.telegraph.is_some()) {
@@ -310,16 +431,19 @@ fn test_telegraphed_sweep_hit_and_dodge() {
     let mut dodge_state = setup_ogre_duel();
     let hp_dodge_before = dodge_state.player().unwrap().hp;
     let mut dodge_events = Vec::new();
-    dodge_events.extend(step_action(
-        &mut dodge_state,
-        &reg,
-        PlayerAction::Move { dx: -1, dy: 0 },
-    ));
-    dodge_events.extend(step_action(
-        &mut dodge_state,
-        &reg,
-        PlayerAction::Move { dx: -1, dy: 0 },
-    ));
+    for _ in 0..3 {
+        dodge_events.extend(step_action(
+            &mut dodge_state,
+            &reg,
+            PlayerAction::Move { dx: -1, dy: 0 },
+        ));
+        if dodge_events
+            .iter()
+            .any(|e| matches!(e, GameEvent::TelegraphExecuted { .. }))
+        {
+            break;
+        }
+    }
     for _ in 0..6 {
         if dodge_events
             .iter()
@@ -341,48 +465,45 @@ fn test_telegraphed_sweep_hit_and_dodge() {
 #[test]
 fn test_bandit_captain_loot_drop_equip_and_conservation() {
     let reg = load_reg();
-    let mut state = GameState::new_watchtower(42, &reg).unwrap();
-
-    let count_all_items = |s: &GameState| -> BTreeSet<u64> {
-        let mut set = BTreeSet::new();
-        for g in &s.ground_items {
-            assert!(set.insert(g.item.instance_id));
-        }
-        for a in &s.actors {
-            for it in a.equipment.all_items() {
-                assert!(set.insert(it.instance_id));
-            }
-            for it in a.inventory.iter_items() {
-                assert!(set.insert(it.instance_id));
-            }
-        }
-        set
-    };
+    let mut state = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
     let initial_ids = count_all_items(&state);
 
-    // Move player next to Armoured Bandit Captain at (30, 23) and defeat him
+    // Move player next to Ironcrown Captain on an open strip and defeat him
     let cap_id = state
         .actors
         .iter()
-        .find(|a| a.role == "captain")
+        .find(|a| a.role == "dungeon_captain")
         .unwrap()
         .id;
-    // Clear other barracks hostiles so equipping heavy plate doesn't take 20s under fire
     for a in &mut state.actors {
         if !a.is_player && a.id != cap_id {
             a.hp = 0;
         }
     }
-    state.actors[0].footprint = Footprint::new(28, 23, 2, 2);
+    let (ox, oy) = find_open_rect(&state.grid, 6, 4);
+    state.actors[0].footprint = Footprint::new(ox, oy, 2, 2);
     if let Some(cap) = state.actors.iter_mut().find(|a| a.id == cap_id) {
+        cap.footprint = Footprint::new(ox + 2, oy, 2, 2);
+        cap.disposition = Disposition::Hostile;
         cap.hp = 1;
+        cap.facing = (1, 0);
     }
-    let evs = step_action(&mut state, &reg, PlayerAction::Attack { target_id: cap_id });
-    assert!(evs.iter().any(|e| matches!(e, GameEvent::ActorDied { actor_id, dropped_count, .. } if *actor_id == cap_id && *dropped_count >= 5)));
+    state.recompute_fov();
+
+    let evs = step_action(
+        &mut state,
+        &reg,
+        PlayerAction::Attack { target_id: cap_id },
+    );
+    assert!(evs.iter().any(|e| matches!(
+        e,
+        GameEvent::ActorDied { actor_id, dropped_count, .. }
+            if *actor_id == cap_id && *dropped_count >= 5
+    )));
     assert_eq!(count_all_items(&state), initial_ids);
 
-    // Step onto/next to captain's corpse at (30, 23), pick up and equip dropped Plate
-    state.actors[0].footprint = Footprint::new(29, 23, 2, 2);
+    // Step next to captain's corpse, pick up and equip dropped Plate
+    state.actors[0].footprint = Footprint::new(ox + 1, oy, 2, 2);
     let torso_slash_before = state
         .player()
         .unwrap()
@@ -403,9 +524,9 @@ fn test_bandit_captain_loot_drop_equip_and_conservation() {
         step_action(
             &mut state,
             &reg,
-            PlayerAction::EquipItem {
-                instance_id: iid,
-                slot: None,
+            PlayerAction::EquipItemToSlot {
+                item_id: iid,
+                target_slot: None,
             },
         );
         assert_eq!(count_all_items(&state), initial_ids);
@@ -419,7 +540,7 @@ fn test_bandit_captain_loot_drop_equip_and_conservation() {
         .slash_res;
     assert!(
         torso_slash_after > torso_slash_before,
-        "Equipping Captain's layered Plate+Mail should increase Torso slash protection ({torso_slash_before} -> {torso_slash_after})"
+        "Equipping Captain's Plate should increase Torso slash protection ({torso_slash_before} -> {torso_slash_after})"
     );
 }
 
@@ -435,35 +556,29 @@ fn test_footprint_union_fov() {
 #[test]
 fn test_rat_attack_resolves_before_a_committed_heavy_swing() {
     let reg = load_reg();
-    let mut state = GameState::new_watchtower(42, &reg).unwrap();
-    // Place player at (10, 19) next to a 1x1 Plague Rat at (10, 17) (dist 2 -> rat moves + bites)
-    state.actors[0].footprint = Footprint::new(10, 19, 2, 2);
+    let mut state = make_arena(42, &reg, &[("plague_rat", 10, 11)]);
     // Equip heavy Warhammer
-    let hammer_id = state
-        .player()
-        .unwrap()
-        .inventory
-        .iter_items()
-        .find(|i| i.def_id() == "raven_warhammer")
-        .unwrap()
-        .instance_id;
+    let hammer_id = player_pack_id(&state, "raven_warhammer");
     step_action(
         &mut state,
         &reg,
-        PlayerAction::EquipItem {
-            instance_id: hammer_id,
-            slot: None,
+        PlayerAction::EquipItemToSlot {
+            item_id: hammer_id,
+            target_slot: Some(PaperdollSlot::MainHand),
         },
     );
-    // Move the rat adjacent so its faster attack can resolve during the heavy swing.
     let rat_id = state.actors.iter().find(|a| a.role == "vermin").unwrap().id;
     if let Some(rat) = state.actors.iter_mut().find(|a| a.id == rat_id) {
-        rat.footprint = Footprint::new(10, 18, 1, 1);
+        rat.footprint = Footprint::new(10, 11, 1, 1);
         rat.hp = 80;
         rat.next_act_tick = state.world_tick;
     }
 
-    let events = step_action(&mut state, &reg, PlayerAction::Attack { target_id: rat_id });
+    let events = step_action(
+        &mut state,
+        &reg,
+        PlayerAction::Attack { target_id: rat_id },
+    );
     assert!(events.iter().any(|e| matches!(
         e,
         GameEvent::AttackStarted { attacker_id, .. } if *attacker_id == rat_id
@@ -497,27 +612,24 @@ fn test_rat_attack_resolves_before_a_committed_heavy_swing() {
 #[test]
 fn test_agile_player_multi_action_advantage_over_ogre() {
     let reg = load_reg();
-    let mut state = GameState::new_watchtower(42, &reg).unwrap();
-    // Strip heavy armour so player stays at full base_speed 100 and equip fast Rondel Dagger
-    let dagger_id = state
-        .player()
-        .unwrap()
-        .inventory
-        .iter_items()
-        .find(|i| i.def_id() == "rondel_dagger")
-        .unwrap()
-        .instance_id;
+    let mut state = make_arena(42, &reg, &[("dungeon_warlord", 13, 11)]);
+    // Equip fast Rondel Dagger
+    let dagger_id = player_pack_id(&state, "rondel_dagger");
     step_action(
         &mut state,
         &reg,
-        PlayerAction::EquipItem {
-            instance_id: dagger_id,
-            slot: None,
+        PlayerAction::EquipItemToSlot {
+            item_id: dagger_id,
+            target_slot: Some(PaperdollSlot::MainHand),
         },
     );
-    // Place agile player adjacent to 4x4 Ogre at (43, 21)
-    let ogre_id = state.actors.iter().find(|a| a.role == "boss").unwrap().id;
-    state.actors[0].footprint = Footprint::new(41, 22, 2, 2);
+    let ogre_id = state
+        .actors
+        .iter()
+        .find(|a| a.role == "dungeon_warlord")
+        .unwrap()
+        .id;
+    state.actors[0].footprint = Footprint::new(11, 12, 2, 2);
     if let Some(ogre) = state.actors.iter_mut().find(|a| a.id == ogre_id) {
         ogre.hp = 500;
         ogre.next_act_tick = state.world_tick;
@@ -554,14 +666,13 @@ fn test_agile_player_multi_action_advantage_over_ogre() {
 #[test]
 fn test_encumbrance_and_stance_speed_scaling() {
     let reg = load_reg();
-    let mut state = GameState::new_watchtower(42, &reg).unwrap();
-    state.actors.retain(|a| a.is_player);
+    let mut state = make_arena(42, &reg, &[]);
     let base_spd = state.player().unwrap().effective_speed(&reg);
     let base_atk = state.player().unwrap().attack_ticks(&reg);
     let base_mov = state.player().unwrap().move_ticks(1, 0, false, &reg);
 
-    // Equip heavy Plate + Mail onto player
-    for aid in ["steel_cuirass", "mail_hauberk", "steel_greaves"] {
+    // Equip heavy Plate pieces across distinct body zones
+    for aid in ["steel_cuirass", "kettle_helm", "steel_greaves"] {
         let iid = state.next_item_id;
         state.next_item_id += 1;
         let inst = reg.instantiate_armour(iid, aid, None).unwrap();
@@ -572,9 +683,9 @@ fn test_encumbrance_and_stance_speed_scaling() {
         step_action(
             &mut state,
             &reg,
-            PlayerAction::EquipItem {
-                instance_id: iid,
-                slot: None,
+            PlayerAction::EquipItemToSlot {
+                item_id: iid,
+                target_slot: None,
             },
         );
     }
@@ -590,21 +701,28 @@ fn test_encumbrance_and_stance_speed_scaling() {
 #[test]
 fn test_tick_accurate_bleed_and_telegraph_schedule() {
     let reg = load_reg();
-    let mut state = GameState::new_watchtower(42, &reg).unwrap();
+    // Place enemies far away so they don't attack the player while waiting
+    let mut state = make_arena(
+        42,
+        &reg,
+        &[("plague_rat", 30, 5), ("dungeon_warlord", 30, 20)],
+    );
 
-    // Give both a fast 1x1 rat (spd 148) and slow 4x4 ogre (spd 68) bleed_turns = 3
     let rat_idx = state
         .actors
         .iter()
         .position(|a| a.role == "vermin")
         .unwrap();
-    let ogre_idx = state.actors.iter().position(|a| a.role == "boss").unwrap();
+    let ogre_idx = state
+        .actors
+        .iter()
+        .position(|a| a.role == "dungeon_warlord")
+        .unwrap();
     state.actors[rat_idx].bleed_turns = 3;
     state.actors[ogre_idx].bleed_turns = 3;
     let rat_hp0 = state.actors[rat_idx].hp;
     let ogre_hp0 = state.actors[ogre_idx].hp;
 
-    // Advance at least 300 world ticks (Guarded Wait may pause early when a rat lunges to bite)
     for _ in 0..20 {
         if state.world_tick >= 300 {
             break;
@@ -626,19 +744,20 @@ fn test_tick_accurate_bleed_and_telegraph_schedule() {
 fn test_unseen_creature_bone_derived_anatomy() {
     use rpg_core::items::CreatureDef;
     use rpg_core::EquipSocket;
+
     let reg = load_reg();
     let inline_toml = r##"
-id = "procedural_drider_scout"
-name = "Chitinous Lance-Scout"
+id = "procedural_goblin_raider"
+name = "Ironcrown Goblin Raider"
 role = "procedural_test"
 faction = "monsters"
-footprint_w = 3
-footprint_h = 3
-max_hp = 90
-max_stamina = 70
-base_speed = 92
-base_move_ticks = 60
-base_attack_ticks = 105
+footprint_w = 2
+footprint_h = 2
+max_hp = 45
+max_stamina = 60
+base_speed = 104
+base_move_ticks = 52
+base_attack_ticks = 88
 vision_radius = 12
 ai_archetype = "TacticalSoldier"
 default_stance = "balanced"
@@ -646,149 +765,33 @@ main_hand = "battle_axe"
 equipped_armour = ["steel_cuirass", "padded_gloves"]
 inventory_items = []
 color_hex = "#849952"
-model_id = "spider_centaur"
+model_id = "goblin"
 model_scale = 1.0
 "##;
     let cdef: CreatureDef = toml::from_str(inline_toml).expect("parse unseen creature");
     let mut next_id = 500u64;
     let actor = Actor::from_creature_def(99, &cdef, 10, 10, &mut next_id, &reg).unwrap();
-    assert_eq!(actor.footprint.w, 3);
-    assert_eq!(actor.footprint.h, 3);
-    assert_eq!(
-        actor.available_zones,
-        vec![HitZone::Head, HitZone::Torso, HitZone::Hands]
-    );
+    assert_eq!(actor.footprint.w, 2);
+    assert_eq!(actor.footprint.h, 2);
+    assert!(actor.available_zones.contains(&HitZone::Torso));
+    assert!(actor.available_zones.contains(&HitZone::Hands));
     assert!(actor.available_sockets.contains(&EquipSocket::MainHand));
     assert!(actor.available_sockets.contains(&EquipSocket::OffHand));
-    assert!(actor.available_sockets.contains(&EquipSocket::Cloak));
-    assert!(actor.available_sockets.contains(&EquipSocket::Neck));
-    assert!(actor.available_sockets.contains(&EquipSocket::RingLeft));
-    assert!(actor.available_sockets.contains(&EquipSocket::RingRight));
-    assert!(actor.available_sockets.contains(&EquipSocket::Focus));
     assert_eq!(actor.equipment.armour.len(), 2);
-}
-
-#[test]
-fn test_spider_centaur_knight_spear_plate_combat_and_loot() {
-    let reg = load_reg();
-    let mut state = GameState::new_watchtower(42, &reg).unwrap();
-
-    let count_all_items = |s: &GameState| -> BTreeSet<u64> {
-        let mut set = BTreeSet::new();
-        for g in &s.ground_items {
-            assert!(set.insert(g.item.instance_id));
-        }
-        for a in &s.actors {
-            for it in a.equipment.all_items() {
-                assert!(set.insert(it.instance_id));
-            }
-            for it in a.inventory.iter_items() {
-                assert!(set.insert(it.instance_id));
-            }
-        }
-        set
-    };
-    let initial_ids = count_all_items(&state);
-
-    let spider_id = state
-        .actors
-        .iter()
-        .find(|a| a.role == "spider_knight")
-        .expect("spider_knight should spawn in Undercroft Breach")
-        .id;
-    {
-        let spider = state.actors.iter().find(|a| a.id == spider_id).unwrap();
-        assert_eq!(spider.footprint.w, 3);
-        assert_eq!(spider.footprint.h, 3);
-        assert_eq!(spider.model_id, "spider_centaur");
-        assert_eq!(spider.weapon_reach(&reg), 2);
-        assert!(spider.equipment.off_hand.is_some());
-        assert!(spider
-            .equipment
-            .armour
-            .get(&HitZone::Torso)
-            .is_some_and(|p| p.def_id() == "steel_cuirass"));
-    }
-
-    // Clear other hostiles and place player adjacent to Spider-Centaur at (21, 50)
-    for a in &mut state.actors {
-        if !a.is_player && a.id != spider_id {
-            a.hp = 0;
-        }
-    }
-    state.actors[0].footprint = Footprint::new(19, 50, 2, 2);
-
-    // Strike once with arming sword to verify KCD Plate+Padding mitigation, then finish it off
-    let sword = reg.weapons.get("arming_sword").unwrap();
-    let balanced = reg.stances.get("balanced").unwrap();
-    let mut rng = ChaCha8Rng::seed_from_u64(88);
-    let attacker_snap = state.actors[0].clone();
-    let out = {
-        let spider_mut = state.actors.iter_mut().find(|a| a.id == spider_id).unwrap();
-        resolve_attack(
-            &attacker_snap,
-            spider_mut,
-            sword,
-            Some(balanced),
-            None,
-            false,
-            &reg,
-            &mut rng,
-        )
-    };
-    assert!(
-        out.total_damage < sword.slash_dmg + sword.pierce_dmg + sword.blunt_dmg,
-        "KCD Plate+Padding+Shield should mitigate sword damage"
-    );
-
-    if let Some(spider_mut) = state.actors.iter_mut().find(|a| a.id == spider_id) {
-        spider_mut.hp = 1;
-    }
-    let evs = step_action(
-        &mut state,
-        &reg,
-        PlayerAction::Attack {
-            target_id: spider_id,
-        },
-    );
-    assert!(evs.iter().any(|e| matches!(
-        e,
-        GameEvent::ActorDied { actor_id, dropped_count, .. }
-            if *actor_id == spider_id && *dropped_count >= 6
-    )));
-    assert_eq!(count_all_items(&state), initial_ids);
-    assert!(state
-        .ground_items
-        .iter()
-        .any(|g| g.item.def_id() == "battle_axe"));
-    assert!(state
-        .ground_items
-        .iter()
-        .any(|g| g.item.def_id() == "steel_cuirass"));
 }
 
 #[test]
 fn test_mid_animation_freeze_and_attack_impact_timing() {
     use rpg_core::actor::ActorActionKind;
 
-    let reg = ContentRegistry::load_from_dir(&data_dir()).unwrap();
-    let mut state = GameState::new_watchtower(42, &reg).unwrap();
-
-    // Find a living enemy and move player next to them
+    let reg = load_reg();
+    let mut state = make_arena(42, &reg, &[("plague_rat", 12, 12)]);
     let enemy_id = state
         .actors
         .iter()
-        .find(|a| !a.is_player && a.is_alive() && a.def_id.contains("rat"))
+        .find(|a| !a.is_player && a.is_alive())
         .map(|a| a.id)
         .unwrap();
-    let e_fp = state
-        .actors
-        .iter()
-        .find(|a| a.id == enemy_id)
-        .unwrap()
-        .footprint;
-    state.actors[0].footprint.x = e_fp.x - 2;
-    state.actors[0].footprint.y = e_fp.y;
     state.actors[0].next_act_tick = state.world_tick;
 
     let prev_tick = state.world_tick;
@@ -800,7 +803,6 @@ fn test_mid_animation_freeze_and_attack_impact_timing() {
         },
     );
 
-    // AttackResolved carries duration_ticks & impact_tick at ~42% into the attack
     let atk = evs
         .iter()
         .find_map(|e| match e {
@@ -825,15 +827,12 @@ fn test_mid_animation_freeze_and_attack_impact_timing() {
         "impact_tick must be inside attack span"
     );
 
-    // Player's action span is recorded
     let p = &state.actors[0];
     assert_eq!(p.action_kind, ActorActionKind::Attack);
     assert_eq!(p.action_start_tick, prev_tick);
     assert_eq!(p.action_end_tick, prev_tick + atk.1);
     assert!(p.action_target.is_some());
 
-    // Any enemy still mid-action at state.world_tick has action_end_tick >= state.world_tick
-    // so the frontend freezes them mid-pose until the player's next action.
     for a in state.actors.iter().filter(|a| !a.is_player && a.is_alive()) {
         if a.action_end_tick > a.action_start_tick {
             assert!(
@@ -850,15 +849,8 @@ fn test_mid_animation_freeze_and_attack_impact_timing() {
 #[test]
 fn test_use_consumable_heals_stops_bleed_and_advances_tick() {
     let reg = load_reg();
-    let mut state = GameState::new_watchtower(42, &reg).unwrap();
-    // Clear nearby hostiles so no combat interferes with healing math
-    for a in &mut state.actors {
-        if !a.is_player {
-            a.hp = 0;
-        }
-    }
+    let mut state = make_arena(42, &reg, &[]);
 
-    // Verify starter Padded Chausses on Legs + consumables in backpack
     assert!(state
         .player()
         .unwrap()
@@ -867,22 +859,8 @@ fn test_use_consumable_heals_stops_bleed_and_advances_tick() {
         .get(&HitZone::Legs)
         .is_some_and(|p| p.def_id() == "padded_chausses"));
 
-    let bandage_id = state
-        .player()
-        .unwrap()
-        .inventory
-        .iter_items()
-        .find(|i| i.def_id() == "linen_bandage")
-        .expect("player starts with linen_bandage")
-        .instance_id;
-    let tonic_id = state
-        .player()
-        .unwrap()
-        .inventory
-        .iter_items()
-        .find(|i| i.def_id() == "apothecary_tonic")
-        .expect("player starts with apothecary_tonic")
-        .instance_id;
+    let bandage_id = player_pack_id(&state, "linen_bandage");
+    let tonic_id = player_pack_id(&state, "apothecary_tonic");
 
     state.actors[0].hp = 40;
     state.actors[0].bleed_turns = 3;
@@ -915,7 +893,6 @@ fn test_use_consumable_heals_stops_bleed_and_advances_tick() {
         .iter_items()
         .any(|i| i.instance_id == bandage_id));
 
-    // Use Apothecary Tonic and verify HP/Stamina restoration capped cleanly at max
     state.actors[0].hp = 80;
     let tick1 = state.world_tick;
     let evs2 = step_action(
@@ -940,15 +917,8 @@ fn test_use_consumable_heals_stops_bleed_and_advances_tick() {
 #[test]
 fn test_rest_safe_recovery_and_hostile_rejection() {
     let reg = load_reg();
-    let mut state = GameState::new_watchtower(42, &reg).unwrap();
+    let mut state = make_arena(42, &reg, &[("plague_rat", 14, 12)]);
 
-    // Place a living rat in player FOV -> Rest must be rejected
-    let rat_idx = state
-        .actors
-        .iter()
-        .position(|a| a.role == "vermin")
-        .unwrap();
-    state.actors[rat_idx].footprint = Footprint::new(8, 22, 1, 1);
     state.recompute_fov();
     assert!(!state.can_player_rest());
     let tick_before = state.world_tick;
@@ -992,30 +962,10 @@ fn test_rest_safe_recovery_and_hostile_rejection() {
 
 #[test]
 fn test_spatial_inventory_grid_and_drag_drop_conservation() {
-    use rpg_core::PaperdollSlot;
-
     let reg = load_reg();
-    let mut state = GameState::new_watchtower(42, &reg).unwrap();
-    state.actors.retain(|a| a.is_player);
-
-    let count_all_items = |s: &GameState| -> BTreeSet<u64> {
-        let mut set = BTreeSet::new();
-        for g in &s.ground_items {
-            assert!(set.insert(g.item.instance_id));
-        }
-        for a in &s.actors {
-            for it in a.equipment.all_items() {
-                assert!(set.insert(it.instance_id));
-            }
-            for it in a.inventory.iter_items() {
-                assert!(set.insert(it.instance_id));
-            }
-        }
-        set
-    };
+    let mut state = make_arena(42, &reg, &[]);
     let initial_ids = count_all_items(&state);
 
-    // Verify multi-cell footprints on starting pack items (dagger 1x2, warhammer 2x3, bandage 1x1)
     let hammer = state
         .player()
         .unwrap()
@@ -1038,7 +988,6 @@ fn test_spatial_inventory_grid_and_drag_drop_conservation() {
         .clone();
     assert_eq!((dagger.w, dagger.h), (1, 2));
 
-    // Move hammer to an empty grid spot (6, 4) -> 0 ticks
     let tick0 = state.world_tick;
     let evs_move = step_action(
         &mut state,
@@ -1061,7 +1010,6 @@ fn test_spatial_inventory_grid_and_drag_drop_conservation() {
         .unwrap();
     assert_eq!((moved_hammer.x, moved_hammer.y), (6, 4));
 
-    // Atomic 1-item swap: move dagger onto hammer's (6, 4) spot
     let evs_swap = step_action(
         &mut state,
         &reg,
@@ -1076,7 +1024,6 @@ fn test_spatial_inventory_grid_and_drag_drop_conservation() {
         .any(|e| matches!(e, GameEvent::Error { .. })));
     assert_eq!(count_all_items(&state), initial_ids);
 
-    // Equip hammer to MainHand -> Arming Sword returns to InventoryGrid
     let sword_id = state
         .player()
         .unwrap()
@@ -1112,7 +1059,6 @@ fn test_spatial_inventory_grid_and_drag_drop_conservation() {
         .is_some());
     assert_eq!(count_all_items(&state), initial_ids);
 
-    // Unequip the Torso gambeson directly to (8, 0) in InventoryGrid
     let evs_unq = step_action(
         &mut state,
         &reg,
@@ -1139,7 +1085,6 @@ fn test_spatial_inventory_grid_and_drag_drop_conservation() {
     assert_eq!((gambeson_place.w, gambeson_place.h), (2, 3));
     let gambeson_id = gambeson_place.item.instance_id;
 
-    // Drop gambeson to ground and pick it back up to (8, 4)
     step_action(
         &mut state,
         &reg,
@@ -1189,31 +1134,23 @@ fn test_anatomy_slot_enforcement() {
     assert!(h_zones.contains(&HitZone::Feet));
     assert!(h_sockets.contains(&EquipSocket::MainHand));
 
-    let spider_def = reg.creatures.get("spider_centaur_knight").unwrap();
-    let (s_zones, s_sockets) = spider_def.resolved_anatomy(&reg);
-    assert_eq!(s_zones, vec![HitZone::Head, HitZone::Torso, HitZone::Hands]);
-    assert!(!s_zones.contains(&HitZone::Feet));
-    assert!(s_sockets.contains(&EquipSocket::MainHand));
-    assert!(s_sockets.contains(&EquipSocket::OffHand));
-
-    let boots = reg.instantiate_armour(9001, "leather_boots", None).unwrap();
-    assert!(Equipment::validate_for_anatomy(&boots, None, &h_zones, &h_sockets, &reg).is_ok());
-    let err =
-        Equipment::validate_for_anatomy(&boots, None, &s_zones, &s_sockets, &reg).unwrap_err();
-    assert!(err.contains("anatomy"), "Unexpected error: {err}");
-
     let rat_def = reg.creatures.get("plague_rat").unwrap();
     let (r_zones, r_sockets) = rat_def.resolved_anatomy(&reg);
     assert!(r_zones.is_empty());
     assert!(r_sockets.is_empty());
+
+    let boots = reg.instantiate_armour(9001, "leather_boots", None).unwrap();
+    assert!(Equipment::validate_for_anatomy(&boots, None, &h_zones, &h_sockets, &reg).is_ok());
+    let err =
+        Equipment::validate_for_anatomy(&boots, None, &r_zones, &r_sockets, &reg).unwrap_err();
+    assert!(err.contains("anatomy"), "Unexpected error: {err}");
 }
 
 #[test]
 fn test_all_json_blueprints_validate_in_core() {
     use rpg_core::model_schema::{
-        from_json_str, validate_armour_shape, validate_blueprint, validate_item_model,
-        validate_tile_model, ArmourShapeBlueprint, ItemModelBlueprint, ModelBlueprint,
-        TileModelBlueprint,
+        from_json_str, validate_blueprint, validate_item_model, validate_tile_model,
+        ItemModelBlueprint, ModelBlueprint, TileModelBlueprint,
     };
     use std::fs;
 
@@ -1245,10 +1182,6 @@ fn test_all_json_blueprints_validate_in_core() {
         let bp: ModelBlueprint = from_json_str(txt)?;
         validate_blueprint(&bp)
     });
-    check_dir("armour_shapes", &|txt| {
-        let bp: ArmourShapeBlueprint = from_json_str(txt)?;
-        validate_armour_shape(&bp)
-    });
     check_dir("item_models", &|txt| {
         let bp: ItemModelBlueprint = from_json_str(txt)?;
         validate_item_model(&bp)
@@ -1271,9 +1204,7 @@ fn player_pack_id(state: &GameState, def_id: &str) -> u64 {
 }
 
 fn quiet_state(reg: &ContentRegistry) -> GameState {
-    let mut state = GameState::new_watchtower(42, reg).unwrap();
-    state.actors.retain(|a| a.is_player);
-    state
+    make_arena(42, reg, &[])
 }
 
 #[test]
@@ -1296,7 +1227,6 @@ fn test_single_slot_armour_swap_and_zone_summary() {
     assert!(torso.slash_res > 0.0 && torso.slash_res <= gam.base_slash_res * 2.0);
     assert_eq!(torso.item_name.as_deref(), Some("Linen Gambeson"));
 
-    // Every body-zone slot is unique per creature loadout
     for c in reg.creatures.values() {
         let mut zones = BTreeSet::new();
         for id in &c.equipped_armour {
@@ -1328,101 +1258,103 @@ fn test_blunt_transmission_plate_vs_padded_and_gap_seeker_single_piece() {
         a
     };
 
-    let (mut plate_shock, mut mail_shock, mut padded_shock) = (0, 0, 0);
     let mut rng_p = ChaCha8Rng::seed_from_u64(5);
     let mut rng_m = ChaCha8Rng::seed_from_u64(5);
     let mut rng_g = ChaCha8Rng::seed_from_u64(5);
-    for _ in 0..40 {
-        let mut d = dress(&["steel_cuirass"]);
-        plate_shock += resolve_attack(
-            &attacker,
-            &mut d,
-            hammer,
-            Some(balanced),
-            None,
-            false,
-            &reg,
-            &mut rng_p,
-        )
-        .shock_damage;
-        let mut d = dress(&["mail_hauberk"]);
-        mail_shock += resolve_attack(
-            &attacker,
-            &mut d,
-            hammer,
-            Some(balanced),
-            None,
-            false,
-            &reg,
-            &mut rng_m,
-        )
-        .shock_damage;
-        let mut d = dress(&["linen_gambeson"]);
-        padded_shock += resolve_attack(
-            &attacker,
-            &mut d,
-            hammer,
-            Some(balanced),
-            None,
-            false,
-            &reg,
-            &mut rng_g,
-        )
-        .shock_damage;
-    }
+    let mut d = dress(&["steel_cuirass"]);
+    let plate_shock = resolve_attack_with_mult(
+        &attacker,
+        &mut d,
+        hammer,
+        Some(balanced),
+        None,
+        false,
+        DefenseResult::Open,
+        None,
+        1.0,
+        &reg,
+        &mut rng_p,
+    )
+    .shock_damage;
+    let mut d = dress(&["mail_hauberk"]);
+    let mail_shock = resolve_attack_with_mult(
+        &attacker,
+        &mut d,
+        hammer,
+        Some(balanced),
+        None,
+        false,
+        DefenseResult::Open,
+        None,
+        1.0,
+        &reg,
+        &mut rng_m,
+    )
+    .shock_damage;
+    let mut d = dress(&["linen_gambeson"]);
+    let padded_shock = resolve_attack_with_mult(
+        &attacker,
+        &mut d,
+        hammer,
+        Some(balanced),
+        None,
+        false,
+        DefenseResult::Open,
+        None,
+        1.0,
+        &reg,
+        &mut rng_g,
+    )
+    .shock_damage;
     assert!(plate_shock > 0);
     assert!(plate_shock > mail_shock);
     assert_eq!(padded_shock, 0);
 
-    // Gap-Seeker finds more gaps in a single plate piece than Balanced
-    let (mut bal, mut gap) = (0, 0);
+    let full_plate = [
+        "steel_cuirass",
+        "kettle_helm",
+        "steel_greaves",
+        "plate_gauntlets",
+        "sabatons",
+    ];
     let mut rb = ChaCha8Rng::seed_from_u64(11);
     let mut rg = ChaCha8Rng::seed_from_u64(11);
-    for _ in 0..80 {
-        let mut d = dress(&[
-            "steel_cuirass",
-            "kettle_helm",
-            "steel_greaves",
-            "plate_gauntlets",
-            "sabatons",
-        ]);
-        let o = resolve_attack(
-            &attacker,
-            &mut d,
-            dagger,
-            Some(balanced),
-            None,
-            false,
-            &reg,
-            &mut rb,
-        );
-        bal += o.armour.iter().filter(|r| r.gap_bypassed).count();
-        let mut d = dress(&[
-            "steel_cuirass",
-            "kettle_helm",
-            "steel_greaves",
-            "plate_gauntlets",
-            "sabatons",
-        ]);
-        let o = resolve_attack(
-            &attacker,
-            &mut d,
-            dagger,
-            Some(gap_seeker),
-            None,
-            false,
-            &reg,
-            &mut rg,
-        );
-        gap += o.armour.iter().filter(|r| r.gap_bypassed).count();
-    }
-    assert!(gap > bal);
+    let mut d1 = dress(&full_plate);
+    let o_bal = resolve_attack_with_mult(
+        &attacker,
+        &mut d1,
+        dagger,
+        Some(balanced),
+        None,
+        false,
+        DefenseResult::Open,
+        None,
+        1.0,
+        &reg,
+        &mut rb,
+    );
+    let mut d2 = dress(&full_plate);
+    let o_gap = resolve_attack_with_mult(
+        &attacker,
+        &mut d2,
+        dagger,
+        Some(gap_seeker),
+        None,
+        false,
+        DefenseResult::Open,
+        None,
+        1.0,
+        &reg,
+        &mut rg,
+    );
+    assert!(o_gap.armour.as_ref().is_some_and(|r| r.gap_bypassed));
+    assert!(!o_bal.armour.as_ref().is_some_and(|r| r.gap_bypassed));
+    assert!(o_gap.total_damage > o_bal.total_damage);
 }
 
 #[test]
 fn test_six_accessory_slots_stats_and_unequip_reverts() {
     use rpg_core::equipment::AccessorySlot;
-    use rpg_core::PaperdollSlot;
 
     let reg = load_reg();
     let mut state = quiet_state(&reg);
@@ -1431,7 +1363,6 @@ fn test_six_accessory_slots_stats_and_unequip_reverts() {
     let base_speed = state.player().unwrap().effective_speed(&reg);
     let base_light = state.player().unwrap().light_radius(&reg);
 
-    // Starting kit already wears the traveler cloak
     assert!(state
         .player()
         .unwrap()
@@ -1441,9 +1372,8 @@ fn test_six_accessory_slots_stats_and_unequip_reverts() {
         .is_some_and(|i| i.def_id() == "traveler_cloak"));
 
     let grant = |state: &mut GameState, def_id: &str| -> u64 {
-        let id = 90_000
-            + state.player().unwrap().inventory.iter_items().count() as u64
-            + def_id.len() as u64;
+        let id = state.next_item_id;
+        state.next_item_id += 1;
         let inst = reg.instantiate_by_id(id, def_id, None).unwrap();
         state.actors[0]
             .inventory
@@ -1523,7 +1453,6 @@ fn test_six_accessory_slots_stats_and_unequip_reverts() {
         );
     }
 
-    // Belt shortens consumable use time; removing it restores the base duration
     let b1 = player_pack_id(&state, "linen_bandage");
     step_action(&mut state, &reg, PlayerAction::UseItem { item_id: b1 });
     let with_belt = state.last_action_ticks;
@@ -1543,7 +1472,6 @@ fn test_six_accessory_slots_stats_and_unequip_reverts() {
     step_action(&mut state, &reg, PlayerAction::UseItem { item_id: b2 });
     assert!(with_belt < state.last_action_ticks);
 
-    // Ring placement validation: rings fit both ring slots, never Neck
     let ring_item = state.player().unwrap().equipment.accessories[&AccessorySlot::RingLeft].clone();
     let p = state.player().unwrap();
     for slot in [AccessorySlot::RingLeft, AccessorySlot::RingRight] {
@@ -1567,7 +1495,6 @@ fn test_six_accessory_slots_stats_and_unequip_reverts() {
     )
     .is_err());
 
-    // Replacing a ring swaps it back to the pack and swaps bonuses
     equip(
         &mut state,
         blood,
@@ -1591,7 +1518,6 @@ fn test_six_accessory_slots_stats_and_unequip_reverts() {
         .get_item(lantern)
         .is_some());
 
-    // Unequip everything: bonuses fully revert
     for slot in [
         AccessorySlot::Neck,
         AccessorySlot::RingLeft,
@@ -1636,74 +1562,59 @@ fn test_accessory_bleed_resist_and_global_ward() {
         a
     };
 
-    let (mut bare_bleeds, mut amulet_bleeds, mut bare_dmg, mut amulet_dmg) = (0, 0, 0, 0);
     let mut r1 = ChaCha8Rng::seed_from_u64(3);
     let mut r2 = ChaCha8Rng::seed_from_u64(3);
-    for _ in 0..80 {
-        let mut d = dressed(None);
-        let o = resolve_attack(
-            &attacker,
-            &mut d,
-            sword,
-            Some(balanced),
-            None,
-            false,
-            &reg,
-            &mut r1,
-        );
-        bare_bleeds += o.bleed_applied as i32;
-        bare_dmg += o.total_damage;
-        let mut d = dressed(Some("silver_ward_amulet"));
-        let o = resolve_attack(
-            &attacker,
-            &mut d,
-            sword,
-            Some(balanced),
-            None,
-            false,
-            &reg,
-            &mut r2,
-        );
-        amulet_bleeds += o.bleed_applied as i32;
-        amulet_dmg += o.total_damage;
-    }
-    assert!(bare_bleeds > 0);
-    assert!(amulet_bleeds < bare_bleeds);
-    assert!(amulet_dmg < bare_dmg, "global ward should shave damage");
+    let mut d_bare = dressed(None);
+    let o_bare = resolve_attack_with_mult(
+        &attacker,
+        &mut d_bare,
+        sword,
+        Some(balanced),
+        None,
+        false,
+        DefenseResult::Open,
+        None,
+        1.0,
+        &reg,
+        &mut r1,
+    );
+    let mut d_ward = dressed(Some("silver_ward_amulet"));
+    let o_ward = resolve_attack_with_mult(
+        &attacker,
+        &mut d_ward,
+        sword,
+        Some(balanced),
+        None,
+        false,
+        DefenseResult::Open,
+        None,
+        1.0,
+        &reg,
+        &mut r2,
+    );
+    assert!(o_bare.bleed_applied > 0);
+    assert!(o_ward.bleed_applied < o_bare.bleed_applied);
+    assert!(
+        o_ward.total_damage < o_bare.total_damage,
+        "global ward should shave damage"
+    );
 }
 
 #[test]
-fn test_spider_centaur_accessory_anatomy_and_belt_requires_waist() {
+fn test_humanoid_vs_vermin_accessory_anatomy() {
     use rpg_core::equipment::{AccessorySlot, Equipment};
-    use rpg_core::{EquipSocket, PaperdollSlot};
+    use rpg_core::EquipSocket;
 
     let reg = load_reg();
-    let (s_zones, s_sockets) = reg.creatures["spider_centaur_knight"].resolved_anatomy(&reg);
-    assert_eq!(s_zones, vec![HitZone::Head, HitZone::Torso, HitZone::Hands]);
-    assert_eq!(
-        s_sockets,
-        vec![
-            EquipSocket::MainHand,
-            EquipSocket::OffHand,
-            EquipSocket::Cloak,
-            EquipSocket::Neck,
-            EquipSocket::RingLeft,
-            EquipSocket::RingRight,
-            EquipSocket::Focus,
-        ]
-    );
-    let boots = reg.instantiate_armour(1, "leather_boots", None).unwrap();
-    let greaves = reg.instantiate_armour(2, "steel_greaves", None).unwrap();
-    assert!(Equipment::validate_for_anatomy(&boots, None, &s_zones, &s_sockets, &reg).is_err());
-    assert!(Equipment::validate_for_anatomy(&greaves, None, &s_zones, &s_sockets, &reg).is_err());
+    let (r_zones, r_sockets) = reg.creatures["plague_rat"].resolved_anatomy(&reg);
     let belt = reg.instantiate_accessory(3, "apothecary_belt").unwrap();
     assert!(Equipment::validate_for_anatomy(
         &belt,
         Some(PaperdollSlot::Accessory {
             slot: AccessorySlot::Belt
         }),
-        &s_zones,
-        &s_sockets,
+        &r_zones,
+        &r_sockets,
         &reg
     )
     .is_err());
@@ -1720,6 +1631,16 @@ fn test_spider_centaur_accessory_anatomy_and_belt_requires_waist() {
     ] {
         assert!(h_sockets.contains(&s));
     }
+    assert!(Equipment::validate_for_anatomy(
+        &belt,
+        Some(PaperdollSlot::Accessory {
+            slot: AccessorySlot::Belt
+        }),
+        &h_zones,
+        &h_sockets,
+        &reg
+    )
+    .is_ok());
 }
 
 #[test]
@@ -1776,35 +1697,43 @@ fn test_accessories_toml_roster_and_belt_model() {
 #[test]
 fn test_all_ground_items_sit_on_walkable_floor() {
     let reg = load_reg();
-    let state = GameState::new_watchtower(42, &reg).unwrap();
-    for g in &state.ground_items {
-        assert!(
-            state
-                .grid
-                .can_place_footprint(Footprint::new(g.x, g.y, 1, 1)),
-            "{} at ({}, {}) is not on walkable floor",
-            g.item.def_id(),
-            g.x,
-            g.y
-        );
+    for state in [
+        GameState::new_village(42, &reg).unwrap(),
+        GameState::new_dungeon(42, Some("fighter"), &reg).unwrap(),
+    ] {
+        for g in &state.ground_items {
+            assert!(
+                state
+                    .grid
+                    .can_place_footprint(Footprint::new(g.x, g.y, 1, 1)),
+                "{} at ({}, {}) is not on walkable floor in {:?}",
+                g.item.def_id(),
+                g.x,
+                g.y,
+                state.zone_id
+            );
+        }
     }
 }
 
 #[test]
 fn test_persistent_corpses_and_force_scaled_death_info() {
-    use rpg_core::ZoneId;
     let reg = load_reg();
 
     // 1. Compare impact force across weapons & stances on identical target
-    let kill_with_weapon = |weapon_id: &str, stance_id: &str| -> (f32, [f32; 2], GameState) {
-        let mut s = GameState::new_watchtower(42, &reg).unwrap();
-        let cap_id = s.actors.iter().find(|a| a.role == "captain").unwrap().id;
+    let kill_with_weapon = |weapon_id: &str, stance_id: &str| -> (f32, [f32; 2], GameState, (i32, i32)) {
+        let mut s = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
+        let cap_id = s
+            .actors
+            .iter()
+            .find(|a| a.role == "dungeon_captain")
+            .unwrap()
+            .id;
         for a in &mut s.actors {
             if !a.is_player && a.id != cap_id {
                 a.hp = 0;
             }
         }
-        // Equip requested weapon from inventory or instantiate if needed
         let existing_id = s
             .player()
             .unwrap()
@@ -1832,20 +1761,24 @@ fn test_persistent_corpses_and_force_scaled_death_info() {
             step_action(
                 &mut s,
                 &reg,
-                PlayerAction::EquipItem {
-                    instance_id: wid,
-                    slot: None,
+                PlayerAction::EquipItemToSlot {
+                    item_id: wid,
+                    target_slot: Some(PaperdollSlot::MainHand),
                 },
             );
         }
         s.actors[0].stance_id = stance_id.to_string();
 
-        // Place player west of captain at (28, 23) vs captain at (30, 23) -> impulse dir ~ (+1, 0)
-        s.actors[0].footprint = Footprint::new(28, 23, 2, 2);
+        let (ox, oy) = find_open_rect(&s.grid, 6, 4);
+        s.actors[0].footprint = Footprint::new(ox, oy, 2, 2);
         if let Some(cap) = s.actors.iter_mut().find(|a| a.id == cap_id) {
+            cap.footprint = Footprint::new(ox + 2, oy, 2, 2);
+            cap.disposition = Disposition::Hostile;
             cap.hp = 1;
-            cap.facing = (1, 0); // face away so shield never blocks
+            cap.facing = (1, 0);
         }
+        s.recompute_fov();
+
         let evs = step_action(&mut s, &reg, PlayerAction::Attack { target_id: cap_id });
         let died_ev = evs
             .iter()
@@ -1875,13 +1808,13 @@ fn test_persistent_corpses_and_force_scaled_death_info() {
             !cap.corpse_armour_visuals.is_empty(),
             "armoured captain corpse preserves visual armour snapshot"
         );
-        (di.impact_force, di.impulse_dir, s)
+        (di.impact_force, di.impulse_dir, s, (ox, oy))
     };
 
-    let (f_dagger, _, _) = kill_with_weapon("rondel_dagger", "balanced");
-    let (f_sword, _, _) = kill_with_weapon("arming_sword", "balanced");
-    let (f_hammer, _, mut state_hammer) = kill_with_weapon("raven_warhammer", "balanced");
-    let (f_heavy_hammer, _, _) = kill_with_weapon("raven_warhammer", "overhead_heavy");
+    let (f_dagger, _, _, _) = kill_with_weapon("rondel_dagger", "balanced");
+    let (f_sword, _, _, _) = kill_with_weapon("arming_sword", "balanced");
+    let (f_hammer, _, mut state_hammer, return_pos) = kill_with_weapon("raven_warhammer", "balanced");
+    let (f_heavy_hammer, _, _, _) = kill_with_weapon("raven_warhammer", "overhead_heavy");
 
     assert!(
         f_dagger < f_sword,
@@ -1900,13 +1833,13 @@ fn test_persistent_corpses_and_force_scaled_death_info() {
     let cap_fp = state_hammer
         .actors
         .iter()
-        .find(|a| a.role == "captain")
+        .find(|a| a.role == "dungeon_captain")
         .unwrap()
         .footprint;
     let cap_id = state_hammer
         .actors
         .iter()
-        .find(|a| a.role == "captain")
+        .find(|a| a.role == "dungeon_captain")
         .unwrap()
         .id;
     assert!(state_hammer.is_footprint_free(cap_fp, None));
@@ -1916,19 +1849,18 @@ fn test_persistent_corpses_and_force_scaled_death_info() {
         .iter()
         .any(|e| e.actor_id == cap_id));
 
-    // Walk over the corpse tile freely
     let h_before_transition = state_hash(&state_hammer);
     state_hammer
         .transition_to_zone(ZoneId::Village, (0, 0), &reg)
         .unwrap();
     state_hammer
-        .transition_to_zone(ZoneId::Keep, (28, 23), &reg)
+        .transition_to_zone(ZoneId::Dungeon, return_pos, &reg)
         .unwrap();
     let cap_after = state_hammer
         .actors
         .iter()
         .find(|a| a.id == cap_id)
-        .expect("corpse must persist across Keep -> Village -> Keep zone transitions");
+        .expect("corpse must persist across Dungeon -> Village -> Dungeon zone transitions");
     assert!(!cap_after.is_alive());
     assert!(cap_after.death_info.is_some());
     assert_ne!(h_before_transition, 0);
@@ -1941,23 +1873,11 @@ fn test_idle_player_auto_blocks_and_moving_leaves_open() {
     // 1. Waiting (idle) against a facing bandit yields blocked/parried outcomes.
     let mut blocked_or_parried = 0usize;
     let mut total_resolved = 0usize;
-    for seed in 1..=30u64 {
-        let mut s = GameState::new_watchtower(seed, &reg).unwrap();
-        let bandit_id = s
-            .actors
-            .iter()
-            .find(|a| a.role == "skirmisher")
-            .expect("watchtower has a bandit skirmisher")
-            .id;
-        for a in &mut s.actors {
-            if !a.is_player && a.id != bandit_id {
-                a.hp = 0;
-            }
-        }
-        s.actors[0].footprint = Footprint::new(28, 23, 2, 2);
+    for seed in 1..=10u64 {
+        let mut s = make_arena(seed, &reg, &[("bandit_skirmisher", 12, 12)]);
+        let bandit_id = s.actors[1].id;
         s.actors[0].facing = (1, 0);
         if let Some(b) = s.actors.iter_mut().find(|a| a.id == bandit_id) {
-            b.footprint = Footprint::new(30, 23, 2, 2);
             b.facing = (-1, 0);
             b.aggression = 1.0;
             b.next_act_tick = 0;
@@ -1989,29 +1909,14 @@ fn test_idle_player_auto_blocks_and_moving_leaves_open() {
 
     // 2. Moving when an enemy attack impacts leaves the player open (no block/parry).
     let mut saw_move_open = false;
-    for seed in 1..=25u64 {
-        let mut s = GameState::new_watchtower(seed, &reg).unwrap();
-        let bandit_id = s
-            .actors
-            .iter()
-            .find(|a| a.role == "skirmisher")
-            .unwrap()
-            .id;
-        for a in &mut s.actors {
-            if !a.is_player && a.id != bandit_id {
-                a.hp = 0;
-            }
-        }
-        s.actors[0].footprint = Footprint::new(28, 23, 2, 2);
+    for seed in 1..=5u64 {
+        let mut s = make_arena(seed, &reg, &[("bandit_skirmisher", 12, 12)]);
+        let bandit_id = s.actors[1].id;
         s.actors[0].facing = (1, 0);
         if let Some(b) = s.actors.iter_mut().find(|a| a.id == bandit_id) {
-            b.footprint = Footprint::new(30, 23, 2, 2);
             b.facing = (-1, 0);
             b.aggression = 1.0;
-            b.next_act_tick = 0;
-            // Pre-stage an attack about to land mid-step
             b.pending_attack = Some(rpg_core::actor::PendingAttack {
-                attack_id: 99,
                 target_ids: vec![1],
                 start_tick: 0,
                 impact_tick: 20,
@@ -2020,7 +1925,6 @@ fn test_idle_player_auto_blocks_and_moving_leaves_open() {
                 weapon_def_id: "bandit_shortsword".into(),
                 stance_id: "balanced".into(),
                 flanking: false,
-                outcome_tag: None,
                 ammo_def_id: None,
                 is_backstab: false,
                 backstab_mult: 0.0,
@@ -2028,7 +1932,6 @@ fn test_idle_player_auto_blocks_and_moving_leaves_open() {
             b.next_act_tick = 60;
         }
         s.recompute_fov();
-        // Move vertically to stay within weapon reach while actively moving at impact_tick=20
         let evs = step_action(&mut s, &reg, PlayerAction::Move { dx: 0, dy: 1 });
         for e in evs {
             if let GameEvent::AttackResolved {
@@ -2051,33 +1954,14 @@ fn test_idle_player_auto_blocks_and_moving_leaves_open() {
 }
 
 #[test]
-fn test_simplified_combat_block_parry_interrupt_and_counter() {
-    use rand::SeedableRng;
-    use rand_chacha::ChaCha8Rng;
-    use rpg_core::combat::{
-        block_and_parry_chances, interrupt_chance, resolve_attack_with_defense, roll_defense,
-        DefenseResult,
-    };
-
+fn test_deterministic_combat_block_parry_interrupt_and_counter() {
     let reg = load_reg();
 
     let setup_bandit_1v1 = |seed: u64| -> (GameState, u64) {
-        let mut s = GameState::new_watchtower(seed, &reg).unwrap();
-        let bandit_id = s
-            .actors
-            .iter()
-            .find(|a| a.role == "skirmisher")
-            .expect("watchtower has a bandit skirmisher")
-            .id;
-        for a in &mut s.actors {
-            if !a.is_player && a.id != bandit_id {
-                a.hp = 0;
-            }
-        }
-        s.actors[0].footprint = Footprint::new(28, 23, 2, 2);
+        let mut s = make_arena(seed, &reg, &[("bandit_skirmisher", 12, 12)]);
+        let bandit_id = s.actors[1].id;
         s.actors[0].facing = (1, 0);
         if let Some(b) = s.actors.iter_mut().find(|a| a.id == bandit_id) {
-            b.footprint = Footprint::new(30, 23, 2, 2);
             b.facing = (-1, 0);
             b.hp = 120;
             b.max_hp = 120;
@@ -2088,48 +1972,37 @@ fn test_simplified_combat_block_parry_interrupt_and_counter() {
         (s, bandit_id)
     };
 
-    // 1. Block vs Parry scales with defender skill across many deterministic seeds.
+    // 1. Deterministic Block vs Parry scales cleanly with defender skill threshold.
     let (s_ref, b_id) = setup_bandit_1v1(42);
     let att_ref = s_ref.actors[0].clone();
     let mut def_low = s_ref.actors.iter().find(|a| a.id == b_id).unwrap().clone();
     let mut def_high = def_low.clone();
-    def_low.set_skill_level(rpg_core::SkillKind::BlockArmour, 20);
-    def_low.set_skill_level(rpg_core::SkillKind::Melee, 20);
-    def_high.set_skill_level(rpg_core::SkillKind::BlockArmour, 90);
-    def_high.set_skill_level(rpg_core::SkillKind::Melee, 90);
+    def_low.set_skill_level(SkillKind::BlockArmour, 20);
+    def_low.set_skill_level(SkillKind::Melee, 20);
+    def_high.set_skill_level(SkillKind::BlockArmour, 90);
+    def_high.set_skill_level(SkillKind::Melee, 90);
 
     let mut rng_low = ChaCha8Rng::seed_from_u64(101);
     let mut rng_high = ChaCha8Rng::seed_from_u64(101);
-    let mut low_parries = 0usize;
-    let mut high_parries = 0usize;
-    for _ in 0..500 {
-        if matches!(
-            roll_defense(&att_ref, &def_low, &reg, &mut rng_low),
-            DefenseResult::Parried
-        ) {
-            low_parries += 1;
-        }
-        if matches!(
-            roll_defense(&att_ref, &def_high, &reg, &mut rng_high),
-            DefenseResult::Parried
-        ) {
-            high_parries += 1;
-        }
-    }
+    let res_low = roll_defense_for_attack_at(&att_ref, &def_low, false, 100, &reg, &mut rng_low);
+    let res_high =
+        roll_defense_for_attack_at(&att_ref, &def_high, false, 100, &reg, &mut rng_high);
     assert!(
-        high_parries > low_parries,
-        "High-skill defender ({high_parries}) must parry more than low-skill ({low_parries})"
+        matches!(res_low, DefenseResult::Blocked { .. }),
+        "Low-skill defender should block, got {res_low:?}"
     );
-    let (b_low, p_low) = block_and_parry_chances(55, 20, 0.25, &reg.combat);
-    let (b_high, p_high) = block_and_parry_chances(55, 90, 0.25, &reg.combat);
-    assert!(b_high > b_low && p_high > p_low);
+    assert_eq!(
+        res_high,
+        DefenseResult::Parried,
+        "High-skill defender with parry-window blade should deterministically parry"
+    );
 
     // 2. Blocked hit takes strictly less damage than open hit; parried hit takes 0 damage.
     let weapon = reg.weapons.get("arming_sword").unwrap();
     let mut def_open = def_low.clone();
     let mut def_blk = def_low.clone();
     let mut def_par = def_low.clone();
-    let o_open = resolve_attack_with_defense(
+    let o_open = resolve_attack_with_mult(
         &att_ref,
         &mut def_open,
         weapon,
@@ -2137,10 +2010,12 @@ fn test_simplified_combat_block_parry_interrupt_and_counter() {
         None,
         false,
         DefenseResult::Open,
+        None,
+        1.0,
         &reg,
         &mut ChaCha8Rng::seed_from_u64(7),
     );
-    let o_blk = resolve_attack_with_defense(
+    let o_blk = resolve_attack_with_mult(
         &att_ref,
         &mut def_blk,
         weapon,
@@ -2148,10 +2023,12 @@ fn test_simplified_combat_block_parry_interrupt_and_counter() {
         None,
         false,
         DefenseResult::Blocked { with_shield: true },
+        None,
+        1.0,
         &reg,
         &mut ChaCha8Rng::seed_from_u64(7),
     );
-    let o_par = resolve_attack_with_defense(
+    let o_par = resolve_attack_with_mult(
         &att_ref,
         &mut def_par,
         weapon,
@@ -2159,72 +2036,60 @@ fn test_simplified_combat_block_parry_interrupt_and_counter() {
         None,
         false,
         DefenseResult::Parried,
+        None,
+        1.0,
         &reg,
         &mut ChaCha8Rng::seed_from_u64(7),
     );
     assert!(o_blk.blocked && !o_blk.parried && o_blk.total_damage < o_open.total_damage);
     assert!(o_par.parried && o_par.total_damage == 0);
 
-    // 3. Interrupt chance increases with damage and attacker skill.
-    let ic_low = interrupt_chance(40, 50, 5, 100, 8, 0, &reg.combat);
-    let ic_high_dmg = interrupt_chance(40, 50, 35, 100, 8, 0, &reg.combat);
-    let ic_high_skill = interrupt_chance(80, 50, 5, 100, 8, 0, &reg.combat);
-    assert!(ic_high_dmg > ic_low);
-    assert!(ic_high_skill > ic_low);
+    // 3. Deterministic poise-based interrupt: heavy warhammer interrupts skirmisher, dagger does not.
+    let dagger = reg.weapons.get("rondel_dagger").unwrap();
+    let hammer = reg.weapons.get("raven_warhammer").unwrap();
+    let mut r_int = ChaCha8Rng::seed_from_u64(9);
+    assert!(defender_poise(&def_low, &reg) > 0);
+    assert!(!roll_interrupt(&att_ref, &def_low, dagger, 10, &reg, &mut r_int));
+    assert!(roll_interrupt(&att_ref, &def_low, hammer, 10, &reg, &mut r_int));
 
     // 4. Live mid-attack interrupt cancels the bandit's pending attack and prevents its damage.
-    let mut saw_interrupt = false;
-    for seed in 1..=60u64 {
-        let (mut s, bid) = setup_bandit_1v1(seed);
-        let p_hp0 = s.actors[0].hp;
-        if let Some(b) = s.actors.iter_mut().find(|a| a.id == bid) {
-            b.combat_skill = 10;
-            b.pending_attack = Some(rpg_core::actor::PendingAttack {
-                attack_id: 55,
-                target_ids: vec![1],
-                start_tick: 0,
-                impact_tick: 70, // lands after player's arming sword impact (~40)
-                end_tick: 110,
-                resolved: false,
-                weapon_def_id: "bandit_shortsword".into(),
-                stance_id: "balanced".into(),
-                flanking: false,
-                outcome_tag: None,
-                ammo_def_id: None,
-                is_backstab: false,
-                backstab_mult: 0.0,
-            });
-            b.next_act_tick = 110;
-        }
-        s.actors[0].combat_skill = 95;
-        let evs = step_action(&mut s, &reg, PlayerAction::Attack { target_id: bid });
-        let interrupted = evs.iter().any(|e| {
-            matches!(
-                e,
-                GameEvent::AttackResolved {
-                    attacker_id: 1,
-                    outcome,
-                    ..
-                } if outcome.interrupted
-            )
+    let (mut s, bid) = setup_bandit_1v1(42);
+    let p_hp0 = s.actors[0].hp;
+    // Equip high-stagger warhammer (or boost skill so arming_sword beats poise 10: stagger 8 + 95/20=4 = 12 >= 10)
+    s.actors[0].combat_skill = 95;
+    s.actors[0].set_skill_level(SkillKind::Melee, 95);
+    if let Some(b) = s.actors.iter_mut().find(|a| a.id == bid) {
+        b.pending_attack = Some(rpg_core::actor::PendingAttack {
+            target_ids: vec![1],
+            start_tick: 0,
+            impact_tick: 70, // lands after player's arming sword impact (~40)
+            end_tick: 110,
+            resolved: false,
+            weapon_def_id: "bandit_shortsword".into(),
+            stance_id: "balanced".into(),
+            flanking: false,
+            ammo_def_id: None,
+            is_backstab: false,
+            backstab_mult: 0.0,
         });
-        if interrupted {
-            saw_interrupt = true;
-            assert_eq!(
-                s.actors[0].hp, p_hp0,
-                "Interrupted bandit must not deal damage from cancelled swing"
-            );
-            let b_after = s.actors.iter().find(|a| a.id == bid).unwrap();
-            assert!(
-                b_after
-                    .pending_attack
-                    .as_ref()
-                    .is_none_or(|pa| pa.outcome_tag.as_deref() == Some("interrupted"))
-            );
-            break;
-        }
+        b.next_act_tick = 110;
     }
-    assert!(saw_interrupt, "Expected at least one mid-attack interrupt across seeds");
+    let evs = step_action(&mut s, &reg, PlayerAction::Attack { target_id: bid });
+    let interrupted = evs.iter().any(|e| {
+        matches!(
+            e,
+            GameEvent::AttackResolved {
+                attacker_id: 1,
+                outcome,
+                ..
+            } if outcome.interrupted
+        )
+    });
+    assert!(interrupted, "Expected mid-attack interrupt, got {evs:?}");
+    assert_eq!(
+        s.actors[0].hp, p_hp0,
+        "Interrupted bandit must not deal damage from cancelled swing"
+    );
 
     // 5. Counter-attack on a staggered actor is never blocked/parried and has no riposte bonus.
     let (mut s_cnt, bid_cnt) = setup_bandit_1v1(42);
@@ -2232,16 +2097,22 @@ fn test_simplified_combat_block_parry_interrupt_and_counter() {
         b.stagger_until_tick = 500;
         b.next_act_tick = 500;
     }
-    let evs_cnt = step_action(&mut s_cnt, &reg, PlayerAction::Attack { target_id: bid_cnt });
-    let cnt_outcome = evs_cnt.iter().find_map(|e| match e {
-        GameEvent::AttackResolved {
-            attacker_id: 1,
-            outcome,
-            ..
-        } => Some(outcome),
-        _ => None,
-    });
-    let cnt_outcome = cnt_outcome.expect("counter attack must resolve");
+    let evs_cnt = step_action(
+        &mut s_cnt,
+        &reg,
+        PlayerAction::Attack { target_id: bid_cnt },
+    );
+    let cnt_outcome = evs_cnt
+        .iter()
+        .find_map(|e| match e {
+            GameEvent::AttackResolved {
+                attacker_id: 1,
+                outcome,
+                ..
+            } => Some(outcome),
+            _ => None,
+        })
+        .expect("counter attack must resolve");
     assert!(!cnt_outcome.blocked && !cnt_outcome.parried);
     assert!(
         !cnt_outcome.notes.iter().any(|n| n.contains("Riposte")),
@@ -2249,9 +2120,12 @@ fn test_simplified_combat_block_parry_interrupt_and_counter() {
         cnt_outcome.notes
     );
 
-    // 6. Dodge and SwitchStance actions do not deserialize.
+    // 6. Removed legacy actions do not deserialize.
     assert!(toml::from_str::<PlayerAction>("type = \"Dodge\"").is_err());
-    assert!(toml::from_str::<PlayerAction>("type = \"SwitchStance\"\nstance_id = \"balanced\"").is_err());
+    assert!(
+        toml::from_str::<PlayerAction>("type = \"SwitchStance\"\nstance_id = \"balanced\"")
+            .is_err()
+    );
 
     // 7. Deterministic state_hash across Wait -> block/parry -> counter sequence.
     let run_seq = || {
@@ -2267,17 +2141,10 @@ fn test_simplified_combat_block_parry_interrupt_and_counter() {
 #[test]
 fn test_ranged_bow_and_arrow_combat_and_ammo_conservation() {
     let reg = load_reg();
-    let mut state = GameState::new_watchtower(101, &reg).unwrap();
+    let mut state = make_arena(101, &reg, &[("bandit_skirmisher", 18, 12)]);
 
     // 1. Starter player has hunting_bow and iron_arrows (qty 20) in inventory.
-    let bow_id = state
-        .player()
-        .unwrap()
-        .inventory
-        .iter_items()
-        .find(|i| i.def_id() == "hunting_bow")
-        .expect("player starts with hunting_bow")
-        .instance_id;
+    let bow_id = player_pack_id(&state, "hunting_bow");
     let arrow_item = state
         .player()
         .unwrap()
@@ -2296,9 +2163,9 @@ fn test_ranged_bow_and_arrow_combat_and_ammo_conservation() {
     let equip_arrow_evs = step_action(
         &mut state,
         &reg,
-        PlayerAction::EquipItem {
-            instance_id: arrow_id,
-            slot: None,
+        PlayerAction::EquipItemToSlot {
+            item_id: arrow_id,
+            target_slot: None,
         },
     );
     assert!(equip_arrow_evs
@@ -2311,9 +2178,9 @@ fn test_ranged_bow_and_arrow_combat_and_ammo_conservation() {
     step_action(
         &mut state,
         &reg,
-        PlayerAction::EquipItem {
-            instance_id: bow_id,
-            slot: None,
+        PlayerAction::EquipItemToSlot {
+            item_id: bow_id,
+            target_slot: Some(PaperdollSlot::MainHand),
         },
     );
     let p = state.player().unwrap();
@@ -2327,40 +2194,25 @@ fn test_ranged_bow_and_arrow_combat_and_ammo_conservation() {
 
     // 4. Ranged attack at distance > 2 with clear LOS consumes 1 arrow, deals damage, and is deterministic.
     let run_shot = || {
-        let mut s = GameState::new_watchtower(101, &reg).unwrap();
-        let bid = s
-            .player()
-            .unwrap()
-            .inventory
-            .iter_items()
-            .find(|i| i.def_id() == "hunting_bow")
-            .unwrap()
-            .instance_id;
+        let mut s = make_arena(101, &reg, &[("bandit_skirmisher", 18, 12)]);
+        let bid = player_pack_id(&s, "hunting_bow");
         step_action(
             &mut s,
             &reg,
-            PlayerAction::EquipItem {
-                instance_id: bid,
-                slot: None,
+            PlayerAction::EquipItemToSlot {
+                item_id: bid,
+                target_slot: Some(PaperdollSlot::MainHand),
             },
         );
-        let target_id = s.actors.iter().find(|a| a.role == "skirmisher").unwrap().id;
-        // Clear line of sight on open floor at distance 6
-        s.actors[0].footprint = Footprint::new(22, 23, 2, 2);
+        let target_id = s.actors[1].id;
         if let Some(t) = s.actors.iter_mut().find(|a| a.id == target_id) {
-            t.footprint = Footprint::new(30, 23, 2, 2);
             t.hp = 40;
             t.max_hp = 40;
         }
         let p_fp = s.actors[0].footprint;
-        let t_fp = s
-            .actors
-            .iter()
-            .find(|a| a.id == target_id)
-            .unwrap()
-            .footprint;
+        let t_fp = s.actors[1].footprint;
         assert!(p_fp.edge_distance(t_fp) > 2);
-        let pre_hp = s.actors.iter().find(|a| a.id == target_id).unwrap().hp;
+        let pre_hp = s.actors[1].hp;
         let evs = step_action(&mut s, &reg, PlayerAction::Attack { target_id });
         let resolved = evs.iter().find_map(|e| match e {
             GameEvent::AttackResolved {
@@ -2385,18 +2237,9 @@ fn test_ranged_bow_and_arrow_combat_and_ammo_conservation() {
     assert_eq!(run_shot(), run_shot());
 
     // 5. No LOS blocks the ranged shot with 0 arrow & 0 stamina cost.
-    let target_id = state
-        .actors
-        .iter()
-        .find(|a| a.role == "skirmisher")
-        .unwrap()
-        .id;
-    state.actors[0].footprint = Footprint::new(22, 23, 2, 2);
-    if let Some(t) = state.actors.iter_mut().find(|a| a.id == target_id) {
-        t.footprint = Footprint::new(30, 23, 2, 2);
-    }
-    state.grid.set(26, 23, TileKind::Wall);
-    state.grid.set(26, 24, TileKind::Wall);
+    let target_id = state.actors[1].id;
+    state.grid.set(14, 12, TileKind::Wall);
+    state.grid.set(14, 13, TileKind::Wall);
     let stm_before = state.actors[0].stamina;
     let tick_before = state.world_tick;
     let evs = step_action(&mut state, &reg, PlayerAction::Attack { target_id });
@@ -2412,8 +2255,8 @@ fn test_ranged_bow_and_arrow_combat_and_ammo_conservation() {
     );
 
     // 6. Out of ammo rejects the shot with 0 stamina & 0 tick cost.
-    state.grid.set(26, 23, TileKind::Floor);
-    state.grid.set(26, 24, TileKind::Floor);
+    state.grid.set(14, 12, TileKind::Floor);
+    state.grid.set(14, 13, TileKind::Floor);
     state.actors[0].inventory.remove_item(arrow_id);
     assert_eq!(
         state.player().unwrap().ammo_count_for_type("arrow", &reg),

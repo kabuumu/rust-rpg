@@ -23,10 +23,7 @@ impl WasmApp {
     fn new(seed: u64, zone: ZoneId) -> Result<Self, String> {
         let registry = ContentRegistry::load_from_sources(&embedded_sources())?;
         let game = match zone {
-            ZoneId::Keep => GameState::new_watchtower(seed, &registry),
             ZoneId::Village => GameState::new_village(seed, &registry),
-            ZoneId::Frontier => GameState::new_frontier(seed, &registry),
-            ZoneId::World => GameState::new_world(seed, &registry),
             ZoneId::Dungeon => GameState::new_dungeon(seed, None, &registry),
             ZoneId::Shrine => GameState::new_shrine(seed, None, &registry),
         }?;
@@ -122,7 +119,7 @@ unsafe fn input_slice<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
 #[no_mangle]
 pub extern "C" fn wasm_get_state() -> u64 {
     ensure_app(|app| {
-        let mut view = build_game_view(&app.game, &app.registry, Vec::new());
+        let mut view = build_game_view(&app.game, &app.registry);
         view.needs_character_select = app.current_archetype.is_none();
         match serde_json::to_vec(&view) {
             Ok(bytes) => app.set_output_bytes(bytes),
@@ -161,7 +158,7 @@ pub unsafe extern "C" fn wasm_step_action(ptr: *const u8, len: usize) -> u64 {
         };
         let prev_world_tick = app.game.world_tick;
         let events = step_action(&mut app.game, &app.registry, action);
-        let view = build_game_view(&app.game, &app.registry, Vec::new());
+        let view = build_game_view(&app.game, &app.registry);
         let resp = ActionResponse {
             prev_world_tick,
             state: view,
@@ -219,10 +216,7 @@ pub unsafe extern "C" fn wasm_reset(ptr: *const u8, len: usize) -> u64 {
         };
         let new_seed = req.seed.unwrap_or(app.game.seed);
         let target_zone = match req.zone.as_deref().map(|s| s.to_ascii_lowercase()).as_deref() {
-            Some("keep") => ZoneId::Keep,
             Some("village") => ZoneId::Village,
-            Some("frontier") => ZoneId::Frontier,
-            Some("world") => ZoneId::World,
             Some("dungeon") => ZoneId::Dungeon,
             Some("shrine") => ZoneId::Shrine,
             _ => app.initial_zone,
@@ -245,7 +239,7 @@ pub unsafe extern "C" fn wasm_reset(ptr: *const u8, len: usize) -> u64 {
                 app.initial_zone = target_zone;
                 app.current_archetype = next_archetype;
                 app.game = new_game;
-                let view = build_game_view(&app.game, &app.registry, Vec::new());
+                let view = build_game_view(&app.game, &app.registry);
                 let resp = ActionResponse {
                     prev_world_tick: 0,
                     state: view,

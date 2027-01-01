@@ -16,9 +16,6 @@ fn default_one_f32() -> f32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum SpellShape {
     ShapedRift,
-    Cone,
-    Burst,
-    SelfNova,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -327,15 +324,11 @@ pub struct TileHazardDef {
     #[serde(default)]
     pub intensity_damage_bonus: i32,
     #[serde(default)]
-    pub pulse_interval_ticks: u64,
-    #[serde(default)]
     pub light_radius: f32,
     #[serde(default)]
     pub blocks_sight: bool,
     #[serde(default)]
     pub spreads: bool,
-    #[serde(default)]
-    pub spread_interval_ticks: u64,
     #[serde(default)]
     pub decay_into_hazard: Option<String>,
     #[serde(default)]
@@ -357,8 +350,6 @@ pub struct TileHazardDef {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SurfaceFlammabilityDef {
-    #[serde(default)]
-    pub flammable: bool,
     #[serde(default = "default_one_f32")]
     pub burn_duration_mult: f32,
     #[serde(default)]
@@ -368,7 +359,6 @@ pub struct SurfaceFlammabilityDef {
 impl Default for SurfaceFlammabilityDef {
     fn default() -> Self {
         Self {
-            flammable: false,
             burn_duration_mult: 0.65,
             spread_eligible: false,
         }
@@ -475,8 +465,6 @@ pub struct ChannelingState {
     pub force_dx: i32,
     #[serde(default)]
     pub force_dy: i32,
-    pub opened_at_tick: u64,
-    pub last_fed_tick: u64,
     pub overchannel_steps: u8,
 }
 
@@ -492,8 +480,6 @@ pub struct ActiveTileHazard {
     pub hazard_id: String,
     pub intensity: u8,
     pub remaining_ticks: u64,
-    pub last_pulse_tick: u64,
-    pub last_spread_tick: u64,
     pub source_actor_id: Option<u64>,
     pub is_player_sourced: bool,
 }
@@ -602,7 +588,7 @@ pub fn safe_containment_tier(effective_skill: u32, cfg: &ContainmentConfig) -> u
 
 /// Returns `(self_damage, extra_stamina_cost)` for holding/feeding at `tier`.
 /// Both are 0 when `tier <= safe_tier`.
-pub fn compute_backlash(tier: u8, safe_tier: u8, cfg: &ContainmentConfig) -> (i32, i32) {
+fn compute_backlash(tier: u8, safe_tier: u8, cfg: &ContainmentConfig) -> (i32, i32) {
     if tier <= safe_tier {
         return (0, 0);
     }
@@ -934,18 +920,18 @@ pub fn compute_spell_tiles_scaled(
     )
 }
 
-/// Computes the deterministic set of affected tiles for a spell release.
-/// Supports unified `ShapedRift` (radial when `force_dx == 0 && force_dy == 0`, directional cone/stream
-/// from `(target_x, target_y)` along `(force_dx, force_dy)` otherwise) as well as legacy shapes.
+/// Computes the deterministic set of affected tiles for a `ShapedRift` spell release
+/// (radial when `force_dx == 0 && force_dy == 0`, directional cone/stream from `(target_x, target_y)`
+/// along `(force_dx, force_dy)` otherwise).
 #[allow(clippy::too_many_arguments)]
-pub fn compute_spell_tiles(
+fn compute_spell_tiles(
     grid: &TileGrid,
     caster_fp: Footprint,
     spell: &SpellDef,
     tier_def: &SpellTierDef,
     target_x: i32,
     target_y: i32,
-    aim_dir: (i32, i32),
+    _aim_dir: (i32, i32),
     force_dx: i32,
     force_dy: i32,
 ) -> Vec<(i32, i32)> {
@@ -1038,132 +1024,6 @@ pub fn compute_spell_tiles(
                             continue;
                         }
                         if tile_los_solid(grid, target_x, target_y, tx, ty) {
-                            set.insert((tx, ty));
-                        }
-                    }
-                }
-            }
-        }
-        SpellShape::Cone => {
-            let (cx, cy) = caster_fp.center_f32();
-            let mut dir_x = (target_x as f32 + 0.5) - cx;
-            let mut dir_y = (target_y as f32 + 0.5) - cy;
-            let mag = (dir_x * dir_x + dir_y * dir_y).sqrt();
-            if mag < 0.001 {
-                dir_x = aim_dir.0 as f32;
-                dir_y = aim_dir.1 as f32;
-                let amag = (dir_x * dir_x + dir_y * dir_y).sqrt().max(1.0);
-                dir_x /= amag;
-                dir_y /= amag;
-            } else {
-                dir_x /= mag;
-                dir_y /= mag;
-            }
-            let half_angle_rad = spell.cone_half_angle_deg.clamp(10.0, 85.0).to_radians();
-            let cos_limit = half_angle_rad.cos();
-            let max_range = tier_def.range as f32 + (caster_fp.w.max(caster_fp.h) as f32) * 0.5;
-            let search_r = max_range.ceil() as i32 + 1;
-            let min_x = (cx.floor() as i32 - search_r).max(0);
-            let max_x = (cx.ceil() as i32 + search_r).min(grid.width as i32 - 1);
-            let min_y = (cy.floor() as i32 - search_r).max(0);
-            let max_y = (cy.ceil() as i32 + search_r).min(grid.height as i32 - 1);
-
-            for ty in min_y..=max_y {
-                for tx in min_x..=max_x {
-                    if caster_fp.contains(tx, ty) {
-                        continue;
-                    }
-                    let Some(tk) = grid.get(tx, ty) else {
-                        continue;
-                    };
-                    if matches!(tk, crate::grid::TileKind::Wall | crate::grid::TileKind::Pillar) {
-                        continue;
-                    }
-                    let vx = (tx as f32 + 0.5) - cx;
-                    let vy = (ty as f32 + 0.5) - cy;
-                    let dist = (vx * vx + vy * vy).sqrt();
-                    if dist < 0.1 || dist > max_range + 0.35 {
-                        continue;
-                    }
-                    let edge_d = caster_fp.edge_distance(Footprint::new(tx, ty, 1, 1));
-                    if edge_d > tier_def.range {
-                        continue;
-                    }
-                    let dot = (vx * dir_x + vy * dir_y) / dist;
-                    // Allow immediate frontal tiles slightly wider to avoid narrow dead-spots on 2x2 actors
-                    let eff_cos = if edge_d <= 1 {
-                        cos_limit.min(0.55)
-                    } else {
-                        cos_limit
-                    };
-                    if dot < eff_cos {
-                        continue;
-                    }
-                    let clear = caster_fp
-                        .tiles()
-                        .into_iter()
-                        .any(|(ox, oy)| tile_los_solid(grid, ox, oy, tx, ty));
-                    if clear {
-                        set.insert((tx, ty));
-                    }
-                }
-            }
-        }
-        SpellShape::Burst => {
-            let r = tier_def.radius.max(0.5);
-            let ri = r.ceil() as i32;
-            let min_x = (target_x - ri).max(0);
-            let max_x = (target_x + ri).min(grid.width as i32 - 1);
-            let min_y = (target_y - ri).max(0);
-            let max_y = (target_y + ri).min(grid.height as i32 - 1);
-            let r_sq = (r + 0.25) * (r + 0.25);
-
-            for ty in min_y..=max_y {
-                for tx in min_x..=max_x {
-                    let Some(tk) = grid.get(tx, ty) else {
-                        continue;
-                    };
-                    if matches!(tk, crate::grid::TileKind::Wall | crate::grid::TileKind::Pillar) {
-                        continue;
-                    }
-                    let dx = (tx - target_x) as f32;
-                    let dy = (ty - target_y) as f32;
-                    if dx * dx + dy * dy <= r_sq && tile_los_solid(grid, target_x, target_y, tx, ty)
-                    {
-                        set.insert((tx, ty));
-                    }
-                }
-            }
-        }
-        SpellShape::SelfNova => {
-            let (cx, cy) = caster_fp.center_f32();
-            let origin_x = cx.floor() as i32;
-            let origin_y = cy.floor() as i32;
-            let r = tier_def.radius.max(1.5);
-            let ri = r.ceil() as i32 + 1;
-            let min_x = (origin_x - ri).max(0);
-            let max_x = (origin_x + ri).min(grid.width as i32 - 1);
-            let min_y = (origin_y - ri).max(0);
-            let max_y = (origin_y + ri).min(grid.height as i32 - 1);
-            let r_sq = (r + 0.35) * (r + 0.35);
-
-            for ty in min_y..=max_y {
-                for tx in min_x..=max_x {
-                    let Some(tk) = grid.get(tx, ty) else {
-                        continue;
-                    };
-                    if matches!(tk, crate::grid::TileKind::Wall | crate::grid::TileKind::Pillar) {
-                        continue;
-                    }
-                    let dx = (tx as f32 + 0.5) - cx;
-                    let dy = (ty as f32 + 0.5) - cy;
-                    if dx * dx + dy * dy <= r_sq {
-                        let clear = caster_fp.contains(tx, ty)
-                            || caster_fp
-                                .tiles()
-                                .into_iter()
-                                .any(|(ox, oy)| tile_los_solid(grid, ox, oy, tx, ty));
-                        if clear {
                             set.insert((tx, ty));
                         }
                     }

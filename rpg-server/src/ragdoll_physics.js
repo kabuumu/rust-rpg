@@ -925,41 +925,6 @@
       return inst;
     }
 
-    ensureForBlueprint(actor, bp, boneMats0, state, opts = {}) {
-      if (!CANNON || !actor || !bp) return null;
-      this.syncZone(state);
-      const existing = this.instances.get(actor.id);
-      if (existing) return existing;
-
-      const nodes = [];
-      for (const b of (bp.sortedBones || [])) {
-        const wm = boneMats0.get(b.id) || mat4Identity();
-        nodes.push({
-          id: b.id,
-          parentId: b.parent || null,
-          worldMat0: wm,
-        });
-      }
-
-      const inst = new RagdollInstance({
-        actorId: actor.id,
-        deathInfo: actor.death_info || opts.deathInfo || null,
-        massKg: actor.mass_kg || 75,
-        nodes,
-        isSkinnedGltf: false,
-        state,
-      });
-
-      if (opts.fastForward) {
-        inst.fastForward();
-      } else {
-        this.lastStepMs = null;
-      }
-      this.instances.set(actor.id, inst);
-      this._publishStatus();
-      return inst;
-    }
-
     stepAll(nowMs) {
       if (this.instances.size === 0) {
         this.lastStepMs = nowMs;

@@ -96,7 +96,7 @@ fn shrine_altar_bestows_blessing_and_boosts_persuasion() {
 #[test]
 fn killing_mortal_shatters_blessing_into_curse_but_vermin_is_exempt() {
     let reg = load_registry();
-    let mut state = GameState::new_watchtower(42, &reg).expect("new_watchtower");
+    let mut state = GameState::new_dungeon(42, None, &reg).expect("new_dungeon");
 
     // Grant the Sun-Oath Blessing to the player
     let base_pers = state.player().unwrap().skill_value(SkillKind::Persuasion, &reg);
@@ -322,7 +322,7 @@ fn overworld_travel_and_persistence_across_all_three_locations() {
         assert_eq!(state.zone_id, ZoneId::Village);
 
         // Oakhaven -> Sun-Oath Shrine
-        step_action(&mut state, &reg, PlayerAction::OpenOverworld);
+        state.overworld_active = true;
         assert!(state.overworld_active);
         let evs1 = step_action(
             &mut state,
@@ -342,7 +342,7 @@ fn overworld_travel_and_persistence_across_all_three_locations() {
         assert!(state.player().unwrap().has_patron_effect("sun_oath_blessing"));
 
         // Sun-Oath Shrine -> Ironcrown Keep
-        step_action(&mut state, &reg, PlayerAction::OpenOverworld);
+        state.overworld_active = true;
         step_action(
             &mut state,
             &reg,
@@ -358,7 +358,7 @@ fn overworld_travel_and_persistence_across_all_three_locations() {
 
         // Simulate bloodless resolution of Ironcrown Keep and return to Shrine -> Victory node
         state.world_flags.insert("boss_persuaded".to_string());
-        step_action(&mut state, &reg, PlayerAction::OpenOverworld);
+        state.overworld_active = true;
         step_action(
             &mut state,
             &reg,
@@ -396,7 +396,7 @@ fn overworld_travel_and_persistence_across_all_three_locations() {
         step_action(&mut state, &reg, PlayerAction::CloseDialogue);
 
         // Return to Oakhaven
-        step_action(&mut state, &reg, PlayerAction::OpenOverworld);
+        state.overworld_active = true;
         step_action(
             &mut state,
             &reg,
