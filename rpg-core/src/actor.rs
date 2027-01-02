@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::combat::weapon_hit_fraction;
-use crate::equipment::{Equipment, InventoryGrid};
+use crate::combat::{is_crushing_attack, weapon_hit_fraction};
+use crate::equipment::{EquipLoadTier, Equipment, InventoryGrid};
 use crate::grid::Footprint;
 use crate::items::{
     ActorMagicState, AiArchetype, ContentRegistry, CreatureDef, EquipSocket, HandSlot, HitZone,
@@ -454,6 +454,8 @@ pub enum ActorActionKind {
     #[default]
     Idle,
     Move,
+    Dive,
+    StandUp,
     Attack,
     Windup,
     Guard,
@@ -500,6 +502,21 @@ pub struct TelegraphedAttack {
     pub push_tiles: u32,
     #[serde(default)]
     pub recovery_ticks: u32,
+}
+
+impl TelegraphedAttack {
+    pub fn effective_stagger_power(&self, reg: &ContentRegistry) -> i32 {
+        let wep_stagger = reg
+            .weapons
+            .get(&self.weapon_def_id)
+            .map(|w| w.stagger_power)
+            .unwrap_or(0);
+        self.stagger_power.max(wep_stagger)
+    }
+
+    pub fn is_crushing(&self, reg: &ContentRegistry) -> bool {
+        is_crushing_attack(self.effective_stagger_power(reg), reg)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -627,6 +644,14 @@ pub struct Actor {
     pub telegraph: Option<TelegraphedAttack>,
     pub pending_attack: Option<PendingAttack>,
     pub stagger_until_tick: u64,
+    #[serde(default)]
+    pub off_balance_until_tick: u64,
+    #[serde(default)]
+    pub winded_until_tick: u64,
+    #[serde(default)]
+    pub is_prone: bool,
+    #[serde(default)]
+    pub stepped_back_since_attack: bool,
     #[serde(default)]
     pub last_parry_tick: u64,
     pub magic_state: ActorMagicState,
@@ -814,6 +839,10 @@ impl Actor {
             telegraph: None,
             pending_attack: None,
             stagger_until_tick: 0,
+            off_balance_until_tick: 0,
+            winded_until_tick: 0,
+            is_prone: false,
+            stepped_back_since_attack: false,
             last_parry_tick: 0,
             magic_state: ActorMagicState::default(),
             known_spells: Vec::new(),
@@ -1174,13 +1203,70 @@ impl Actor {
         (skill_ups, level_ups)
     }
 
+    pub fn equip_load_tier(&self, reg: &ContentRegistry) -> EquipLoadTier {
+        let block_skill = self.skill_value(SkillKind::BlockArmour, reg);
+        self.equipment.equip_load_tier(block_skill, reg)
+    }
+
+    /// Returns `(duration_ticks, stamina_cost, lands_prone)` for `PlayerAction::Dive`.
+    pub fn dive_profile(&self, reg: &ContentRegistry) -> (u64, i32, bool) {
+        let cr = &reg.combat;
+        let (base_ticks, stam, lands_prone) = match self.equip_load_tier(reg) {
+            EquipLoadTier::Light => (cr.dive_light_ticks, cr.dive_light_stamina, false),
+            EquipLoadTier::Medium => (cr.dive_medium_ticks, cr.dive_medium_stamina, false),
+            EquipLoadTier::Heavy => (cr.dive_heavy_ticks, cr.dive_heavy_stamina, true),
+        };
+        let eff_dodge = self.skill_value(SkillKind::Dodge, reg);
+        let dodge_mult = 1.0 - (eff_dodge.saturating_sub(20).min(80) as f32 / 80.0) * 0.15;
+        let ticks = ((base_ticks as f32) * dodge_mult).round().max(20.0) as u64;
+        (ticks, stam, lands_prone)
+    }
+
+    /// Returns `(duration_ticks, stamina_cost)` for standing up from `Prone`.
+    /// Standing up while exhausted (stamina < cost) still succeeds with a +25% tick penalty
+    /// so a 0-stamina Prone actor can never soft-lock.
+    pub fn stand_up_profile(&self, reg: &ContentRegistry) -> (u64, i32) {
+        let cr = &reg.combat;
+        let (base_ticks, stam) = match self.equip_load_tier(reg) {
+            EquipLoadTier::Light => (cr.stand_up_light_ticks, cr.stand_up_light_stamina),
+            EquipLoadTier::Medium => (cr.stand_up_medium_ticks, cr.stand_up_medium_stamina),
+            EquipLoadTier::Heavy => (cr.stand_up_heavy_ticks, cr.stand_up_heavy_stamina),
+        };
+        let block_skill = self.skill_value(SkillKind::BlockArmour, reg);
+        let skill_mult = 1.0 - (block_skill.saturating_sub(20).min(80) as f32 / 80.0) * 0.15;
+        let exhausted_mult = if self.stamina < stam { 1.25 } else { 1.0 };
+        let ticks = ((base_ticks as f32) * skill_mult * exhausted_mult)
+            .round()
+            .max(15.0) as u64;
+        (ticks, stam)
+    }
+
+    pub fn is_off_balance_at(&self, tick: u64) -> bool {
+        self.off_balance_until_tick > tick
+    }
+
+    pub fn is_winded_at(&self, tick: u64, reg: &ContentRegistry) -> bool {
+        self.winded_until_tick > tick || self.is_winded_by_stamina(reg)
+    }
+
+    pub fn is_winded_by_stamina(&self, reg: &ContentRegistry) -> bool {
+        self.max_stamina > 0
+            && (self.stamina as f32 / self.max_stamina as f32) <= reg.combat.winded_stamina_ratio
+    }
+
     pub fn effective_speed(&self, reg: &ContentRegistry) -> u32 {
         let block_skill = self.skill_value(SkillKind::BlockArmour, reg);
         let eff_dodge = self.skill_value(SkillKind::Dodge, reg);
         let dodge_speed_bonus = (eff_dodge.saturating_sub(20) / 5).min(12) as i32;
+        let winded_pen = if self.is_winded_by_stamina(reg) {
+            reg.combat.winded_speed_penalty
+        } else {
+            0
+        };
         let raw = self.base_speed as i32
             - self.equipment.speed_penalty_with_skill(block_skill, reg)
             - self.low_stamina_penalty()
+            - winded_pen
             + self.equipment.accessory_totals(reg).speed_bonus
             + dodge_speed_bonus;
         raw.clamp(25, 250) as u32
@@ -1379,15 +1465,23 @@ impl Actor {
     }
 
     pub fn is_idle_at(&self, tick: u64) -> bool {
-        !self.is_staggered_at(tick)
+        !self.is_prone
+            && !self.is_staggered_at(tick)
             && !self.is_mid_attack_at(tick)
             && (self.action_end_tick <= tick
-                || matches!(self.action_kind, ActorActionKind::Idle | ActorActionKind::Wait))
+                || matches!(
+                    self.action_kind,
+                    ActorActionKind::Idle | ActorActionKind::Wait | ActorActionKind::Guard
+                ))
     }
 
     pub fn clear_transient_combat_state(&mut self) {
         self.pending_attack = None;
         self.stagger_until_tick = 0;
+        self.off_balance_until_tick = 0;
+        self.winded_until_tick = 0;
+        self.is_prone = false;
+        self.stepped_back_since_attack = false;
         self.channeling = None;
     }
 

@@ -1251,19 +1251,77 @@
     },
   };
 
+  // Smooth ~150ms bone cross-fade when switching between native GLB clips and SwordplaySolver states
+  const PoseCrossfadeTracker = {
+    entries: new Map(), // actorId -> { source, lastMats, fadeFrom, fadeStartMs, fadeDurationMs }
+    zoneKey: null,
+    syncZone(key) {
+      if (this.zoneKey !== null && this.zoneKey !== key) {
+        this.entries.clear();
+      }
+      this.zoneKey = key;
+    },
+    prepare(actorId, source, nowMs) {
+      let e = this.entries.get(actorId);
+      if (!e) {
+        e = { source, lastMats: null, fadeFrom: null, fadeStartMs: 0, fadeDurationMs: 150 };
+        this.entries.set(actorId, e);
+        return { fadeFrom: null, alpha: 1.0 };
+      }
+      if (e.source !== source && e.lastMats) {
+        const snap = new Map();
+        for (const [k, m] of e.lastMats.entries()) {
+          snap.set(k, new Float32Array(m));
+        }
+        e.fadeFrom = snap;
+        e.fadeStartMs = nowMs;
+        e.source = source;
+      } else {
+        e.source = source;
+      }
+      if (e.fadeFrom) {
+        const raw = Math.min(1, Math.max(0, (nowMs - e.fadeStartMs) / e.fadeDurationMs));
+        if (raw >= 1) {
+          e.fadeFrom = null;
+          return { fadeFrom: null, alpha: 1.0 };
+        }
+        const smooth = raw * raw * (3 - 2 * raw);
+        return { fadeFrom: e.fadeFrom, alpha: smooth };
+      }
+      return { fadeFrom: null, alpha: 1.0 };
+    },
+    record(actorId, source, pose) {
+      if (!pose || !pose.nodeWorldMats) return;
+      let e = this.entries.get(actorId);
+      if (!e) {
+        e = { source, lastMats: null, fadeFrom: null, fadeStartMs: 0, fadeDurationMs: 150 };
+        this.entries.set(actorId, e);
+      }
+      e.source = source;
+      e.lastMats = pose.nodeWorldMats;
+    },
+    isAnimating(nowMs) {
+      for (const e of this.entries.values()) {
+        if (e.fadeFrom && (nowMs - e.fadeStartMs) < e.fadeDurationMs) return true;
+      }
+      return false;
+    },
+  };
+
   // Topology-driven eligibility & weapon metrics for integrating SwordplaySolver into the main 3D game
   function resolveActorSwordplaySpec(actor, qAssets, solver, idleHeight) {
     if (!actor || !qAssets || !solver) return null;
     const entry = qAssets.getActorEntry(actor);
     const gltfModel = qAssets.getActorModel(actor);
-    if (!entry || !entry.attach_weapons || !gltfModel || !gltfModel.skin) return null;
+    if (!entry || !gltfModel || !gltfModel.skin) return null;
     const rig = solver.analyzeSkinnedRig(gltfModel);
     if (!rig || !rig.spine || !rig.mainArm || !rig.offArm || !rig.mainLeg || !rig.leadLeg) return null;
 
+    const attachWeapons = Boolean(entry.attach_weapons);
     const mh = actor.visual_main_hand || null;
     const oh = actor.visual_off_hand || null;
     const attackStyle = (mh && mh.attack_style) || actor.attack_style || "unarmed";
-    const isArchery = attackStyle === "bow_2h";
+    const isArchery = attachWeapons && attackStyle === "bow_2h";
     const baker = (typeof window !== "undefined" && window.ItemIconBaker) ? window.ItemIconBaker : null;
     const mhBp = (mh && baker) ? baker.getItemBlueprint(mh) : null;
     const bowstring = (mhBp && mhBp.bowstring) ? mhBp.bowstring : null;
@@ -1284,8 +1342,8 @@
     const contactY = vLen > 0
       ? vLen * (isThrust ? 0.92 : isBludgeon ? 0.78 : 0.74)
       : (attackStyle === "unarmed" ? 0.06 : 0.64);
-    const hasOffhand = Boolean(oh);
-    const offhandIsShield = Boolean(oh && oh.hand_slot === "OffHand");
+    const hasOffhand = Boolean(attachWeapons && oh);
+    const offhandIsShield = Boolean(attachWeapons && oh && oh.hand_slot === "OffHand");
     const hasCloak = Boolean(actor.visual_cloak);
 
     return {
@@ -1293,6 +1351,7 @@
       gltfModel,
       rig,
       scale,
+      attachWeapons,
       attackStyle,
       tipY,
       contactY,
@@ -1669,7 +1728,9 @@
     // 1b. Hinged doors ease between closed/open poses; destroyed doors render as broken frames + splintered rubble
     const nowMs = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
     const macroKey = state.world_map ? `${state.world_map.current_x},${state.world_map.current_y}` : "";
-    DoorSwing.syncZone(`${state.seed}:${state.zone_id}:${macroKey}:${w}x${h}`);
+    const zoneSyncKey = `${state.seed}:${state.zone_id}:${macroKey}:${w}x${h}`;
+    DoorSwing.syncZone(zoneSyncKey);
+    PoseCrossfadeTracker.syncZone(zoneSyncKey);
     for (const door of ((envData && envData.hingedDoors) || [])) {
       const bp = TileModelEngine.get(door.tileModelId);
       if (!bp) continue;
@@ -2109,13 +2170,17 @@
         : a.telegraph_tiles;
       if (visTiles.length === 0) continue;
       const shape = a.telegraph_shape || "slam";
+      const isCrushing = Boolean(a.telegraph_is_crushing);
       const ticksUntil = typeof a.telegraph_ticks_until === "number" ? a.telegraph_ticks_until : 0;
       const dim = ticksUntil > 180 ? 0.68 : 0.92;
       for (const [tx, ty] of visTiles) {
         const stacked = (tileHeat.get(`${tx},${ty}`) || 1) > 1;
         let fillCol;
         let edgeCol;
-        if (stacked) {
+        if (isCrushing) {
+          fillCol = pulseOn ? [218, 38, 32] : [232, 92, 34];
+          edgeCol = pulseOn ? [255, 214, 92] : [255, 118, 62];
+        } else if (stacked) {
           fillCol = pulseOn ? [214, 52, 42] : [224, 108, 46];
           edgeCol = [255, 198, 102];
         } else if (shape === "line") {
@@ -2133,10 +2198,19 @@
         }
         fillCol = [Math.round(fillCol[0] * dim), Math.round(fillCol[1] * dim), Math.round(fillCol[2] * dim)];
         mb.texId = TEX_DITHER_OVERLAY;
-        const pad = shape === "line" ? 0.14 : (shape === "front" ? 0.09 : 0.06);
+        const pad = isCrushing ? 0.04 : (shape === "line" ? 0.14 : (shape === "front" ? 0.09 : 0.06));
         mb.addFlatRect(tx + pad, 0.025, ty + pad, tx + 1 - pad, ty + 1 - pad, fillCol);
         mb.texId = TEX_NONE;
-        addFloorBrackets(tx + 0.04, ty + 0.04, 0.92, 0.92, edgeCol, 0.036, 0.22, 0.03);
+        if (isCrushing) {
+          // Heavy jagged double-bracket + inner warning diamond for unguardable Crushing blows
+          addFloorBrackets(tx + 0.02, ty + 0.02, 0.96, 0.96, edgeCol, 0.058, 0.30, 0.036);
+          addFloorBrackets(tx + 0.16, ty + 0.16, 0.68, 0.68, [255, 68, 52], 0.034, 0.20, 0.038);
+          const dm = mat4RotateY(mat4Translate(mat4Identity(), tx + 0.5, 0.034, ty + 0.5), Math.PI * 0.25);
+          mb.addTaperedBox(dm, 0.36, 0.05, 0.36, 0.05, 0.024, 0, [255, 196, 84], 0.0);
+          mb.addTaperedBox(mat4RotateY(dm, Math.PI * 0.5), 0.36, 0.05, 0.36, 0.05, 0.024, 0, [255, 196, 84], 0.0);
+        } else {
+          addFloorBrackets(tx + 0.04, ty + 0.04, 0.92, 0.92, edgeCol, 0.036, 0.22, 0.03);
+        }
       }
       if (a.telegraph_push_tiles > 0 && Array.isArray(a.telegraph_push_dir) && visTiles.length > 0) {
         const [pdx, pdy] = a.telegraph_push_dir;
@@ -2557,8 +2631,36 @@
       const pDrawY = (pOv && pOv.hasTimeline && pOv.drawY !== undefined) ? pOv.drawY : p.y;
       drawProjectedWalkPath(activeWalkSteps, pDrawX, pDrawY, p.w, p.h, { isActive: true });
     }
+    // Shift-held valid Dive-Dodge landing tile highlights
+    const diveTargets = (sceneOpts && Array.isArray(sceneOpts.diveTargets)) ? sceneOpts.diveTargets : null;
+    if (diveTargets && diveTargets.length > 0 && p && p.alive) {
+      const landsProne = Boolean(p.dive_lands_prone);
+      const baseCol = landsProne ? [216, 148, 62] : [86, 206, 214];
+      const fillCol = landsProne ? [126, 82, 34] : [36, 112, 126];
+      for (const dt of diveTargets) {
+        const isSel = Boolean(mouseIntent && mouseIntent.kind === "dive" && mouseIntent.dest && mouseIntent.dest.x === dt.x && mouseIntent.dest.y === dt.y);
+        if (isSel) continue;
+        mb.texId = TEX_DITHER_OVERLAY;
+        mb.addFlatRect(dt.x + 0.12, 0.022, dt.y + 0.12, dt.x + dt.w - 0.12, dt.y + dt.h - 0.12, fillCol);
+        mb.texId = TEX_NONE;
+        addFloorBrackets(dt.x + 0.06, dt.y + 0.06, dt.w - 0.12, dt.h - 0.12, baseCol, 0.042, 0.24, 0.028);
+      }
+    }
     if (mouseIntent && mouseIntent.kind && mouseIntent.kind !== "ui") {
-      if (mouseIntent.kind === "move" && mouseIntent.dest) {
+      if (mouseIntent.kind === "dive" && mouseIntent.dest && p) {
+        const d = mouseIntent.dest;
+        const landsProne = Boolean(p.dive_lands_prone);
+        const outerCol = landsProne ? [246, 168, 72] : [108, 240, 244];
+        const innerCol = landsProne ? [255, 216, 126] : [206, 255, 255];
+        mb.texId = TEX_DITHER_OVERLAY;
+        mb.addFlatRect(d.x + 0.06, 0.026, d.y + 0.06, d.x + d.w - 0.06, d.y + d.h - 0.06, landsProne ? [168, 96, 36] : [48, 152, 168]);
+        mb.texId = TEX_NONE;
+        addFloorBrackets(d.x, d.y, d.w, d.h, outerCol, 0.072, 0.34, 0.036);
+        addFloorBrackets(d.x + 0.14, d.y + 0.14, Math.max(0.4, d.w - 0.28), Math.max(0.4, d.h - 0.28), innerCol, 0.036, 0.18, 0.038);
+        const midX = (p.x + d.x + d.w) * 0.5;
+        const midZ = (p.y + d.y + d.h) * 0.5;
+        addFloorArrow(midX, midZ, mouseIntent.dx, mouseIntent.dy, outerCol, innerCol);
+      } else if (mouseIntent.kind === "move" && mouseIntent.dest) {
         const activeLast = activeWalkSteps ? activeWalkSteps[activeWalkSteps.length - 1] : null;
         const sameAsActiveDest = Boolean(
           activeLast && activeLast.x === mouseIntent.dest.x && activeLast.y === mouseIntent.dest.y
@@ -2725,6 +2827,14 @@
             drawY = a.action_from[1] + (a.y - a.action_from[1]) * u;
             animType = (curTick >= a.action_start_tick && curTick < a.action_end_tick) ? "walk" : null;
             animProgress = u;
+          } else if (a.action_kind === "Dive" && Array.isArray(a.action_from) && hasActiveSpan) {
+            drawX = a.action_from[0] + (a.x - a.action_from[0]) * u;
+            drawY = a.action_from[1] + (a.y - a.action_from[1]) * u;
+            animType = (curTick >= a.action_start_tick && curTick < a.action_end_tick) ? "dive" : null;
+            animProgress = u;
+          } else if (a.action_kind === "StandUp" && hasActiveSpan) {
+            animType = (curTick >= a.action_start_tick && curTick < a.action_end_tick) ? "stand_up" : null;
+            animProgress = u;
           } else if (a.action_kind === "Attack" && hasActiveSpan) {
             animType = (curTick >= a.action_start_tick && curTick < a.action_end_tick) ? "attack" : null;
             animProgress = u;
@@ -2855,23 +2965,111 @@
       }
 
       const fastForwardCorpse = isCorpse && !(liveDeathIds && liveDeathIds.has(a.id));
-      const rootMat = mat4Translate(mat4Identity(), cx, 0.016, cz);
+      let rootMat = mat4Translate(mat4Identity(), cx, 0.016, cz);
       let actorForRender = (visAlive && a.anim_state === "dead") ? { ...a, anim_state: "idle" } : a;
       if (Array.isArray(ov.facing)) {
         actorForRender = { ...actorForRender, facing: ov.facing };
       }
+
+      const activeKnockdowns = (sceneOpts && sceneOpts.activeKnockdowns) || null;
+      const rawKd = (!isCorpse && activeKnockdowns) ? activeKnockdowns[a.id] : null;
+      const effectiveIsProne = ov.isProne !== undefined ? Boolean(ov.isProne) : Boolean(a.is_prone);
+      const effectiveIsOffBalance = ov.isOffBalance !== undefined ? Boolean(ov.isOffBalance) : Boolean(a.is_off_balance);
+      const effectiveIsWinded = ov.isWinded !== undefined ? Boolean(ov.isWinded) : Boolean(a.is_winded);
+      const effectiveLoadTier = ov.equipLoadTier || a.equip_load_tier || "medium";
+
+      // Guardrail #3: Drop knockdown ragdoll ownership cleanly as soon as StandUp or movement begins
+      if (!isCorpse && window.RagdollPhysics && (animType === "stand_up" || animType === "walk" || animType === "dive" || !rawKd)) {
+        if (window.RagdollPhysics.getKnockdown && window.RagdollPhysics.getKnockdown(a.id)) {
+          if (animType === "stand_up" || animType === "walk" || animType === "dive") {
+            window.RagdollPhysics.releaseKnockdown(a.id);
+          }
+        }
+      }
+
       let poseOverride = null;
       let activeModelMat = null;
+      let knockdownRagdollOpt = null;
+      let poseCrossfadeFrom = null;
+      let poseCrossfadeAlpha = 1.0;
+      let crossfadeSource = "clip";
+      let trackCrossfade = false;
+
       if (window.QuaterniusAssets && window.QuaterniusAssets.isReady()) {
         const bpForScale = ModelEngine.get(a.model_id);
         const idleH = bpForScale ? bpForScale.idleHeight : 1.7;
         const solver = window.SwordplaySolver || null;
+        const sw = (!isCorpse && solver)
+          ? resolveActorSwordplaySpec(actorForRender, window.QuaterniusAssets, solver, idleH)
+          : null;
 
-        if (!isCorpse && solver && animType !== "walk") {
-          const sw = resolveActorSwordplaySpec(actorForRender, window.QuaterniusAssets, solver, idleH);
-          if (sw) {
+        if (sw) {
+          const isExplicitStateAnim = (
+            animType === "dive"
+            || animType === "stand_up"
+            || animType === "recoil"
+            || animType === "stagger"
+            || effectiveIsProne
+            || effectiveIsOffBalance
+            || effectiveIsWinded
+          );
+          const useSolver = sw.attachWeapons
+            ? (animType !== "walk")
+            : (animType !== "walk" && animType !== "attack" && animType !== "windup" && isExplicitStateAnim);
+
+          // Enable ~150ms cross-fade whenever a non-weapon rig switches between native GLB clip and SwordplaySolver
+          if (!sw.attachWeapons) {
+            trackCrossfade = true;
+            crossfadeSource = useSolver ? "solver" : "clip";
+            const cf = PoseCrossfadeTracker.prepare(a.id, crossfadeSource, curNowMs);
+            poseCrossfadeFrom = cf.fadeFrom;
+            poseCrossfadeAlpha = cf.alpha;
+          }
+
+          if (useSolver) {
             let swOpts = null;
-            if (animType === "attack" || animType === "windup") {
+            const commonOpts = {
+              attackStyle: sw.attackStyle,
+              contactY: sw.contactY,
+              tipY: sw.tipY,
+              hasOffhand: sw.hasOffhand,
+              offhandIsShield: sw.offhandIsShield,
+              hasCloak: sw.hasCloak,
+              skipWeaponIk: !sw.attachWeapons,
+              timeSec,
+              phaseOffset: a.id * 0.61,
+              bowstring: sw.bowstring,
+              bowRestNockZ: sw.bowRestNockZ,
+              bowMaxDraw: sw.bowMaxDraw,
+            };
+
+            if (animType === "dive") {
+              const landsProne = ov.diveLandsProne !== undefined
+                ? Boolean(ov.diveLandsProne)
+                : Boolean(a.dive_lands_prone || effectiveIsProne);
+              swOpts = {
+                ...commonOpts,
+                mode: landsProne ? "dive_heavy" : "dive_light",
+                equipLoadTier: effectiveLoadTier,
+                zone: "mid",
+                progress: Math.max(0, Math.min(1, animProgress)),
+              };
+            } else if (animType === "stand_up") {
+              swOpts = {
+                ...commonOpts,
+                mode: "stand_up",
+                equipLoadTier: effectiveLoadTier,
+                zone: "mid",
+                progress: Math.max(0, Math.min(1, animProgress)),
+              };
+            } else if (animType === "recoil") {
+              swOpts = {
+                ...commonOpts,
+                mode: "recoil",
+                zone: ov.reactZone || "mid",
+                progress: Math.max(0, Math.min(1, animProgress)),
+              };
+            } else if (animType === "attack" || animType === "windup") {
               const zone = ov.strikeZone
                 || ["high", "mid", "low"][Math.abs((a.id * 7 + (a.action_start_tick || 0) * 13)) % 3];
               // Standard 2x2 humanoids already account for torso radius inside SwordplaySolver's stopOffset;
@@ -2886,36 +3084,20 @@
                 attackVictim, zone, window.QuaterniusAssets, solver, sw.gltfModel, sw.scale
               );
               swOpts = {
+                ...commonOpts,
                 mode: "attack",
                 zone,
                 progress: animType === "windup" ? Math.min(0.32, animProgress * 0.32) : animProgress,
-                attackStyle: sw.attackStyle,
-                contactY: sw.contactY,
-                tipY: sw.tipY,
-                hasOffhand: sw.hasOffhand,
-                offhandIsShield: sw.offhandIsShield,
-                hasCloak: sw.hasCloak,
                 targetDistance: effDist / Math.max(0.2, sw.scale),
                 targetY,
                 targetBlocked: Boolean(ov.targetBlocked),
-                bowstring: sw.bowstring,
-                bowRestNockZ: sw.bowRestNockZ,
-                bowMaxDraw: sw.bowMaxDraw,
               };
             } else if (animType === "guard") {
               swOpts = {
+                ...commonOpts,
                 mode: "guard_hold",
                 zone: "mid",
                 progress: Math.max(0, Math.min(1, animProgress)),
-                attackStyle: sw.attackStyle,
-                contactY: sw.contactY,
-                tipY: sw.tipY,
-                hasOffhand: sw.hasOffhand,
-                offhandIsShield: sw.offhandIsShield,
-                hasCloak: sw.hasCloak,
-                bowstring: sw.bowstring,
-                bowRestNockZ: sw.bowRestNockZ,
-                bowMaxDraw: sw.bowMaxDraw,
               };
             } else if (animType === "stagger") {
               const reactMode = ov.reactMode === "parry"
@@ -2926,36 +3108,43 @@
                     ? "dodge"
                     : ov.reactMode === "hit_react"
                       ? "hit_react"
-                      : "stagger";
+                      : ov.reactMode === "recoil"
+                        ? "recoil"
+                        : "stagger";
               swOpts = {
+                ...commonOpts,
                 mode: reactMode,
                 zone: ov.reactZone || "mid",
                 dodgeDir: ov.dodgeDir || "back",
                 progress: Math.max(0, Math.min(1, animProgress)),
-                attackStyle: sw.attackStyle,
-                contactY: sw.contactY,
-                tipY: sw.tipY,
-                hasOffhand: sw.hasOffhand,
-                offhandIsShield: sw.offhandIsShield,
-                hasCloak: sw.hasCloak,
-                bowstring: sw.bowstring,
-                bowRestNockZ: sw.bowRestNockZ,
-                bowMaxDraw: sw.bowMaxDraw,
+              };
+            } else if (effectiveIsProne) {
+              swOpts = {
+                ...commonOpts,
+                mode: "prone",
+                zone: "mid",
+                progress: 0,
+              };
+            } else if (effectiveIsOffBalance) {
+              swOpts = {
+                ...commonOpts,
+                mode: "off_balance",
+                zone: "mid",
+                progress: 0,
+              };
+            } else if (effectiveIsWinded) {
+              swOpts = {
+                ...commonOpts,
+                mode: "winded",
+                zone: "mid",
+                progress: 0,
               };
             } else {
               swOpts = {
+                ...commonOpts,
                 mode: "guard",
                 zone: "mid",
                 progress: 0,
-                attackStyle: sw.attackStyle,
-                contactY: sw.contactY,
-                tipY: sw.tipY,
-                hasOffhand: sw.hasOffhand,
-                offhandIsShield: sw.offhandIsShield,
-                hasCloak: sw.hasCloak,
-                bowstring: sw.bowstring,
-                bowRestNockZ: sw.bowRestNockZ,
-                bowMaxDraw: sw.bowMaxDraw,
               };
             }
 
@@ -2967,6 +3156,29 @@
                 wModelMat = mat4Translate(wModelMat, 0, -(sw.gltfModel.minY || 0) * sw.scale, 0);
                 wModelMat = mat4Scale(wModelMat, sw.scale, sw.scale, sw.scale);
                 activeModelMat = wModelMat;
+
+                // Build survivable Guard-Crush / Wall-Slam knockdown ragdoll launch spec if active for this actor
+                if (rawKd && animType !== "stand_up" && animType !== "walk" && animType !== "dive") {
+                  let launchModelMat = wModelMat;
+                  if (typeof rawKd.fromCenterX === "number" && typeof rawKd.fromCenterZ === "number") {
+                    const lRoot = mat4Translate(mat4Identity(), rawKd.fromCenterX, 0.016, rawKd.fromCenterZ);
+                    launchModelMat = mat4RotateY(lRoot, bodyYaw);
+                    launchModelMat = mat4Translate(launchModelMat, 0, -(sw.gltfModel.minY || 0) * sw.scale, 0);
+                    launchModelMat = mat4Scale(launchModelMat, sw.scale, sw.scale, sw.scale);
+                  }
+                  const launchPose = solver.evaluateFighterPose(sw.gltfModel, {
+                    ...commonOpts,
+                    mode: "stagger",
+                    zone: "mid",
+                    progress: 0.20,
+                  });
+                  knockdownRagdollOpt = {
+                    ...rawKd,
+                    launchModelMat,
+                    launchPose: launchPose || poseOverride,
+                  };
+                }
+
                 if (poseOverride.archery) {
                   appendArcheryProps(mb, wModelMat, poseOverride, actorForRender.visual_main_hand, actorVisState);
                 } else if (animType === "attack") {
@@ -3101,6 +3313,12 @@
           sceneState: state,
           fastForwardCorpse,
           poseOverride,
+          knockdownRagdoll: knockdownRagdollOpt,
+          poseCrossfadeFrom,
+          poseCrossfadeAlpha,
+          onPoseEvaluated: trackCrossfade
+            ? (evaluatedPose) => PoseCrossfadeTracker.record(a.id, crossfadeSource, evaluatedPose)
+            : null,
         });
         if (qDraws && qDraws.length > 0) {
           gltfDraws.push(...qDraws);
@@ -3141,6 +3359,18 @@
             scz = rpos[2];
           }
         }
+      } else if (window.RagdollPhysics && window.RagdollPhysics.getKnockdown) {
+        const kdRag = window.RagdollPhysics.getKnockdown(a.id);
+        if (kdRag && !kdRag.settled) {
+          const rpos = kdRag.getRootWorldPos();
+          scx = rpos[0];
+          scz = rpos[2];
+          sw = Math.max(0.38, a.w * 0.42);
+          sz = Math.max(0.34, a.h * 0.36);
+        } else if (effectiveIsProne) {
+          sw = Math.max(0.38, a.w * 0.40);
+          sz = Math.max(0.34, a.h * 0.38);
+        }
       }
       contactShadows.push({ x: scx, y: 0.014, z: scz, rx: sw, rz: sz, strength: sStrength });
 
@@ -3153,9 +3383,11 @@
           mb.surfaceClass = SURF_EMISSIVE;
           const bp = ModelEngine.get(a.model_id);
           const barW = Math.max(0.75, a.w * 0.65);
-          const barY = (bp ? bp.idleHeight * (a.model_scale || 1.0) : 1.6) + 0.25;
+          const barY = effectiveIsProne
+            ? 0.88
+            : ((bp ? bp.idleHeight * (a.model_scale || 1.0) : 1.6) + 0.25);
           const hpRatio = Math.max(0.0, dispHp / Math.max(1, a.max_hp));
-          const bgMat = mat4RotateY(mat4Translate(mat4Identity(), cx, barY, cz), -camYawRad);
+          const bgMat = mat4RotateY(mat4Translate(mat4Identity(), scx, barY, scz), -camYawRad);
           mb.addTaperedBox(bgMat, barW + 0.08, 0.06, barW + 0.08, 0.06, 0.14, 0, [14, 16, 22], 0.0);
           const fillW = Math.max(0.02, barW * hpRatio);
           const fillMat = mat4Translate(bgMat, -(barW - fillW) * 0.5, 0.02, 0.04);
@@ -3197,6 +3429,130 @@
             ? (i % 2 === 0 ? [154, 162, 176] : [255, 198, 92])
             : (i % 2 === 0 ? [255, 224, 128] : [248, 152, 64]);
           mb.addTaperedBox(mat4Translate(mat4Identity(), px, py, pz), sz, sz, sz, sz, sz, 0, col, 0.0);
+        }
+      }
+    }
+
+    // 6. Combat Clash Micro-VFX (Parry Sparks, Knockback Dust, Guard-Crush Ring, Wall-Slam Debris, Dive/Thud Dust)
+    const combatVfx = (sceneOpts && Array.isArray(sceneOpts.activeCombatVfx)) ? sceneOpts.activeCombatVfx : [];
+    for (const fx of combatVfx) {
+      if (!fx || curNowMs < fx.startMs || curNowMs >= fx.startMs + fx.durationMs) continue;
+      const ft = Math.max(0, Math.min(1, (curNowMs - fx.startMs) / Math.max(1, fx.durationMs)));
+      const fxX = fx.wx;
+      const fxY = fx.wy !== undefined ? fx.wy : 0.9;
+      const fxZ = fx.wz;
+      const dirX = fx.dirX || 0;
+      const dirZ = fx.dirZ || 0;
+      mb.visState = 1.0;
+      mb.texId = TEX_NONE;
+
+      if (fx.kind === "parry_spark") {
+        // Sharp crisp metallic spark burst + central flash
+        mb.surfaceClass = SURF_EMISSIVE;
+        const coreSz = Math.max(0.018, 0.11 * (1 - ft * 0.82));
+        mb.addEllipsoid(mat4Translate(mat4Identity(), fxX, fxY, fxZ), coreSz, coreSz, coreSz, 5, [255, 252, 224], 0.0);
+        const rays = 8;
+        for (let i = 0; i < rays; i++) {
+          const ang = (i / rays) * Math.PI * 2 + 0.35;
+          const elev = ((i % 3) - 1) * 0.42;
+          const r = 0.08 + ft * (i % 2 === 0 ? 0.56 : 0.38);
+          const rx = fxX + Math.cos(ang) * r;
+          const ry = fxY + elev * r + (1 - ft) * 0.08 - ft * ft * 0.16;
+          const rz = fxZ + Math.sin(ang) * r;
+          const sz = Math.max(0.016, 0.055 * (1 - ft * 0.72));
+          const col = i % 2 === 0 ? [255, 240, 168] : [184, 232, 255];
+          mb.addTaperedBox(mat4Translate(mat4Identity(), rx, ry, rz), sz, sz, sz * 0.45, sz * 0.45, sz * 1.4, 0, col, 0.0);
+        }
+      } else if (fx.kind === "knockback_dust" || fx.kind === "dive_dust" || fx.kind === "stand_up_dust") {
+        // Warm low stone-dust puffs along movement/recoil vector
+        mb.surfaceClass = SURF_PROP;
+        const count = fx.kind === "stand_up_dust" ? 4 : 5;
+        const spreadMax = fx.kind === "dive_dust" ? 0.52 : 0.44;
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * Math.PI * 2 + 0.5;
+          const drift = ft * spreadMax;
+          const px = fxX + Math.cos(ang) * drift * 0.65 - dirX * drift * 0.55;
+          const pz = fxZ + Math.sin(ang) * drift * 0.65 - dirZ * drift * 0.55;
+          const py = 0.08 + ft * 0.28 + (i % 2) * 0.06;
+          const sz = Math.max(0.03, (0.09 + ft * 0.07) * (1 - ft * 0.78));
+          const col = i % 2 === 0 ? [184, 174, 156] : [148, 138, 124];
+          mb.addEllipsoid(mat4Translate(mat4Identity(), px, py, pz), sz, sz * 0.75, sz, 4, col, 0.0);
+        }
+      } else if (fx.kind === "heavy_thud") {
+        // Concentric muted shock ring + ground dust burst on Heavy Plate prone flop
+        mb.surfaceClass = SURF_EMISSIVE;
+        const ringSegs = 8;
+        const rad = 0.22 + ft * 0.78;
+        const barW = Math.max(0.025, 0.09 * (1 - ft * 0.76));
+        for (let i = 0; i < ringSegs; i++) {
+          const a0 = (i / ringSegs) * Math.PI * 2;
+          const a1 = ((i + 1) / ringSegs) * Math.PI * 2;
+          const xm = fxX + Math.cos((a0 + a1) * 0.5) * rad;
+          const zm = fxZ + Math.sin((a0 + a1) * 0.5) * rad;
+          const segLen = 2 * rad * Math.sin(Math.PI / ringSegs) * 0.92;
+          const rm = mat4RotateY(mat4Translate(mat4Identity(), xm, 0.055, zm), -(a0 + a1) * 0.5);
+          mb.addTaperedBox(rm, barW, segLen, barW, segLen, 0.032, 0, [212, 198, 170], 0.0);
+        }
+        mb.surfaceClass = SURF_PROP;
+        for (let i = 0; i < 6; i++) {
+          const ang = (i / 6) * Math.PI * 2 + 0.2;
+          const r = 0.16 + ft * 0.58;
+          const sz = Math.max(0.03, 0.12 * (1 - ft * 0.74));
+          mb.addEllipsoid(
+            mat4Translate(mat4Identity(), fxX + Math.cos(ang) * r, 0.10 + ft * 0.26, fxZ + Math.sin(ang) * r),
+            sz, sz * 0.72, sz, 4, [168, 158, 142], 0.0
+          );
+        }
+      } else if (fx.kind === "guard_crush_ring") {
+        // Heavy crimson-amber shockwave ring + shattered guard shards
+        mb.surfaceClass = SURF_EMISSIVE;
+        const ringSegs = 10;
+        const rad = 0.26 + ft * 1.15;
+        const barW = Math.max(0.03, 0.12 * (1 - ft * 0.75));
+        for (let i = 0; i < ringSegs; i++) {
+          const a0 = (i / ringSegs) * Math.PI * 2;
+          const a1 = ((i + 1) / ringSegs) * Math.PI * 2;
+          const xm = fxX + Math.cos((a0 + a1) * 0.5) * rad;
+          const zm = fxZ + Math.sin((a0 + a1) * 0.5) * rad;
+          const segLen = 2 * rad * Math.sin(Math.PI / ringSegs) * 0.94;
+          const rm = mat4RotateY(mat4Translate(mat4Identity(), xm, 0.065, zm), -(a0 + a1) * 0.5);
+          const col = i % 2 === 0 ? [255, 198, 86] : [238, 78, 52];
+          mb.addTaperedBox(rm, barW, segLen, barW, segLen, 0.042, 0, col, 0.0);
+        }
+        for (let i = 0; i < 6; i++) {
+          const ang = (i / 6) * Math.PI * 2 + 0.4;
+          const r = 0.14 + ft * 0.72;
+          const py = fxY + Math.sin(ft * Math.PI) * 0.34 + ((i % 2) - 0.5) * 0.22;
+          const sz = Math.max(0.025, 0.085 * (1 - ft * 0.70));
+          const sm = mat4RotateY(mat4Translate(mat4Identity(), fxX + Math.cos(ang) * r, py, fxZ + Math.sin(ang) * r), ang + ft * 3.0);
+          mb.addTaperedBox(sm, sz, sz * 0.4, sz * 0.6, sz * 0.3, sz * 1.4, 0, [255, 224, 132], 0.0);
+        }
+      } else if (fx.kind === "wall_slam_burst") {
+        // Masonry chunks rebounding off the wall plane + heavy dust cloud
+        mb.surfaceClass = SURF_PROP;
+        const reboundX = -dirX;
+        const reboundZ = -dirZ;
+        for (let i = 0; i < 7; i++) {
+          const spread = ((i - 3) / 3) * 0.65;
+          const perpX = -reboundZ;
+          const perpZ = reboundX;
+          const px = fxX + (reboundX * (0.18 + ft * 0.62)) + perpX * spread * (0.25 + ft * 0.55);
+          const pz = fxZ + (reboundZ * (0.18 + ft * 0.62)) + perpZ * spread * (0.25 + ft * 0.55);
+          const py = Math.max(0.06, fxY + Math.sin(ft * Math.PI) * (0.28 + (i % 3) * 0.14) - ft * ft * 0.55);
+          const sz = Math.max(0.035, (0.095 - (i % 2) * 0.02) * (1 - ft * 0.45));
+          const col = i % 3 === 0 ? [124, 128, 138] : i % 3 === 1 ? [168, 160, 146] : [96, 100, 110];
+          const cm = mat4RotateY(mat4Translate(mat4Identity(), px, py, pz), i * 1.1 + ft * 4.2);
+          mb.addTaperedBox(cm, sz, sz, sz * 0.85, sz * 0.85, sz, 0, col, 0.0);
+        }
+        mb.surfaceClass = SURF_EMISSIVE;
+        for (let i = 0; i < 4; i++) {
+          const ang = (i / 4) * Math.PI * 2 + 0.3;
+          const r = 0.10 + ft * 0.46;
+          const sz = Math.max(0.04, 0.13 * (1 - ft * 0.72));
+          mb.addEllipsoid(
+            mat4Translate(mat4Identity(), fxX + Math.cos(ang) * r, fxY * 0.6 + ft * 0.32, fxZ + Math.sin(ang) * r),
+            sz, sz * 0.8, sz, 4, [218, 206, 184], 0.0
+          );
         }
       }
     }
@@ -4450,7 +4806,9 @@
     }
 
     isAnimating() {
+      const nowMs = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
       return DoorSwing.isAnimating()
+        || PoseCrossfadeTracker.isAnimating(nowMs)
         || !!(window.RagdollPhysics && window.RagdollPhysics.hasActiveRagdolls());
     }
 
@@ -4561,6 +4919,9 @@
           debugMarkers: opts.debugMarkers,
           collectDebug: opts.collectDebug,
           activeWalkPath: opts.activeWalkPath || null,
+          diveTargets: opts.diveTargets || null,
+          activeCombatVfx: opts.activeCombatVfx || null,
+          activeKnockdowns: opts.activeKnockdowns || null,
         }
       );
       if (opts.collectDebug) {

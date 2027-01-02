@@ -12,9 +12,9 @@ use crate::actor::{
 };
 use crate::ai::{next_footprint_step, next_footprint_step_exact};
 use crate::combat::{
-    compute_ogre_telegraph_tiles, compute_weapon_telegraph_tiles, is_in_front_arc,
-    resolve_attack_with_mult, roll_defense_for_attack_at, roll_defense_with_stagger_at,
-    roll_interrupt, AttackOutcome, DefenseResult,
+    classify_flank, compute_ogre_telegraph_tiles, compute_weapon_telegraph_tiles, is_in_front_arc,
+    resolve_attack_at, roll_defense_for_attack_at, roll_defense_with_stagger_at, roll_interrupt,
+    AttackOutcome, DefenseResult, FlankState,
 };
 use crate::dialogue::{
     ActiveDialogue, DialogueChoiceDef, DialogueCondition, DialogueDef, DialogueEffect, QuestDef,
@@ -48,6 +48,10 @@ use crate::world::SubRegionBox;
 #[serde(tag = "type")]
 pub enum PlayerAction {
     Move {
+        dx: i32,
+        dy: i32,
+    },
+    Dive {
         dx: i32,
         dy: i32,
     },
@@ -142,6 +146,14 @@ pub struct NoiseReaction {
     pub turned: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KnockbackCause {
+    ParryRecoil,
+    ShieldRecoil,
+    GuardCrushThrow,
+    HeavyKnockback,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum GameEvent {
@@ -154,6 +166,39 @@ pub enum GameEvent {
         y: i32,
         duration_ticks: u64,
         nudged: bool,
+    },
+    ActorDived {
+        tick: u64,
+        actor_id: u64,
+        from_x: i32,
+        from_y: i32,
+        x: i32,
+        y: i32,
+        duration_ticks: u64,
+        lands_prone: bool,
+        equip_load_tier: String,
+    },
+    ActorStoodUp {
+        tick: u64,
+        actor_id: u64,
+        duration_ticks: u64,
+        equip_load_tier: String,
+    },
+    ActorKnockedBack {
+        tick: u64,
+        actor_id: u64,
+        from_x: i32,
+        from_y: i32,
+        to_x: i32,
+        to_y: i32,
+        dir_x: i32,
+        dir_y: i32,
+        duration_ticks: u64,
+        cause: KnockbackCause,
+        wall_slammed: bool,
+        wall_slam_damage: i32,
+        applied_prone: bool,
+        impact_force: f32,
     },
     AttackStarted {
         tick: u64,
@@ -1138,7 +1183,8 @@ impl GameState {
             return Some(CampaignResolution::Diplomacy);
         }
         let has_seal = self.player_has_quest_tag(&reg.dungeon.goal_tag)
-            || self.player_has_item_def(&reg.dungeon.goal_item_id);
+            || self.player_has_item_def(&reg.dungeon.goal_item_id)
+            || self.world_flags.contains("campaign_resolution_stealth");
         if has_seal {
             return Some(CampaignResolution::Stealth);
         }
@@ -1214,6 +1260,12 @@ impl GameState {
             DialogueCondition::All { conditions } => conditions
                 .iter()
                 .all(|c| self.eval_dialogue_condition_for_speaker(c, speaker_id, reg)),
+            DialogueCondition::Any { conditions } => conditions
+                .iter()
+                .any(|c| self.eval_dialogue_condition_for_speaker(c, speaker_id, reg)),
+            DialogueCondition::Not { condition } => {
+                !self.eval_dialogue_condition_for_speaker(condition, speaker_id, reg)
+            }
         }
     }
 
@@ -1959,42 +2011,51 @@ pub fn step_action(
 
     let mut delta_t: u64 = 0;
     let mut is_resting = false;
+    let mut is_waiting = false;
+    let mut wait_was_guard = false;
+    let mut is_standing_up = false;
     let mut rest_interrupted = false;
     let mut transitioned_zone = false;
 
     match action {
         PlayerAction::Move { dx, dy } => {
-            let dx = dx.clamp(-1, 1);
-            let dy = dy.clamp(-1, 1);
-            if dx == 0 && dy == 0 {
-                return events;
-            }
-            let p_id = state.actors[p_idx].id;
-            let p_fp = state.actors[p_idx].footprint;
-            state.actors[p_idx].facing = (dx, dy);
-
-            let dest = p_fp.shifted(dx, dy);
-
-            if let Some(target_idx) = state.actors.iter().position(|a| {
-                a.is_alive()
-                    && a.id != p_id
-                    && a.is_hostile_to(&state.actors[p_idx])
-                    && a.footprint.overlaps(dest)
-            }) {
-                let holding_ranged = state.actors[p_idx]
-                    .equipment
-                    .main_weapon_def(reg)
-                    .is_some_and(|w| w.is_ranged);
-                if holding_ranged {
-                    events.push(GameEvent::Info {
-                        tick: now,
-                        message: "Path blocked — ranged weapon equipped (use Attack to shoot or switch to melee).".into(),
-                    });
-                } else {
-                    let target_id = state.actors[target_idx].id;
-                    delta_t = execute_player_attack(state, reg, p_idx, target_id, &mut events);
+            if state.actors[p_idx].is_prone {
+                is_standing_up = true;
+                delta_t = execute_stand_up(state, reg, p_idx, &mut events);
+            } else {
+                let dx = dx.clamp(-1, 1);
+                let dy = dy.clamp(-1, 1);
+                if dx == 0 && dy == 0 {
+                    return events;
                 }
-            } else if let Some(npc_idx) = state.actors.iter().position(|a| {
+                let p_id = state.actors[p_idx].id;
+                let p_fp = state.actors[p_idx].footprint;
+                state.actors[p_idx].facing = (dx, dy);
+
+                let dest = p_fp.shifted(dx, dy);
+
+                if state.actors.iter().any(|a| {
+                    a.is_alive()
+                        && a.id != p_id
+                        && a.is_hostile_to(&state.actors[p_idx])
+                        && a.footprint.overlaps(dest)
+                }) {
+                    let holding_ranged = state.actors[p_idx]
+                        .equipment
+                        .main_weapon_def(reg)
+                        .is_some_and(|w| w.is_ranged);
+                    if holding_ranged {
+                        events.push(GameEvent::Info {
+                            tick: now,
+                            message: "Path blocked — ranged weapon equipped (use Attack to shoot or switch to melee).".into(),
+                        });
+                    } else {
+                        events.push(GameEvent::Info {
+                            tick: now,
+                            message: "Path blocked — use Cmd/Ctrl+Click (or Attack) to strike.".into(),
+                        });
+                    }
+                } else if let Some(npc_idx) = state.actors.iter().position(|a| {
                 a.is_alive()
                     && a.id != p_id
                     && !a.is_hostile_to(&state.actors[p_idx])
@@ -2465,9 +2526,18 @@ pub fn step_action(
                     }
                 }
             }
+            }
+        }
+        PlayerAction::Dive { dx, dy } => {
+            delta_t = execute_player_dive(state, reg, p_idx, dx, dy, &mut events);
         }
         PlayerAction::Attack { target_id } => {
-            delta_t = execute_player_attack(state, reg, p_idx, target_id, &mut events);
+            if state.actors[p_idx].is_prone {
+                is_standing_up = true;
+                delta_t = execute_stand_up(state, reg, p_idx, &mut events);
+            } else {
+                delta_t = execute_player_attack(state, reg, p_idx, target_id, &mut events);
+            }
         }
         PlayerAction::ToggleDoor { door_id } => {
             let p_fp = state.actors[p_idx].footprint;
@@ -3358,7 +3428,12 @@ pub fn step_action(
                 record_actor_action(p, ActorActionKind::Wait, now, delta_t, None, None);
             }
         }
-        PlayerAction::Wait => delta_t = execute_player_wait(state, p_idx, &mut events),
+        PlayerAction::Wait => {
+            is_waiting = true;
+            let (dt, braced) = execute_player_wait(state, p_idx, &mut events);
+            delta_t = dt;
+            wait_was_guard = braced;
+        }
     }
 
     let Some(p_idx) = state.player_idx() else {
@@ -3425,13 +3500,30 @@ pub fn step_action(
             }
 
             // Advance continuous status effects & tile hazards up to state.world_tick
-            advance_actor_statuses(state, reg, act_idx, state.world_tick, &mut events);
+            let act_is_player = state.actors[act_idx].is_player;
+            advance_actor_statuses(
+                state,
+                reg,
+                act_idx,
+                state.world_tick,
+                is_resting && act_is_player,
+                (wait_was_guard || is_standing_up) && act_is_player,
+                &mut events,
+            );
             advance_tile_hazards(state, reg, state.world_tick, &mut events);
             let Some(cur_p_idx) = state.player_idx() else {
                 break;
             };
             if cur_p_idx != act_idx {
-                advance_actor_statuses(state, reg, cur_p_idx, state.world_tick, &mut events);
+                advance_actor_statuses(
+                    state,
+                    reg,
+                    cur_p_idx,
+                    state.world_tick,
+                    is_resting,
+                    wait_was_guard || is_standing_up,
+                    &mut events,
+                );
             }
             if !state.actors[cur_p_idx].is_alive() {
                 break;
@@ -3557,6 +3649,34 @@ pub fn step_action(
                     }
                 }
             }
+            if is_waiting {
+                if let Some(cur_p_idx) = state.player_idx() {
+                    let p_id = state.actors[cur_p_idx].id;
+                    let player_defended = events.iter().any(|ev| {
+                        matches!(
+                            ev,
+                            GameEvent::AttackResolved {
+                                defender_id,
+                                outcome,
+                                ..
+                            } if *defender_id == p_id && (outcome.blocked || outcome.parried)
+                        )
+                    });
+                    if !player_defended {
+                        let p = &mut state.actors[cur_p_idx];
+                        let stamina_restored = (p.max_stamina - p.stamina).min(10);
+                        p.stamina += stamina_restored;
+                        events.push(GameEvent::Info {
+                            tick: state.world_tick,
+                            message: if wait_was_guard {
+                                format!("You hold your guard and recover {stamina_restored} stamina.")
+                            } else {
+                                format!("You wait and recover {stamina_restored} stamina.")
+                            },
+                        });
+                    }
+                }
+            }
             advance_tile_hazards(state, reg, state.world_tick, &mut events);
             let mut ids: Vec<u64> = state
                 .actors
@@ -3567,7 +3687,16 @@ pub fn step_action(
             ids.sort();
             for aid in ids {
                 if let Some(idx) = state.actors.iter().position(|a| a.id == aid) {
-                    advance_actor_statuses(state, reg, idx, state.world_tick, &mut events);
+                    let is_p = state.actors[idx].is_player;
+                    advance_actor_statuses(
+                        state,
+                        reg,
+                        idx,
+                        state.world_tick,
+                        is_resting && is_p,
+                        (wait_was_guard || is_standing_up) && is_p,
+                        &mut events,
+                    );
                     cleanup_expired_combat_state(&mut state.actors[idx], state.world_tick);
                     if !state.actors[idx].is_player
                         && state.actors[idx].action_end_tick > state.actors[idx].action_start_tick
@@ -3603,6 +3732,8 @@ fn advance_actor_statuses(
     reg: &ContentRegistry,
     idx: usize,
     target_tick: u64,
+    pause_bleed: bool,
+    pause_stamina_regen: bool,
     events: &mut Vec<GameEvent>,
 ) {
     while state.actors[idx].is_alive()
@@ -3611,7 +3742,7 @@ fn advance_actor_statuses(
         state.actors[idx].last_status_tick += 100;
         let tick = state.actors[idx].last_status_tick;
 
-        if state.actors[idx].bleed_turns > 0 {
+        if !pause_bleed && state.actors[idx].bleed_turns > 0 {
             state.actors[idx].bleed_turns -= 1;
             state.actors[idx].hp = (state.actors[idx].hp - 1).max(0);
             let fp = state.actors[idx].footprint;
@@ -3637,8 +3768,10 @@ fn advance_actor_statuses(
             }
         }
 
-        let max_s = state.actors[idx].max_stamina;
-        state.actors[idx].stamina = (state.actors[idx].stamina + 4).min(max_s);
+        if !pause_stamina_regen {
+            let max_s = state.actors[idx].max_stamina;
+            state.actors[idx].stamina = (state.actors[idx].stamina + 4).min(max_s);
+        }
     }
 }
 
@@ -5112,18 +5245,308 @@ fn execute_player_attack(
             (false, 1.0)
         };
 
+    let flanking = !weapon.is_ranged
+        && matches!(
+            classify_flank(p_fp, t_fp, state.actors[t_idx].facing),
+            FlankState::SideFlank | FlankState::RearFlank
+        );
+
     start_actor_attack(
         state,
         reg,
         p_idx,
         target_ids,
         &weapon,
-        false,
+        flanking,
         ammo_def_id,
         is_backstab,
         backstab_mult,
         events,
     )
+}
+
+fn actor_weapon_stamina_cost(
+    actor: &Actor,
+    weapon: &crate::items::WeaponDef,
+    reg: &ContentRegistry,
+) -> i32 {
+    let stance = actor.stance_def(reg);
+    ((weapon.stamina_cost as f32) * stance.map(|s| s.stamina_mult).unwrap_or(1.0)
+        + actor
+            .equipment
+            .stamina_penalty_with_skill(actor.skill_value(SkillKind::BlockArmour, reg), reg)
+            as f32)
+        .round()
+        .max(1.0) as i32
+}
+
+fn execute_stand_up(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    idx: usize,
+    events: &mut Vec<GameEvent>,
+) -> u64 {
+    let now = state.world_tick;
+    let (ticks, stam_cost) = state.actors[idx].stand_up_profile(reg);
+    let load_tier = state.actors[idx].equip_load_tier(reg).label().to_lowercase();
+    let actor = &mut state.actors[idx];
+    let actor_id = actor.id;
+    let spent = actor.stamina.min(stam_cost);
+    actor.stamina = (actor.stamina - stam_cost).max(0);
+    actor.is_prone = false;
+    let is_player = actor.is_player;
+    let name = actor.name.clone();
+    record_actor_action(actor, ActorActionKind::StandUp, now, ticks, None, None);
+    events.push(GameEvent::ActorStoodUp {
+        tick: now,
+        actor_id,
+        duration_ticks: ticks,
+        equip_load_tier: load_tier,
+    });
+    events.push(GameEvent::Info {
+        tick: now,
+        message: if is_player {
+            format!("You scramble to your feet ({ticks}t, -{spent} stamina).")
+        } else {
+            format!("{name} scrambles back to their feet.")
+        },
+    });
+    ticks
+}
+
+/// Executes a strictly 8-directional 1- or 2-tile Dive-Dodge burst.
+fn execute_player_dive(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    p_idx: usize,
+    dx: i32,
+    dy: i32,
+    events: &mut Vec<GameEvent>,
+) -> u64 {
+    let now = state.world_tick;
+    if state.actors[p_idx].is_prone {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "You are Prone — move or act to stand up first.".into(),
+        });
+        return 0;
+    }
+    let len = dx.abs().max(dy.abs());
+    let is_8dir = (len == 1 || len == 2) && (dx == 0 || dy == 0 || dx.abs() == dy.abs());
+    if !is_8dir {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "Dive must be 1 or 2 tiles along a cardinal or diagonal line.".into(),
+        });
+        return 0;
+    }
+    let (dive_ticks, stam_cost, lands_prone) = state.actors[p_idx].dive_profile(reg);
+    if state.actors[p_idx].stamina < stam_cost {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: format!("Too exhausted to Dive (need {stam_cost} stamina)!"),
+        });
+        return 0;
+    }
+
+    let p_id = state.actors[p_idx].id;
+    let p_fp = state.actors[p_idx].footprint;
+    let sx = dx.signum();
+    let sy = dy.signum();
+
+    // Validate every swept step along the 8-way ray (including diagonal anti-corner-cutting)
+    let mut cur_fp = p_fp;
+    for _ in 0..len {
+        let next_fp = cur_fp.shifted(sx, sy);
+        if sx != 0 && sy != 0 {
+            let adj_x = cur_fp.shifted(sx, 0);
+            let adj_y = cur_fp.shifted(0, sy);
+            if !state.grid.can_place_footprint(adj_x) || !state.grid.can_place_footprint(adj_y) {
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: "Dive path blocked by corner obstacle.".into(),
+                });
+                return 0;
+            }
+        }
+        if !state.grid.can_place_footprint(next_fp) || !state.is_footprint_free(next_fp, Some(p_id))
+        {
+            events.push(GameEvent::Info {
+                tick: now,
+                message: "Dive landing path is blocked.".into(),
+            });
+            return 0;
+        }
+        cur_fp = next_fp;
+    }
+
+    let dest = cur_fp;
+    let load_label = state.actors[p_idx].equip_load_tier(reg).label();
+    state.actors[p_idx].stamina -= stam_cost;
+    state.actors[p_idx].stealth_active = false;
+    state.actors[p_idx].facing = (sx, sy);
+    state.actors[p_idx].footprint = dest;
+    state.actors[p_idx].is_prone = lands_prone;
+    record_actor_action(
+        &mut state.actors[p_idx],
+        ActorActionKind::Dive,
+        now,
+        dive_ticks,
+        Some((p_fp.x, p_fp.y)),
+        None,
+    );
+    events.push(GameEvent::Moved {
+        tick: now,
+        actor_id: p_id,
+        from_x: p_fp.x,
+        from_y: p_fp.y,
+        x: dest.x,
+        y: dest.y,
+        duration_ticks: dive_ticks,
+        nudged: false,
+    });
+    events.push(GameEvent::ActorDived {
+        tick: now,
+        actor_id: p_id,
+        from_x: p_fp.x,
+        from_y: p_fp.y,
+        x: dest.x,
+        y: dest.y,
+        duration_ticks: dive_ticks,
+        lands_prone,
+        equip_load_tier: load_label.to_lowercase(),
+    });
+    let (base_r, base_vol) = move_noise_profile(&state.actors[p_idx], reg);
+    let dive_r = (base_r + 2).max(5);
+    let dive_vol = (base_vol + 22).min(95);
+    emit_footstep_noise(state, dest, dive_r, dive_vol, events);
+    events.push(GameEvent::Info {
+        tick: now,
+        message: if lands_prone {
+            format!(
+                "You hurl yourself {len} tiles ({load_label} load, -{stam_cost} stamina) and hit the floor PRONE!"
+            )
+        } else {
+            format!("You dive {len} tiles ({load_label} load, -{stam_cost} stamina).")
+        },
+    });
+    state.update_frontier_region_name();
+    dive_ticks
+}
+
+/// Computes an 8-way unit push direction from `from_fp` toward `to_fp`.
+fn push_dir_8way(from_fp: Footprint, to_fp: Footprint) -> (i32, i32) {
+    let (fcx, fcy) = from_fp.center_f32();
+    let (tcx, tcy) = to_fp.center_f32();
+    let dx = tcx - fcx;
+    let dy = tcy - fcy;
+    let abs_x = dx.abs();
+    let abs_y = dy.abs();
+    if abs_x < 0.001 && abs_y < 0.001 {
+        (0, 0)
+    } else if abs_x > abs_y * 2.414 {
+        (dx.signum() as i32, 0)
+    } else if abs_y > abs_x * 2.414 {
+        (0, dy.signum() as i32)
+    } else {
+        (dx.signum() as i32, dy.signum() as i32)
+    }
+}
+
+/// Deterministically pushes `target_idx` up to `tiles` along `(step_x, step_y)` with wall-slam
+/// damage, optional `Prone`, and stagger. Returns `(moved, wall_slam_damage)`.
+#[allow(clippy::too_many_arguments)]
+fn apply_spatial_push(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    target_idx: usize,
+    step_x: i32,
+    step_y: i32,
+    tiles: u32,
+    apply_prone: bool,
+    stagger_ticks: u64,
+    cause: KnockbackCause,
+    impact_force: f32,
+    player_next: &mut u64,
+    events: &mut Vec<GameEvent>,
+) -> (bool, i32) {
+    if tiles == 0 || (step_x == 0 && step_y == 0) || !state.actors[target_idx].is_alive() {
+        return (false, 0);
+    }
+    let start_fp = state.actors[target_idx].footprint;
+    if start_fp.w >= 4 || start_fp.h >= 4 {
+        return (false, 0);
+    }
+    let now = state.world_tick;
+    let target_id = state.actors[target_idx].id;
+    let mut pushed_fp = start_fp;
+    let mut slammed = false;
+    for _ in 0..tiles {
+        let cand = pushed_fp.shifted(step_x, step_y);
+        if state.grid.can_place_footprint(cand) && state.is_footprint_free(cand, Some(target_id)) {
+            pushed_fp = cand;
+        } else {
+            slammed = true;
+            break;
+        }
+    }
+    let moved = pushed_fp != start_fp;
+    if moved {
+        state.actors[target_idx].footprint = pushed_fp;
+        events.push(GameEvent::Moved {
+            tick: now,
+            actor_id: target_id,
+            from_x: start_fp.x,
+            from_y: start_fp.y,
+            x: pushed_fp.x,
+            y: pushed_fp.y,
+            duration_ticks: 24,
+            nudged: false,
+        });
+    }
+    if apply_prone {
+        state.actors[target_idx].is_prone = true;
+        state.actors[target_idx].telegraph = None;
+    }
+    let mut slam_dmg = 0;
+    let mut eff_stagger = stagger_ticks;
+    if slammed {
+        slam_dmg = reg.combat.wall_slam_damage;
+        state.actors[target_idx].hp = (state.actors[target_idx].hp - slam_dmg).max(0);
+        state.actors[target_idx].telegraph = None;
+        eff_stagger = eff_stagger.max(reg.combat.wall_slam_stagger_ticks);
+    }
+    if moved || slammed || apply_prone {
+        events.push(GameEvent::ActorKnockedBack {
+            tick: now,
+            actor_id: target_id,
+            from_x: start_fp.x,
+            from_y: start_fp.y,
+            to_x: pushed_fp.x,
+            to_y: pushed_fp.y,
+            dir_x: step_x,
+            dir_y: step_y,
+            duration_ticks: 24,
+            cause,
+            wall_slammed: slammed,
+            wall_slam_damage: slam_dmg,
+            applied_prone: apply_prone,
+            impact_force,
+        });
+    }
+    if eff_stagger > 0 {
+        let stagger_until = now + eff_stagger;
+        state.actors[target_idx].stagger_until_tick = state.actors[target_idx]
+            .stagger_until_tick
+            .max(stagger_until);
+        state.actors[target_idx].next_act_tick = state.actors[target_idx]
+            .next_act_tick
+            .max(stagger_until);
+        if state.actors[target_idx].is_player {
+            *player_next = (*player_next).max(stagger_until);
+        }
+    }
+    (moved, slam_dmg)
 }
 
 fn cleanup_expired_combat_state(actor: &mut Actor, now: u64) {
@@ -5136,30 +5559,51 @@ fn cleanup_expired_combat_state(actor: &mut Actor, now: u64) {
     }
 }
 
-fn execute_player_wait(state: &mut GameState, p_idx: usize, events: &mut Vec<GameEvent>) -> u64 {
+/// Smart-duration Guard / Wait:
+/// - When standing inside an active overlapping enemy telegraph (or targeted by a pending attack)
+///   and NOT `Prone`, faces the earliest threat and holds `ActorActionKind::Guard` cleanly through
+///   the impact tick so 1 hover previews the clash and 1 click resolves it (no free rest-stamina).
+/// - Otherwise waits for `wait_ticks()` and recovers idle stamina at turn end if no blow landed.
+fn execute_player_wait(
+    state: &mut GameState,
+    p_idx: usize,
+    events: &mut Vec<GameEvent>,
+) -> (u64, bool) {
     let now = state.world_tick;
+    let p_id = state.actors[p_idx].id;
     let p_fp = state.actors[p_idx].footprint;
-    // Smart Block: when waiting inside an active enemy telegraph, automatically face the
-    // earliest threatening attacker so fixed Block / Parry applies cleanly with `Space`.
-    let nearest_threat_fp = state
-        .actors
-        .iter()
-        .filter(|a| a.is_alive() && !a.is_player)
-        .filter_map(|a| {
-            let tel = a.telegraph.as_ref()?;
-            let overlaps = tel
-                .target_tiles
-                .iter()
-                .any(|&(tx, ty)| p_fp.contains(tx, ty));
-            if overlaps {
-                Some((tel.executes_at_tick, a.footprint))
-            } else {
-                None
-            }
-        })
-        .min_by_key(|&(t, _)| t)
-        .map(|(_, fp)| fp);
-    if let Some(tfp) = nearest_threat_fp {
+    let is_prone = state.actors[p_idx].is_prone;
+
+    let nearest_threat = if !is_prone {
+        state
+            .actors
+            .iter()
+            .filter(|a| a.is_alive() && !a.is_player)
+            .filter_map(|a| {
+                let tel_threat = a.telegraph.as_ref().and_then(|tel| {
+                    let overlaps = tel
+                        .target_tiles
+                        .iter()
+                        .any(|&(tx, ty)| p_fp.contains(tx, ty));
+                    (overlaps && tel.executes_at_tick > now)
+                        .then_some((tel.executes_at_tick, a.footprint))
+                });
+                let pa_threat = a.pending_attack.as_ref().and_then(|pa| {
+                    (!pa.resolved && pa.impact_tick > now && pa.target_ids.contains(&p_id))
+                        .then_some((pa.impact_tick, a.footprint))
+                });
+                match (tel_threat, pa_threat) {
+                    (Some(t1), Some(t2)) => Some(if t1.0 <= t2.0 { t1 } else { t2 }),
+                    (Some(t), None) | (None, Some(t)) => Some(t),
+                    (None, None) => None,
+                }
+            })
+            .min_by_key(|&(t, _)| t)
+    } else {
+        None
+    };
+
+    if let Some((threat_tick, tfp)) = nearest_threat {
         let (pcx, pcy) = p_fp.center_f32();
         let (tcx, tcy) = tfp.center_f32();
         let fdx = (tcx - pcx).round() as i32;
@@ -5167,22 +5611,25 @@ fn execute_player_wait(state: &mut GameState, p_idx: usize, events: &mut Vec<Gam
         if fdx != 0 || fdy != 0 {
             state.actors[p_idx].facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
         }
+        let base_wait = state.actors[p_idx].wait_ticks();
+        let delta_t = threat_tick
+            .saturating_sub(now)
+            .saturating_add(1)
+            .max(base_wait)
+            .min(260);
+        let player = &mut state.actors[p_idx];
+        record_actor_action(player, ActorActionKind::Guard, now, delta_t, None, None);
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "You raise your guard against the incoming blow.".into(),
+        });
+        (delta_t, true)
+    } else {
+        let delta_t = state.actors[p_idx].wait_ticks();
+        let player = &mut state.actors[p_idx];
+        record_actor_action(player, ActorActionKind::Wait, now, delta_t, None, None);
+        (delta_t, false)
     }
-
-    let delta_t = state.actors[p_idx].wait_ticks();
-    let player = &mut state.actors[p_idx];
-    let stamina_restored = (player.max_stamina - player.stamina).min(10);
-    player.stamina += stamina_restored;
-    record_actor_action(player, ActorActionKind::Wait, now, delta_t, None, None);
-    events.push(GameEvent::Info {
-        tick: now,
-        message: if nearest_threat_fp.is_some() {
-            format!("You brace to block and recover {stamina_restored} stamina.")
-        } else {
-            format!("You wait and recover {stamina_restored} stamina.")
-        },
-    });
-    delta_t
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5384,7 +5831,7 @@ fn resolve_pending_attack(
         let is_cleave_secondary =
             weapon.cleave_adjacent && !weapon.is_ranged && defender_id != primary_tid;
         let cleave_mult = if is_cleave_secondary { 0.65 } else { 1.0 };
-        let mut outcome = resolve_attack_with_mult(
+        let mut outcome = resolve_attack_at(
             &attacker_snapshot,
             &mut state.actors[def_idx],
             &weapon,
@@ -5398,6 +5845,8 @@ fn resolve_pending_attack(
                 None
             },
             cleave_mult,
+            now,
+            None,
             reg,
             &mut state.rng,
         );
@@ -5416,7 +5865,7 @@ fn resolve_pending_attack(
         let attacker_id = attacker_snapshot.id;
         let attacker_fp = attacker_snapshot.footprint;
 
-        // Post-impact consequences (Parry stagger + counter window, Block, Mid-attack interrupt)
+        // Post-impact consequences (Parry recoil + Off-Balance + counter window, Shield Recoil, Guard Crush throw, Mid-attack interrupt)
         let mut parry_open_ticks = None;
         let mut interrupted_msg = None;
         match defense {
@@ -5431,6 +5880,9 @@ fn resolve_pending_attack(
                 let stagger_until = now + stagger_dur;
                 state.actors[att_idx].stagger_until_tick =
                     state.actors[att_idx].stagger_until_tick.max(stagger_until);
+                state.actors[att_idx].off_balance_until_tick = state.actors[att_idx]
+                    .off_balance_until_tick
+                    .max(now + reg.combat.off_balance_ticks);
                 state.actors[att_idx].next_act_tick =
                     state.actors[att_idx].next_act_tick.max(stagger_until);
                 if let Some(pa) = state.actors[att_idx].pending_attack.as_mut() {
@@ -5448,6 +5900,50 @@ fn resolve_pending_attack(
                     *player_next = (*player_next).max(stagger_until);
                 }
 
+                // 1-tile Parry Recoil pushing attacker away from defender (triggers wall-slam if blocked)
+                let (rx, ry) = push_dir_8way(dfp, attacker_fp);
+                let (recoiled, recoil_slam) = apply_spatial_push(
+                    state,
+                    reg,
+                    att_idx,
+                    rx,
+                    ry,
+                    reg.combat.parry_recoil_tiles,
+                    false,
+                    0,
+                    KnockbackCause::ParryRecoil,
+                    4.5,
+                    player_next,
+                    events,
+                );
+                if recoiled || recoil_slam > 0 {
+                    outcome.attacker_recoiled = true;
+                    outcome.attacker_recoil_wall_slam = recoil_slam;
+                    if recoil_slam > 0 {
+                        outcome.notes.push("Recoil Wall Slam!".to_string());
+                    } else {
+                        outcome.notes.push("Recoil!".to_string());
+                    }
+                }
+                if !state.actors[att_idx].is_alive() && state.actors[att_idx].death_info.is_none() {
+                    let cur_att_fp = state.actors[att_idx].footprint;
+                    handle_actor_death(
+                        state,
+                        reg,
+                        att_idx,
+                        DeathInfo {
+                            death_tick: now,
+                            impact_tick: now,
+                            impulse_dir: compute_impulse_dir(dfp, cur_att_fp),
+                            impact_force: 6.0,
+                            hit_zone: HitZone::Torso,
+                            attacker_id: Some(defender_id),
+                            weapon_name: Some("Parry Recoil".into()),
+                        },
+                        events,
+                    );
+                }
+
                 // Defender can counter immediately after a parry (no riposte damage bonus, no stamina cost)
                 if state.actors[def_idx].is_player {
                     let ready = now + 1;
@@ -5456,7 +5952,83 @@ fn resolve_pending_attack(
                     *player_next = (*player_next).min(ready);
                 }
             }
-            DefenseResult::Blocked { .. } => {}
+            DefenseResult::Blocked { with_shield } => {
+                if outcome.guard_crushed && state.actors[def_idx].is_alive() {
+                    let (tx, ty) = push_dir_8way(attacker_fp, dfp);
+                    let (moved, slam) = apply_spatial_push(
+                        state,
+                        reg,
+                        def_idx,
+                        tx,
+                        ty,
+                        reg.combat.guard_crush_throw_tiles,
+                        true,
+                        reg.combat.guard_crush_stagger_ticks,
+                        KnockbackCause::GuardCrushThrow,
+                        8.5,
+                        player_next,
+                        events,
+                    );
+                    outcome.defender_prone_applied = true;
+                    if moved {
+                        outcome.knocked_back = true;
+                    }
+                    if slam > 0 {
+                        outcome.wall_slam_damage += slam;
+                        outcome.total_damage += slam;
+                        outcome.notes.push("Wall slam!".to_string());
+                    }
+                    outcome.notes.push("Thrown & Prone!".to_string());
+                } else if with_shield
+                    && !weapon.is_ranged
+                    && weapon.stagger_power <= reg.combat.firm_shield_recoil_max_stagger
+                    && state.actors[att_idx].is_alive()
+                {
+                    let (rx, ry) = push_dir_8way(dfp, attacker_fp);
+                    let (recoiled, recoil_slam) = apply_spatial_push(
+                        state,
+                        reg,
+                        att_idx,
+                        rx,
+                        ry,
+                        reg.combat.parry_recoil_tiles,
+                        false,
+                        0,
+                        KnockbackCause::ShieldRecoil,
+                        4.0,
+                        player_next,
+                        events,
+                    );
+                    state.actors[att_idx].off_balance_until_tick = state.actors[att_idx]
+                        .off_balance_until_tick
+                        .max(now + (reg.combat.off_balance_ticks * 3) / 4);
+                    if recoiled || recoil_slam > 0 {
+                        outcome.attacker_recoiled = true;
+                        outcome.attacker_recoil_wall_slam = recoil_slam;
+                        outcome.notes.push("Shield Recoil!".to_string());
+                    }
+                    if !state.actors[att_idx].is_alive()
+                        && state.actors[att_idx].death_info.is_none()
+                    {
+                        let cur_att_fp = state.actors[att_idx].footprint;
+                        handle_actor_death(
+                            state,
+                            reg,
+                            att_idx,
+                            DeathInfo {
+                                death_tick: now,
+                                impact_tick: now,
+                                impulse_dir: compute_impulse_dir(dfp, cur_att_fp),
+                                impact_force: 5.0,
+                                hit_zone: HitZone::Torso,
+                                attacker_id: Some(defender_id),
+                                weapon_name: Some("Shield Recoil".into()),
+                            },
+                            events,
+                        );
+                    }
+                }
+            }
             DefenseResult::Open => {
                 if outcome.total_damage >= 3 {
                     state.decals.insert((dfp.x, dfp.y), DecalKind::Blood);
@@ -5616,6 +6188,24 @@ fn resolve_pending_attack(
                             *player_next = (*player_next).max(stagger_until);
                         }
                         outcome.notes.push("Wall slam!".to_string());
+                    }
+                    if pushed_fp != dfp || slammed {
+                        events.push(GameEvent::ActorKnockedBack {
+                            tick: now,
+                            actor_id: defender_id,
+                            from_x: dfp.x,
+                            from_y: dfp.y,
+                            to_x: pushed_fp.x,
+                            to_y: pushed_fp.y,
+                            dir_x: step_x,
+                            dir_y: step_y,
+                            duration_ticks: 24,
+                            cause: KnockbackCause::HeavyKnockback,
+                            wall_slammed: slammed,
+                            wall_slam_damage: if slammed { 8 } else { 0 },
+                            applied_prone: false,
+                            impact_force: if slammed { 6.5 } else { 5.2 },
+                        });
                     }
                 }
             }
@@ -5986,6 +6576,11 @@ fn handle_actor_death(
 
     if actor_role == "dungeon_warlord" {
         state.world_flags.insert("varek_slain".to_string());
+        state.world_flags.remove("ironcrown_resolved_bloodlessly");
+        state.world_flags.remove("varek_yielded_sun_oath");
+    }
+    if actor_role == "dungeon_hermit" {
+        state.world_flags.insert("corvus_slain".to_string());
     }
     if state.zone_id == ZoneId::Village {
         if actor_role == "npc_watchman" {
@@ -6705,6 +7300,21 @@ fn run_single_ai_step(
     let dist = a_fp.edge_distance(p_fp);
     let vision = state.actors[a_idx].vision_radius;
 
+    // A Prone combatant must spend their turn standing up first.
+    if state.actors[a_idx].is_prone {
+        let stand_ticks = execute_stand_up(state, reg, a_idx, events);
+        push_enemy_decision(
+            events,
+            state,
+            a_idx,
+            "stand_up",
+            None,
+            None,
+            "recovering_from_prone",
+        );
+        return stand_ticks;
+    }
+
     // Resolve pending tile-locked telegraphed attack on exact scheduled tick (friendly fire + graze)
     if let Some(tel) = state.actors[a_idx].telegraph.take() {
         let base_rec = if tel.recovery_ticks > 0 {
@@ -6716,6 +7326,9 @@ fn run_single_ai_step(
         let impact_tick = calc_impact_tick(now, rec_ticks);
         let mut hits = 0usize;
         let mut attacker_was_parried = false;
+        let mut attacker_recoil_from_fp: Option<Footprint> = None;
+        let mut attacker_recoil_def_id: Option<u64> = None;
+        let mut attacker_recoil_off_balance_ticks: u64 = 0;
         let weapon_opt = reg
             .weapons
             .get(&tel.weapon_def_id)
@@ -6731,6 +7344,7 @@ fn run_single_ai_step(
                 .or_else(|| attacker_snap.stance_def(reg).cloned());
             let attacker_id = attacker_snap.id;
             let attacker_fp = attacker_snap.footprint;
+            let eff_stagger = tel.effective_stagger_power(reg);
 
             // Collect all alive targets (friendly or hostile) whose footprint overlaps target_tiles
             // AND still has unobstructed line of sight from the attacker (e.g. closed doors block swings).
@@ -6773,7 +7387,7 @@ fn run_single_ai_step(
                     && state.actors[def_idx].can_active_guard(reg)
                 {
                     roll_defense_with_stagger_at(
-                        tel.stagger_power.max(weapon.stagger_power),
+                        eff_stagger,
                         &state.actors[def_idx],
                         weapon.is_ranged,
                         now,
@@ -6785,7 +7399,7 @@ fn run_single_ai_step(
                 };
 
                 let def_stance = state.actors[def_idx].stance_def(reg).cloned();
-                let mut outcome = resolve_attack_with_mult(
+                let mut outcome = resolve_attack_at(
                     &attacker_snap,
                     &mut state.actors[def_idx],
                     &weapon,
@@ -6795,6 +7409,8 @@ fn run_single_ai_step(
                     defense,
                     None,
                     dmg_mult,
+                    now,
+                    Some(eff_stagger),
                     reg,
                     &mut state.rng,
                 );
@@ -6802,6 +7418,9 @@ fn run_single_ai_step(
                 if outcome.parried {
                     state.actors[def_idx].last_parry_tick = now;
                     attacker_was_parried = true;
+                    attacker_recoil_from_fp = Some(def_fp);
+                    attacker_recoil_def_id = Some(state.actors[def_idx].id);
+                    attacker_recoil_off_balance_ticks = reg.combat.off_balance_ticks;
                     // Defender can counter immediately after a parry
                     if state.actors[def_idx].is_player {
                         let ready = now + 1;
@@ -6809,6 +7428,43 @@ fn run_single_ai_step(
                             state.actors[def_idx].next_act_tick.min(ready);
                         *player_next = (*player_next).min(ready);
                     }
+                } else if outcome.guard_crushed && state.actors[def_idx].is_alive() {
+                    let (pdx, pdy) = tel
+                        .push_dir
+                        .unwrap_or_else(|| push_dir_8way(attacker_fp, def_fp));
+                    let (moved, slam) = apply_spatial_push(
+                        state,
+                        reg,
+                        def_idx,
+                        pdx,
+                        pdy,
+                        reg.combat.guard_crush_throw_tiles,
+                        true,
+                        reg.combat.guard_crush_stagger_ticks,
+                        KnockbackCause::GuardCrushThrow,
+                        8.5,
+                        player_next,
+                        events,
+                    );
+                    outcome.defender_prone_applied = true;
+                    if moved {
+                        outcome.knocked_back = true;
+                    }
+                    if slam > 0 {
+                        outcome.wall_slam_damage += slam;
+                        outcome.total_damage += slam;
+                        outcome.notes.push("Wall slam!".to_string());
+                    }
+                    outcome.notes.push("Thrown & Prone!".to_string());
+                } else if matches!(defense, DefenseResult::Blocked { with_shield: true })
+                    && !weapon.is_ranged
+                    && eff_stagger <= reg.combat.firm_shield_recoil_max_stagger
+                    && attacker_recoil_from_fp.is_none()
+                {
+                    attacker_recoil_from_fp = Some(def_fp);
+                    attacker_recoil_def_id = Some(state.actors[def_idx].id);
+                    attacker_recoil_off_balance_ticks = (reg.combat.off_balance_ticks * 3) / 4;
+                    outcome.notes.push("Shield Recoil!".to_string());
                 }
 
                 // Apply knockback push & wall slam on telegraphed heavy strikes (blocked/parried hits do not push)
@@ -6820,63 +7476,89 @@ fn run_single_ai_step(
                     && def_fp.w < 4
                     && def_fp.h < 4
                 {
-                    let (pdx, pdy) = tel.push_dir.unwrap_or_else(|| {
-                        let (acx, acy) = attacker_fp.center_f32();
-                        let (dcx, dcy) = def_fp.center_f32();
-                        let dx = dcx - acx;
-                        let dy = dcy - acy;
-                        if dx.abs() >= dy.abs() {
-                            (if dx >= 0.0 { 1 } else { -1 }, 0)
+                    let (pdx, pdy) = tel
+                        .push_dir
+                        .unwrap_or_else(|| push_dir_8way(attacker_fp, def_fp));
+                    let (moved, slam) = apply_spatial_push(
+                        state,
+                        reg,
+                        def_idx,
+                        pdx,
+                        pdy,
+                        tel.push_tiles,
+                        false,
+                        0,
+                        KnockbackCause::HeavyKnockback,
+                        6.5,
+                        player_next,
+                        events,
+                    );
+                    if moved {
+                        outcome.knocked_back = true;
+                        outcome.notes.push("Knocked back!".to_string());
+                    }
+                    if slam > 0 {
+                        outcome.total_damage += slam;
+                        outcome.wall_slam_damage += slam;
+                        outcome.notes.push("Wall slam!".to_string());
+                    }
+                }
+
+                // Apply attacker Parry / Firm Shield-Block recoil before emitting AttackResolved so outcome records it
+                if let Some(ref_fp) = attacker_recoil_from_fp.take() {
+                    if state.actors[a_idx].is_alive() {
+                        let (rx, ry) = push_dir_8way(ref_fp, state.actors[a_idx].footprint);
+                        let recoil_cause = if outcome.parried {
+                            KnockbackCause::ParryRecoil
                         } else {
-                            (0, if dy >= 0.0 { 1 } else { -1 })
-                        }
-                    });
-                    if pdx != 0 || pdy != 0 {
-                        let def_id = state.actors[def_idx].id;
-                        let mut pushed_fp = def_fp;
-                        let mut slammed = false;
-                        for _ in 0..tel.push_tiles {
-                            let cand = pushed_fp.shifted(pdx, pdy);
-                            if state.grid.can_place_footprint(cand)
-                                && state.is_footprint_free(cand, Some(def_id))
-                            {
-                                pushed_fp = cand;
-                            } else {
-                                slammed = true;
-                                break;
+                            KnockbackCause::ShieldRecoil
+                        };
+                        let recoil_force = if outcome.parried { 4.5 } else { 4.0 };
+                        let (recoiled, recoil_slam) = apply_spatial_push(
+                            state,
+                            reg,
+                            a_idx,
+                            rx,
+                            ry,
+                            reg.combat.parry_recoil_tiles,
+                            false,
+                            0,
+                            recoil_cause,
+                            recoil_force,
+                            player_next,
+                            events,
+                        );
+                        state.actors[a_idx].off_balance_until_tick = state.actors[a_idx]
+                            .off_balance_until_tick
+                            .max(now + attacker_recoil_off_balance_ticks);
+                        if recoiled || recoil_slam > 0 {
+                            outcome.attacker_recoiled = true;
+                            outcome.attacker_recoil_wall_slam = recoil_slam;
+                            if recoil_slam > 0 {
+                                outcome.notes.push("Recoil Wall Slam!".to_string());
+                            } else if outcome.parried {
+                                outcome.notes.push("Recoil!".to_string());
                             }
                         }
-                        if pushed_fp != def_fp {
-                            state.actors[def_idx].footprint = pushed_fp;
-                            outcome.knocked_back = true;
-                            events.push(GameEvent::Moved {
-                                tick: now,
-                                actor_id: def_id,
-                                from_x: def_fp.x,
-                                from_y: def_fp.y,
-                                x: pushed_fp.x,
-                                y: pushed_fp.y,
-                                duration_ticks: 24,
-                                nudged: false,
-                            });
-                            outcome.notes.push("Knocked back!".to_string());
-                        }
-                        if slammed {
-                            let slam_dmg = 8;
-                            state.actors[def_idx].hp =
-                                (state.actors[def_idx].hp - slam_dmg).max(0);
-                            outcome.total_damage += slam_dmg;
-                            outcome.wall_slam_damage = slam_dmg;
-                            let stagger_until = now + 90;
-                            state.actors[def_idx].telegraph = None;
-                            state.actors[def_idx].stagger_until_tick =
-                                state.actors[def_idx].stagger_until_tick.max(stagger_until);
-                            state.actors[def_idx].next_act_tick =
-                                state.actors[def_idx].next_act_tick.max(stagger_until);
-                            if state.actors[def_idx].is_player {
-                                *player_next = (*player_next).max(stagger_until);
-                            }
-                            outcome.notes.push("Wall slam!".to_string());
+                        if !state.actors[a_idx].is_alive()
+                            && state.actors[a_idx].death_info.is_none()
+                        {
+                            let cur_att_fp = state.actors[a_idx].footprint;
+                            handle_actor_death(
+                                state,
+                                reg,
+                                a_idx,
+                                DeathInfo {
+                                    death_tick: now,
+                                    impact_tick: now,
+                                    impulse_dir: compute_impulse_dir(ref_fp, cur_att_fp),
+                                    impact_force: 6.0,
+                                    hit_zone: HitZone::Torso,
+                                    attacker_id: attacker_recoil_def_id,
+                                    weapon_name: Some("Parry Recoil".into()),
+                                },
+                                events,
+                            );
                         }
                     }
                 }
@@ -7801,10 +8483,44 @@ fn run_single_ai_step(
 
     // TelegraphedBrute winds up a visible multi-tile smash scheduled at exact tick
     if ai_type == AiArchetype::TelegraphedBrute && dist <= reach + 1 && has_los {
+        let weapon_def = state.actors[a_idx].equipment.main_weapon_def(reg).cloned();
+        let stam_cost = weapon_def
+            .as_ref()
+            .map(|w| actor_weapon_stamina_cost(&state.actors[a_idx], w, reg))
+            .unwrap_or(20);
+        // When winded or lacking stamina for another heavy slam, pause visibly to catch breath
+        if state.actors[a_idx].stamina < stam_cost || state.actors[a_idx].is_winded_at(now, reg) {
+            let pause_ticks = reg.combat.winded_brute_recovery_ticks;
+            let max_s = state.actors[a_idx].max_stamina;
+            state.actors[a_idx].stamina = (state.actors[a_idx].stamina + 34).min(max_s);
+            state.actors[a_idx].winded_until_tick = now + pause_ticks;
+            let aname = state.actors[a_idx].name.clone();
+            events.push(GameEvent::Info {
+                tick: now,
+                message: format!("{aname} is WINDED and pauses to catch breath!"),
+            });
+            record_actor_action(
+                &mut state.actors[a_idx],
+                ActorActionKind::Wait,
+                now,
+                pause_ticks,
+                None,
+                None,
+            );
+            push_enemy_decision(
+                events,
+                state,
+                a_idx,
+                "catch_breath_winded",
+                None,
+                Some(state.actors[p_idx].id),
+                "brute_winded_opening",
+            );
+            return pause_ticks;
+        }
         let target_tiles = compute_ogre_telegraph_tiles(&state.grid, a_fp, p_fp, reach);
         if !target_tiles.is_empty() {
             let tile_count = target_tiles.len();
-            let weapon_def = state.actors[a_idx].equipment.main_weapon_def(reg).cloned();
             let weapon_name = weapon_def
                 .as_ref()
                 .map(|w| w.name.as_str())
@@ -7815,6 +8531,11 @@ fn run_single_ai_step(
                 .and_then(|w| w.windup_ticks)
                 .unwrap_or(BASE_OGRE_WINDUP_TICKS);
             let executes_at_tick = now + windup;
+            state.actors[a_idx].stamina = (state.actors[a_idx].stamina - stam_cost).max(0);
+            if state.actors[a_idx].is_winded_by_stamina(reg) {
+                state.actors[a_idx].winded_until_tick =
+                    executes_at_tick + BASE_OGRE_RECOVERY_TICKS as u64 + 40;
+            }
             let (acx, acy) = a_fp.center_f32();
             let (pcx, pcy) = p_fp.center_f32();
             let pdx = pcx - acx;
@@ -7880,9 +8601,9 @@ fn run_single_ai_step(
         }
     }
 
-    // Standard melee attack or hold (idle so it can auto-block/parry) if in reach
+    // Standard melee attack, cautious low-stamina step-back, or hold (idle guard) if in reach
     if dist <= reach && has_los {
-        // Face player before engaging
+        // Face player before engaging (never triggers while a telegraph is already active)
         let (acx, acy) = a_fp.center_f32();
         let (pcx, pcy) = p_fp.center_f32();
         let fdx = (pcx - acx).round() as i32;
@@ -7891,25 +8612,145 @@ fn run_single_ai_step(
             state.actors[a_idx].facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
         }
 
-        // Always attack a staggered player (counter); otherwise attack with `aggression` or hold idle
-        let player_staggered = state.actors[p_idx].is_staggered_at(now);
-        if !player_staggered
-            && state.actors[a_idx].can_active_guard(reg)
-            && !state.rng.gen_bool(state.actors[a_idx].aggression as f64)
-        {
-            let hold_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
-            record_actor_action(
-                &mut state.actors[a_idx],
-                ActorActionKind::Wait,
-                now,
-                hold_ticks,
-                None,
-                None,
-            );
-            return hold_ticks;
-        }
-
         if let Some(weapon) = state.actors[a_idx].equipment.main_weapon_def(reg).cloned() {
+            let stam_cost = actor_weapon_stamina_cost(&state.actors[a_idx], &weapon, reg);
+            let max_s = state.actors[a_idx].max_stamina.max(1);
+            if (state.actors[a_idx].stamina as f32 / max_s as f32) >= 0.65 {
+                state.actors[a_idx].stepped_back_since_attack = false;
+            }
+            let is_low_stam = state.actors[a_idx].stamina < stam_cost
+                || state.actors[a_idx].is_winded_at(now, reg);
+            if is_low_stam {
+                let aid = state.actors[a_idx].id;
+                // Humanoid TacticalSoldier cautiously steps back ONCE to recover breath (capped to prevent infinite kiting)
+                if ai_type == AiArchetype::TacticalSoldier
+                    && !state.actors[a_idx].stepped_back_since_attack
+                {
+                    const STEP_DIRS: [(i32, i32); 8] = [
+                        (1, 0), (-1, 0), (0, 1), (0, -1),
+                        (1, 1), (1, -1), (-1, 1), (-1, -1),
+                    ];
+                    let mut best_step: Option<((i32, i32), Footprint, u32)> = None;
+                    for &(sdx, sdy) in &STEP_DIRS {
+                        if sdx != 0 && sdy != 0 {
+                            let ax = a_fp.shifted(sdx, 0);
+                            let ay = a_fp.shifted(0, sdy);
+                            if !state.grid.can_place_footprint(ax)
+                                || !state.grid.can_place_footprint(ay)
+                            {
+                                continue;
+                            }
+                        }
+                        let cand = a_fp.shifted(sdx, sdy);
+                        let nd = cand.edge_distance(p_fp);
+                        if nd <= dist
+                            || !state.grid.can_place_footprint(cand)
+                            || !state.is_footprint_free(cand, Some(aid))
+                        {
+                            continue;
+                        }
+                        let has_hazard = cand.tiles().into_iter().any(|pos| {
+                            state.tile_hazards.get(&pos).is_some_and(|list| {
+                                list.iter().any(|h| {
+                                    reg.magic
+                                        .hazard(&h.hazard_id)
+                                        .is_some_and(|hd| hd.damage_per_pulse > 0)
+                                })
+                            })
+                        });
+                        if has_hazard {
+                            continue;
+                        }
+                        if best_step.is_none_or(|(_, _, bd)| nd > bd) {
+                            best_step = Some(((sdx, sdy), cand, nd));
+                        }
+                    }
+                    if let Some(((sdx, sdy), next_fp, _)) = best_step {
+                        state.actors[a_idx].footprint = next_fp;
+                        // Keep facing toward player while stepping back cautiously
+                        state.actors[a_idx].stepped_back_since_attack = true;
+                        state.actors[a_idx].stamina =
+                            (state.actors[a_idx].stamina + 12).min(max_s);
+                        let mv_ticks = state.actors[a_idx].move_ticks(sdx, sdy, false, reg);
+                        record_actor_action(
+                            &mut state.actors[a_idx],
+                            ActorActionKind::Move,
+                            now,
+                            mv_ticks,
+                            Some((a_fp.x, a_fp.y)),
+                            None,
+                        );
+                        events.push(GameEvent::Moved {
+                            tick: now,
+                            actor_id: aid,
+                            from_x: a_fp.x,
+                            from_y: a_fp.y,
+                            x: next_fp.x,
+                            y: next_fp.y,
+                            duration_ticks: mv_ticks,
+                            nudged: false,
+                        });
+                        push_enemy_decision(
+                            events,
+                            state,
+                            a_idx,
+                            "step_back_recover",
+                            Some((next_fp.x, next_fp.y)),
+                            Some(state.actors[p_idx].id),
+                            "low_stamina_spacing",
+                        );
+                        return mv_ticks;
+                    }
+                }
+                // Cornered or already stepped back once: catch breath in place
+                let breath_ticks = state.actors[a_idx].scale_ticks(65, 1.0, reg);
+                state.actors[a_idx].stamina = (state.actors[a_idx].stamina + 14).min(max_s);
+                if state.actors[a_idx].stamina >= stam_cost
+                    && !state.actors[a_idx].is_winded_by_stamina(reg)
+                {
+                    state.actors[a_idx].winded_until_tick = 0;
+                    state.actors[a_idx].stepped_back_since_attack = false;
+                }
+                record_actor_action(
+                    &mut state.actors[a_idx],
+                    ActorActionKind::Wait,
+                    now,
+                    breath_ticks,
+                    None,
+                    None,
+                );
+                push_enemy_decision(
+                    events,
+                    state,
+                    a_idx,
+                    "catch_breath",
+                    None,
+                    Some(state.actors[p_idx].id),
+                    "winded_recover_stamina",
+                );
+                return breath_ticks;
+            }
+
+            // Always attack a staggered/prone player (counter); otherwise attack with `aggression` or hold idle
+            let player_vulnerable =
+                state.actors[p_idx].is_staggered_at(now) || state.actors[p_idx].is_prone;
+            if !player_vulnerable
+                && state.actors[a_idx].can_active_guard(reg)
+                && !state.rng.gen_bool(state.actors[a_idx].aggression as f64)
+            {
+                let hold_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
+                state.actors[a_idx].stamina = (state.actors[a_idx].stamina + 8).min(max_s);
+                record_actor_action(
+                    &mut state.actors[a_idx],
+                    ActorActionKind::Wait,
+                    now,
+                    hold_ticks,
+                    None,
+                    None,
+                );
+                return hold_ticks;
+            }
+
             // Roll out tile-locked telegraphs to all melee weapons declaring `telegraph_shape` + `windup_ticks`
             if !weapon.is_ranged {
                 if let (Some(shape), Some(windup)) =
@@ -7932,6 +8773,13 @@ fn run_single_ai_step(
                         };
                         let attack_name = format!("{} {}", weapon.name, verb);
                         let executes_at_tick = now + windup;
+                        state.actors[a_idx].stamina =
+                            (state.actors[a_idx].stamina - stam_cost).max(0);
+                        state.actors[a_idx].stepped_back_since_attack = false;
+                        if state.actors[a_idx].is_winded_by_stamina(reg) {
+                            state.actors[a_idx].winded_until_tick =
+                                executes_at_tick + reg.combat.winded_recovery_ticks;
+                        }
                         let push_dir = {
                             let dx = pcx - acx;
                             let dy = pcy - acy;
@@ -7993,6 +8841,8 @@ fn run_single_ai_step(
                 }
             }
 
+            state.actors[a_idx].stamina = (state.actors[a_idx].stamina - stam_cost).max(0);
+            state.actors[a_idx].stepped_back_since_attack = false;
             let flanking = ai_type == AiArchetype::VerminFlanker
                 && state
                     .actors
@@ -8010,7 +8860,7 @@ fn run_single_ai_step(
                 "attack",
                 Some((p_fp.x, p_fp.y)),
                 Some(p_id),
-                if player_staggered {
+                if player_vulnerable {
                     "counter_staggered_player"
                 } else if flanking {
                     "flanking_attack"
@@ -9012,6 +9862,9 @@ fn apply_dialogue_effect(
                 format!(
                     "Paid {fine}g bounty fine ({gold_left}g remaining). Oakhaven watch stands down."
                 )
+            } else if restore_shop {
+                "Talked your way past Watchman Bram. The watch stands down and Oakhaven settles back to peace."
+                    .to_string()
             } else {
                 "Talked your way past Watchman Bram. The watch stands down, though Greta remains wary."
                     .to_string()
@@ -9047,6 +9900,11 @@ fn apply_dialogue_effect(
             }
             if pacified_warlord {
                 state.world_flags.insert("varek_pacified".to_string());
+                if state.eval_dialogue_condition(&DialogueCondition::BloodlessRecord, reg) {
+                    state
+                        .world_flags
+                        .insert("ironcrown_resolved_bloodlessly".to_string());
+                }
             }
             None
         }
@@ -9104,6 +9962,11 @@ fn apply_dialogue_effect(
             }
             if pacified_warlord {
                 state.world_flags.insert("varek_pacified".to_string());
+                if state.eval_dialogue_condition(&DialogueCondition::BloodlessRecord, reg) {
+                    state
+                        .world_flags
+                        .insert("ironcrown_resolved_bloodlessly".to_string());
+                }
             }
             None
         }
@@ -9442,6 +10305,15 @@ fn notify_if_quest_item_acquired(
             .get(&reg.dungeon.goal_item_id)
             .map(|a| a.name.clone())
             .unwrap_or_else(|| reg.dungeon.goal_item_id.clone());
+        if !state.world_flags.contains("varek_slain")
+            && !state.world_flags.contains("boss_persuaded")
+            && !state.world_flags.contains("varek_pacified")
+            && state.eval_dialogue_condition(&DialogueCondition::BloodlessRecord, reg)
+        {
+            state
+                .world_flags
+                .insert("ironcrown_resolved_bloodlessly".to_string());
+        }
         if state.run_origin == ZoneId::Dungeon {
             let summary = VictorySummary {
                 archetype_id: state.archetype_id.clone(),

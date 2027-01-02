@@ -116,9 +116,31 @@ fn filter_events_for_client(events: Vec<GameEvent>, game: &GameState) -> Vec<Gam
                 x,
                 y,
                 ..
+            }
+            | GameEvent::ActorDived {
+                actor_id,
+                from_x,
+                from_y,
+                x,
+                y,
+                ..
             } => (visible_actor_ids.contains(&actor_id)
                 || tile_visible(from_x, from_y)
                 || tile_visible(x, y))
+            .then_some(ev),
+            GameEvent::ActorStoodUp { actor_id, .. } => {
+                visible_actor_ids.contains(&actor_id).then_some(ev)
+            }
+            GameEvent::ActorKnockedBack {
+                actor_id,
+                from_x,
+                from_y,
+                to_x,
+                to_y,
+                ..
+            } => (visible_actor_ids.contains(&actor_id)
+                || tile_visible(from_x, from_y)
+                || tile_visible(to_x, to_y))
             .then_some(ev),
             GameEvent::TelegraphStarted { actor_id, .. } => {
                 let any_tile_vis = game
@@ -1250,5 +1272,30 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    #[test]
+    fn test_game_view_json_omits_dialogue_intent_and_subtext() {
+        let dir = test_data_dir();
+        let reg = ContentRegistry::load_from_dir(&dir).unwrap();
+        let mut state = GameState::new_village(42, &reg).unwrap();
+        let mayor_id = state
+            .actors
+            .iter()
+            .find(|a| a.role == "npc_quest_giver")
+            .unwrap()
+            .id;
+        state.active_dialogue = Some(rpg_core::ActiveDialogue {
+            npc_id: mayor_id,
+            prop_id: None,
+            dialogue_id: "village_quest_giver".to_string(),
+            node_id: "intro".to_string(),
+        });
+        let view = build_game_view(&state, &reg);
+        let json = serde_json::to_string(&view).unwrap();
+        assert!(
+            !json.contains("\"intent\"") && !json.contains("\"subtext\""),
+            "Serialized GameView JSON must never contain authoring-only intent/subtext keys"
+        );
     }
 }

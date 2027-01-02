@@ -857,3 +857,110 @@ test("bow_2h archery firing sequence and 3D aiming stay collision-free across hu
 
   assert.equal(colFailures.length, 0, `bow_2h self-collisions:\n${colFailures.slice(0, 20).join("\n")}`);
 });
+
+test("Pass 2 articulated Dive, Prone, Stand-Up, Recoil, Off-Balance, and Winded poses stay grounded, continuous, and collision-free", () => {
+  const bruteModel = parseGlbModel(path.relative(root, path.join(glbDir, "asymmetric_brute.glb")));
+  bruteModel.height = 1.955;
+  bruteModel.maxY = 1.955;
+
+  const bruteRig = solver.analyzeSkinnedRig(bruteModel);
+  assert.ok(bruteRig && bruteRig.mainArm && bruteRig.offArm, "brute rig arms parsed");
+  assert.ok(
+    bruteRig.mainArm.totalLength >= bruteRig.offArm.totalLength + 0.03,
+    `topology selects longer smasher arm as mainArm (${bruteRig.mainArm.totalLength.toFixed(2)} vs ${bruteRig.offArm.totalLength.toFixed(2)})`
+  );
+  assert.ok(
+    Array.isArray(bruteRig.extraChains) && bruteRig.extraChains.length >= 4,
+    `brute extra appendage chains discovered (${bruteRig.extraChains.length})`
+  );
+
+  const pass2Modes = [
+    { mode: "dive_light", equipLoadTier: "light" },
+    { mode: "dive_light", equipLoadTier: "medium" },
+    { mode: "dive_heavy", equipLoadTier: "heavy" },
+    { mode: "prone" },
+    { mode: "stand_up", equipLoadTier: "light" },
+    { mode: "stand_up", equipLoadTier: "heavy" },
+    { mode: "recoil" },
+    { mode: "off_balance" },
+    { mode: "winded" },
+  ];
+  const loadouts = [
+    { label: "sword+shield", attackStyle: "slash_1h", hasOffhand: true, offhandIsShield: true, contactY: 0.64, tipY: 0.88 },
+    { label: "longsword_2h", attackStyle: "slash_2h", hasOffhand: false, offhandIsShield: false, contactY: 0.88, tipY: 1.12, offhandGripY: -0.16 },
+    { label: "spear_2h", attackStyle: "thrust_2h", hasOffhand: false, offhandIsShield: false, contactY: 1.36, tipY: 1.40, offhandGripY: 0.44 },
+  ];
+
+  const colFailures = [];
+  for (const modelEntry of [
+    { label: "human", model: humanModel },
+    { label: "goblin", model: goblinModel },
+  ]) {
+    for (const cfg of loadouts) {
+      for (const m of pass2Modes) {
+        const steps = (m.mode === "prone" || m.mode === "off_balance" || m.mode === "winded") ? [0, 0.5] : [0, 0.2, 0.45, 0.7, 1.0];
+        for (const u of steps) {
+          const p = solver.evaluateFighterPose(modelEntry.model, {
+            ...cfg,
+            ...m,
+            progress: u,
+            timeSec: u * 2.0,
+          });
+          assert.ok(p && p.jointMats.every(Number.isFinite), `${modelEntry.label} ${cfg.label} ${m.mode}@${u} finite`);
+          const minBoneY = Math.min(...p.debugBones.flatMap((b) => [b.start[1], b.end[1]]));
+          assert.ok(
+            minBoneY >= -0.02,
+            `${modelEntry.label} ${cfg.label} ${m.mode}@${u} sank below floor: minY=${minBoneY.toFixed(3)}`
+          );
+          const col = solver.detectPoseSelfCollisions(modelEntry.model, p, { minPenetration: 0.025 });
+          for (const v of col.violations) {
+            colFailures.push(`${modelEntry.label} ${cfg.label} ${m.mode}@${u}: ${v.kind} ${v.aName}/${v.bName} ${(v.penetration * 100).toFixed(1)}cm`);
+          }
+        }
+      }
+    }
+  }
+  assert.equal(colFailures.length, 0, `Pass 2 pose self-collisions:\n${colFailures.slice(0, 20).join("\n")}`);
+
+  // Continuity check: dive_heavy(u=1.0) == prone(t=0) == stand_up(u=0.0), and stand_up(u=1.0) == guard(t=0)
+  const poseErr = (a, b) => {
+    let maxD = 0;
+    for (let i = 0; i < a.worldPos.length; i++) {
+      const pa = a.worldPos[i], pb = b.worldPos[i];
+      if (!pa || !pb) continue;
+      const d = Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]);
+      if (d > maxD) maxD = d;
+    }
+    return maxD;
+  };
+  const diveEnd = solver.evaluateFighterPose(humanModel, { mode: "dive_heavy", progress: 1.0, timeSec: 0, attackStyle: "slash_1h" });
+  const prone0 = solver.evaluateFighterPose(humanModel, { mode: "prone", progress: 0.0, timeSec: 0, attackStyle: "slash_1h" });
+  const standStart = solver.evaluateFighterPose(humanModel, { mode: "stand_up", equipLoadTier: "heavy", progress: 0.0, timeSec: 0, attackStyle: "slash_1h" });
+  const standEnd = solver.evaluateFighterPose(humanModel, { mode: "stand_up", equipLoadTier: "heavy", progress: 1.0, timeSec: 0, attackStyle: "slash_1h" });
+  const guard0 = solver.evaluateFighterPose(humanModel, { mode: "guard", progress: 0.0, timeSec: 0, attackStyle: "slash_1h" });
+
+  assert.ok(poseErr(diveEnd, prone0) < 0.03, `dive_heavy(1.0) matches prone(0): err=${poseErr(diveEnd, prone0).toFixed(4)}`);
+  assert.ok(poseErr(standStart, prone0) < 0.03, `stand_up(0.0) matches prone(0): err=${poseErr(standStart, prone0).toFixed(4)}`);
+  assert.ok(poseErr(standEnd, guard0) < 0.03, `stand_up(1.0) matches guard(0): err=${poseErr(standEnd, guard0).toFixed(4)}`);
+
+  // Brute non-weapon skipWeaponIk & cross-fade blendNodeWorldPose check
+  const bruteGuard = solver.evaluateFighterPose(bruteModel, { mode: "guard", timeSec: 0, skipWeaponIk: true });
+  const bruteWinded = solver.evaluateFighterPose(bruteModel, { mode: "winded", timeSec: 0.4, skipWeaponIk: true });
+  assert.equal(bruteWinded.weaponMainWorld, null, "skipWeaponIk skips weapon socket transforms");
+  assert.equal(bruteWinded.weaponOffWorld, null, "skipWeaponIk skips offhand socket transforms");
+  assert.ok(bruteWinded.jointMats.every(Number.isFinite), "brute winded finite");
+  assert.ok(
+    bruteWinded.bodyTargets.cranial.pos[1] < bruteGuard.bodyTargets.cranial.pos[1] - 0.05,
+    "brute winded visibly hunches shoulders/head lower than upright guard"
+  );
+  const bruteCol = solver.detectPoseSelfCollisions(bruteModel, bruteWinded, { minPenetration: 0.005 });
+  assert.equal(
+    bruteCol.violations.length,
+    0,
+    `brute winded self-collisions: ${bruteCol.violations.map((v) => `${v.kind} ${v.aName}/${v.bName} ${(v.penetration * 100).toFixed(1)}cm`).join(", ")}`
+  );
+  for (const alpha of [0.0, 0.35, 0.7, 1.0]) {
+    const blended = solver.blendNodeWorldPose(bruteModel, bruteGuard.nodeWorldMats, bruteWinded, alpha);
+    assert.ok(blended && blended.jointMats.every(Number.isFinite), `brute crossfade@${alpha} finite`);
+  }
+});

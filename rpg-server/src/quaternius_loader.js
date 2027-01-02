@@ -828,8 +828,10 @@
       const ragEngine = (typeof window !== "undefined" && window.RagdollPhysics && window.RagdollPhysics.isAvailable())
         ? window.RagdollPhysics
         : null;
-      const canRagdoll = !!(isCorpse && ragEngine && model.skin);
-      let ragInstance = canRagdoll ? ragEngine.get(actor.id) : null;
+      const canCorpseRagdoll = !!(isCorpse && ragEngine && model.skin);
+      const kdSpec = (!isCorpse && opts.knockdownRagdoll && ragEngine && model.skin) ? opts.knockdownRagdoll : null;
+      let ragInstance = canCorpseRagdoll ? ragEngine.get(actor.id) : null;
+      let knockdownInst = null;
 
       let primaryPose = null;
       if (!ragInstance) {
@@ -844,10 +846,10 @@
           const cm = entry.clip_map || {};
 
           let clipName = cm.idle || "Idle";
-          let clipTime = canRagdoll ? 0 : (timeSec + phaseOffset);
-          let loop = !canRagdoll;
+          let clipTime = canCorpseRagdoll ? 0 : (timeSec + phaseOffset);
+          let loop = !canCorpseRagdoll;
 
-          if (!canRagdoll) {
+          if (!canCorpseRagdoll) {
             if (animType === "walk" && animProg < 0.999) {
               clipName = cm.walk || "Walk";
               const clip = lookupClip(clipName);
@@ -878,15 +880,49 @@
 
           primaryPose = this.evaluatePose(model, clipName, clipTime, loop);
         }
-        if (canRagdoll) {
+
+        // Guardrail #1: Optional ~150ms cross-fade blend between native GLB clip and SwordplaySolver state
+        if (!isCorpse && opts.poseCrossfadeFrom && primaryPose && typeof window !== "undefined" && window.SwordplaySolver && window.SwordplaySolver.blendNodeWorldPose) {
+          primaryPose = window.SwordplaySolver.blendNodeWorldPose(
+            model,
+            opts.poseCrossfadeFrom,
+            primaryPose,
+            opts.poseCrossfadeAlpha ?? 1.0
+          );
+        }
+        if (opts.onPoseEvaluated && primaryPose) {
+          opts.onPoseEvaluated(primaryPose);
+        }
+
+        if (canCorpseRagdoll) {
           ragInstance = ragEngine.ensureForGltf(actor, model, modelMat, primaryPose, opts.sceneState, {
             fastForward: !!opts.fastForwardCorpse,
           });
+        } else if (kdSpec) {
+          const launchMat = kdSpec.launchModelMat || modelMat;
+          const launchPose = kdSpec.launchPose || primaryPose;
+          knockdownInst = ragEngine.ensureKnockdownForGltf(
+            actor,
+            model,
+            launchMat,
+            launchPose,
+            opts.sceneState,
+            kdSpec
+          );
+          if (knockdownInst) {
+            if (knockdownInst.phase === "blending" && primaryPose) {
+              knockdownInst.applyProneBlend(modelMat, primaryPose, model.skin.joints);
+            } else if (knockdownInst.phase === "done") {
+              ragEngine.releaseKnockdown(actor.id);
+              knockdownInst = null;
+            }
+          }
         }
       }
 
-      const drawModelMat = ragInstance ? mat4Identity() : modelMat;
-      const drawJointMats = ragInstance ? ragInstance.jointMats : primaryPose.jointMats;
+      const activeRag = ragInstance || knockdownInst;
+      const drawModelMat = activeRag ? mat4Identity() : modelMat;
+      const drawJointMats = activeRag ? activeRag.jointMats : primaryPose.jointMats;
       const drawSurfClass = isCorpse ? 1.0 : 2.0; // Corpses use SURF_PROP so living actors pop crisply
       const corpseMute = isCorpse ? 0.86 : 1.0;
 
@@ -988,18 +1024,23 @@
         }
       }
 
-      if (entry.attach_weapons && !isCorpse && primaryPose) {
+      if (entry.attach_weapons && !isCorpse && (primaryPose || knockdownInst)) {
         if (actor.visual_main_hand && this.hasWeaponModel(actor.visual_main_hand)) {
           const isBow = actor.visual_main_hand.attack_style === "bow_2h";
-          const handWorld = isBow && entry.hand_l
-            ? (primaryPose.weaponOffWorld
-              || (primaryPose.nodeWorldMats && primaryPose.nodeWorldMats.get(entry.hand_l)))
-            : (primaryPose.weaponMainWorld
-              || (primaryPose.nodeWorldMats && primaryPose.nodeWorldMats.get(entry.hand_r || "hand_r")));
-          if (handWorld) {
-            const wBase = mat4Mul(modelMat, handWorld);
+          let wBase = null;
+          if (knockdownInst && knockdownInst.getSocketWorldMat) {
+            wBase = knockdownInst.getSocketWorldMat(isBow ? (entry.hand_l || "weapon_off") : (entry.hand_r || "weapon_main"), model);
+          } else if (primaryPose) {
+            const handWorld = isBow && entry.hand_l
+              ? (primaryPose.weaponOffWorld
+                || (primaryPose.nodeWorldMats && primaryPose.nodeWorldMats.get(entry.hand_l)))
+              : (primaryPose.weaponMainWorld
+                || (primaryPose.nodeWorldMats && primaryPose.nodeWorldMats.get(entry.hand_r || "hand_r")));
+            if (handWorld) wBase = mat4Mul(modelMat, handWorld);
+          }
+          if (wBase) {
             const weaponEntry = this.getWeaponEntry(actor.visual_main_hand);
-            const wOpts = (isBow && primaryPose.archery && weaponEntry && weaponEntry.dynamic_string_material)
+            const wOpts = (isBow && primaryPose && primaryPose.archery && weaponEntry && weaponEntry.dynamic_string_material)
               ? { hideMaterialName: weaponEntry.dynamic_string_material }
               : {};
             const wDraws = this.buildWeaponDraw(actor.visual_main_hand, wBase, isBow ? "offhand" : "hand", visState, wOpts);
@@ -1007,10 +1048,15 @@
           }
         }
         if (actor.visual_off_hand && this.hasWeaponModel(actor.visual_off_hand)) {
-          const offWorld = primaryPose.weaponOffWorld
-            || (primaryPose.nodeWorldMats && primaryPose.nodeWorldMats.get(entry.hand_l || "hand_l"));
-          if (offWorld) {
-            const wBase = mat4Mul(modelMat, offWorld);
+          let wBase = null;
+          if (knockdownInst && knockdownInst.getSocketWorldMat) {
+            wBase = knockdownInst.getSocketWorldMat(entry.hand_l || "weapon_off", model);
+          } else if (primaryPose) {
+            const offWorld = primaryPose.weaponOffWorld
+              || (primaryPose.nodeWorldMats && primaryPose.nodeWorldMats.get(entry.hand_l || "hand_l"));
+            if (offWorld) wBase = mat4Mul(modelMat, offWorld);
+          }
+          if (wBase) {
             const wDraws = this.buildWeaponDraw(actor.visual_off_hand, wBase, "offhand", visState);
             if (wDraws) draws.push(...wDraws);
           }

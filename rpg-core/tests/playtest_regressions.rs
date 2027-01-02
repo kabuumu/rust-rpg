@@ -1072,7 +1072,6 @@ fn varek_turns_to_face_rear_attacker_on_telegraph_windup() {
     // Wait until Varek winds up his Greatclub Sweep — his facing must turn north toward the player
     let mut wound_up = false;
     for _ in 0..8 {
-        step_action(&mut s, &reg, PlayerAction::Wait);
         let v = s.actors.iter().find(|a| a.id == v_id).unwrap();
         if v.telegraph.is_some() {
             assert_eq!(
@@ -1083,6 +1082,7 @@ fn varek_turns_to_face_rear_attacker_on_telegraph_windup() {
             wound_up = true;
             break;
         }
+        step_action(&mut s, &reg, PlayerAction::Wait);
     }
     assert!(wound_up, "Varek should initiate his Greatclub Sweep windup");
 }
@@ -1526,8 +1526,10 @@ fn sun_oath_dialogue_polish_hails_altar_heal_mayor_and_varek_choices() {
     );
     step_action(&mut s_v, &reg, PlayerAction::CloseDialogue);
 
-    // Simulate bloodless diplomacy resolution and verify dedicated Sun-Oath turn-in outro
+    // Simulate bloodless Sanctum Clause diplomacy resolution and verify dedicated Sun-Oath turn-in outro
     s_v.world_flags.insert("boss_persuaded".to_string());
+    s_v.world_flags.insert("varek_yielded_sun_oath".to_string());
+    s_v.world_flags.insert("ironcrown_resolved_bloodlessly".to_string());
     step_action(&mut s_v, &reg, PlayerAction::TalkTo { target_id: mayor.id });
     assert_eq!(
         s_v.active_dialogue.as_ref().map(|d| d.node_id.as_str()),

@@ -151,6 +151,7 @@ fn test_single_slot_composite_slash_pierce_blunt_and_bleed() {
         let mut next_id = 100u64;
         let mut def_actor =
             Actor::from_creature_def(2, player_def, 10, 10, &mut next_id, &reg).unwrap();
+        def_actor.facing = (-1, 0);
         def_actor.equipment.take_all_items();
         for &aid in armour_ids {
             next_id += 1;
@@ -632,6 +633,7 @@ fn test_agile_player_multi_action_advantage_over_ogre() {
     state.actors[0].footprint = Footprint::new(11, 12, 2, 2);
     if let Some(ogre) = state.actors.iter_mut().find(|a| a.id == ogre_id) {
         ogre.hp = 500;
+        ogre.telegraph = None;
         ogre.next_act_tick = state.world_tick;
     }
 
@@ -1320,6 +1322,7 @@ fn test_blunt_transmission_plate_vs_padded_and_gap_seeker_single_piece() {
     let mut rb = ChaCha8Rng::seed_from_u64(11);
     let mut rg = ChaCha8Rng::seed_from_u64(11);
     let mut d1 = dress(&full_plate);
+    d1.facing = (-1, 0);
     let o_bal = resolve_attack_with_mult(
         &attacker,
         &mut d1,
@@ -1334,6 +1337,7 @@ fn test_blunt_transmission_plate_vs_padded_and_gap_seeker_single_piece() {
         &mut rb,
     );
     let mut d2 = dress(&full_plate);
+    d2.facing = (-1, 0);
     let o_gap = resolve_attack_with_mult(
         &attacker,
         &mut d2,

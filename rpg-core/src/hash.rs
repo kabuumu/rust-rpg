@@ -163,6 +163,8 @@ fn mix_actors(h: &mut u64, actors: &[Actor]) {
                 ActorActionKind::Interact => 7,
                 ActorActionKind::Wait => 8,
                 ActorActionKind::Channel => 9,
+                ActorActionKind::Dive => 10,
+                ActorActionKind::StandUp => 11,
             }],
         );
         mix_u64(h, a.action_start_tick);
@@ -174,6 +176,12 @@ fn mix_actors(h: &mut u64, actors: &[Actor]) {
             mix_str(h, eid);
         }
         mix_u64(h, a.stagger_until_tick);
+        mix_u64(h, a.off_balance_until_tick);
+        mix_u64(h, a.winded_until_tick);
+        mix_bytes(
+            h,
+            &[u8::from(a.is_prone), u8::from(a.stepped_back_since_attack)],
+        );
         mix_u64(h, a.combat_skill as u64);
         mix_u64(h, a.might_skill as u64);
         mix_u64(h, a.stealth_skill as u64);

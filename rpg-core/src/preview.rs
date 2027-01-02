@@ -36,6 +36,22 @@ pub struct TargetOutcomePreview {
     pub is_cleave: bool,
     pub grazed: bool,
     pub friendly_fire: bool,
+    #[serde(default)]
+    pub recoiled: bool,
+    #[serde(default)]
+    pub off_balance: bool,
+    #[serde(default)]
+    pub winded: bool,
+    #[serde(default)]
+    pub prone: bool,
+    #[serde(default)]
+    pub flanked: bool,
+    #[serde(default)]
+    pub opening_hit: bool,
+    #[serde(default)]
+    pub guard_crushed: bool,
+    #[serde(default)]
+    pub stamina_drained: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -45,9 +61,19 @@ pub struct ActionPreview {
     pub player_hp_before: i32,
     pub player_hp_after: i32,
     pub player_hp_loss: i32,
+    #[serde(default)]
+    pub player_stamina_before: i32,
+    #[serde(default)]
+    pub player_stamina_after: i32,
+    #[serde(default)]
+    pub player_stamina_cost: i32,
+    #[serde(default)]
+    pub player_stamina_delta: i32,
     pub player_block_saved: i32,
     pub player_blocked: bool,
     pub player_parried: bool,
+    #[serde(default)]
+    pub player_guard_crushed: bool,
     pub player_grazed: bool,
     pub player_dodged: bool,
     pub player_too_slow: bool,
@@ -55,6 +81,28 @@ pub struct ActionPreview {
     pub player_dest: (i32, i32),
     pub player_push_dest: Option<(i32, i32)>,
     pub player_wall_slam: bool,
+    #[serde(default)]
+    pub player_wall_slam_damage: i32,
+    #[serde(default)]
+    pub player_is_prone_before: bool,
+    #[serde(default)]
+    pub player_is_prone_after: bool,
+    #[serde(default)]
+    pub player_lands_prone: bool,
+    #[serde(default)]
+    pub player_stood_up: bool,
+    #[serde(default)]
+    pub is_trade: bool,
+    #[serde(default)]
+    pub parry_recoil_target_id: Option<u64>,
+    #[serde(default)]
+    pub parry_recoil_wall_slam: bool,
+    #[serde(default)]
+    pub parry_recoil_dest: Option<(i32, i32)>,
+    #[serde(default)]
+    pub shield_recoil_target_id: Option<u64>,
+    #[serde(default)]
+    pub equip_load_tier: String,
     pub player_hit_zone: Option<HitZone>,
     pub targets: Vec<TargetOutcomePreview>,
     #[serde(default)]
@@ -114,6 +162,7 @@ pub fn preview_action(
 ) -> ActionPreview {
     let action_kind = match action {
         PlayerAction::Move { .. } => "move",
+        PlayerAction::Dive { .. } => "dive",
         PlayerAction::Wait => "block",
         PlayerAction::Attack { .. } => "attack",
         PlayerAction::OpenSpell { .. } => "spell_open",
@@ -131,9 +180,14 @@ pub fn preview_action(
             player_hp_before: 0,
             player_hp_after: 0,
             player_hp_loss: 0,
+            player_stamina_before: 0,
+            player_stamina_after: 0,
+            player_stamina_cost: 0,
+            player_stamina_delta: 0,
             player_block_saved: 0,
             player_blocked: false,
             player_parried: false,
+            player_guard_crushed: false,
             player_grazed: false,
             player_dodged: false,
             player_too_slow: false,
@@ -141,6 +195,17 @@ pub fn preview_action(
             player_dest: (0, 0),
             player_push_dest: None,
             player_wall_slam: false,
+            player_wall_slam_damage: 0,
+            player_is_prone_before: false,
+            player_is_prone_after: false,
+            player_lands_prone: false,
+            player_stood_up: false,
+            is_trade: false,
+            parry_recoil_target_id: None,
+            parry_recoil_wall_slam: false,
+            parry_recoil_dest: None,
+            shield_recoil_target_id: None,
+            equip_load_tier: "Light".to_string(),
             player_hit_zone: None,
             targets: Vec::new(),
             spell_tiles: Vec::new(),
@@ -172,6 +237,8 @@ pub fn preview_action(
     let p_id = p_before.id;
     let p_hp_before = p_before.hp;
     let p_stamina_before = p_before.stamina;
+    let p_is_prone_before = p_before.is_prone;
+    let equip_load_tier = p_before.equip_load_tier(reg).label().to_string();
     let active_spell_id: Option<&str> = match action {
         PlayerAction::OpenSpell { spell_id, .. } => Some(spell_id.as_str()),
         _ => p_before.channeling.as_ref().map(|c| c.spell_id.as_str()),
@@ -291,10 +358,16 @@ pub fn preview_action(
     let mut player_block_saved = 0i32;
     let mut player_blocked = false;
     let mut player_parried = false;
+    let mut player_guard_crushed = false;
     let mut player_grazed = false;
     let mut player_wall_slam = false;
+    let mut player_wall_slam_damage = 0i32;
     let mut player_push_dest: Option<(i32, i32)> = None;
     let mut player_hit_zone: Option<HitZone> = None;
+    let mut parry_recoil_target_id: Option<u64> = None;
+    let mut parry_recoil_wall_slam = false;
+    let mut parry_recoil_dest: Option<(i32, i32)> = None;
+    let mut shield_recoil_target_id: Option<u64> = None;
     let mut executed_threat_ids: Vec<u64> = Vec::new();
     let mut player_hit_by_threat = false;
     let mut pending_push_pos: BTreeMap<u64, (i32, i32)> = BTreeMap::new();
@@ -324,6 +397,11 @@ pub fn preview_action(
         grazed: bool,
         friendly_fire: bool,
         push_dest: Option<(i32, i32)>,
+        recoiled: bool,
+        flanked: bool,
+        opening_hit: bool,
+        guard_crushed: bool,
+        stamina_drained: i32,
     }
     let mut target_acc: BTreeMap<u64, TargetEvAcc> = BTreeMap::new();
 
@@ -347,15 +425,57 @@ pub fn preview_action(
                     if outcome.parried {
                         player_parried = true;
                     }
+                    if outcome.guard_crushed {
+                        player_guard_crushed = true;
+                    }
                     if outcome.grazed {
                         player_grazed = true;
                     }
                     if outcome.wall_slam_damage > 0 {
                         player_wall_slam = true;
+                        player_wall_slam_damage += outcome.wall_slam_damage;
                     }
-                    if outcome.knocked_back && !outcome.blocked && !outcome.parried {
+                    if outcome.knocked_back && (!outcome.blocked || outcome.guard_crushed) && !outcome.parried {
                         if let Some(pos) = pending_push_pos.remove(&p_id) {
                             player_push_dest = Some(pos);
+                        }
+                    }
+                    if outcome.attacker_recoiled && *attacker_id != p_id {
+                        let rpos = pending_push_pos.remove(attacker_id);
+                        if outcome.parried {
+                            parry_recoil_target_id = Some(*attacker_id);
+                            parry_recoil_dest = rpos;
+                            if outcome.attacker_recoil_wall_slam > 0 {
+                                parry_recoil_wall_slam = true;
+                            }
+                        } else {
+                            shield_recoil_target_id = Some(*attacker_id);
+                        }
+                        let acc = target_acc.entry(*attacker_id).or_insert(TargetEvAcc {
+                            attack_damage: 0,
+                            hit_zone: None,
+                            wall_slam: false,
+                            wall_slam_damage: 0,
+                            actor_collision: false,
+                            shoved_into_hazard: false,
+                            interrupted: false,
+                            is_cleave: false,
+                            grazed: false,
+                            friendly_fire: false,
+                            push_dest: None,
+                            recoiled: false,
+                            flanked: false,
+                            opening_hit: false,
+                            guard_crushed: false,
+                            stamina_drained: 0,
+                        });
+                        acc.recoiled = true;
+                        if let Some(pos) = rpos {
+                            acc.push_dest = Some(pos);
+                        }
+                        if outcome.attacker_recoil_wall_slam > 0 {
+                            acc.wall_slam = true;
+                            acc.wall_slam_damage += outcome.attacker_recoil_wall_slam;
                         }
                     }
                     if threats_before.iter().any(|&(tid, _)| tid == *attacker_id)
@@ -376,6 +496,11 @@ pub fn preview_action(
                         grazed: false,
                         friendly_fire: false,
                         push_dest: None,
+                        recoiled: false,
+                        flanked: false,
+                        opening_hit: false,
+                        guard_crushed: false,
+                        stamina_drained: 0,
                     });
                     acc.attack_damage += outcome.total_damage;
                     acc.hit_zone = Some(outcome.hit_zone);
@@ -383,7 +508,7 @@ pub fn preview_action(
                         acc.wall_slam = true;
                         acc.wall_slam_damage += outcome.wall_slam_damage;
                     }
-                    if outcome.knocked_back && !outcome.blocked && !outcome.parried {
+                    if outcome.knocked_back && (!outcome.blocked || outcome.guard_crushed) && !outcome.parried {
                         if let Some(pos) = pending_push_pos.remove(defender_id) {
                             acc.push_dest = Some(pos);
                         }
@@ -397,6 +522,16 @@ pub fn preview_action(
                     if outcome.grazed {
                         acc.grazed = true;
                     }
+                    if outcome.flanked {
+                        acc.flanked = true;
+                    }
+                    if outcome.opening_hit {
+                        acc.opening_hit = true;
+                    }
+                    if outcome.guard_crushed {
+                        acc.guard_crushed = true;
+                    }
+                    acc.stamina_drained += outcome.defender_stamina_drained;
                     if *attacker_id != p_id {
                         acc.friendly_fire = true;
                     }
@@ -490,6 +625,11 @@ pub fn preview_action(
                         grazed: false,
                         friendly_fire: false,
                         push_dest: None,
+                        recoiled: false,
+                        flanked: false,
+                        opening_hit: false,
+                        guard_crushed: false,
+                        stamina_drained: 0,
                     });
                     if (*to_x, *to_y) != (*from_x, *from_y) {
                         acc.push_dest = Some((*to_x, *to_y));
@@ -522,6 +662,11 @@ pub fn preview_action(
                             grazed: false,
                             friendly_fire: false,
                             push_dest: None,
+                            recoiled: false,
+                            flanked: false,
+                            opening_hit: false,
+                            guard_crushed: false,
+                            stamina_drained: 0,
                         });
                         oacc.actor_collision = true;
                     }
@@ -544,14 +689,17 @@ pub fn preview_action(
     let threatened_executed = threats_before
         .iter()
         .any(|&(tid, _)| executed_threat_ids.contains(&tid));
-    let is_move = matches!(action, PlayerAction::Move { .. });
-    let player_dodged = is_move
+    let is_evasion_move = matches!(action, PlayerAction::Move { .. } | PlayerAction::Dive { .. });
+    let player_dodged = is_evasion_move
         && threatened_executed
         && !player_hit_by_threat
         && !player_parried
         && !player_blocked;
-    let player_too_slow =
-        is_move && threatened_executed && player_hit_by_threat && !player_grazed && !player_blocked;
+    let player_too_slow = is_evasion_move
+        && threatened_executed
+        && player_hit_by_threat
+        && !player_grazed
+        && !player_blocked;
 
     // Build target diffs for every non-player actor affected by damage, push, or stagger
     let mut targets = Vec::new();
@@ -567,6 +715,9 @@ pub fn preview_action(
         let to_pos = (a.footprint.x, a.footprint.y);
         let acc = target_acc.remove(&a.id);
         let staggered = a.is_staggered_at(sim.world_tick);
+        let off_balance = a.is_off_balance_at(sim.world_tick);
+        let winded = a.is_winded_at(sim.world_tick, reg);
+        let prone = a.is_prone;
         let touched = damage > 0
             || acc.is_some()
             || (staggered && !before_actors.get(&a.id).is_some_and(|x| x.3));
@@ -585,6 +736,11 @@ pub fn preview_action(
             grazed,
             friendly_fire,
             push_dest,
+            recoiled,
+            flanked,
+            opening_hit,
+            guard_crushed,
+            stamina_drained,
         ) = if let Some(c) = acc {
             (
                 c.attack_damage,
@@ -598,9 +754,17 @@ pub fn preview_action(
                 c.grazed,
                 c.friendly_fire,
                 c.push_dest,
+                c.recoiled,
+                c.flanked,
+                c.opening_hit,
+                c.guard_crushed,
+                c.stamina_drained,
             )
         } else {
-            (0, None, false, 0, false, false, false, false, false, false, None)
+            (
+                0, None, false, 0, false, false, false, false, false, false, None, false, false,
+                false, false, 0,
+            )
         };
         let push_dest = push_dest.filter(|&pd| pd != *from_pos && to_pos != *from_pos);
         let (attack_damage, bleed_damage) = if attack_damage == 0 && has_spell_damage {
@@ -630,6 +794,14 @@ pub fn preview_action(
             is_cleave,
             grazed,
             friendly_fire,
+            recoiled,
+            off_balance,
+            winded,
+            prone,
+            flanked,
+            opening_hit,
+            guard_crushed,
+            stamina_drained,
         });
     }
 
@@ -735,7 +907,15 @@ pub fn preview_action(
         spell_affected_doors = rel_prev.spell_affected_doors;
     }
     let p_stamina_after = sim.player().map(|p| p.stamina).unwrap_or(0);
-    let spell_stamina_cost = (p_stamina_before - p_stamina_after).max(0);
+    let p_is_prone_after = sim.player().is_some_and(|p| p.is_prone);
+    let player_lands_prone = !p_is_prone_before && p_is_prone_after;
+    let player_stood_up = p_is_prone_before && !p_is_prone_after;
+    let player_stamina_cost = (p_stamina_before - p_stamina_after).max(0);
+    let player_stamina_delta = p_stamina_after - p_stamina_before;
+    let spell_stamina_cost = player_stamina_cost;
+    let is_trade = matches!(action, PlayerAction::Attack { .. })
+        && !threats_before.is_empty()
+        && p_hp_loss > 0;
 
     let player_push_dest = player_push_dest.filter(|&pd| pd != p_from && p_dest != p_from);
     ActionPreview {
@@ -744,9 +924,14 @@ pub fn preview_action(
         player_hp_before: p_hp_before,
         player_hp_after: p_hp_after,
         player_hp_loss: p_hp_loss,
+        player_stamina_before: p_stamina_before,
+        player_stamina_after: p_stamina_after,
+        player_stamina_cost,
+        player_stamina_delta,
         player_block_saved,
         player_blocked,
         player_parried,
+        player_guard_crushed,
         player_grazed,
         player_dodged,
         player_too_slow,
@@ -754,6 +939,17 @@ pub fn preview_action(
         player_dest: p_dest,
         player_push_dest,
         player_wall_slam,
+        player_wall_slam_damage,
+        player_is_prone_before: p_is_prone_before,
+        player_is_prone_after: p_is_prone_after,
+        player_lands_prone,
+        player_stood_up,
+        is_trade,
+        parry_recoil_target_id,
+        parry_recoil_wall_slam,
+        parry_recoil_dest,
+        shield_recoil_target_id,
+        equip_load_tier,
         player_hit_zone,
         targets,
         spell_tiles,

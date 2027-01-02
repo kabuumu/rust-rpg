@@ -22,11 +22,14 @@ pub use actor::{
     preview_character_creation, AlertState, CharacterCreationPreview, CharacterCreationSpec,
     DeathInfo, Disposition, SkillProgress,
 };
+pub use combat::{is_crushing_attack, FlankState};
 pub use dialogue::{
     ActiveDialogue, DialogueChoiceDef, DialogueCondition, DialogueDef, DialogueEffect,
     DialogueNodeDef, DialogueSkillCheck, QuestDef, QuestStatus,
 };
-pub use equipment::{AccessorySlot, EquipSlot, GridItemPlacement, InventoryGrid, PaperdollSlot};
+pub use equipment::{
+    AccessorySlot, EquipLoadTier, EquipSlot, GridItemPlacement, InventoryGrid, PaperdollSlot,
+};
 pub use game::{
     actor_hearing_radius, can_backstab_target, can_enemy_see_player,
     can_enemy_see_player_with_props, compute_enemy_hearing_range,
@@ -34,7 +37,8 @@ pub use game::{
     emit_noise_with_volume, is_footprint_in_shadow_with_props, is_in_vision_cone,
     is_tile_in_shadow_with_props, merchant_catalog_items, move_noise_profile,
     noise_turn_threshold, step_action, CampaignResolution, GameEvent, GameState, InitiativeEntry,
-    NoiseReaction, PlayerAction, PlaythroughTelemetry, VictorySummary, VILLAGE_HEALER_BASE_COST,
+    KnockbackCause, NoiseReaction, PlayerAction, PlaythroughTelemetry, VictorySummary,
+    VILLAGE_HEALER_BASE_COST,
 };
 pub use grid::{DoorState, TileSurface, ZoneId, ZonePortal};
 pub use hash::state_hash;

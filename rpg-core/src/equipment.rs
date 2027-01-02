@@ -8,6 +8,23 @@ use crate::items::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum EquipLoadTier {
+    Light,
+    Medium,
+    Heavy,
+}
+
+impl EquipLoadTier {
+    pub fn label(self) -> &'static str {
+        match self {
+            EquipLoadTier::Light => "Light",
+            EquipLoadTier::Medium => "Medium",
+            EquipLoadTier::Heavy => "Heavy",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum AccessorySlot {
     Cloak,
     Neck,
@@ -678,6 +695,22 @@ impl Equipment {
 
     pub fn equipped_armour_weight_g(&self, reg: &ContentRegistry) -> u32 {
         self.armour.values().map(|i| i.weight_g(reg)).sum()
+    }
+
+    /// Data-driven Equip-Load tier (`Light`, `Medium`, `Heavy`) derived deterministically
+    /// from equipped armour weight and `BlockArmour` skill against `combat.toml` thresholds.
+    pub fn equip_load_tier(&self, block_armour_skill: u32, reg: &ContentRegistry) -> EquipLoadTier {
+        let raw_g = self.equipped_armour_weight_g(reg) as f32;
+        let skill_frac = (block_armour_skill.saturating_sub(20).min(80) as f32) / 80.0;
+        let relief = (skill_frac * reg.combat.equip_load_skill_relief_max).clamp(0.0, 0.50);
+        let eff_g = (raw_g * (1.0 - relief)).round() as u32;
+        if eff_g <= reg.combat.equip_load_light_max_g {
+            EquipLoadTier::Light
+        } else if eff_g <= reg.combat.equip_load_medium_max_g {
+            EquipLoadTier::Medium
+        } else {
+            EquipLoadTier::Heavy
+        }
     }
 
     pub fn encumbrance_tier(&self, reg: &ContentRegistry) -> &'static str {

@@ -36,6 +36,20 @@ pub struct AttackOutcome {
     pub knocked_back: bool,
     #[serde(default)]
     pub wall_slam_damage: i32,
+    #[serde(default)]
+    pub guard_crushed: bool,
+    #[serde(default)]
+    pub attacker_recoiled: bool,
+    #[serde(default)]
+    pub attacker_recoil_wall_slam: i32,
+    #[serde(default)]
+    pub defender_prone_applied: bool,
+    #[serde(default)]
+    pub flanked: bool,
+    #[serde(default)]
+    pub opening_hit: bool,
+    #[serde(default)]
+    pub defender_stamina_drained: i32,
     pub block_mitigated: i32,
     pub total_damage: i32,
     pub shock_damage: i32,
@@ -87,6 +101,46 @@ pub fn roll_defense_for_attack_at(
     roll_defense_with_stagger_at(att_stagger, defender, is_ranged, now_tick, reg, rng)
 }
 
+/// Data-driven check: does an incoming attack's `stagger_power` classify as Crushing?
+pub fn is_crushing_attack(stagger_power: i32, reg: &ContentRegistry) -> bool {
+    stagger_power >= reg.combat.guard_crush_stagger_threshold
+}
+
+/// Geometric flanking classification of `attacker_fp` relative to `defender_fp`'s `defender_facing`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FlankState {
+    Frontal,
+    SideFlank,
+    RearFlank,
+}
+
+pub fn classify_flank(
+    attacker_fp: Footprint,
+    defender_fp: Footprint,
+    defender_facing: (i32, i32),
+) -> FlankState {
+    let (acx, acy) = attacker_fp.center_f32();
+    let (dcx, dcy) = defender_fp.center_f32();
+    let to_att_x = acx - dcx;
+    let to_att_y = acy - dcy;
+    let len = (to_att_x * to_att_x + to_att_y * to_att_y)
+        .sqrt()
+        .max(0.001);
+    let f_len = ((defender_facing.0 * defender_facing.0 + defender_facing.1 * defender_facing.1)
+        as f32)
+        .sqrt()
+        .max(0.001);
+    let dot = (to_att_x / len) * (defender_facing.0 as f32 / f_len)
+        + (to_att_y / len) * (defender_facing.1 as f32 / f_len);
+    if dot >= 0.35 {
+        FlankState::Frontal
+    } else if dot >= -0.25 {
+        FlankState::SideFlank
+    } else {
+        FlankState::RearFlank
+    }
+}
+
 /// Tick-aware deterministic defense resolution using an explicit incoming attack `stagger_power`.
 pub fn roll_defense_with_stagger_at(
     att_stagger: i32,
@@ -96,6 +150,9 @@ pub fn roll_defense_with_stagger_at(
     reg: &ContentRegistry,
     _rng: &mut ChaCha8Rng,
 ) -> DefenseResult {
+    if defender.is_prone {
+        return DefenseResult::Open;
+    }
     let with_shield = defender.has_shield(reg);
     if is_ranged && !with_shield {
         return DefenseResult::Open;
@@ -112,14 +169,22 @@ pub fn roll_defense_with_stagger_at(
     if !with_shield && bdef.block_chance <= 0.0 {
         return DefenseResult::Open;
     }
+    let is_crushing = is_crushing_attack(att_stagger, reg);
     let has_parry_window = main_wep.is_some_and(|w| w.parry_window) || bdef.parry_window;
+    let parry_bonus = main_wep
+        .map(|w| w.parry_threshold_bonus)
+        .unwrap_or(0)
+        .max(bdef.parry_threshold_bonus);
     let parry_skill = defender
         .skill_value(SkillKind::Melee, reg)
         .max(defender.skill_value(SkillKind::BlockArmour, reg));
-    let parry_threshold = (parry_skill / 5) as i32;
+    let parry_threshold = reg.combat.parry_threshold_base + (parry_skill / 5) as i32 + parry_bonus;
     let parry_ready = defender.last_parry_tick == 0
         || now_tick >= defender.last_parry_tick.saturating_add(PARRY_COOLDOWN_TICKS);
+    let defender_winded = defender.is_winded_at(now_tick, reg);
     if !is_ranged
+        && !is_crushing
+        && !defender_winded
         && has_parry_window
         && att_stagger <= parry_threshold
         && defender.stamina >= PARRY_STAMINA_COST
@@ -226,11 +291,46 @@ pub fn resolve_attack_with_mult(
     defender: &mut Actor,
     weapon: &WeaponDef,
     attacker_stance: Option<&StanceDef>,
+    defender_stance: Option<&StanceDef>,
+    flanking_bonus: bool,
+    defense: DefenseResult,
+    backstab_mult: Option<f32>,
+    damage_mult: f32,
+    reg: &ContentRegistry,
+    rng: &mut ChaCha8Rng,
+) -> AttackOutcome {
+    resolve_attack_at(
+        attacker,
+        defender,
+        weapon,
+        attacker_stance,
+        defender_stance,
+        flanking_bonus,
+        defense,
+        backstab_mult,
+        damage_mult,
+        0,
+        None,
+        reg,
+        rng,
+    )
+}
+
+/// Tick-aware deterministic attack resolution supporting Prone vulnerability, Off-Balance/Winded
+/// openings, Flanking, weapon Punish/Spacing/Armour-Pierce traits, and Guard-Crush metadata.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_attack_at(
+    attacker: &Actor,
+    defender: &mut Actor,
+    weapon: &WeaponDef,
+    attacker_stance: Option<&StanceDef>,
     _defender_stance: Option<&StanceDef>,
     flanking_bonus: bool,
     defense: DefenseResult,
     backstab_mult: Option<f32>,
     damage_mult: f32,
+    now_tick: u64,
+    stagger_override: Option<i32>,
     reg: &ContentRegistry,
     rng: &mut ChaCha8Rng,
 ) -> AttackOutcome {
@@ -254,6 +354,13 @@ pub fn resolve_attack_with_mult(
                 is_cleave: false,
                 knocked_back: false,
                 wall_slam_damage: 0,
+                guard_crushed: false,
+                attacker_recoiled: false,
+                attacker_recoil_wall_slam: 0,
+                defender_prone_applied: false,
+                flanked: false,
+                opening_hit: false,
+                defender_stamina_drained: 0,
                 block_mitigated: 0,
                 total_damage: 0,
                 shock_damage: 0,
@@ -302,6 +409,15 @@ pub fn resolve_attack_with_mult(
     let mut rem_pierce = weapon.pierce_dmg as f32 * pierce_mult * weapon_df * dmg_mult * skill_mult;
     let mut rem_blunt = weapon.blunt_dmg as f32 * blunt_mult * weapon_df * dmg_mult * skill_mult;
 
+    // Iron Spear / polearm spacing bonus when striking at 2+ tile edge distance
+    let attack_dist = attacker.footprint.edge_distance(defender.footprint);
+    if !weapon.is_ranged && weapon.spacing_bonus_mult > 1.0 && attack_dist >= 2 {
+        rem_slash *= weapon.spacing_bonus_mult;
+        rem_pierce *= weapon.spacing_bonus_mult;
+        rem_blunt *= weapon.spacing_bonus_mult;
+        notes.push("Reach Spacing".to_string());
+    }
+
     let is_backstab = backstab_mult.is_some();
     if let Some(mult) = backstab_mult {
         rem_slash *= mult;
@@ -310,14 +426,13 @@ pub fn resolve_attack_with_mult(
         notes.push("Backstab!".to_string());
     }
 
-    if flanking_bonus {
-        rem_slash *= 1.15;
-        rem_pierce *= 1.15;
-        rem_blunt *= 1.10;
-        notes.push("Flanking".to_string());
-    }
+    let effective_defense = if defender.is_prone {
+        DefenseResult::Open
+    } else {
+        defense
+    };
 
-    if let DefenseResult::Parried = defense {
+    if let DefenseResult::Parried = effective_defense {
         let raw_mit = (rem_slash + rem_pierce + rem_blunt).round() as i32;
         defender.stamina = (defender.stamina - PARRY_STAMINA_COST).max(0);
         notes.push("Parried!".to_string());
@@ -331,6 +446,13 @@ pub fn resolve_attack_with_mult(
             is_cleave: false,
             knocked_back: false,
             wall_slam_damage: 0,
+            guard_crushed: false,
+            attacker_recoiled: false,
+            attacker_recoil_wall_slam: 0,
+            defender_prone_applied: false,
+            flanked: false,
+            opening_hit: false,
+            defender_stamina_drained: PARRY_STAMINA_COST,
             block_mitigated: raw_mit.max(0),
             total_damage: 0,
             shock_damage: 0,
@@ -341,18 +463,86 @@ pub fn resolve_attack_with_mult(
         };
     }
 
-    let mut blocked = false;
-    let mut block_mitigated = 0;
-    let in_front_arc = is_in_front_arc(attacker.footprint, defender.footprint, defender.facing);
-
-    if !in_front_arc && !flanking_bonus {
-        rem_slash *= 1.20;
-        rem_pierce *= 1.20;
-        rem_blunt *= 1.15;
-        notes.push("Rear Flank".to_string());
+    // Geometric flanking (SideFlank / RearFlank) plus explicit pack-flanking
+    let flank_state = if weapon.is_ranged {
+        FlankState::Frontal
+    } else {
+        classify_flank(attacker.footprint, defender.footprint, defender.facing)
+    };
+    let mut flanked = false;
+    match flank_state {
+        FlankState::RearFlank => {
+            flanked = true;
+            rem_slash *= 1.20;
+            rem_pierce *= 1.20;
+            rem_blunt *= 1.15;
+            notes.push("Rear Flank".to_string());
+        }
+        FlankState::SideFlank => {
+            flanked = true;
+            rem_slash *= 1.15;
+            rem_pierce *= 1.15;
+            rem_blunt *= 1.10;
+            notes.push("Flanked".to_string());
+        }
+        FlankState::Frontal => {
+            if flanking_bonus {
+                flanked = true;
+                rem_slash *= 1.15;
+                rem_pierce *= 1.15;
+                rem_blunt *= 1.10;
+                notes.push("Flanking".to_string());
+            }
+        }
     }
 
-    match defense {
+    // Prone vulnerability: bypasses normal frontal guard and takes bonus damage
+    if defender.is_prone {
+        let pm = reg.combat.prone_damage_mult;
+        rem_slash *= pm;
+        rem_pierce *= pm;
+        rem_blunt *= pm;
+        notes.push("Prone Target".to_string());
+    }
+
+    let defender_off_balance = now_tick > 0 && defender.is_off_balance_at(now_tick);
+    let defender_winded = defender.is_winded_at(now_tick, reg);
+    let defender_staggered = now_tick > 0 && defender.is_staggered_at(now_tick);
+    let opening_hit = defender.is_prone
+        || defender_off_balance
+        || defender_winded
+        || defender_staggered
+        || flanked
+        || is_backstab;
+
+    // Opening punish multiplier (e.g. Rondel Dagger excels against Off-Balance/Winded/Flanked/Prone,
+    // without multiplicatively stacking on top of stealth Backstab's own multiplier).
+    if opening_hit
+        && !is_backstab
+        && !matches!(effective_defense, DefenseResult::Blocked { .. })
+        && weapon.punish_mult > 1.0
+    {
+        rem_slash *= weapon.punish_mult;
+        rem_pierce *= weapon.punish_mult;
+        rem_blunt *= weapon.punish_mult;
+        notes.push("Punish!".to_string());
+    } else if opening_hit && !flanked && !is_backstab && !defender.is_prone {
+        if defender_off_balance {
+            notes.push("Off-Balance".to_string());
+        } else if defender_winded {
+            notes.push("Winded".to_string());
+        }
+    }
+
+    let mut blocked = false;
+    let mut guard_crushed = false;
+    let mut block_mitigated = 0;
+    let mut defender_stamina_drained = 0;
+    let att_stagger = stagger_override
+        .unwrap_or(weapon.stagger_power)
+        .max(weapon.stagger_power);
+
+    match effective_defense {
         DefenseResult::Blocked { with_shield } => {
             blocked = true;
             let bdef = if with_shield {
@@ -363,11 +553,15 @@ pub fn resolve_attack_with_mult(
             let block_skill = defender.skill_value(SkillKind::BlockArmour, reg);
             let skill_mit_bonus = (block_skill.saturating_sub(20).min(80) as f32 / 80.0)
                 * reg.progression.block_mitigation_skill_bonus_max;
-            let base_mit = (bdef.map(|w| w.block_mitigation).unwrap_or(0.35) + skill_mit_bonus)
+            let mut base_mit = (bdef.map(|w| w.block_mitigation).unwrap_or(0.35) + skill_mit_bonus)
                 .clamp(0.1, 0.90);
-            // Crushing heavy brute strikes (high stagger_power) overwhelm static blocks:
-            // halve block mitigation and drain extra stamina so dodging the telegraph pays off.
-            let is_guard_crush = weapon.stagger_power >= 28;
+            if defender_winded {
+                base_mit *= reg.combat.winded_block_mult;
+            }
+            // Crushing heavy brute strikes overwhelm static blocks when defender poise < stagger_power.
+            let is_guard_crush = is_crushing_attack(att_stagger, reg)
+                && defender_poise(defender, reg) < att_stagger;
+            guard_crushed = is_guard_crush;
             let mit = if is_guard_crush {
                 base_mit * 0.5
             } else {
@@ -380,8 +574,14 @@ pub fn resolve_attack_with_mult(
             let after = rem_slash + rem_pierce + rem_blunt;
             block_mitigated = (before - after).round() as i32;
             let label = bdef.map(|w| w.name.as_str()).unwrap_or("Guard");
-            let block_stam_cost = if is_guard_crush { 22 } else { 6 };
+            let block_stam_cost = if is_guard_crush {
+                reg.combat.guard_crush_stamina_cost
+            } else {
+                6 + weapon.guard_stamina_drain.max(0)
+            };
+            let prev_stam = defender.stamina;
             defender.stamina = (defender.stamina - block_stam_cost).max(0);
+            defender_stamina_drained = (prev_stam - defender.stamina).max(0);
             if is_guard_crush {
                 notes.push(format!("Guard Crushed ({label})"));
             } else {
@@ -400,7 +600,12 @@ pub fn resolve_attack_with_mult(
     } else {
         0.0
     };
-    let total_gap_find = (weapon.gap_find_bonus + stance_gap + ranged_gap_bonus).max(0.0);
+    let opening_gap = if opening_hit && !blocked {
+        reg.combat.opening_gap_bonus
+    } else {
+        0.0
+    };
+    let total_gap_find = (weapon.gap_find_bonus + stance_gap + ranged_gap_bonus + opening_gap).max(0.0);
     let mut armour_res = None;
     let mut blunt_shock = 0.0f32;
 
@@ -410,9 +615,17 @@ pub fn resolve_attack_with_mult(
             reg.materials.get(&inst.material_id),
         ) {
             let df = inst.durability_factor();
-            let r_slash = def.base_slash_res * mat.slash_mult * df;
-            let r_pierce = def.base_pierce_res * mat.pierce_mult * df;
-            let r_blunt = def.base_blunt_res * mat.blunt_mult * df;
+            // Opening-based armour bypass + weapon innate armour-piercing
+            let opening_res_mult = if opening_hit && !blocked {
+                reg.combat.opening_armour_res_mult
+            } else {
+                1.0
+            };
+            let wep_ap_mult = (1.0 - weapon.armour_pierce_pct).clamp(0.05, 1.0);
+            let res_mult = opening_res_mult * wep_ap_mult;
+            let r_slash = def.base_slash_res * mat.slash_mult * df * res_mult;
+            let r_pierce = def.base_pierce_res * mat.pierce_mult * df * res_mult;
+            let r_blunt = def.base_blunt_res * mat.blunt_mult * df * res_mult;
 
             // Deterministic coverage-blended pierce bypass (no combat RNG):
             // Backstab bypasses seams completely; normal pierce slips through `(1 - coverage + gap_find)`.
@@ -517,7 +730,7 @@ pub fn resolve_attack_with_mult(
         .map(|s| 0.55 * s.blunt_mult + 0.45 * s.stagger_mult)
         .unwrap_or(1.0);
     let block_force_mult = if blocked { 0.45 } else { 1.0 };
-    let flank_force_mult = if flanking_bonus { 1.15 } else { 1.0 };
+    let flank_force_mult = if flanked { 1.15 } else { 1.0 };
     let dmg_factor = 0.75 + (total_damage as f32 / 30.0).clamp(0.0, 0.55);
     let impact_force = (base_force
         * stance_force_mult
@@ -537,6 +750,13 @@ pub fn resolve_attack_with_mult(
         is_cleave: false,
         knocked_back: false,
         wall_slam_damage: 0,
+        guard_crushed,
+        attacker_recoiled: false,
+        attacker_recoil_wall_slam: 0,
+        defender_prone_applied: false,
+        flanked,
+        opening_hit,
+        defender_stamina_drained,
         block_mitigated,
         total_damage,
         shock_damage,

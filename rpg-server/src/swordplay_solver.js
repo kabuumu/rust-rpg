@@ -307,6 +307,7 @@
     }
 
     const spine = chains.find((c) => c.isRootBone) || chains[0] || null;
+    const spineNodeSet = new Set(spine ? spine.segs.map((s) => s.nodeIdx) : []);
     const spineMinY = spine ? Math.min(spine.startPos[1], spine.endPos[1]) : 0.85;
     const spineMaxY = spine ? Math.max(spine.startPos[1], spine.endPos[1]) : 1.48;
     const spineMidY = (spineMinY + spineMaxY) * 0.5;
@@ -316,6 +317,7 @@
     let head = null;
     let cloak = null;
     const legs = [];
+    const armCandidates = [];
 
     for (const c of chains) {
       if (c === spine) continue;
@@ -327,21 +329,53 @@
         offArm = c;
         continue;
       }
+      // Only chains anchored directly to the spine participate in primary head/cloak/leg/arm classification;
+      // secondary appendages (horns, claws, tails attached to limbs/head) propagate cleanly in extraChains.
+      if (spineNodeSet.size > 0 && !spineNodeSet.has(c.parentNodeIdx)) {
+        continue;
+      }
       const nearTop = c.startPos[1] >= spineMidY;
       const centered = Math.abs(c.startPos[0]) < 0.08;
       const goesUp = c.endPos[1] > c.startPos[1] + 0.05;
       const goesDown = c.endPos[1] < c.startPos[1] - 0.1;
-      if (nearTop && centered && goesUp) {
+      if (nearTop && centered && goesUp && !head) {
         head = c;
-      } else if (nearTop && centered && goesDown && c.startPos[2] < 0) {
+      } else if (nearTop && centered && goesDown && c.startPos[2] < 0 && !cloak) {
         cloak = c;
       } else if (!nearTop && goesDown) {
         legs.push(c);
       } else if (nearTop && !centered) {
-        if (!mainArm && c.startPos[0] < 0) mainArm = c;
-        else if (!offArm && c.startPos[0] > 0) offArm = c;
+        armCandidates.push(c);
       }
     }
+
+    if (armCandidates.length > 0 && (!mainArm || !offArm)) {
+      // Pick the longer arm as primary (e.g., asymmetric brute smasher arm); tie-break on -X for symmetric rigs.
+      armCandidates.sort((a, b) => {
+        const lenDiff = b.totalLength - a.totalLength;
+        if (Math.abs(lenDiff) > 0.02) return lenDiff;
+        return a.startPos[0] - b.startPos[0];
+      });
+      for (const c of armCandidates) {
+        if (!mainArm) mainArm = c;
+        else if (!offArm && c !== mainArm) offArm = c;
+      }
+    }
+
+    // Collect all remaining appendage chains sorted by topological depth so parents propagate before children
+    const primarySet = new Set([spine, head, cloak, mainArm, offArm, ...legs].filter(Boolean));
+    const nodeDepth = (idx) => {
+      let d = 0;
+      let cur = idx;
+      while (cur >= 0 && d < 64) {
+        cur = nodes[cur] ? nodes[cur].parent : -1;
+        d += 1;
+      }
+      return d;
+    };
+    const extraChains = chains
+      .filter((c) => !primarySet.has(c))
+      .sort((a, b) => nodeDepth(a.segs[0].nodeIdx) - nodeDepth(b.segs[0].nodeIdx));
 
     // Lateral sign of main weapon arm (in human_fighter.glb, arm_r is at -X, so mainSide = -1)
     const mainSide = mainArm ? (Math.sign(mainArm.startPos[0]) || -1) : -1;
@@ -400,6 +434,7 @@
       mainLeg,
       leadLeg,
       legs,
+      extraChains,
       mainSide,
       height,
       pelvisY,
@@ -1343,6 +1378,7 @@
     let rootDy = -guard.drop * legS + breath * 0.008 * H;
     let rootDz = 0;
     let torsoPitchDeg = guard.torso[0] + breath * 1.0;
+    let pelvisPitchDeg = 0;
     let torsoCoilDeg = guard.torso[1]; // positive = coiled toward main-hand side
     let torsoRollDeg = guard.torso[2];
     let headExtraPitchDeg = 0;
@@ -1351,6 +1387,16 @@
     let rearFootZ = -guard.stanceSplit * legS;
     let leadFootLift = 0;
     let rearFootLift = 0;
+    let customLeadAnkle = null;
+    let customRearAnkle = null;
+    let customLeadKneePole = null;
+    let customRearKneePole = null;
+    let headCounterPitchScale = 0.55;
+    let skipWeaponIk = Boolean(opts.skipWeaponIk);
+    let nonWeaponArmPitchRad = 0;
+    let nonWeaponArmSplayRad = 0;
+    let nonWeaponOffPitchRad = 0;
+    let nonWeaponOffSplayRad = 0;
     let handTarget = [guard.hand[0] * armS * S, guard.hand[1] * H + breath * 0.012 * H, guard.hand[2] * armS];
     let bladeDir = vecNormalize([guard.blade[0] * S, guard.blade[1], guard.blade[2]]);
     let edgeDir = vecNormalize([guard.edge[0] * S, guard.edge[1], guard.edge[2]]);
@@ -1362,6 +1408,64 @@
     let cloakLagYaw = 0;
     let cloakLagPitch = 0;
     let hitT = 0.46;
+
+    const restAnkleOf = (legChain) => {
+      if (!legChain || legChain.segs.length < 2) return [0, 0.06 * H, 0];
+      const shin = legChain.segs[1];
+      const foot = legChain.segs.length >= 3 ? legChain.segs[2] : null;
+      return foot ? foot.restPos : vecAdd(shin.restPos, quatRotateVec(shin.restRot, [0, shin.length, 0]));
+    };
+    const leadRestAnkle = restAnkleOf(rig.leadLeg);
+    const rearRestAnkle = restAnkleOf(rig.mainLeg);
+
+    // Shared anatomically grounded Prone kinematics so dive_heavy(u=1), prone, and stand_up(u=0) match identically
+    const buildProneState = (breathScale = 1.0) => {
+      const pBreath = breath * breathScale;
+      const pRootDy = -(rig.pelvisY - 0.15 * H) + pBreath * 0.008 * H;
+      const pRootDz = -0.14 * legS;
+      const pFootY = Math.max(0.06 * H, leadRestAnkle[1] * 0.9);
+      const trailZ = pRootDz - rig.legLength * 0.90;
+      const isPolearmProne = is2H && offhandGripY > 0.1;
+      const pHand = isPolearmProne
+        ? [0.36 * armS * S, 0.22 * H, 0.34 * H]
+        : is2H
+          ? [0.34 * armS * S, 0.24 * H, 0.56 * H]
+          : [0.36 * armS * S, 0.22 * H, 0.54 * H];
+      const pBlade = isPolearmProne
+        ? vecNormalize([-0.26 * S, 0.14, 0.95])
+        : is2H
+          ? vecNormalize([0.62 * S, 0.16, 0.77])
+          : vecNormalize([0.46 * S, 0.18, 0.87]);
+      const pOffHand = offhandIsShield
+        ? [-0.34 * armS * S, 0.29 * H, 0.48 * H]
+        : [-0.32 * armS * S, 0.22 * H, 0.50 * H];
+      return {
+        rootDx: 0,
+        rootDy: pRootDy,
+        rootDz: pRootDz,
+        pelvisPitchDeg: 76,
+        torsoPitchDeg: -6 + pBreath * 2.2,
+        torsoCoilDeg: -5,
+        torsoRollDeg: 2,
+        headExtraPitchDeg: -10 + pBreath * 1.6,
+        headExtraYawDeg: 0,
+        leadAnkle: [leadRestAnkle[0] - 0.03 * S, pFootY, trailZ + 0.04 * legS],
+        rearAnkle: [rearRestAnkle[0] + 0.03 * S, pFootY, trailZ - 0.03 * legS],
+        leadKneePole: [-0.16 * S, -0.42, 0.12],
+        rearKneePole: [0.16 * S, -0.42, 0.12],
+        hand: pHand,
+        blade: pBlade,
+        edge: [0, 1, 0],
+        offHand: pOffHand,
+        shieldNormal: vecNormalize([-0.36 * S, 0.80, 0.48]),
+        shieldUp: [0, 0.45, 0.89],
+        cloakLagPitch: -0.22,
+        nonWeaponArmPitchRad: -0.78,
+        nonWeaponArmSplayRad: 0.42,
+        nonWeaponOffPitchRad: -0.74,
+        nonWeaponOffSplayRad: 0.40,
+      };
+    };
     const isArchery = Boolean(guard.isArchery && ARCHERY_PROFILES[style]);
     const archeryProfile = isArchery ? ARCHERY_PROFILES[style] : null;
     const isArcheryActive = isArchery && (mode === "attack" || mode === "guard" || mode === "guard_hold");
@@ -1718,6 +1822,325 @@
       bladeDir = vecNormalize(vecLerp(bladeDir, [0.64 * S, 0.68, 0.35], recoil));
       offHandTarget = vecLerp(offHandTarget, [-0.38 * armS * S, 1.14 * H, 0.10 * armS], recoil);
       cloakLagPitch = -0.45 * recoil;
+      nonWeaponArmPitchRad = -0.35 * recoil;
+      nonWeaponArmSplayRad = 0.55 * recoil;
+      nonWeaponOffPitchRad = -0.25 * recoil;
+      nonWeaponOffSplayRad = 0.48 * recoil;
+    } else if (mode === "recoil") {
+      // Parry / Firm Shield-Block 1-tile knockback stumble with splayed guard & stumbling footwork
+      const peak = u < 0.20
+        ? smootherstep(0, 0.20, u)
+        : u < 0.65
+        ? 1 - (u - 0.20) * 0.25
+        : (1 - smoothstep(0.65, 1.0, u)) * 0.89;
+      const stumbleStep = Math.sin(clamp((u - 0.12) / 0.62, 0, 1) * Math.PI);
+      rootDz = -0.18 * legS * peak;
+      rootDy = -guard.drop * legS - 0.09 * legS * peak;
+      torsoPitchDeg = guard.torso[0] - 20 * peak;
+      torsoCoilDeg = guard.torso[1] - 32 * peak;
+      torsoRollDeg = -10 * peak;
+      headExtraPitchDeg = -12 * peak;
+      headExtraYawDeg = -14 * S * peak;
+      leadFootZ = (guard.stanceSplit - 0.14 * peak) * legS;
+      rearFootZ = (-guard.stanceSplit - 0.24 * peak) * legS;
+      leadFootLift = stumbleStep * 0.09 * legS;
+      rearFootLift = Math.sin(clamp((u - 0.34) / 0.48, 0, 1) * Math.PI) * 0.07 * legS;
+      handTarget = vecLerp(handTarget, [0.42 * armS * S, 1.24 * H, 0.08 * armS], peak);
+      bladeDir = vecNormalize(vecLerp(bladeDir, [0.70 * S, 0.64, 0.32], peak));
+      offHandTarget = vecLerp(offHandTarget, [-0.40 * armS * S, 1.12 * H, 0.08 * armS], peak);
+      shieldNormal = vecNormalize(vecLerp(shieldNormal, [-0.74 * S, 0.24, 0.62], peak));
+      cloakLagPitch = -0.55 * peak;
+      cloakLagYaw = -0.30 * S * peak;
+      nonWeaponArmPitchRad = -0.40 * peak;
+      nonWeaponArmSplayRad = 0.62 * peak;
+      nonWeaponOffPitchRad = -0.28 * peak;
+      nonWeaponOffSplayRad = 0.52 * peak;
+    } else if (mode === "off_balance") {
+      // Persistent open-guard vulnerable window: visibly twisted torso, weapon wide, unsteady sway
+      const sway = Math.sin(timeSec * 3.1 + (opts.phaseOffset || 0));
+      rootDx = sway * 0.035 * legS;
+      rootDz = -0.10 * legS;
+      rootDy = -guard.drop * legS - 0.07 * legS + Math.abs(sway) * 0.015 * H;
+      torsoPitchDeg = guard.torso[0] - 9 + sway * 3.0;
+      torsoCoilDeg = guard.torso[1] - 28 + sway * 5.0;
+      torsoRollDeg = -8 + sway * 4.5;
+      headExtraPitchDeg = -6;
+      headExtraYawDeg = -10 * S;
+      leadFootZ = (guard.stanceSplit - 0.10) * legS;
+      rearFootZ = (-guard.stanceSplit - 0.12) * legS;
+      handTarget = [0.40 * armS * S + rootDx, 1.06 * H, 0.12 * armS + rootDz];
+      bladeDir = vecNormalize([0.74 * S, 0.36, 0.56]);
+      offHandTarget = [-0.38 * armS * S + rootDx, 1.04 * H, 0.10 * armS + rootDz];
+      shieldNormal = vecNormalize([-0.72 * S, 0.12, 0.68]);
+      cloakLagPitch = -0.24;
+      cloakLagYaw = -0.18 * S;
+      nonWeaponArmPitchRad = -0.28;
+      nonWeaponArmSplayRad = 0.54;
+      nonWeaponOffPitchRad = -0.20;
+      nonWeaponOffSplayRad = 0.44;
+    } else if (mode === "winded") {
+      // Exhausted silhouette: hunched shoulders, lowered weapon tip, heavy rhythmic chest heave
+      const heave = Math.sin(timeSec * 3.8 + (opts.phaseOffset || 0));
+      rootDy = -(guard.drop + 0.11) * legS - heave * 0.022 * H;
+      rootDz = 0.04 * legS;
+      torsoPitchDeg = guard.torso[0] + 22 + heave * 3.8;
+      torsoCoilDeg = guard.torso[1] * 0.35;
+      torsoRollDeg = heave * 1.6;
+      headExtraPitchDeg = 12 + heave * 3.0;
+      leadFootZ = (guard.stanceSplit + 0.04) * legS;
+      rearFootZ = (-guard.stanceSplit - 0.04) * legS;
+      const isPolearm = is2H && offhandGripY > 0.1;
+      handTarget = isPolearm
+        ? [0.34 * armS * S, 0.82 * H - heave * 0.02 * H, 0.04 * armS]
+        : [
+            (is2H ? 0.28 : 0.30) * armS * S,
+            (is2H ? 0.86 : 0.84) * H - heave * 0.025 * H,
+            (is2H ? 0.36 : 0.24) * armS,
+          ];
+      bladeDir = isPolearm
+        ? vecNormalize([0.12 * S, -0.24, 0.96])
+        : is2H
+          ? vecNormalize([0.36 * S, -0.32, 0.88])
+          : vecNormalize([0.24 * S, -0.46, 0.85]);
+      edgeDir = vecNormalize([0.0, 0.88, 0.47]);
+      offHandTarget = [-0.26 * armS * S, 0.82 * H - heave * 0.02 * H, 0.22 * armS];
+      shieldNormal = vecNormalize([-0.46 * S, -0.22, 0.86]);
+      cloakLagPitch = 0.18 + heave * 0.05;
+      nonWeaponArmPitchRad = 0.20 + heave * 0.05;
+      nonWeaponArmSplayRad = 0.56;
+      nonWeaponOffPitchRad = 0.18 + heave * 0.05;
+      nonWeaponOffSplayRad = 0.54;
+    } else if (mode === "prone") {
+      // Anatomically grounded downed pose (pelvis & torso flat/braced horizontally on forearms, legs extended straight back)
+      const pr = buildProneState(1.0);
+      rootDx = pr.rootDx;
+      rootDy = pr.rootDy;
+      rootDz = pr.rootDz;
+      pelvisPitchDeg = pr.pelvisPitchDeg;
+      torsoPitchDeg = pr.torsoPitchDeg;
+      torsoCoilDeg = pr.torsoCoilDeg;
+      torsoRollDeg = pr.torsoRollDeg;
+      headExtraPitchDeg = pr.headExtraPitchDeg;
+      headExtraYawDeg = pr.headExtraYawDeg;
+      headCounterPitchScale = 0.78;
+      customLeadAnkle = pr.leadAnkle;
+      customRearAnkle = pr.rearAnkle;
+      customLeadKneePole = pr.leadKneePole;
+      customRearKneePole = pr.rearKneePole;
+      handTarget = pr.hand;
+      bladeDir = pr.blade;
+      edgeDir = pr.edge;
+      offHandTarget = pr.offHand;
+      shieldNormal = pr.shieldNormal;
+      shieldUp = pr.shieldUp;
+      cloakLagPitch = pr.cloakLagPitch;
+      nonWeaponArmPitchRad = pr.nonWeaponArmPitchRad;
+      nonWeaponArmSplayRad = pr.nonWeaponArmSplayRad;
+      nonWeaponOffPitchRad = pr.nonWeaponOffPitchRad;
+      nonWeaponOffSplayRad = pr.nonWeaponOffSplayRad;
+    } else if (mode === "dive_light") {
+      // Directional Light Roll or Medium Athletic Lunge landing cleanly Upright (u=0 and u=1 match guard)
+      const isMedium = String(opts.equipLoadTier || "light").toLowerCase() === "medium";
+      const diveArc = Math.sin(u * Math.PI);
+      const tuckW = u < 0.22
+        ? smootherstep(0, 0.22, u)
+        : u < 0.74
+        ? 1.0
+        : 1 - smoothstep(0.74, 1.0, u);
+      const launchPop = Math.sin(clamp(u / 0.65, 0, 1) * Math.PI);
+      const peakDrop = isMedium ? 0.30 : 0.42;
+      const peakPitch = isMedium ? 26 : 30;
+      const peakPelvisPitch = isMedium ? 24 : 38;
+      const peakRoll = isMedium ? 8 : 22;
+      rootDy = -guard.drop * legS - peakDrop * legS * tuckW + launchPop * 0.08 * H;
+      rootDz = (isMedium ? 0.14 : 0.10) * legS * diveArc;
+      pelvisPitchDeg = peakPelvisPitch * tuckW;
+      torsoPitchDeg = guard.torso[0] + peakPitch * tuckW;
+      torsoCoilDeg = guard.torso[1] * (1 - 0.55 * tuckW) + (isMedium ? 8 : 16) * tuckW;
+      torsoRollDeg = guard.torso[2] + peakRoll * tuckW;
+      headExtraPitchDeg = (isMedium ? -10 : -14) * tuckW;
+      headCounterPitchScale = 0.68;
+
+      const guardLeadAnkle = [leadRestAnkle[0] - 0.04 * S, leadRestAnkle[1], leadRestAnkle[2] + guard.stanceSplit * legS];
+      const guardRearAnkle = [rearRestAnkle[0] + 0.05 * S, rearRestAnkle[1], rearRestAnkle[2] - guard.stanceSplit * legS];
+      const midLeadAnkle = [
+        leadRestAnkle[0] - 0.08 * S,
+        leadRestAnkle[1] + (isMedium ? 0.14 : 0.20) * legS,
+        leadRestAnkle[2] + (isMedium ? 0.18 : -0.10) * legS,
+      ];
+      const midRearAnkle = [
+        rearRestAnkle[0] + 0.08 * S,
+        rearRestAnkle[1] + (isMedium ? 0.18 : 0.24) * legS,
+        rearRestAnkle[2] - (isMedium ? 0.38 : 0.44) * legS,
+      ];
+      customLeadAnkle = vecLerp(guardLeadAnkle, midLeadAnkle, tuckW);
+      customRearAnkle = vecLerp(guardRearAnkle, midRearAnkle, tuckW);
+      customLeadKneePole = [-0.45 * S, 0.25, 0.85];
+      customRearKneePole = [0.45 * S, 0.25, 0.85];
+
+      const tuckHand = [
+        (is2H ? 0.24 : 0.34) * armS * S,
+        (isMedium ? 0.64 : 0.52) * H,
+        0.34 * armS + rootDz,
+      ];
+      const tuckBlade = vecNormalize([0.46 * S, 0.26, 0.85]);
+      const tuckOff = [-0.30 * armS * S, (isMedium ? 0.62 : 0.48) * H, 0.36 * armS + rootDz];
+      handTarget = vecLerp(handTarget, tuckHand, tuckW);
+      bladeDir = vecNormalize(vecLerp(bladeDir, tuckBlade, tuckW));
+      offHandTarget = vecLerp(offHandTarget, tuckOff, tuckW);
+      shieldNormal = vecNormalize(vecLerp(shieldNormal, [-0.50 * S, 0.38, 0.78], tuckW));
+      cloakLagPitch = -0.62 * tuckW;
+      nonWeaponArmPitchRad = -0.45 * tuckW;
+      nonWeaponArmSplayRad = 0.25 * tuckW;
+      nonWeaponOffPitchRad = -0.45 * tuckW;
+      nonWeaponOffSplayRad = 0.25 * tuckW;
+    } else if (mode === "dive_heavy") {
+      // Weighted Heavy Plate Dive (Flop -> Prone): u=0 starts from guard, u=1 matches exact prone pose!
+      const pr = buildProneState(0.0);
+      const guardLeadAnkle = [leadRestAnkle[0] - 0.04 * S, leadRestAnkle[1], leadRestAnkle[2] + guard.stanceSplit * legS];
+      const guardRearAnkle = [rearRestAnkle[0] + 0.05 * S, rearRestAnkle[1], rearRestAnkle[2] - guard.stanceSplit * legS];
+      if (u < 0.46) {
+        // Desperate forward lunge/leap into horizontal stretch
+        const k = smootherstep(0, 0.46, u);
+        const hopY = Math.sin((u / 0.46) * Math.PI) * 0.14 * H;
+        rootDy = (-guard.drop * legS) * (1 - k) + (pr.rootDy + 0.14 * H) * k + hopY;
+        rootDz = 0.10 * legS * Math.sin((u / 0.46) * Math.PI) + pr.rootDz * k * 0.65;
+        pelvisPitchDeg = 60 * k;
+        torsoPitchDeg = guard.torso[0] * (1 - k) + 6 * k;
+        torsoCoilDeg = guard.torso[1] * (1 - k) + pr.torsoCoilDeg * k;
+        torsoRollDeg = guard.torso[2] * (1 - k) + pr.torsoRollDeg * k;
+        headExtraPitchDeg = pr.headExtraPitchDeg * k;
+        headCounterPitchScale = 0.55 + 0.23 * k;
+        const airLead = [pr.leadAnkle[0], pr.leadAnkle[1] + 0.20 * legS, pr.leadAnkle[2] - 0.06 * legS];
+        const airRear = [pr.rearAnkle[0], pr.rearAnkle[1] + 0.24 * legS, pr.rearAnkle[2] - 0.08 * legS];
+        customLeadAnkle = vecLerp(guardLeadAnkle, airLead, k);
+        customRearAnkle = vecLerp(guardRearAnkle, airRear, k);
+        customLeadKneePole = vecLerp([-0.2 * S, 0, 1], pr.leadKneePole, k);
+        customRearKneePole = vecLerp([0.2 * S, 0, 1], pr.rearKneePole, k);
+        handTarget = vecLerp(handTarget, [pr.hand[0], pr.hand[1] + 0.22 * H, pr.hand[2] + 0.08 * H], k);
+        bladeDir = vecNormalize(vecLerp(bladeDir, pr.blade, k));
+        edgeDir = vecNormalize(vecLerp(edgeDir, pr.edge, k));
+        offHandTarget = vecLerp(offHandTarget, [pr.offHand[0], pr.offHand[1] + 0.20 * H, pr.offHand[2] + 0.08 * H], k);
+        shieldNormal = vecNormalize(vecLerp(shieldNormal, pr.shieldNormal, k));
+        cloakLagPitch = -0.65 * k;
+        nonWeaponArmPitchRad = pr.nonWeaponArmPitchRad * k;
+        nonWeaponArmSplayRad = pr.nonWeaponArmSplayRad * k;
+        nonWeaponOffPitchRad = pr.nonWeaponOffPitchRad * k;
+        nonWeaponOffSplayRad = pr.nonWeaponOffSplayRad * k;
+      } else {
+        // Hard ground impact & rebound settling identically into prone at u = 1.0
+        const k = smootherstep(0.46, 1.0, u);
+        const impactBounce = Math.sin(clamp((u - 0.46) / 0.30, 0, 1) * Math.PI) * 0.03 * H;
+        rootDy = (pr.rootDy + 0.14 * H) * (1 - k) + pr.rootDy * k - impactBounce;
+        rootDz = pr.rootDz * (0.65 + 0.35 * k);
+        pelvisPitchDeg = 60 * (1 - k) + pr.pelvisPitchDeg * k + impactBounce * 60;
+        torsoPitchDeg = 6 * (1 - k) + pr.torsoPitchDeg * k;
+        torsoCoilDeg = pr.torsoCoilDeg;
+        torsoRollDeg = pr.torsoRollDeg;
+        headExtraPitchDeg = pr.headExtraPitchDeg;
+        headCounterPitchScale = 0.78;
+        const airLead = [pr.leadAnkle[0], pr.leadAnkle[1] + 0.20 * legS, pr.leadAnkle[2] - 0.06 * legS];
+        const airRear = [pr.rearAnkle[0], pr.rearAnkle[1] + 0.24 * legS, pr.rearAnkle[2] - 0.08 * legS];
+        customLeadAnkle = vecLerp(airLead, pr.leadAnkle, k);
+        customRearAnkle = vecLerp(airRear, pr.rearAnkle, k);
+        customLeadKneePole = pr.leadKneePole;
+        customRearKneePole = pr.rearKneePole;
+        handTarget = vecLerp([pr.hand[0], pr.hand[1] + 0.22 * H, pr.hand[2] + 0.08 * H], pr.hand, k);
+        bladeDir = pr.blade;
+        edgeDir = pr.edge;
+        offHandTarget = vecLerp([pr.offHand[0], pr.offHand[1] + 0.20 * H, pr.offHand[2] + 0.08 * H], pr.offHand, k);
+        shieldNormal = pr.shieldNormal;
+        shieldUp = pr.shieldUp;
+        cloakLagPitch = -0.65 * (1 - k) + pr.cloakLagPitch * k;
+        nonWeaponArmPitchRad = pr.nonWeaponArmPitchRad;
+        nonWeaponArmSplayRad = pr.nonWeaponArmSplayRad;
+        nonWeaponOffPitchRad = pr.nonWeaponOffPitchRad;
+        nonWeaponOffSplayRad = pr.nonWeaponOffSplayRad;
+      }
+    } else if (mode === "stand_up") {
+      // Articulated weighted Stand-Up recovery: u=0 matches exact prone, u=0.5 half-kneel push-off, u=1 matches exact guard
+      const pr = buildProneState(0.0);
+      const loadTier = String(opts.equipLoadTier || "medium").toLowerCase();
+      const shapedU = loadTier === "heavy"
+        ? Math.pow(u, 1.35)
+        : loadTier === "light"
+        ? Math.pow(u, 0.88)
+        : Math.pow(u, 1.08);
+      const strainWobble = loadTier === "heavy" ? Math.sin(u * Math.PI * 3.0) * Math.sin(u * Math.PI) * 4.5 : 0;
+
+      const guardLeadAnkle = [leadRestAnkle[0] - 0.04 * S, leadRestAnkle[1], leadRestAnkle[2] + guard.stanceSplit * legS];
+      const guardRearAnkle = [rearRestAnkle[0] + 0.05 * S, rearRestAnkle[1], rearRestAnkle[2] - guard.stanceSplit * legS];
+      const isPolearmStand = is2H && offhandGripY > 0.1;
+      const kneelMid = {
+        rootDy: -(rig.pelvisY - 0.50 * H),
+        rootDz: -0.08 * legS,
+        pelvisPitchDeg: loadTier === "heavy" ? 28 : 22,
+        torsoPitchDeg: loadTier === "heavy" ? 16 : 12,
+        torsoCoilDeg: 6,
+        torsoRollDeg: -5 + strainWobble,
+        headExtraPitchDeg: -4,
+        leadAnkle: [leadRestAnkle[0] - 0.06 * S, leadRestAnkle[1], leadRestAnkle[2] + 0.24 * legS],
+        rearAnkle: [rearRestAnkle[0] + 0.08 * S, rearRestAnkle[1] + 0.02 * H, rearRestAnkle[2] - 0.36 * legS],
+        leadKneePole: [-0.35 * S, 0.15, 0.92],
+        rearKneePole: [0.40 * S, -0.15, 0.88],
+        hand: isPolearmStand
+          ? [0.34 * armS * S, 0.54 * H, 0.14 * armS]
+          : [(is2H ? 0.24 : 0.34) * armS * S, 0.62 * H, 0.34 * armS],
+        blade: isPolearmStand
+          ? vecNormalize([-0.24 * S, 0.22, 0.94])
+          : vecNormalize([0.42 * S, 0.28, 0.86]),
+        offHand: [-0.28 * armS * S, 0.56 * H, 0.32 * armS],
+        shieldNormal: vecNormalize([-0.42 * S, 0.28, 0.86]),
+      };
+
+      if (shapedU < 0.5) {
+        const k = smootherstep(0, 0.5, shapedU);
+        rootDy = pr.rootDy * (1 - k) + kneelMid.rootDy * k;
+        rootDz = pr.rootDz * (1 - k) + kneelMid.rootDz * k;
+        pelvisPitchDeg = pr.pelvisPitchDeg * (1 - k) + kneelMid.pelvisPitchDeg * k;
+        torsoPitchDeg = pr.torsoPitchDeg * (1 - k) + kneelMid.torsoPitchDeg * k + strainWobble;
+        torsoCoilDeg = pr.torsoCoilDeg * (1 - k) + kneelMid.torsoCoilDeg * k;
+        torsoRollDeg = pr.torsoRollDeg * (1 - k) + kneelMid.torsoRollDeg * k;
+        headExtraPitchDeg = pr.headExtraPitchDeg * (1 - k) + kneelMid.headExtraPitchDeg * k;
+        headCounterPitchScale = 0.78 * (1 - k) + 0.64 * k;
+        customLeadAnkle = vecLerp(pr.leadAnkle, kneelMid.leadAnkle, k);
+        customRearAnkle = vecLerp(pr.rearAnkle, kneelMid.rearAnkle, k);
+        customLeadKneePole = vecNormalize(vecLerp(pr.leadKneePole, kneelMid.leadKneePole, k));
+        customRearKneePole = vecNormalize(vecLerp(pr.rearKneePole, kneelMid.rearKneePole, k));
+        handTarget = vecLerp(pr.hand, kneelMid.hand, k);
+        bladeDir = vecNormalize(vecLerp(pr.blade, kneelMid.blade, k));
+        edgeDir = vecNormalize(vecLerp(pr.edge, edgeDir, k * 0.5));
+        offHandTarget = vecLerp(pr.offHand, kneelMid.offHand, k);
+        shieldNormal = vecNormalize(vecLerp(pr.shieldNormal, kneelMid.shieldNormal, k));
+        shieldUp = vecNormalize(vecLerp(pr.shieldUp, shieldUp, k));
+        cloakLagPitch = pr.cloakLagPitch * (1 - k);
+        nonWeaponArmPitchRad = pr.nonWeaponArmPitchRad * (1 - k) - 0.30 * k;
+        nonWeaponArmSplayRad = pr.nonWeaponArmSplayRad * (1 - k) + 0.24 * k;
+        nonWeaponOffPitchRad = pr.nonWeaponOffPitchRad * (1 - k) - 0.30 * k;
+        nonWeaponOffSplayRad = pr.nonWeaponOffSplayRad * (1 - k) + 0.24 * k;
+      } else {
+        const k = smootherstep(0.5, 1.0, shapedU);
+        rootDy = kneelMid.rootDy * (1 - k) + (-guard.drop * legS) * k;
+        rootDz = kneelMid.rootDz * (1 - k);
+        pelvisPitchDeg = kneelMid.pelvisPitchDeg * (1 - k);
+        torsoPitchDeg = kneelMid.torsoPitchDeg * (1 - k) + guard.torso[0] * k + strainWobble * (1 - k);
+        torsoCoilDeg = kneelMid.torsoCoilDeg * (1 - k) + guard.torso[1] * k;
+        torsoRollDeg = kneelMid.torsoRollDeg * (1 - k) + guard.torso[2] * k;
+        headExtraPitchDeg = kneelMid.headExtraPitchDeg * (1 - k);
+        headCounterPitchScale = 0.64 * (1 - k) + 0.55 * k;
+        customLeadAnkle = vecLerp(kneelMid.leadAnkle, guardLeadAnkle, k);
+        customRearAnkle = vecLerp(kneelMid.rearAnkle, guardRearAnkle, k);
+        customLeadKneePole = vecNormalize(vecLerp(kneelMid.leadKneePole, [-0.15 * S, 0, 1], k));
+        customRearKneePole = vecNormalize(vecLerp(kneelMid.rearKneePole, [0.15 * S, 0, 1], k));
+        handTarget = vecLerp(kneelMid.hand, handTarget, k);
+        bladeDir = vecNormalize(vecLerp(kneelMid.blade, bladeDir, k));
+        offHandTarget = vecLerp(kneelMid.offHand, offHandTarget, k);
+        shieldNormal = vecNormalize(vecLerp(kneelMid.shieldNormal, shieldNormal, k));
+        nonWeaponArmPitchRad = -0.30 * (1 - k);
+        nonWeaponArmSplayRad = 0.16 * (1 - k);
+        nonWeaponOffPitchRad = -0.30 * (1 - k);
+        nonWeaponOffSplayRad = 0.16 * (1 - k);
+      }
     }
 
     // 2. Evaluate World Positions & Rotations of All Bones (starting from rest pose)
@@ -1744,18 +2167,20 @@
     // Remember: in human_fighter (S = -1), coiling main-hand (-X) backward is NEGATIVE Y rotation!
     // So yawRad = torsoCoilDeg * S * DEG2RAD.
     const spineYawRad = torsoCoilDeg * S * DEG2RAD;
+    const pelvisPitchRad = pelvisPitchDeg * DEG2RAD;
     const spinePitchRad = torsoPitchDeg * DEG2RAD;
     const spineRollRad = torsoRollDeg * S * DEG2RAD;
 
     if (rig.spine) {
       const segs = rig.spine.segs;
       const nSeg = segs.length;
+      const pelvisQ = Math.abs(pelvisPitchRad) > 1e-4 ? quatFromEulerXYZ(pelvisPitchRad, 0, 0) : quatIdentity();
       const deltaQ = quatFromEulerXYZ(spinePitchRad, spineYawRad, spineRollRad);
       let curPos = vecAdd(segs[0].restPos, [rootDx, rootDy, rootDz]);
       for (let i = 0; i < nSeg; i++) {
         const seg = segs[i];
         const frac = (i + 1) / nSeg;
-        const segQ = quatSlerp(quatIdentity(), deltaQ, frac);
+        const segQ = quatNormalize(quatMul(pelvisQ, quatSlerp(quatIdentity(), deltaQ, frac)));
         worldPos[seg.nodeIdx] = curPos;
         worldRot[seg.nodeIdx] = quatNormalize(quatMul(segQ, seg.restRot));
         const tangent = vecNormalize(quatRotateVec(worldRot[seg.nodeIdx], [0, 1, 0]));
@@ -1767,7 +2192,7 @@
     if (rig.head) {
       propagateChainFromParent(rig.head);
       const counterYaw = -spineYawRad * (isArcheryActive ? 0.92 : 0.78) + headExtraYawDeg * DEG2RAD;
-      const counterPitch = -spinePitchRad * (isArcheryActive ? 0.62 : 0.55) + headExtraPitchDeg * DEG2RAD;
+      const counterPitch = -(pelvisPitchRad + spinePitchRad) * (isArcheryActive ? 0.62 : headCounterPitchScale) + headExtraPitchDeg * DEG2RAD;
       const headQ = quatFromEulerXYZ(counterPitch, counterYaw, 0);
       let curPos = worldPos[rig.head.segs[0].nodeIdx];
       for (const seg of rig.head.segs) {
@@ -1797,8 +2222,8 @@
       }
     }
 
-    // 2d. Legs (analytical 2-bone IK keeping feet planted & knees bending forward!)
-    const solveLeg = (legChain, footZ, footLift, lateralOut) => {
+    // 2d. Legs (analytical 2-bone IK keeping feet planted & knees bending forward, or extended cleanly in prone/dive!)
+    const solveLeg = (legChain, footZ, footLift, lateralOut, customAnkle, customPole) => {
       if (!legChain || legChain.segs.length < 2) return;
       propagateChainFromParent(legChain);
       const segs = legChain.segs;
@@ -1806,28 +2231,37 @@
       const shin = segs[1];
       const foot = segs.length >= 3 ? segs[2] : null;
       const restAnkle = foot ? foot.restPos : vecAdd(shin.restPos, quatRotateVec(shin.restRot, [0, shin.length, 0]));
-      const ankleTarget = [
-        restAnkle[0] + lateralOut,
-        restAnkle[1] + footLift,
-        restAnkle[2] + footZ,
-      ];
+      const ankleTarget = customAnkle
+        ? [customAnkle[0], Math.max(0.03, customAnkle[1]), customAnkle[2]]
+        : [
+            restAnkle[0] + lateralOut,
+            restAnkle[1] + footLift,
+            restAnkle[2] + footZ,
+          ];
+      const kneePole = customPole || [lateralOut * 0.8, 0, 1];
       const hipPos = worldPos[hip.nodeIdx];
-      const ik = solveTwoBoneIK(hipPos, hip.length, shin.length, ankleTarget, [lateralOut * 0.8, 0, 1]);
+      const ik = solveTwoBoneIK(hipPos, hip.length, shin.length, ankleTarget, kneePole);
       worldPos[hip.nodeIdx] = ik.rootPos;
       worldRot[hip.nodeIdx] = rotateFrameToTangent(hip.restRot, vecSub(ik.midPos, ik.rootPos));
       worldPos[shin.nodeIdx] = ik.midPos;
       worldRot[shin.nodeIdx] = rotateFrameToTangent(shin.restRot, vecSub(ik.endPos, ik.midPos));
       if (foot) {
         worldPos[foot.nodeIdx] = ik.endPos;
-        // Keep planted foot flat on the ground, slightly turned outward for athletic base
-        const footTurn = quatFromAxisAngle([0, 1, 0], Math.sign(hip.restPos[0]) * 10 * DEG2RAD);
-        worldRot[foot.nodeIdx] = quatNormalize(quatMul(footTurn, foot.restRot));
+        if (customAnkle && mode === "prone") {
+          // Point toes naturally along extended shin in prone so foot stays above floor plane
+          const shinDir = vecNormalize(vecSub(ik.endPos, ik.midPos), [0, 0, -1]);
+          worldRot[foot.nodeIdx] = rotateFrameToTangent(foot.restRot, [shinDir[0] * 0.4, 0.25, shinDir[2]]);
+        } else {
+          const footTurn = quatFromAxisAngle([0, 1, 0], Math.sign(hip.restPos[0]) * 10 * DEG2RAD);
+          worldRot[foot.nodeIdx] = quatNormalize(quatMul(footTurn, foot.restRot));
+        }
       }
     };
-    solveLeg(rig.leadLeg, leadFootZ, leadFootLift, -0.04 * S + rootDx * 0.85);
-    solveLeg(rig.mainLeg, rearFootZ, rearFootLift, 0.05 * S + rootDx * 0.85);
+    solveLeg(rig.leadLeg, leadFootZ, leadFootLift, -0.04 * S + rootDx * 0.85, customLeadAnkle, customLeadKneePole);
+    solveLeg(rig.mainLeg, rearFootZ, rearFootLift, 0.05 * S + rootDx * 0.85, customRearAnkle, customRearKneePole);
 
     // 2e. Collision-Aware Main Arm + Weapon Matrix + Two-Handed Secondary Grip Solver!
+    // When skipWeaponIk is true (non-weapon rigs like asymmetric brutes), preserve natural limb proportions without weapon-socket/2H IK!
     let weaponMainWorld = null;
     let weaponOffWorld = null;
     let weaponGripLocal = null;
@@ -1835,7 +2269,27 @@
     let weaponContactLocal = null;
     let archeryData = null;
 
-    if (rig.mainArm && rig.mainArm.segs.length >= 2) {
+    if (skipWeaponIk) {
+      const poseNaturalArm = (armChain, sideSign, pitchRad, splayRad) => {
+        if (!armChain || armChain.segs.length === 0) return;
+        propagateChainFromParent(armChain);
+        if (Math.abs(pitchRad) < 1e-4 && Math.abs(splayRad) < 1e-4) return;
+        // Outward splay around Z rotates a downward-hanging (-Y) arm away from the torso on sideSign (+1 => +X, -1 => -X)
+        const armQ = quatFromEulerXYZ(pitchRad, 0, splayRad * sideSign);
+        let curPos = vecAdd(worldPos[armChain.segs[0].nodeIdx], [sideSign * Math.abs(splayRad) * 0.16, 0, 0]);
+        for (let i = 0; i < armChain.segs.length; i++) {
+          const seg = armChain.segs[i];
+          const w = i === 0 ? 1.0 : 0.72;
+          const segQ = quatSlerp(quatIdentity(), armQ, w);
+          worldPos[seg.nodeIdx] = curPos;
+          worldRot[seg.nodeIdx] = quatNormalize(quatMul(segQ, worldRot[seg.nodeIdx]));
+          const tangent = vecNormalize(quatRotateVec(worldRot[seg.nodeIdx], [0, 1, 0]));
+          curPos = vecAdd(curPos, vecScale(tangent, seg.length));
+        }
+      };
+      poseNaturalArm(rig.mainArm, S, nonWeaponArmPitchRad, nonWeaponArmSplayRad);
+      poseNaturalArm(rig.offArm, -S, nonWeaponOffPitchRad, nonWeaponOffSplayRad);
+    } else if (rig.mainArm && rig.mainArm.segs.length >= 2) {
       propagateChainFromParent(rig.mainArm);
       if (rig.offArm) propagateChainFromParent(rig.offArm);
 
@@ -2277,6 +2731,38 @@
           }
         }
       }
+      }
+    }
+
+    // 2f. Propagate all extra child appendage chains (horns, claws, tails, etc.) in topological order
+    if (Array.isArray(rig.extraChains) && rig.extraChains.length > 0) {
+      for (const extra of rig.extraChains) {
+        propagateChainFromParent(extra);
+      }
+    }
+
+    // 2g. Floor-clearance safeguard for grounded floor/dive poses so no joint sinks below y = 0
+    if (mode === "prone" || mode === "dive_heavy" || mode === "stand_up" || mode === "dive_light") {
+      let minBoneY = Infinity;
+      for (const c of rig.chains) {
+        if (c === rig.cloak) continue;
+        for (const seg of c.segs) {
+          const p0 = worldPos[seg.nodeIdx];
+          if (p0 && p0[1] < minBoneY) minBoneY = p0[1];
+          const p1 = vecAdd(p0, vecScale(vecNormalize(quatRotateVec(worldRot[seg.nodeIdx], [0, 1, 0])), seg.length));
+          if (p1 && p1[1] < minBoneY) minBoneY = p1[1];
+        }
+      }
+      if (minBoneY < 0.015) {
+        const liftY = 0.015 - minBoneY;
+        for (let i = 0; i < numNodes; i++) {
+          if (worldPos[i]) worldPos[i][1] += liftY;
+        }
+        if (weaponMainWorld) weaponMainWorld[13] += liftY;
+        if (weaponOffWorld) weaponOffWorld[13] += liftY;
+        if (weaponGripLocal) weaponGripLocal[1] += liftY;
+        if (weaponTipLocal) weaponTipLocal[1] += liftY;
+        if (weaponContactLocal) weaponContactLocal[1] += liftY;
       }
     }
 
@@ -2782,6 +3268,77 @@
     return { violations, maxPenetration };
   }
 
+  // Smoothly cross-fade two poses (e.g. native GLB clip <-> SwordplaySolver state) via exact TRS matrix blend
+  function blendNodeWorldPose(model, fromNodeWorldMats, toPose, alpha) {
+    if (!model || !model.skin || !toPose) return toPose;
+    const t = clamp(alpha, 0, 1);
+    if (t >= 0.999 || !fromNodeWorldMats) return toPose;
+    const matToQuat = (m) => {
+      const m00 = m[0], m01 = m[4], m02 = m[8];
+      const m10 = m[1], m11 = m[5], m12 = m[9];
+      const m20 = m[2], m21 = m[6], m22 = m[10];
+      const sx = Math.hypot(m00, m10, m20) || 1;
+      const sy = Math.hypot(m01, m11, m21) || 1;
+      const sz = Math.hypot(m02, m12, m22) || 1;
+      const r00 = m00 / sx, r01 = m01 / sy, r02 = m02 / sz;
+      const r10 = m10 / sx, r11 = m11 / sy, r12 = m12 / sz;
+      const r20 = m20 / sx, r21 = m21 / sy, r22 = m22 / sz;
+      const tr = r00 + r11 + r22;
+      let x, y, z, w;
+      if (tr > 0) {
+        const s = Math.sqrt(tr + 1.0) * 2;
+        w = 0.25 * s; x = (r21 - r12) / s; y = (r02 - r20) / s; z = (r10 - r01) / s;
+      } else if (r00 > r11 && r00 > r22) {
+        const s = Math.sqrt(1.0 + r00 - r11 - r22) * 2;
+        w = (r21 - r12) / s; x = 0.25 * s; y = (r01 + r10) / s; z = (r02 + r20) / s;
+      } else if (r11 > r22) {
+        const s = Math.sqrt(1.0 + r11 - r00 - r22) * 2;
+        w = (r02 - r20) / s; x = (r01 + r10) / s; y = 0.25 * s; z = (r12 + r21) / s;
+      } else {
+        const s = Math.sqrt(1.0 + r22 - r00 - r11) * 2;
+        w = (r10 - r01) / s; x = (r02 + r20) / s; y = (r12 + r21) / s; z = 0.25 * s;
+      }
+      return { q: quatNormalize([x, y, z, w]), s: [sx, sy, sz] };
+    };
+
+    const nodeWorldMats = new Map();
+    const joints = model.skin.joints;
+    const jointMats = new Float32Array(MAX_JOINTS * 16);
+    for (let i = 0; i < MAX_JOINTS; i++) {
+      jointMats[i * 16] = 1; jointMats[i * 16 + 5] = 1; jointMats[i * 16 + 10] = 1; jointMats[i * 16 + 15] = 1;
+    }
+    const limit = Math.min(MAX_JOINTS, joints.length);
+    for (let i = 0; i < limit; i++) {
+      const j = joints[i];
+      const mA = fromNodeWorldMats.get(j.name);
+      const mB = toPose.nodeWorldMats && toPose.nodeWorldMats.get(j.name);
+      let wm = mB || mA || mat4Identity();
+      if (mA && mB) {
+        const dA = matToQuat(mA);
+        const dB = matToQuat(mB);
+        const pos = [
+          mA[12] + (mB[12] - mA[12]) * t,
+          mA[13] + (mB[13] - mA[13]) * t,
+          mA[14] + (mB[14] - mA[14]) * t,
+        ];
+        const rot = quatSlerp(dA.q, dB.q, t);
+        const scl = [
+          dA.s[0] + (dB.s[0] - dA.s[0]) * t,
+          dA.s[1] + (dB.s[1] - dA.s[1]) * t,
+          dA.s[2] + (dB.s[2] - dA.s[2]) * t,
+        ];
+        wm = mat4FromTRS(pos, rot, scl);
+      }
+      nodeWorldMats.set(j.name, wm);
+      jointMats.set(mat4Mul(wm, j.ibm), i * 16);
+    }
+    return {
+      ...toPose,
+      jointMats,
+      nodeWorldMats,
+    };
+  }
+
   const api = {
     analyzeSkinnedRig,
     computeBodyTargets,
@@ -2789,6 +3346,7 @@
     closestPointsSegSeg,
     detectPoseSelfCollisions,
     evaluateFighterPose,
+    blendNodeWorldPose,
     getGuardProfile,
     buildStrikeKeyframes,
     solveTwoBoneIK,

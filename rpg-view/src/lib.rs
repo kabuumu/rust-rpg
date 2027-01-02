@@ -208,6 +208,16 @@ pub struct ActorView {
     pub visual_main_hand: Option<WeaponVisual>,
     pub visual_off_hand: Option<WeaponVisual>,
     pub staggered: bool,
+    pub is_prone: bool,
+    pub is_winded: bool,
+    pub is_off_balance: bool,
+    pub off_balance_ticks: u64,
+    pub equip_load_tier: String,
+    pub dive_stamina_cost: i32,
+    pub dive_ticks: u64,
+    pub dive_lands_prone: bool,
+    pub stand_up_ticks: u64,
+    pub stand_up_stamina: i32,
     pub bleed_turns: u32,
     pub weapon_reach: u32,
     pub weapon_is_ranged: bool,
@@ -231,6 +241,7 @@ pub struct ActorView {
     pub telegraph_name: Option<String>,
     pub telegraph_ticks_until: Option<u64>,
     pub telegraph_shape: Option<String>,
+    pub telegraph_is_crushing: bool,
     pub telegraph_push_dir: Option<(i32, i32)>,
     pub channeling: bool,
     pub channeling_tier: u8,
@@ -1172,12 +1183,18 @@ pub fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
             };
             let anim_state = if !a.is_alive() {
                 "dead".to_string()
+            } else if a.is_prone {
+                "prone".to_string()
             } else if a.telegraph.is_some() {
                 "windup".to_string()
             } else if a.is_staggered_at(state.world_tick) {
                 "staggered".to_string()
             } else if auto_guarding {
                 "guard".to_string()
+            } else if a.action_kind == ActorActionKind::Dive
+                && a.action_end_tick > state.world_tick
+            {
+                "dive".to_string()
             } else if a
                 .last_attack_tick
                 .is_some_and(|t| state.world_tick.saturating_sub(t) <= 135)
@@ -1389,6 +1406,16 @@ pub fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
                 visual_main_hand,
                 visual_off_hand,
                 staggered: a.is_staggered_at(state.world_tick),
+                is_prone: a.is_prone,
+                is_winded: a.is_winded_at(state.world_tick, reg),
+                is_off_balance: a.is_off_balance_at(state.world_tick),
+                off_balance_ticks: a.off_balance_until_tick.saturating_sub(state.world_tick),
+                equip_load_tier: a.equip_load_tier(reg).label().to_string(),
+                dive_stamina_cost: a.dive_profile(reg).1,
+                dive_ticks: a.dive_profile(reg).0,
+                dive_lands_prone: a.dive_profile(reg).2,
+                stand_up_ticks: a.stand_up_profile(reg).0,
+                stand_up_stamina: a.stand_up_profile(reg).1,
                 bleed_turns: a.bleed_turns,
                 weapon_reach: a.weapon_reach(reg),
                 weapon_is_ranged: a
@@ -1438,6 +1465,10 @@ pub fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
                     .as_ref()
                     .map(|t| t.shape.clone())
                     .filter(|s| !s.is_empty()),
+                telegraph_is_crushing: a
+                    .telegraph
+                    .as_ref()
+                    .is_some_and(|t| t.is_crushing(reg)),
                 telegraph_push_dir: a.telegraph.as_ref().and_then(|t| t.push_dir),
                 channeling: a.channeling.is_some(),
                 channeling_tier: a.channeling.as_ref().map(|c| c.tier).unwrap_or(0),

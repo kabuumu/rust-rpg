@@ -56,6 +56,7 @@ function loadGlbSkeleton(fullPath) {
     scale: n.scale ? [...n.scale] : [1, 1, 1],
     children: n.children ? [...n.children] : [],
     parent: -1,
+    extras: n.extras || null,
   }));
   for (const n of nodes) {
     for (const c of n.children) if (nodes[c]) nodes[c].parent = n.idx;
@@ -90,6 +91,9 @@ function loadGlbSkeleton(fullPath) {
   const nodeWorldMats = new Map();
   for (const n of nodes) nodeWorldMats.set(n.name, restWorld[n.idx] || ql.mat4Identity());
   return {
+    nodes,
+    sceneRoots,
+    height: 1.74,
     skin: { joints, jointByName: new Map(joints.map((j) => [j.name, j])) },
     pose: { nodeWorldMats },
   };
@@ -205,4 +209,70 @@ test("all active asset-forge GLB creatures produce finite settled ragdolls deter
     assert.ok(Array.from(a.jointMats).every(Number.isFinite), `${glbName} jointMats finite`);
     assert.deepEqual(a.getRootWorldPos(), b.getRootWorldPos(), `${glbName} ragdoll determinism`);
   }
+});
+
+test("survivable Guard-Crush Wall-Slam ragdoll bounds to landing tile, blends smoothly into Prone, and releases on StandUp", () => {
+  const solver = require("../src/swordplay_solver.js");
+  const model = loadGlbSkeleton(path.join(glbDir, "human_fighter.glb"));
+  const state = makeOpenRoomState(30, 30);
+  // Solid wall immediately behind landing tile at x = 14
+  for (let y = 5; y <= 15; y++) state.tiles[y * state.width + 14] = "Wall";
+
+  const mgr = new ragdoll.RagdollManager();
+  const actor = { id: 77, mass_kg: 82 };
+  const launchPose = solver.evaluateFighterPose(model, { mode: "stagger", progress: 0.2, attackStyle: "slash_1h" });
+  const pronePose = solver.evaluateFighterPose(model, { mode: "prone", progress: 0, attackStyle: "slash_1h" });
+
+  const launchMat = ragdoll.mat4Identity();
+  launchMat[12] = 11.0; launchMat[13] = 0.016; launchMat[14] = 10.0;
+  const targetMat = ragdoll.mat4Identity();
+  targetMat[12] = 12.8; targetMat[13] = 0.016; targetMat[14] = 10.0;
+
+  const inst = mgr.ensureKnockdownForGltf(actor, model, launchMat, launchPose, state, {
+    eventKey: "gc_test_77_1",
+    tick: 120,
+    impulseDir: [1, 0],
+    impactForce: 8.8,
+    wallSlammed: true,
+    targetWorldPos: [12.8, 10.0],
+    landingBounds: { minX: 10.18, maxX: 13.82, minZ: 9.18, maxZ: 10.82 },
+    maxSimSec: 0.60,
+    blendDurationSec: 0.22,
+  });
+
+  assert.ok(inst && inst.mode === "knockdown" && inst.phase === "simulating");
+  let sawBlending = false;
+  let sawDone = false;
+  let maxRootX = -Infinity;
+  for (let step = 0; step < 90; step++) {
+    inst.step(1 / 60);
+    assert.ok(Array.from(inst.jointMats).every(Number.isFinite), `step ${step}: jointMats finite`);
+    const rootPos = inst.getRootWorldPos();
+    if (rootPos[0] > maxRootX) maxRootX = rootPos[0];
+    assert.ok(rootPos[0] < 14.05, `step ${step}: knockdown must not tunnel wall at x=14 (x=${rootPos[0].toFixed(3)})`);
+    assert.ok(rootPos[1] >= -0.02, `step ${step}: knockdown must not sink below floor (y=${rootPos[1].toFixed(3)})`);
+    if (inst.phase === "blending") {
+      sawBlending = true;
+      inst.applyProneBlend(targetMat, pronePose, model.skin.joints);
+      assert.ok(Array.from(inst.jointMats).every(Number.isFinite), `blend@${inst.blendAlpha.toFixed(2)} finite`);
+      const sockW = inst.getSocketWorldMat("weapon_main", model);
+      assert.ok(sockW && Array.from(sockW).every(Number.isFinite), "weapon socket world mat finite during blend");
+    }
+    if (inst.phase === "done") {
+      sawDone = true;
+      break;
+    }
+  }
+
+  assert.ok(sawBlending, "survivable knockdown must enter blending phase before finishing");
+  assert.ok(sawDone && inst.settled, "survivable knockdown must reach done & settled state");
+  const finalRoot = inst.getRootWorldPos();
+  const distToTarget = Math.hypot(finalRoot[0] - 12.8, finalRoot[2] - 10.0);
+  assert.ok(distToTarget < 1.15, `settled knockdown stays near authoritative landing tile (dist=${distToTarget.toFixed(2)}m)`);
+  assert.ok(maxRootX > 11.4, `knockdown launched noticeably toward wall (maxRootX=${maxRootX.toFixed(2)})`);
+
+  // Clean release on StandUp
+  mgr.releaseKnockdown(actor.id);
+  assert.equal(mgr.getKnockdown(actor.id), null, "releaseKnockdown cleanly drops ownership");
+  assert.equal(mgr.hasActiveRagdolls(), false, "no active ragdolls after release");
 });

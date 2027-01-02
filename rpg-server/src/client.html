@@ -251,6 +251,20 @@
       let pendingAlertSignals = [];
       let activeNoiseWaves = [];
       let activeProjectiles = [];
+      let activeCombatVfx = [];
+      let activeKnockdowns = {};
+      function spawnCombatVfx(kind, wx, wy, wz, dirX = 0, dirZ = 0, durationMs = 300, nowMs = performance.now()) {
+        activeCombatVfx.push({ kind, wx, wy, wz, dirX, dirZ, startMs: nowMs, durationMs });
+        if (activeCombatVfx.length > 24) activeCombatVfx.shift();
+      }
+      function releaseActorKnockdown(actorId) {
+        if (activeKnockdowns[actorId]) {
+          delete activeKnockdowns[actorId];
+        }
+        if (window.RagdollPhysics && window.RagdollPhysics.releaseKnockdown) {
+          window.RagdollPhysics.releaseKnockdown(actorId);
+        }
+      }
       let liveDeathIds = new Set();
       const DEATH_BANNER_POST_SETTLE_MS = 350;
       const DEATH_BANNER_FALLBACK_MS = 800;
@@ -558,6 +572,11 @@
       }
       let cursorActionMode = "auto"; // "auto" | "attack"
       let shiftHeld = false;
+      let attackModHeld = false; // Cmd (Meta) or Ctrl held for Attack modifier
+      let hoveredGuardButton = false;
+      let guardButtonPreview = null;
+      let guardButtonPreviewKey = "";
+      let modAttackHandledOnMouseDown = false;
       let altHeld = false;
       let lastBannerRegion = "";
       let roomBannerStartMs = -1;
@@ -1162,6 +1181,7 @@
         }
         for (const btn of hitButtons) {
           const el = document.createElement("button");
+          el.id = btn.id;
           el.className = btn.className ? `hit-btn ${btn.className}` : "hit-btn";
           el.setAttribute("aria-label", btn.id);
           if (btn.disabled) {
@@ -1381,6 +1401,9 @@
             return `TRAVELLED VIA ${String(ev.road_name || "THE ROAD").toUpperCase()} TO ${String(ev.to_id || "DESTINATION").replace(/_/g, " ").toUpperCase()}.`;
           case "EnemyPerceptionEvaluated":
           case "EnemyDecisionMade":
+          case "ActorDived":
+          case "ActorStoodUp":
+          case "ActorKnockedBack":
             return "";
           default:
             return ev.type || "";
@@ -1432,7 +1455,7 @@
           }
         }
         for (const ev of events) {
-          if (ev && ev.type === "Moved") continue;
+          if (ev && (ev.type === "Moved" || ev.type === "ActorDived" || ev.type === "ActorStoodUp" || ev.type === "ActorKnockedBack")) continue;
           if (ev && ev.type === "NoiseEmitted" && Array.isArray(ev.tiles) && ev.radius > 0) {
             const isDistraction = Boolean(ev.is_distraction);
             if (!trackNoise && !isDistraction) continue;
@@ -1701,6 +1724,27 @@
               }
             }
 
+            if (p && p.is_prone) {
+              blStackTopY -= 15;
+              const pTxt = `PRONE (${p.stand_up_ticks || 35}T)`;
+              const pW = Math.min(BL_DOCK_RECT.w, Math.max(BL_DOCK_RECT.w, measureText(pTxt) + 10));
+              drawNineSliceFrame(BL_DOCK_RECT.x, blStackTopY, pW, 13, { variant: "alert", bg: "#3a1412", rivets: false, thin: true });
+              drawText(pTxt, BL_DOCK_RECT.x + Math.floor(pW * 0.5), blStackTopY + 4, "#ff927a", "#07080c", "center");
+            }
+            if (p && p.is_winded) {
+              blStackTopY -= 15;
+              const wTxt = "WINDED";
+              const wW = BL_DOCK_RECT.w;
+              drawNineSliceFrame(BL_DOCK_RECT.x, blStackTopY, wW, 13, { variant: "stealth", bg: "#141d2e", rivets: false, thin: true });
+              drawText(wTxt, BL_DOCK_RECT.x + Math.floor(wW * 0.5), blStackTopY + 4, "#8ec8f0", "#07080c", "center");
+            }
+            if (p && p.is_off_balance) {
+              blStackTopY -= 15;
+              const obTxt = "OFF-BALANCE";
+              const obW = Math.max(BL_DOCK_RECT.w, measureText(obTxt) + 10);
+              drawNineSliceFrame(BL_DOCK_RECT.x, blStackTopY, obW, 13, { variant: "active", bg: "#2e2210", rivets: false, thin: true });
+              drawText(obTxt, BL_DOCK_RECT.x + Math.floor(obW * 0.5), blStackTopY + 4, UI_PAL.amber, "#07080c", "center");
+            }
             if (p && p.bleed_turns > 0) {
               blStackTopY -= 15;
               const bTxt = `BLEEDING (${p.bleed_turns}) · [H] HEAL`;
@@ -2099,6 +2143,19 @@
         ".#########.",
         "...........",
       ];
+      const GLYPH_SHIELD = [
+        "..#######..",
+        ".#BBBBBBB#.",
+        ".#BWWWWWB#.",
+        ".#BWBBWWB#.",
+        ".#BWBBWWB#.",
+        ".#BWWWWWB#.",
+        "..#BWWWB#..",
+        "...#BWB#...",
+        "....#B#....",
+        ".....#.....",
+        "...........",
+      ];
       const GLYPH_SPELL_BURST = [
         "....###....",
         "..##BRB##..",
@@ -2366,6 +2423,12 @@
         if (kind === "move") {
           const isDiag = dir.length === 2;
           drawGlyphPixels(cx, cy, isDiag ? ARROW_DIAG_NE : ARROW_CARD_E, pal, dirTransform(dir));
+        } else if (kind === "dive") {
+          const isDiag = dir.length === 2;
+          const divePal = intent && intent.landsProne
+            ? { "#": "#07080c", "W": "#fff0cc", "G": "#f2b84b", "S": "#b87628" }
+            : { "#": "#07080c", "W": "#e8ffff", "G": "#6ce6ea", "S": "#2b8d98" };
+          drawGlyphPixels(cx, cy, isDiag ? ARROW_DIAG_NE : ARROW_CARD_E, divePal, dirTransform(dir));
         } else if (kind === "attack") {
           if (intent && intent.isRanged) {
             drawGlyphPixels(cx, cy, GLYPH_RETICLE, pal, null);
@@ -3085,7 +3148,42 @@
             return state.release_preview;
           }
         }
+        if (hoveredGuardButton) {
+          return state.block_preview || guardButtonPreview || null;
+        }
         return hoverPreview || state.block_preview || null;
+      }
+
+      async function requestGuardButtonPreview() {
+        if (!state || !state.player_alive || state.block_preview) return;
+        const key = `${state.state_hash || state.world_tick}:guard_wait`;
+        if (key === guardButtonPreviewKey && guardButtonPreview) return;
+        guardButtonPreviewKey = key;
+        try {
+          const res = await fetch("/api/preview", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ type: "Wait" }),
+          });
+          if (!res.ok || key !== guardButtonPreviewKey) return;
+          const prev = await res.json();
+          if (prev && typeof prev === "object" && typeof prev.error !== "string") {
+            guardButtonPreview = prev;
+            if (hoveredGuardButton) renderHud();
+          }
+        } catch (_) {}
+      }
+
+      function executeGuardButtonAction() {
+        const p = getPlayer();
+        if (!p || !state || !state.player_alive) return;
+        if (p.is_prone) {
+          showToast("PRONE — CANNOT GUARD · MOVE OR ATTACK TO STAND", "alert", "#ff927a", 2200);
+          eventLog.unshift("PRONE — CANNOT GUARD. MOVE OR ATTACK TO STAND UP FIRST.");
+          renderHud();
+          return;
+        }
+        sendAction({ type: "Wait" });
       }
 
       function estimateIntentTicks(intent, p) {
@@ -3377,8 +3475,8 @@
           hudCtx.fillRect(bx, by, 1, 7);
           drawText(String(hotkey), bx + 4, by + 1, disabled ? UI_PAL.dim : (active ? "#ffd98a" : UI_PAL.bone), "#07080c", "center");
         }
-        if (!disabled && onClick) {
-          hitButtons.push({ id, x, y, w, h, className: className || "", onClick });
+        if (onClick || disabled) {
+          hitButtons.push({ id, x, y, w, h, disabled: Boolean(disabled), className: className || "", onClick: onClick || null });
         }
         return isHov;
       }
@@ -3802,13 +3900,13 @@
           return;
         }
 
-        // 2. COMPACT SINGLE-ROW BOTTOM ACTION DOCK: [Stealth] [Attack] [Fire] [Force] [Interact] | [Containment Pips]
+        // 2. COMPACT SINGLE-ROW BOTTOM ACTION DOCK: [Stealth] [Attack] [Guard] [Fire] [Force] [Interact] | [Containment Pips]
         const activeAimSpell = spellAimId ? spells.find((s) => s.id === spellAimId) : null;
         const primarySpell = activeAimSpell || (spells.length > 0 ? spells[0] : null);
         const spellSlotCount = Math.max(1, Math.min(2, spells.length));
         const maxT = primarySpell ? (primarySpell.max_tier || 4) : 4;
         const pipsW = primarySpell ? (maxT * 5 + Math.max(0, maxT - 1) * 2) : 0;
-        const fixedSlotCount = 3 + spellSlotCount;
+        const fixedSlotCount = 4 + spellSlotCount;
         const slotsW = fixedSlotCount * slotW + (fixedSlotCount - 1) * slotGap;
         const dockW = 5 + slotsW + (primarySpell ? (7 + pipsW) : 0) + 5;
         const dockX = Math.round(VIRTUAL_W * 0.5 - dockW * 0.5);
@@ -3834,6 +3932,8 @@
         };
         const btnY = dockY + 3;
         let tip = null;
+        const prevGuardHover = hoveredGuardButton;
+        hoveredGuardButton = false;
 
         // Slot 0: [TAB] Stealth
         const rawStatus = state.stealth_status || "OFF";
@@ -3869,9 +3969,9 @@
           tip = { l1: "STEALTH", l2: `[TAB] · ${eyeLbl}`, cx: s0x + slotW * 0.5, col: eyeCol, variant: eyeVar };
         }
 
-        // Slot 1: [A] Force Attack
+        // Slot 1: [A] Attack Mode (or hold Cmd/Ctrl+Click)
         const s1x = s0x + slotW + slotGap;
-        const atkAct = cursorActionMode === "attack";
+        const atkAct = cursorActionMode === "attack" || attackModHeld;
         if (drawAbilitySlotButton({
           id: "mode-attack",
           x: s1x,
@@ -3892,11 +3992,88 @@
             renderHud();
           },
         })) {
-          tip = { l1: "FORCE ATTACK", l2: atkAct ? "ACTIVE · CLICK TO CLEAR" : "STRIKE OR SMASH", cx: s1x + slotW * 0.5, col: UI_PAL.bone, variant: atkAct ? "alert" : "iron" };
+          tip = { l1: "ATTACK [CMD/CTRL+CLICK]", l2: atkAct ? "ACTIVE · CLICK ENEMY TO STRIKE" : "HOLD CMD/CTRL OR TOGGLE [A]", cx: s1x + slotW * 0.5, col: UI_PAL.bone, variant: atkAct ? "alert" : "iron" };
+        }
+
+        // Slot 2: [SPC] Hoverable Guard / Block button (live Parry / Block / Guard-Crush preview)
+        const sGuardX = s1x + slotW + slotGap;
+        const pProne = Boolean(p && p.is_prone);
+        const gPrev = state.block_preview || guardButtonPreview || null;
+        const gThreat = Boolean(state.block_preview);
+        const gCrush = Boolean(gPrev && gPrev.player_guard_crushed);
+        const gParry = Boolean(gPrev && gPrev.player_parried);
+        const gVar = pProne ? "alert" : (gCrush ? "alert" : (gParry ? "sage" : (gThreat ? "active" : "iron")));
+        const gBg = pProne ? "#3a1412" : (gCrush ? "#421414" : (gParry ? "#163022" : (gThreat ? "#2d2414" : "#151924")));
+        if (drawAbilitySlotButton({
+          id: "action-guard",
+          x: sGuardX,
+          y: btnY,
+          w: slotW,
+          h: slotH,
+          glyph: GLYPH_SHIELD,
+          palette: basePal,
+          hotkey: "_",
+          active: gThreat && !pProne,
+          disabled: pProne,
+          variant: gVar,
+          bg: gBg,
+          onClick: () => executeGuardButtonAction(),
+        })) {
+          hoveredGuardButton = true;
+          if (!state.block_preview && !pProne) requestGuardButtonPreview();
+          if (pProne) {
+            tip = {
+              l1: "PRONE — CANNOT GUARD",
+              l2: `MOVE OR ATTACK TO STAND (${p.stand_up_ticks || 35}T · -${p.stand_up_stamina || 6} STM)`,
+              cx: VIRTUAL_W * 0.5,
+              col: "#ff8a7a",
+              variant: "alert",
+            };
+          } else if (gPrev && gPrev.player_parried) {
+            const slamNote = gPrev.parry_recoil_wall_slam ? " +WALL SLAM!" : "";
+            const stmCost = gPrev.player_stamina_cost || 10;
+            tip = {
+              l1: `PARRY! 0 DMG · RECOIL 1T & OFF-BALANCE${slamNote}`,
+              l2: `GUARD [SPACE] · -${stmCost} STM · COUNTER READY`,
+              cx: VIRTUAL_W * 0.5,
+              col: UI_PAL.sage,
+              variant: "sage",
+            };
+          } else if (gPrev && gPrev.player_guard_crushed) {
+            const slamTxt = gPrev.player_wall_slam ? ` (+${gPrev.player_wall_slam_damage || 8} WALL-SLAM)` : "";
+            tip = {
+              l1: `GUARD CRUSH! -${gPrev.player_hp_loss} HP · THROWN 2T${slamTxt} & PRONE`,
+              l2: `-${gPrev.player_stamina_cost || 22} STM · SHIFT+CLICK DIVE OR SIDESTEP INSTEAD!`,
+              cx: VIRTUAL_W * 0.5,
+              col: "#ff7a6e",
+              variant: "alert",
+            };
+          } else if (gPrev && gPrev.player_blocked) {
+            const recoilTxt = gPrev.shield_recoil_target_id ? " · RECOIL 1T" : "";
+            tip = {
+              l1: `BLOCK · -${gPrev.player_hp_loss} HP (SAVED ${gPrev.player_block_saved})${recoilTxt}`,
+              l2: `GUARD [SPACE] · -${gPrev.player_stamina_cost || 6} STM · ${((gPrev.ticks_elapsed || 50) / 100).toFixed(2)}S`,
+              cx: VIRTUAL_W * 0.5,
+              col: UI_PAL.amber,
+              variant: "active",
+            };
+          } else {
+            const recStm = gPrev && gPrev.player_stamina_delta > 0 ? gPrev.player_stamina_delta : 10;
+            tip = {
+              l1: "GUARD / BLOCK [SPACE]",
+              l2: `NO INCOMING BLOW · WAIT +${recStm} STM · SHIFT+CLICK TO DIVE`,
+              cx: VIRTUAL_W * 0.5,
+              col: UI_PAL.bone,
+              variant: "iron",
+            };
+          }
+        }
+        if (hoveredGuardButton !== prevGuardHover) {
+          renderScene();
         }
 
         // Magic Slots: [1] Fire, [2] Force (clean compact pair on the same single row)
-        let nextSlotX = s1x + slotW + slotGap;
+        let nextSlotX = sGuardX + slotW + slotGap;
         for (let si = 0; si < spellSlotCount; si++) {
           const sp = spells[si] || null;
           const isSpAim = Boolean(sp && spellAimId === sp.id);
@@ -4082,7 +4259,10 @@
         if (intent.kind === "attack" && intent.target) {
           return { type: "Attack", target_id: intent.target.id };
         }
-        if (intent.kind === "move" && hasActiveTelegraph() && (intent.dx !== 0 || intent.dy !== 0)) {
+        if (intent.kind === "dive" && (intent.dx !== 0 || intent.dy !== 0)) {
+          return { type: "Dive", dx: intent.dx, dy: intent.dy };
+        }
+        if (intent.kind === "move" && (hasActiveTelegraph() || (getPlayer() && getPlayer().is_prone)) && (intent.dx !== 0 || intent.dy !== 0)) {
           return { type: "Move", dx: intent.dx, dy: intent.dy };
         }
         return null;
@@ -4094,7 +4274,11 @@
         hoverPreviewKey = "";
         window.__HOVER_PREVIEW = null;
         if (mouseIntent) mouseIntent.preview = null;
-        if (clearCache) previewCache.clear();
+        if (clearCache) {
+          previewCache.clear();
+          guardButtonPreview = null;
+          guardButtonPreviewKey = "";
+        }
       }
 
       async function requestHoverPreview(intent) {
@@ -4151,12 +4335,19 @@
         const activePrev = getEffectiveActionPreview();
         if (!activePrev) return blStackTopY;
 
-        // 1. Player incoming damage / backlash / detonation / block / dodge preview bar + compact badge
+        // 1. Player incoming damage / backlash / detonation / block / dive / trade preview bar + compact badge
+        const isDivePrev = activePrev.action_kind === "dive";
+        const isStandUpPrev = Boolean(activePrev.player_stood_up);
         const showPlayerBanner =
-          activePrev.player_hp_loss > 0 ||
-          activePrev.player_dodged ||
-          activePrev.player_parried ||
-          activePrev.player_blocked;
+          !hoveredGuardButton && (
+            activePrev.player_hp_loss > 0 ||
+            activePrev.player_dodged ||
+            activePrev.player_parried ||
+            activePrev.player_blocked ||
+            activePrev.player_guard_crushed ||
+            isDivePrev ||
+            isStandUpPrev
+          );
         if (showPlayerBanner) {
           let label = "";
           let variant = "alert";
@@ -4175,17 +4366,43 @@
               : `SELF-BURN -${activePrev.player_hp_loss} HP`;
             variant = "alert";
             col = "#ff9a5c";
+          } else if (isStandUpPrev) {
+            label = `STAND UP (${activePrev.ticks_elapsed}T · -${activePrev.player_stamina_cost || 0} STM)${activePrev.player_hp_loss > 0 ? ` · -${activePrev.player_hp_loss} HP` : ""}`;
+            variant = activePrev.player_hp_loss > 0 ? "alert" : "active";
+            col = activePrev.player_hp_loss > 0 ? "#ff927a" : UI_PAL.amber;
+          } else if (isDivePrev) {
+            const posLbl = activePrev.player_lands_prone ? "LANDS PRONE" : "UPRIGHT";
+            const dmgLbl = activePrev.player_dodged
+              ? "DODGE 0 DMG"
+              : (activePrev.player_hp_loss > 0 ? `-${activePrev.player_hp_loss} HP` : `${activePrev.ticks_elapsed}T`);
+            label = `DIVE · ${posLbl} · -${activePrev.player_stamina_cost || 0} STM · ${dmgLbl}`;
+            variant = activePrev.player_hp_loss > 0 ? "alert" : (activePrev.player_lands_prone ? "active" : "sage");
+            col = activePrev.player_hp_loss > 0 ? "#ff8878" : (activePrev.player_lands_prone ? UI_PAL.amber : "#7eeef2");
+          } else if (activePrev.is_trade) {
+            const primaryDmg = Array.isArray(activePrev.targets) && activePrev.targets[0]
+              ? activePrev.targets[0].damage
+              : 0;
+            label = `TRADE · DEAL ${primaryDmg} / TAKE -${activePrev.player_hp_loss} HP`;
+            variant = "alert";
+            col = "#ff9668";
+          } else if (activePrev.player_guard_crushed) {
+            const slamBit = activePrev.player_wall_slam ? " +SLAM" : "";
+            label = `GUARD CRUSH! -${activePrev.player_hp_loss} HP · THROWN 2T${slamBit} & PRONE`;
+            variant = "alert";
+            col = "#ff7266";
           } else if (activePrev.player_parried) {
-            label = "SPACE: PARRY! 0 DMG";
-            variant = "active";
+            const slamBit = activePrev.parry_recoil_wall_slam ? " +SLAM" : "";
+            label = `PARRY! 0 DMG · RECOIL 1T & OFF-BALANCE${slamBit}`;
+            variant = "sage";
             col = UI_PAL.sage;
           } else if (activePrev.player_dodged) {
             label = "DODGE! 0 DMG";
-            variant = "active";
+            variant = "sage";
             col = UI_PAL.sage;
           } else if (activePrev.player_blocked) {
-            const prefix = activePrev === state.block_preview ? "SPACE BLK: " : "BLK: ";
-            label = `${prefix}-${activePrev.player_hp_loss} (SAVED ${activePrev.player_block_saved})`;
+            const prefix = (activePrev === state.block_preview || hoveredGuardButton) ? "GUARD BLK: " : "BLK: ";
+            const stmBit = activePrev.player_stamina_cost > 0 ? ` · -${activePrev.player_stamina_cost} STM` : "";
+            label = `${prefix}-${activePrev.player_hp_loss} (SAVED ${activePrev.player_block_saved})${stmBit}`;
             variant = "active";
             col = UI_PAL.amber;
           } else if (activePrev.player_grazed) {
@@ -4201,10 +4418,13 @@
             variant = "alert";
             col = "#f08276";
           }
-          if (activePrev.player_wall_slam) label += " · SLAM";
-          else if (activePrev.player_push_dest) label += " · PUSH";
+          if (!activePrev.player_guard_crushed) {
+            if (activePrev.player_wall_slam) label += " · SLAM";
+            else if (activePrev.player_push_dest) label += " · PUSH";
+          }
 
-          blStackTopY -= 22;
+          // Keep wide player preview banner cleanly ABOVE the bottom-center HUD dock (y=207) so it never collides
+          blStackTopY = Math.min(blStackTopY, 202) - 22;
           const bx = BL_DOCK_RECT.x;
           const by = blStackTopY;
           const bw = Math.max(88, measureText(label) + 12);
@@ -4265,7 +4485,7 @@
               t.from_pos[1] + fh * 0.5
             );
             if (!pt) continue;
-            const zoneTag = t.hit_zone ? ` >${String(t.hit_zone).toUpperCase().slice(0, 3)}` : "";
+            const zoneTag = t.hit_zone ? ` (${String(t.hit_zone).toUpperCase()})` : "";
             const hitDmg = (typeof t.attack_damage === "number" && t.attack_damage > 0) ? t.attack_damage : t.damage;
             let tag = t.is_kill ? `KILL -${hitDmg}${zoneTag}` : `-${hitDmg}${zoneTag}`;
             if (t.bleed_damage > 0) tag += ` +${t.bleed_damage} BLD`;
@@ -4274,8 +4494,8 @@
             else if (t.push_dest) tag += " PUSH";
             if (t.shoved_into_hazard) tag += " FIRE!";
             if (t.interrupted) tag += " INT!";
-            if (t.is_cleave) tag += " CLV";
-            if (t.friendly_fire) tag += " FF";
+            if (t.is_cleave) tag += " CLEAVE";
+            if (t.friendly_fire) tag += " [FRIENDLY]";
 
             const pw = Math.max(46, measureText(tag) + 10);
             const ph = 18;
@@ -4338,7 +4558,7 @@
           if (!isActorFootprintVisible(a)) continue;
           const isHovered = Boolean(
             mouseIntent
-            && (mouseIntent.kind === "attack" || mouseIntent.kind === "talk")
+            && (mouseIntent.kind === "attack" || mouseIntent.kind === "talk" || mouseIntent.kind === "blocked")
             && mouseIntent.target
             && mouseIntent.target.id === a.id
           );
@@ -4356,35 +4576,84 @@
             }
           }
           const isAlertZone = state.zone_id === "Dungeon" || state.zone_id === "Village";
+          // Compact live enemy posture bars (HP + Stamina) and combat status badges (OFF-BALANCE / WINDED / PRONE / CRUSH)
           if (!a.is_player && !isHovered && !state.active_dialogue) {
-            const isChallenging = Boolean(
-              (!a.is_friendly_npc || a.disposition === "Hostile")
-              && a.can_parley && (a.challenged_player || a.disposition === "Pacified")
+            const inActiveFight = Boolean(
+              a.disposition === "Hostile"
+              && (a.alert_state === "Alerted" || a.hp < a.max_hp || a.stamina < a.max_stamina
+                || a.is_prone || a.is_winded || a.is_off_balance
+                || (Array.isArray(a.telegraph_tiles) && a.telegraph_tiles.length > 0))
             );
-            const showAlertBadge = isChallenging || (isAlertZone && (a.alert_state === "Suspicious" || a.alert_state === "Alerted"));
-            if (showAlertBadge) {
-              const badgeY = actorSize >= 3 ? 2.95 : 2.25;
-              const pt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, badgeY, a.y + a.h * 0.5);
-              if (pt) {
-                const mx = Math.round(pt.vx);
-                const my = Math.round(pt.vy);
-                if (isChallenging) {
-                  const lbl = "[T]";
-                  const bw = Math.max(18, measureText(lbl) + 6);
-                  const bx = Math.max(6, Math.min(VIRTUAL_W - bw - 6, mx - Math.floor(bw * 0.5)));
-                  const by = Math.max(topSafeY, Math.min(VIRTUAL_H - 12 - 6, my - 6));
-                  drawNineSliceFrame(bx, by, bw, 12, { variant: "active", bg: "rgba(28, 22, 12, 0.94)", rivets: false, thin: true });
-                  drawText(lbl, bx + Math.floor(bw * 0.5), by + 3, UI_PAL.amber, "#07080c", "center");
-                } else if (a.alert_state === "Suspicious") {
-                  const bx = Math.max(6, Math.min(VIRTUAL_W - 12 - 6, mx - 6));
-                  const by = Math.max(topSafeY, Math.min(VIRTUAL_H - 12 - 6, my - 6));
-                  drawNineSliceFrame(bx, by, 12, 12, { variant: "active", bg: "rgba(18, 20, 26, 0.92)", rivets: false, thin: true });
-                  drawText("?", bx + 6, by + 3, UI_PAL.amber, "#07080c", "center");
-                } else {
-                  const bx = Math.max(6, Math.min(VIRTUAL_W - 12 - 6, mx - 6));
-                  const by = Math.max(topSafeY, Math.min(VIRTUAL_H - 12 - 6, my - 6));
-                  drawNineSliceFrame(bx, by, 12, 12, { variant: "alert", bg: "rgba(28, 12, 12, 0.94)", rivets: false, thin: true });
-                  drawText("!", bx + 6, by + 3, UI_PAL.crimson, "#07080c", "center");
+            if (inActiveFight) {
+              const barYWorld = actorSize >= 3 ? 2.85 : 2.15;
+              const bpt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, barYWorld, a.y + a.h * 0.5);
+              if (bpt) {
+                const bw = actorSize >= 3 ? 34 : 24;
+                const bx = Math.max(6, Math.min(VIRTUAL_W - bw - 6, Math.round(bpt.vx - bw * 0.5)));
+                let by = Math.max(topSafeY + 12, Math.min(VIRTUAL_H - 12, Math.round(bpt.vy - 4)));
+                // Miniature HP + Stamina bar
+                hudCtx.fillStyle = "#07080c";
+                hudCtx.fillRect(bx - 1, by - 1, bw + 2, 7);
+                const hpFrac = Math.max(0, Math.min(1, a.hp / Math.max(1, a.max_hp)));
+                const stmFrac = Math.max(0, Math.min(1, a.stamina / Math.max(1, a.max_stamina)));
+                hudCtx.fillStyle = "#241010";
+                hudCtx.fillRect(bx, by, bw, 3);
+                const hpW = Math.round(bw * hpFrac);
+                if (hpW > 0) {
+                  hudCtx.fillStyle = "#cf4e42";
+                  hudCtx.fillRect(bx, by, hpW, 3);
+                }
+                hudCtx.fillStyle = "#10141c";
+                hudCtx.fillRect(bx, by + 3, bw, 2);
+                const stmW = Math.round(bw * stmFrac);
+                if (stmW > 0) {
+                  hudCtx.fillStyle = a.is_winded ? "#6bb4e8" : "#d9a84e";
+                  hudCtx.fillRect(bx, by + 3, stmW, 2);
+                }
+                // Compact status pill directly above the bar
+                let badge = null;
+                if (a.is_prone) badge = { txt: "PRONE", variant: "alert", bg: "#3a1412", col: "#ff927a" };
+                else if (a.is_off_balance) badge = { txt: "OFF-BALANCE", variant: "active", bg: "#2e2210", col: UI_PAL.amber };
+                else if (a.is_winded) badge = { txt: "WINDED", variant: "stealth", bg: "#141d2e", col: "#8ec8f0" };
+                else if (a.telegraph_is_crushing) badge = { txt: "CRUSH!", variant: "alert", bg: "#3e1210", col: "#ffd066" };
+                if (badge) {
+                  const tw = measureText(badge.txt) + 8;
+                  const tx = Math.max(6, Math.min(VIRTUAL_W - tw - 6, Math.round(bpt.vx - tw * 0.5)));
+                  const ty = Math.max(topSafeY, by - 12);
+                  drawNineSliceFrame(tx, ty, tw, 10, { variant: badge.variant, bg: badge.bg, rivets: false, thin: true });
+                  drawText(badge.txt, tx + Math.floor(tw * 0.5), ty + 2, badge.col, "#07080c", "center");
+                }
+              }
+            } else {
+              const isChallenging = Boolean(
+                (!a.is_friendly_npc || a.disposition === "Hostile")
+                && a.can_parley && (a.challenged_player || a.disposition === "Pacified")
+              );
+              const showAlertBadge = isChallenging || (isAlertZone && (a.alert_state === "Suspicious" || a.alert_state === "Alerted"));
+              if (showAlertBadge) {
+                const badgeY = actorSize >= 3 ? 2.95 : 2.25;
+                const pt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, badgeY, a.y + a.h * 0.5);
+                if (pt) {
+                  const mx = Math.round(pt.vx);
+                  const my = Math.round(pt.vy);
+                  if (isChallenging) {
+                    const lbl = "[T]";
+                    const bw = Math.max(18, measureText(lbl) + 6);
+                    const bx = Math.max(6, Math.min(VIRTUAL_W - bw - 6, mx - Math.floor(bw * 0.5)));
+                    const by = Math.max(topSafeY, Math.min(VIRTUAL_H - 12 - 6, my - 6));
+                    drawNineSliceFrame(bx, by, bw, 12, { variant: "active", bg: "rgba(28, 22, 12, 0.94)", rivets: false, thin: true });
+                    drawText(lbl, bx + Math.floor(bw * 0.5), by + 3, UI_PAL.amber, "#07080c", "center");
+                  } else if (a.alert_state === "Suspicious") {
+                    const bx = Math.max(6, Math.min(VIRTUAL_W - 12 - 6, mx - 6));
+                    const by = Math.max(topSafeY, Math.min(VIRTUAL_H - 12 - 6, my - 6));
+                    drawNineSliceFrame(bx, by, 12, 12, { variant: "active", bg: "rgba(18, 20, 26, 0.92)", rivets: false, thin: true });
+                    drawText("?", bx + 6, by + 3, UI_PAL.amber, "#07080c", "center");
+                  } else {
+                    const bx = Math.max(6, Math.min(VIRTUAL_W - 12 - 6, mx - 6));
+                    const by = Math.max(topSafeY, Math.min(VIRTUAL_H - 12 - 6, my - 6));
+                    drawNineSliceFrame(bx, by, 12, 12, { variant: "alert", bg: "rgba(28, 12, 12, 0.94)", rivets: false, thin: true });
+                    drawText("!", bx + 6, by + 3, UI_PAL.crimson, "#07080c", "center");
+                  }
                 }
               }
             }
@@ -4417,7 +4686,10 @@
                 if (a.can_parley) variant = "active";
               } else {
                 const isPatrolling = Boolean(Array.isArray(a.patrol_waypoints) && a.patrol_waypoints.length > 1);
-                const parts = [`HP ${a.hp}/${a.max_hp}`];
+                const parts = [`HP ${a.hp}/${a.max_hp}`, `STM ${a.stamina}/${a.max_stamina}`];
+                if (a.is_prone) parts.push("PRONE");
+                if (a.is_off_balance) parts.push("OFF-BAL");
+                if (a.is_winded) parts.push("WINDED");
                 if (a.alert_state === "Unaware") {
                   parts.push("UNAWARE");
                   if (isPatrolling) parts.push("PATROL");
@@ -4429,12 +4701,14 @@
                   parts.push("ALERT");
                   variant = "alert";
                 }
-                if (mouseIntent && mouseIntent.isBackstab && mouseIntent.kind === "attack" && mouseIntent.target && mouseIntent.target.id === a.id) {
+                if (mouseIntent && mouseIntent.kind === "blocked" && mouseIntent.hint) {
+                  parts.push(mouseIntent.hint);
+                } else if (mouseIntent && mouseIntent.isBackstab && mouseIntent.kind === "attack" && mouseIntent.target && mouseIntent.target.id === a.id) {
                   parts.push("BACKSTAB");
-                } else if (cursorActionMode !== "attack" && a.challenged_player && a.can_parley) {
+                } else if (cursorActionMode !== "attack" && !attackModHeld && a.challenged_player && a.can_parley) {
                   parts.push("HAILING \u00b7 [T] PARLEY");
                   variant = "active";
-                } else if (cursorActionMode !== "attack" && a.can_parley && a.alert_state !== "Alerted") {
+                } else if (cursorActionMode !== "attack" && !attackModHeld && a.can_parley && a.alert_state !== "Alerted") {
                   parts.push("[T] PARLEY");
                 }
                 line2 = parts.join(" \u00b7 ");
@@ -4451,6 +4725,9 @@
                   ? prevTgt.attack_damage
                   : prevTgt.damage;
                 let tags = prevTgt.is_kill ? `KILL -${hitDmg}${zoneTag}` : `-${hitDmg}${zoneTag}`;
+                if (hoverPreview && hoverPreview.is_trade) tags = `TRADE ${tags} (YOU -${hoverPreview.player_hp_loss})`;
+                if (prevTgt.flanked) tags += " FLANK";
+                else if (prevTgt.opening_hit) tags += " OPEN!";
                 if (prevTgt.bleed_damage > 0) tags += ` +${prevTgt.bleed_damage} BLD`;
                 if (prevTgt.wall_slam) tags += ` +${prevTgt.wall_slam_damage || 8} SLAM`;
                 else if (prevTgt.push_dest) tags += " PUSH";
@@ -7081,6 +7358,25 @@
                 toX: pa.x,
                 toY: pa.y,
               });
+            } else if (pa.action_kind === "Dive" && Array.isArray(pa.action_from)) {
+              list.push({
+                kind: "Dive",
+                startTick: pa.action_start_tick,
+                endTick: pa.action_end_tick,
+                fromX: pa.action_from[0],
+                fromY: pa.action_from[1],
+                toX: pa.x,
+                toY: pa.y,
+                landsProne: Boolean(pa.is_prone || pa.dive_lands_prone),
+                equipLoadTier: pa.equip_load_tier || "medium",
+              });
+            } else if (pa.action_kind === "StandUp") {
+              list.push({
+                kind: "StandUp",
+                startTick: pa.action_start_tick,
+                endTick: pa.action_end_tick,
+                equipLoadTier: pa.equip_load_tier || "medium",
+              });
             } else if (pa.action_kind === "Attack") {
               list.push({
                 kind: "Attack",
@@ -7120,7 +7416,7 @@
           if (ev.type === "Moved") {
             const list = tracksById.get(ev.actor_id) || [];
             const dur = Math.max(1, ev.duration_ticks || 1);
-            if (!list.some((s) => s.kind === "Move" && s.startTick === ev.tick)) {
+            if (!list.some((s) => (s.kind === "Move" || s.kind === "Dive" || s.kind === "Knockback") && s.startTick === ev.tick)) {
               list.push({
                 kind: "Move",
                 startTick: ev.tick,
@@ -7129,6 +7425,68 @@
                 fromY: ev.from_y,
                 toX: ev.x,
                 toY: ev.y,
+              });
+            }
+            tracksById.set(ev.actor_id, list);
+          } else if (ev.type === "ActorDived") {
+            const list = tracksById.get(ev.actor_id) || [];
+            const dur = Math.max(1, ev.duration_ticks || 1);
+            const existing = list.find((s) => s.kind === "Move" && s.startTick === ev.tick);
+            if (existing) {
+              existing.kind = "Dive";
+              existing.landsProne = Boolean(ev.lands_prone);
+              existing.equipLoadTier = ev.equip_load_tier || "medium";
+            } else {
+              list.push({
+                kind: "Dive",
+                startTick: ev.tick,
+                endTick: ev.tick + dur,
+                fromX: ev.from_x,
+                fromY: ev.from_y,
+                toX: ev.x,
+                toY: ev.y,
+                landsProne: Boolean(ev.lands_prone),
+                equipLoadTier: ev.equip_load_tier || "medium",
+              });
+            }
+            tracksById.set(ev.actor_id, list);
+          } else if (ev.type === "ActorStoodUp") {
+            const list = tracksById.get(ev.actor_id) || [];
+            const dur = Math.max(1, ev.duration_ticks || 1);
+            list.push({
+              kind: "StandUp",
+              startTick: ev.tick,
+              endTick: ev.tick + dur,
+              equipLoadTier: ev.equip_load_tier || "medium",
+            });
+            tracksById.set(ev.actor_id, list);
+          } else if (ev.type === "ActorKnockedBack") {
+            const list = tracksById.get(ev.actor_id) || [];
+            const dur = Math.max(1, ev.duration_ticks || 24);
+            const existing = list.find((s) => s.kind === "Move" && s.startTick === ev.tick);
+            if (existing) {
+              existing.kind = "Knockback";
+              existing.cause = ev.cause;
+              existing.dirX = ev.dir_x;
+              existing.dirY = ev.dir_y;
+              existing.wallSlammed = Boolean(ev.wall_slammed);
+              existing.appliedProne = Boolean(ev.applied_prone);
+              existing.impactForce = ev.impact_force || 4.5;
+            } else {
+              list.push({
+                kind: "Knockback",
+                startTick: ev.tick,
+                endTick: ev.tick + dur,
+                fromX: ev.from_x,
+                fromY: ev.from_y,
+                toX: ev.to_x,
+                toY: ev.to_y,
+                cause: ev.cause,
+                dirX: ev.dir_x,
+                dirY: ev.dir_y,
+                wallSlammed: Boolean(ev.wall_slammed),
+                appliedProne: Boolean(ev.applied_prone),
+                impactForce: ev.impact_force || 4.5,
               });
             }
             tracksById.set(ev.actor_id, list);
@@ -7224,8 +7582,12 @@
           };
         }
 
-        let curX = list[0].kind === "Move" ? list[0].fromX : (pre ? pre.x : actor.x);
-        let curY = list[0].kind === "Move" ? list[0].fromY : (pre ? pre.y : actor.y);
+        let curX = (list[0].kind === "Move" || list[0].kind === "Dive" || list[0].kind === "Knockback")
+          ? list[0].fromX
+          : (pre ? pre.x : actor.x);
+        let curY = (list[0].kind === "Move" || list[0].kind === "Dive" || list[0].kind === "Knockback")
+          ? list[0].fromY
+          : (pre ? pre.y : actor.y);
         let lastFacing = pre && Array.isArray(pre.facing) ? pre.facing : null;
 
         for (const seg of list) {
@@ -7253,6 +7615,50 @@
                 animType: u < 0.999 ? "walk" : null,
                 animProgress: u,
                 facing: mvFacing,
+                targetActorId: null,
+                targetPos: null,
+              };
+            }
+            if (seg.kind === "Dive") {
+              const dx = seg.toX - seg.fromX;
+              const dy = seg.toY - seg.fromY;
+              const mvFacing = (dx !== 0 || dy !== 0) ? [Math.sign(dx), Math.sign(dy)] : lastFacing;
+              const easeU = 1 - Math.pow(1 - u, 1.85);
+              return {
+                drawX: seg.fromX + dx * easeU,
+                drawY: seg.fromY + dy * easeU,
+                animType: u < 0.999 ? "dive" : null,
+                animProgress: u,
+                diveLandsProne: Boolean(seg.landsProne),
+                equipLoadTier: seg.equipLoadTier || "medium",
+                facing: mvFacing,
+                targetActorId: null,
+                targetPos: null,
+              };
+            }
+            if (seg.kind === "StandUp") {
+              return {
+                drawX: curX,
+                drawY: curY,
+                animType: u < 0.999 ? "stand_up" : null,
+                animProgress: u,
+                equipLoadTier: seg.equipLoadTier || "medium",
+                facing: lastFacing,
+                targetActorId: null,
+                targetPos: null,
+              };
+            }
+            if (seg.kind === "Knockback") {
+              const dx = seg.toX - seg.fromX;
+              const dy = seg.toY - seg.fromY;
+              const easeOut = 1 - Math.pow(1 - u, 2.2);
+              const kbFacing = (seg.dirX || seg.dirY) ? [-Math.sign(seg.dirX || 0), -Math.sign(seg.dirY || 0)] : lastFacing;
+              return {
+                drawX: seg.fromX + dx * easeOut,
+                drawY: seg.fromY + dy * easeOut,
+                animType: u < 0.999 ? "recoil" : null,
+                animProgress: u,
+                facing: kbFacing,
                 targetActorId: null,
                 targetPos: null,
               };
@@ -7304,10 +7710,14 @@
               };
             }
           }
-          if (seg.kind === "Move") {
+          if (seg.kind === "Move" || seg.kind === "Dive" || seg.kind === "Knockback") {
             const dx = seg.toX - seg.fromX;
             const dy = seg.toY - seg.fromY;
-            if (dx !== 0 || dy !== 0) lastFacing = [Math.sign(dx), Math.sign(dy)];
+            if (seg.kind === "Knockback" && (seg.dirX || seg.dirY)) {
+              lastFacing = [-Math.sign(seg.dirX || 0), -Math.sign(seg.dirY || 0)];
+            } else if (dx !== 0 || dy !== 0) {
+              lastFacing = [Math.sign(dx), Math.sign(dy)];
+            }
             curX = seg.toX;
             curY = seg.toY;
           }
@@ -7360,7 +7770,7 @@
           const targetYaw = Math.atan2(f[0] || 0, f[1] || 0);
           const isAlertHold = heldIds.has(a.id);
           const isJustSnapped = alertJustSnappedIds.has(a.id);
-          const isCombatAnim = Boolean(ov && (ov.animType === "attack" || ov.animType === "windup" || ov.animType === "stagger"));
+          const isCombatAnim = Boolean(ov && (ov.animType === "attack" || ov.animType === "windup" || ov.animType === "stagger" || ov.animType === "recoil" || ov.animType === "dive" || ov.animType === "stand_up"));
           const prev = smoothedActorYaws.get(a.id);
           if (!prev || isAlertHold || isJustSnapped || isCombatAnim) {
             smoothedActorYaws.set(a.id, { yaw: targetYaw, lastMs: nowMs });
@@ -7414,6 +7824,8 @@
             drawY: sample.drawY,
             animType: sample.animType,
             animProgress: sample.animProgress,
+            diveLandsProne: sample.diveLandsProne,
+            equipLoadTier: sample.equipLoadTier,
             facing: sample.facing,
             targetPos: sample.targetPos,
             targetActorId: sample.targetActorId || null,
@@ -7581,10 +7993,15 @@
           animOverrides: buildAnimOverrides(),
           mouseIntent: isAnyModalOpen() ? null : mouseIntent,
           activeWalkPath: isAnyModalOpen() ? null : getActiveWalkPath(),
+          diveTargets: (shiftHeld && !isAnyModalOpen() && !spellAimId && !(state && state.channeling))
+            ? computeValidDiveTargets(getPlayer())
+            : null,
           liveDeathIds,
-          showVisionCones: shiftHeld || altHeld,
+          showVisionCones: altHeld,
           activeNoiseWaves,
           activeProjectiles,
+          activeCombatVfx,
+          activeKnockdowns,
           spellPreviewTiles: (spellAimId && hoverPreview && Array.isArray(hoverPreview.spell_tiles)) ? hoverPreview.spell_tiles : null,
           spellPreviewOverchannel: Boolean(spellAimId && hoverPreview && hoverPreview.spell_overchanneling),
           channelHoverMode: hoveredSpellAction,
@@ -7641,6 +8058,56 @@
       }
 
       const OCT_DIRS = [[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];
+
+      function canDiveRay(p, sx, sy, len) {
+        if (!p || !p.alive || p.is_prone || (len !== 1 && len !== 2)) return false;
+        let cx = p.x, cy = p.y;
+        for (let step = 0; step < len; step++) {
+          const nx = cx + sx;
+          const ny = cy + sy;
+          if (sx !== 0 && sy !== 0) {
+            if (!canPlaceFootprint({ x: cx + sx, y: cy, w: p.w, h: p.h })) return false;
+            if (!canPlaceFootprint({ x: cx, y: cy + sy, w: p.w, h: p.h })) return false;
+          }
+          if (!canPlaceFootprint({ x: nx, y: ny, w: p.w, h: p.h })) return false;
+          cx = nx;
+          cy = ny;
+        }
+        return true;
+      }
+
+      function computeValidDiveTargets(p) {
+        if (!p || !p.alive || p.is_prone) return [];
+        const out = [];
+        for (const [sx, sy] of OCT_DIRS) {
+          for (const len of [1, 2]) {
+            if (canDiveRay(p, sx, sy, len)) {
+              out.push({ x: p.x + sx * len, y: p.y + sy * len, w: p.w, h: p.h, dx: sx * len, dy: sy * len });
+            }
+          }
+        }
+        return out;
+      }
+
+      function resolveDiveTargetAlongRay(p, wx, wz) {
+        if (!p || !p.alive || p.is_prone) return null;
+        const pcx = p.x + p.w * 0.5;
+        const pcz = p.y + p.h * 0.5;
+        const rx = wx - pcx;
+        const rz = wz - pcz;
+        const rDist = Math.hypot(rx, rz);
+        if (rDist < 0.25) return null;
+        const oct = ((Math.round(Math.atan2(rz, rx) / (Math.PI / 4)) % 8) + 8) % 8;
+        const [sx, sy] = OCT_DIRS[oct];
+        const desiredLen = rDist <= 1.45 ? 1 : 2;
+        if (desiredLen === 2 && canDiveRay(p, sx, sy, 2)) {
+          return { dx: sx * 2, dy: sy * 2, dest: { x: p.x + sx * 2, y: p.y + sy * 2, w: p.w, h: p.h } };
+        }
+        if (canDiveRay(p, sx, sy, 1)) {
+          return { dx: sx, dy: sy, dest: { x: p.x + sx, y: p.y + sy, w: p.w, h: p.h } };
+        }
+        return null;
+      }
 
       function canPlaceFootprint(fp) {
         if (!state) return false;
@@ -7741,6 +8208,50 @@
           };
         }
 
+        // -0.5. Shift-held Dive-Dodge mode: strictly 8-directional 1-2 tile burst snapped along ray
+        if (shiftHeld && !attackModHeld && cursorActionMode !== "attack") {
+          const diveRes = resolveDiveTargetAlongRay(p, w.wx, w.wz);
+          const screenDir = computeScreenDir(px, pz, w.wx, w.wz);
+          if (p.is_prone) {
+            return {
+              kind: "blocked",
+              tile: { x: tx, y: ty },
+              dx: 0,
+              dy: 0,
+              dest: { x: p.x, y: p.y, w: p.w, h: p.h },
+              screenDir,
+              action: null,
+              label: "PRONE: STAND FIRST",
+            };
+          }
+          if (diveRes) {
+            const landsProne = Boolean(p.dive_lands_prone);
+            return {
+              kind: "dive",
+              tile: { x: diveRes.dest.x, y: diveRes.dest.y },
+              dx: diveRes.dx,
+              dy: diveRes.dy,
+              dest: diveRes.dest,
+              landsProne,
+              screenDir: computeScreenDir(px, pz, px + diveRes.dx, pz + diveRes.dy),
+              action: { type: "Dive", dx: diveRes.dx, dy: diveRes.dy },
+              label: landsProne ? "DIVE (PRONE)" : "DIVE",
+            };
+          }
+          return {
+            kind: "blocked",
+            tile: { x: tx, y: ty },
+            dx: 0,
+            dy: 0,
+            dest: { x: tx, y: ty, w: p.w, h: p.h },
+            screenDir,
+            action: null,
+            label: "DIVE BLOCKED",
+          };
+        }
+
+        const isExplicitAttackMod = Boolean(attackModHeld || cursorActionMode === "attack");
+
         // 0. Unified actor check (friendly NPCs & enemies: visible footprint OR 3D torso hit-test)
         let targetActor = (state.actors || []).find(
           (a) => !a.is_player && a.alive && isActorFootprintVisible(a) && tx >= a.x && tx < a.x + a.w && ty >= a.y && ty < a.y + a.h
@@ -7782,9 +8293,23 @@
             isFriendlyLike
             || (targetActor.can_parley && (!playerHasWeaponEquipped || (targetActor.challenged_player && playerPersuasion >= 40)))
           );
-          const verb = cursorActionMode === "attack"
+          const verb = isExplicitAttackMod
             ? "attack"
-            : (shouldAutoTalk ? "talk" : "attack");
+            : (shouldAutoTalk ? "talk" : "blocked_hostile");
+          if (verb === "blocked_hostile") {
+            return {
+              kind: "blocked",
+              target: targetActor,
+              tile: { x: targetActor.x, y: targetActor.y },
+              dest: { x: targetActor.x, y: targetActor.y, w: targetActor.w, h: targetActor.h },
+              dx: Math.sign(tcx - px),
+              dy: Math.sign(tcz - pz),
+              screenDir,
+              action: null,
+              label: "CMD/CTRL+CLICK",
+              hint: "HOLD CMD/CTRL TO ATTACK",
+            };
+          }
           if (verb === "talk") {
             const talkRange = (targetActor.is_friendly_npc || targetActor.disposition === "Pacified") ? 2 : 6;
             if (eDist <= talkRange) {
@@ -8021,7 +8546,7 @@
             const isAdj = dDist <= 1;
             const canSmash = dDist <= Math.max(1, p.weapon_reach || 1);
             const screenDir = computeScreenDir(px, pz, doorHitTx + 0.5, doorHitTy + 0.5);
-            if (!isBroken && isLocked && !tile.LinkedDoor.open && cursorActionMode === "attack") {
+            if (!isBroken && isLocked && !tile.LinkedDoor.open && isExplicitAttackMod) {
               if (!canSmash) {
                 const step = stepTowardActor(p, { x: doorHitTx, y: doorHitTy, w: 1, h: 1 });
                 return {
@@ -8117,7 +8642,7 @@
         }
 
         // 5. Projected multi-tile pathfinding (with fallback to exact 8-way single-step movement)
-        if (cursorActionMode === "auto" && !spellAimId && !state.channeling) {
+        if (!isExplicitAttackMod && !spellAimId && !state.channeling) {
           const walkPath = computeClickToWalkPath(tx, ty);
           if (walkPath.length > 0) {
             const firstStep = walkPath[0];
@@ -8169,14 +8694,16 @@
             };
           }
           return {
-            kind: "attack",
+            kind: "blocked",
             target: bumpActor,
             tile: { x: tx, y: ty },
             dx,
             dy,
+            dest,
             screenDir,
-            action: { type: "Attack", target_id: bumpActor.id },
-            label: "ATTACK",
+            action: null,
+            label: "CMD/CTRL+CLICK",
+            hint: "HOLD CMD/CTRL TO ATTACK",
           };
         }
 
@@ -8190,7 +8717,7 @@
                 const dId = ct.LinkedDoor.door_id;
                 const dInfo = (state.doors || []).find((d) => d.door_id === dId);
                 const isLocked = dInfo && dInfo.locked && !dInfo.broken;
-                if (isLocked && cursorActionMode === "attack") {
+                if (isLocked && isExplicitAttackMod) {
                   return {
                     kind: "attack",
                     tile: { x: cx, y: cy },
@@ -8362,6 +8889,8 @@
         shakeMag = 0;
         activeNoiseWaves.length = 0;
         activeProjectiles.length = 0;
+        activeCombatVfx.length = 0;
+        activeKnockdowns = {};
         liveDeathIds.clear();
         resetDeathBannerState();
         if (window.RagdollPhysics) window.RagdollPhysics.clear();
@@ -8476,6 +9005,8 @@
             pendingAlertSignals = [];
             activeNoiseWaves.length = 0;
             activeProjectiles.length = 0;
+            activeCombatVfx.length = 0;
+            activeKnockdowns = {};
             attackZoneByKey.clear();
             lastStrikeZones.length = 0;
             if (window.RagdollPhysics) window.RagdollPhysics.clear();
@@ -8487,23 +9018,126 @@
           }
 
           const pendingImpacts = [];
+          const pendingVfxTriggers = [];
           const diedIds = new Set();
+          const postById = new Map((state && state.actors ? state.actors : []).map((a) => [a.id, a]));
           let doorBroken = false;
           for (const ev of (data.events || [])) {
             if (ev && ev.type === "ActorDied") {
               liveDeathIds.add(ev.actor_id);
               diedIds.add(ev.actor_id);
+              releaseActorKnockdown(ev.actor_id);
             }
             if (ev && ev.type === "DoorDamaged" && ev.broken) {
               doorBroken = true;
             }
           }
           for (const ev of (data.events || [])) {
-            if (ev && ev.type === "AttackResolved") {
+            if (ev && ev.type === "ActorDived") {
+              const postA = postById.get(ev.actor_id);
+              const w = postA ? postA.w : 2;
+              const h = postA ? postA.h : 2;
+              const dx = Math.sign(ev.x - ev.from_x);
+              const dz = Math.sign(ev.y - ev.from_y);
+              releaseActorKnockdown(ev.actor_id);
+              pendingVfxTriggers.push({
+                triggerTick: ev.tick,
+                vfx: [{ kind: "dive_dust", wx: ev.from_x + w * 0.5, wy: 0.15, wz: ev.from_y + h * 0.5, dirX: dx, dirZ: dz, durationMs: 280 }],
+                triggered: false,
+              });
+              if (ev.lands_prone) {
+                pendingVfxTriggers.push({
+                  triggerTick: ev.tick + Math.max(1, Math.floor((ev.duration_ticks || 40) * 0.56)),
+                  vfx: [{ kind: "heavy_thud", wx: ev.x + w * 0.5, wy: 0.10, wz: ev.y + h * 0.5, dirX: dx, dirZ: dz, durationMs: 360 }],
+                  shake: { mag: 0.085, dur: 115 },
+                  triggered: false,
+                });
+              }
+            } else if (ev && ev.type === "ActorStoodUp") {
+              // Guardrail #3: Drop knockdown ragdoll ownership cleanly as soon as StandUp begins
+              releaseActorKnockdown(ev.actor_id);
+              const postA = postById.get(ev.actor_id);
+              const wx = postA ? (postA.x + postA.w * 0.5) : 0;
+              const wz = postA ? (postA.y + postA.h * 0.5) : 0;
+              pendingVfxTriggers.push({
+                triggerTick: ev.tick + 4,
+                vfx: [{ kind: "stand_up_dust", wx, wy: 0.12, wz, dirX: 0, dirZ: 0, durationMs: 260 }],
+                triggered: false,
+              });
+            } else if (ev && ev.type === "ActorKnockedBack") {
+              const postA = postById.get(ev.actor_id);
+              const preA = preSnapshot[ev.actor_id] || postA || { x: ev.from_x, y: ev.from_y, w: 2, h: 2, alive: true };
+              const aw = preA.w || 2;
+              const ah = preA.h || 2;
+              const fromCx = ev.from_x + aw * 0.5;
+              const fromCz = ev.from_y + ah * 0.5;
+              const toCx = ev.to_x + aw * 0.5;
+              const toCz = ev.to_y + ah * 0.5;
+              const dLen = Math.hypot(ev.dir_x || 0, ev.dir_y || 0) || 1;
+              const ndx = (ev.dir_x || 0) / dLen;
+              const ndz = (ev.dir_y || 0) / dLen;
+              const vfx = [];
+              let shake = null;
+              let knockdown = null;
+              if (ev.cause === "ParryRecoil" || ev.cause === "ShieldRecoil") {
+                vfx.push({ kind: "knockback_dust", wx: fromCx, wy: 0.14, wz: fromCz, dirX: ndx, dirZ: ndz, durationMs: 320 });
+              }
+              if (ev.cause === "GuardCrushThrow") {
+                vfx.push({ kind: "guard_crush_ring", wx: fromCx, wy: 1.05, wz: fromCz, dirX: ndx, dirZ: ndz, durationMs: 380 });
+                shake = { mag: 0.16, dur: 170 };
+              }
+              if (ev.wall_slammed) {
+                const wallX = toCx + ndx * (aw * 0.48);
+                const wallZ = toCz + ndz * (ah * 0.48);
+                vfx.push({ kind: "wall_slam_burst", wx: wallX, wy: 0.85, wz: wallZ, dirX: ndx, dirZ: ndz, durationMs: 420 });
+                shake = { mag: 0.18, dur: 185 };
+              }
+              const survived = Boolean(postA && postA.alive && !diedIds.has(ev.actor_id));
+              const launchesSurvivableRagdoll = survived && aw < 4 && ah < 4 && (
+                ev.cause === "GuardCrushThrow"
+                || ev.applied_prone
+                || (ev.wall_slammed && (ev.impact_force || 0) >= 6.0)
+              );
+              if (launchesSurvivableRagdoll) {
+                const pad = 0.18;
+                knockdown = {
+                  actorId: ev.actor_id,
+                  spec: {
+                    eventKey: `kd_${ev.actor_id}_${ev.tick}_${ev.to_x}_${ev.to_y}`,
+                    tick: ev.tick,
+                    fromCenterX: fromCx,
+                    fromCenterZ: fromCz,
+                    targetWorldPos: [toCx, toCz],
+                    landingBounds: {
+                      minX: Math.min(ev.from_x, ev.to_x) + pad,
+                      maxX: Math.max(ev.from_x, ev.to_x) + aw - pad,
+                      minZ: Math.min(ev.from_y, ev.to_y) + pad,
+                      maxZ: Math.max(ev.from_y, ev.to_y) + ah - pad,
+                    },
+                    impulseDir: [ndx, ndz],
+                    impactForce: ev.impact_force || 8.5,
+                    wallSlammed: Boolean(ev.wall_slammed),
+                    maxSimSec: 0.62,
+                    blendDurationSec: 0.22,
+                  },
+                };
+              }
+              if (vfx.length > 0 || shake || knockdown) {
+                pendingVfxTriggers.push({
+                  triggerTick: ev.tick,
+                  vfx,
+                  shake,
+                  knockdown,
+                  triggered: false,
+                });
+              }
+            } else if (ev && ev.type === "AttackResolved") {
               const pre = preSnapshot[ev.defender_id] || { hp: 1, alive: true, x: 0, y: 0, w: 1, h: 1 };
               const strikeZone = getOrRollStrikeZone(ev.attacker_id, ev.tick);
               const blocked = Boolean(ev.outcome && ev.outcome.blocked);
               const parried = Boolean(ev.outcome && ev.outcome.parried);
+              const guardCrushed = Boolean(ev.outcome && ev.outcome.guard_crushed);
+              const attackerRecoiled = Boolean(ev.outcome && ev.outcome.attacker_recoiled);
               const interrupted = Boolean(ev.outcome && ev.outcome.interrupted);
               const dmg = ev.outcome ? ev.outcome.total_damage : 0;
               const lethal = Boolean(diedIds.has(ev.defender_id) || (pre.alive && dmg >= pre.hp));
@@ -8526,6 +9160,8 @@
                 strikeZone,
                 blocked,
                 parried,
+                guardCrushed,
+                attackerRecoiled,
                 interrupted,
                 wx: pre.x + pre.w * 0.5,
                 wy: strikeZone === "high" ? 1.55 : strikeZone === "low" ? 0.72 : 1.18,
@@ -8574,13 +9210,18 @@
               prevTick,
               state.world_tick
             );
+            const hasPlayerStandUp = (data.events || []).some((ev) => ev && ev.type === "ActorStoodUp" && prePlayer && ev.actor_id === prePlayer.id);
+            const ticksPerMs = hasPlayerStandUp
+              ? Math.max(0.095, Math.min(0.115, span / 680))
+              : Math.max(0.145, span / 950);
             playbackTimeline = {
               startTick: prevTick,
               endTick: state.world_tick,
-              ticksPerMs: Math.max(0.145, span / 950),
+              ticksPerMs,
               lastMs: performance.now(),
               hitstopUntil: doorBroken ? performance.now() + 70 : 0,
               pendingImpacts,
+              pendingVfxTriggers,
               preActors,
               preDecals,
               preGroundItems,
@@ -8687,6 +9328,8 @@
           shakeMag = 0;
           activeNoiseWaves.length = 0;
           activeProjectiles.length = 0;
+          activeCombatVfx.length = 0;
+          activeKnockdowns = {};
           attackZoneByKey.clear();
           lastStrikeZones.length = 0;
           if (window.RagdollPhysics) window.RagdollPhysics.clear();
@@ -8713,6 +9356,12 @@
 
       retroStage.addEventListener("mousemove", (e) => {
         if (!state || !window.SceneRenderer) return;
+        const nextAtkMod = Boolean(e.metaKey || e.ctrlKey);
+        const nextShift = Boolean(e.shiftKey);
+        if (nextAtkMod !== attackModHeld || nextShift !== shiftHeld) {
+          attackModHeld = nextAtkMod;
+          shiftHeld = nextShift;
+        }
         mouseVirtual = clientToVirtual(e.clientX, e.clientY);
         if (dragState && Math.hypot(mouseVirtual.vx - dragState.startVx, mouseVirtual.vy - dragState.startVy) > 2.5) {
           dragState.moved = true;
@@ -8743,6 +9392,22 @@
 
       retroStage.addEventListener("mousedown", (e) => {
         if (!state) return;
+        // Cmd/Ctrl + Left-Click: Attack immediately on mousedown so macOS Ctrl+Click works identically to Cmd+Click
+        if (!isAnyModalOpen() && e.button === 0 && (e.ctrlKey || e.metaKey) && !spellAimId && !state.channeling) {
+          attackModHeld = true;
+          const { vx, vy } = clientToVirtual(e.clientX, e.clientY);
+          mouseVirtual = { vx, vy };
+          if (!isOverAnyHudElement(vx, vy)) {
+            e.preventDefault();
+            const intent = resolveMouseIntent(vx, vy);
+            if (intent && intent.action) {
+              modAttackHandledOnMouseDown = true;
+              cancelAutoWalk();
+              sendAction(intent.action);
+              return;
+            }
+          }
+        }
         // Mid-drag right-click cleanly aborts spell aiming without opening the rift
         if (e.button === 2 && (spellDrag || spellAimId)) {
           e.preventDefault();
@@ -8828,6 +9493,11 @@
 
       retroStage.addEventListener("contextmenu", (e) => {
         if (modalMode !== "paperdoll" || !state) {
+          if (e.ctrlKey) {
+            // Suppress browser contextmenu on Ctrl+Click over the game canvas
+            e.preventDefault();
+            return;
+          }
           if (spellDrag || spellAimId) {
             e.preventDefault();
             spellDrag = null;
@@ -8891,30 +9561,33 @@
       });
 
       retroStage.addEventListener("click", (e) => {
+        if (modAttackHandledOnMouseDown) {
+          modAttackHandledOnMouseDown = false;
+          return;
+        }
         if (suppressNextStageClick) {
           suppressNextStageClick = false;
           return;
         }
         if (!state || !window.SceneRenderer || isAnyModalOpen()) return;
+        attackModHeld = Boolean(e.metaKey || e.ctrlKey);
+        shiftHeld = Boolean(e.shiftKey);
         const { vx, vy } = clientToVirtual(e.clientX, e.clientY);
         if (isOverAnyHudElement(vx, vy)) return;
         const intent = resolveMouseIntent(vx, vy);
-        if (e.shiftKey && intent && intent.target && intent.target.attackable_by_player) {
-          const p = getPlayer();
-          if (p) {
-            const t = intent.target;
-            const ex = Math.max(0, t.x - (p.x + p.w - 1), p.x - (t.x + t.w - 1));
-            const ey = Math.max(0, t.y - (p.y + p.h - 1), p.y - (t.y + t.h - 1));
-            if (Math.max(ex, ey) <= p.weapon_reach) {
-              sendAction({ type: "Attack", target_id: t.id });
-              return;
-            }
-          }
+        if (intent && intent.kind === "dive" && intent.action) {
+          cancelAutoWalk();
+          sendAction(intent.action);
+          return;
         }
-        if (intent && intent.kind === "move" && intent.tile && cursorActionMode === "auto" && !spellAimId && !(state && state.channeling)) {
+        if (intent && intent.kind === "move" && intent.tile && cursorActionMode === "auto" && !attackModHeld && !shiftHeld && !spellAimId && !(state && state.channeling)) {
           cancelAutoWalk();
           if (busy) return;
           const p = getPlayer();
+          if (p && p.is_prone) {
+            sendAction({ type: "Move", dx: intent.dx || 1, dy: intent.dy || 0 });
+            return;
+          }
           const path = computeClickToWalkPath(intent.tile.x, intent.tile.y);
           if (path.length > 1 && p) {
             const first = path.shift();
@@ -8929,21 +9602,34 @@
         cancelAutoWalk();
         if (intent && intent.action) {
           sendAction(intent.action);
+        } else if (intent && intent.kind === "blocked" && intent.hint) {
+          showToast(intent.hint, "active", UI_PAL.amber, 1400);
         }
       });
 
       window.addEventListener("keyup", (e) => {
         let changed = false;
         if (e.key === "Shift" && shiftHeld) { shiftHeld = false; changed = true; }
+        if ((e.key === "Meta" || e.key === "Control") && attackModHeld) {
+          attackModHeld = Boolean(e.metaKey || e.ctrlKey);
+          changed = true;
+        }
         if (e.key === "Alt" && altHeld) { altHeld = false; changed = true; }
-        if (changed) renderScene();
+        if (changed) {
+          refreshMouseIntent(true);
+          renderScene();
+          renderHud();
+        }
       });
 
       window.addEventListener("blur", () => {
-        if (shiftHeld || altHeld) {
+        if (shiftHeld || altHeld || attackModHeld) {
           shiftHeld = false;
           altHeld = false;
+          attackModHeld = false;
+          refreshMouseIntent(true);
           renderScene();
+          renderHud();
         }
       });
 
@@ -9192,7 +9878,18 @@
           }
           return;
         }
-        if (k === "Shift" && !shiftHeld) { shiftHeld = true; renderScene(); }
+        if (k === "Shift" && !shiftHeld) {
+          shiftHeld = true;
+          refreshMouseIntent(true);
+          renderScene();
+          renderHud();
+        }
+        if ((k === "Meta" || k === "Control") && !attackModHeld) {
+          attackModHeld = true;
+          refreshMouseIntent(true);
+          renderScene();
+          renderHud();
+        }
         if (k === "Alt" && !altHeld) { altHeld = true; renderScene(); }
         if (state && state.active_dialogue) {
           if (k === "Escape") {
@@ -9375,7 +10072,12 @@
           sendAction({ type: "Move", dx, dy });
           return;
         }
-        if (k === "." || k === " ") {
+        if (k === " ") {
+          e.preventDefault();
+          executeGuardButtonAction();
+          return;
+        }
+        if (k === ".") {
           e.preventDefault();
           sendAction({ type: "Wait" });
           return;
@@ -9494,20 +10196,41 @@
             for (const imp of playbackTimeline.pendingImpacts) {
               if (!imp.triggered && displayTick >= imp.impactTick) {
                 imp.triggered = true;
-                playbackTimeline.hitstopUntil = nowMs + (imp.lethal ? 72 : 45);
+                playbackTimeline.hitstopUntil = nowMs + (imp.lethal ? 72 : imp.guardCrushed ? 68 : 45);
                 if (imp.lethal) {
                   triggerScreenShake(0.14, 160, nowMs);
+                } else if (imp.guardCrushed) {
+                  triggerScreenShake(0.16, 170, nowMs);
+                }
+                if (imp.parried || (imp.blocked && imp.attackerRecoiled)) {
+                  spawnCombatVfx("parry_spark", imp.wx, imp.wy, imp.wz, 0, 0, 230, nowMs);
                 }
                 floatingPopups.push({
                   wx: imp.wx,
                   wy: imp.wy,
                   wz: imp.wz,
-                  text: imp.whiffed ? "MISS" : imp.parried ? "PARRY!" : imp.interrupted ? (imp.damage > 0 ? `-${imp.damage} INTERRUPT!` : "INTERRUPT!") : imp.blocked ? (imp.damage > 0 ? `BLOCK -${imp.damage}` : "BLOCK") : imp.damage > 0 ? `-${imp.damage}` : "DEFLECT",
-                  color: imp.whiffed ? UI_PAL.muted : imp.parried ? UI_PAL.amber : imp.interrupted ? UI_PAL.amber : imp.blocked ? UI_PAL.indigo : imp.damage > 0 ? "#e87064" : UI_PAL.muted,
-                  variant: imp.parried || imp.interrupted ? "active" : imp.blocked ? "stealth" : imp.damage > 0 ? "alert" : "iron",
+                  text: imp.whiffed ? "MISS" : imp.guardCrushed ? `GUARD CRUSH! -${imp.damage}` : imp.parried ? "PARRY!" : imp.interrupted ? (imp.damage > 0 ? `-${imp.damage} INTERRUPT!` : "INTERRUPT!") : imp.blocked ? (imp.damage > 0 ? `BLOCK -${imp.damage}` : "BLOCK") : imp.damage > 0 ? `-${imp.damage}` : "DEFLECT",
+                  color: imp.whiffed ? UI_PAL.muted : imp.guardCrushed ? "#ff8e72" : imp.parried ? UI_PAL.amber : imp.interrupted ? UI_PAL.amber : imp.blocked ? UI_PAL.indigo : imp.damage > 0 ? "#e87064" : UI_PAL.muted,
+                  variant: imp.guardCrushed ? "alert" : (imp.parried || imp.interrupted) ? "active" : imp.blocked ? "stealth" : imp.damage > 0 ? "alert" : "iron",
                   startMs: nowMs,
-                  durationMs: 700,
+                  durationMs: imp.guardCrushed ? 880 : 700,
                 });
+              }
+            }
+            for (const tr of (playbackTimeline.pendingVfxTriggers || [])) {
+              if (!tr.triggered && displayTick >= tr.triggerTick) {
+                tr.triggered = true;
+                if (Array.isArray(tr.vfx)) {
+                  for (const fx of tr.vfx) {
+                    spawnCombatVfx(fx.kind, fx.wx, fx.wy, fx.wz, fx.dirX, fx.dirZ, fx.durationMs, nowMs);
+                  }
+                }
+                if (tr.shake) {
+                  triggerScreenShake(tr.shake.mag, tr.shake.dur, nowMs);
+                }
+                if (tr.knockdown) {
+                  activeKnockdowns[tr.knockdown.actorId] = tr.knockdown.spec;
+                }
               }
             }
           }
@@ -9563,6 +10286,18 @@
         if (window.RagdollPhysics && window.RagdollPhysics.hasActiveRagdolls()) {
           window.RagdollPhysics.stepAll(nowMs);
           needsRender = true;
+        }
+        // Release finished survivable knockdown specs once the ragdoll-to-Prone blend completes
+        for (const actorIdStr of Object.keys(activeKnockdowns)) {
+          const aid = Number(actorIdStr);
+          const kdRag = (window.RagdollPhysics && window.RagdollPhysics.getKnockdown)
+            ? window.RagdollPhysics.getKnockdown(aid)
+            : null;
+          if (kdRag && kdRag.phase === "done") {
+            delete activeKnockdowns[actorIdStr];
+            window.RagdollPhysics.releaseKnockdown(aid);
+            needsRender = true;
+          }
         }
 
         if (deathBannerPending && state) {
@@ -9633,6 +10368,10 @@
         if (activeProjectiles.length > 0) {
           activeProjectiles = activeProjectiles.filter((pr) => nowMs < pr.burstEndMs);
           if (activeProjectiles.length > 0) needsRender = true;
+        }
+        if (activeCombatVfx.length > 0) {
+          activeCombatVfx = activeCombatVfx.filter((fx) => nowMs < fx.startMs + fx.durationMs);
+          if (activeCombatVfx.length > 0) needsRender = true;
         }
         if (window.SceneRenderer && window.SceneRenderer.isAnimating && window.SceneRenderer.isAnimating()) {
           needsRender = true;

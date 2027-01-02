@@ -123,6 +123,78 @@
     return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
   }
 
+  function mat4DecomposeTRS(m) {
+    const tx = m[12], ty = m[13], tz = m[14];
+    const sx = Math.hypot(m[0], m[1], m[2]) || 1;
+    const sy = Math.hypot(m[4], m[5], m[6]) || 1;
+    const sz = Math.hypot(m[8], m[9], m[10]) || 1;
+    const r00 = m[0] / sx, r01 = m[4] / sy, r02 = m[8] / sz;
+    const r10 = m[1] / sx, r11 = m[5] / sy, r12 = m[9] / sz;
+    const r20 = m[2] / sx, r21 = m[6] / sy, r22 = m[10] / sz;
+    const tr = r00 + r11 + r22;
+    let qx, qy, qz, qw;
+    if (tr > 0) {
+      const s = Math.sqrt(tr + 1.0) * 2;
+      qw = 0.25 * s; qx = (r21 - r12) / s; qy = (r02 - r20) / s; qz = (r10 - r01) / s;
+    } else if (r00 > r11 && r00 > r22) {
+      const s = Math.sqrt(1.0 + r00 - r11 - r22) * 2;
+      qw = (r21 - r12) / s; qx = 0.25 * s; qy = (r01 + r10) / s; qz = (r02 + r20) / s;
+    } else if (r11 > r22) {
+      const s = Math.sqrt(1.0 + r11 - r00 - r22) * 2;
+      qw = (r02 - r20) / s; qx = (r01 + r10) / s; qy = 0.25 * s; qz = (r12 + r21) / s;
+    } else {
+      const s = Math.sqrt(1.0 + r22 - r00 - r11) * 2;
+      qw = (r10 - r01) / s; qx = (r02 + r20) / s; qy = (r12 + r21) / s; qz = 0.25 * s;
+    }
+    const qLen = Math.hypot(qx, qy, qz, qw) || 1;
+    return {
+      t: [tx, ty, tz],
+      q: [qx / qLen, qy / qLen, qz / qLen, qw / qLen],
+      s: [sx, sy, sz],
+    };
+  }
+
+  function quatSlerpArr(a, b, t) {
+    let bx = b[0], by = b[1], bz = b[2], bw = b[3];
+    let dot = a[0] * bx + a[1] * by + a[2] * bz + a[3] * bw;
+    if (dot < 0) {
+      dot = -dot;
+      bx = -bx; by = -by; bz = -bz; bw = -bw;
+    }
+    if (dot > 0.9995) {
+      const rx = a[0] + (bx - a[0]) * t;
+      const ry = a[1] + (by - a[1]) * t;
+      const rz = a[2] + (bz - a[2]) * t;
+      const rw = a[3] + (bw - a[3]) * t;
+      const l = Math.hypot(rx, ry, rz, rw) || 1;
+      return [rx / l, ry / l, rz / l, rw / l];
+    }
+    const th0 = Math.acos(Math.min(1, Math.max(-1, dot)));
+    const sin0 = Math.sin(th0) || 1;
+    const w0 = Math.sin((1 - t) * th0) / sin0;
+    const w1 = Math.sin(t * th0) / sin0;
+    return [
+      a[0] * w0 + bx * w1,
+      a[1] * w0 + by * w1,
+      a[2] * w0 + bz * w1,
+      a[3] * w0 + bw * w1,
+    ];
+  }
+
+  function mat4FromTRSArr(t, q, s) {
+    const x = q[0], y = q[1], z = q[2], w = q[3];
+    const x2 = x + x, y2 = y + y, z2 = z + z;
+    const xx = x * x2, xy = x * y2, xz = x * z2;
+    const yy = y * y2, yz = y * z2, zz = z * z2;
+    const wx = w * x2, wy = w * y2, wz = w * z2;
+    return new Float32Array([
+      (1 - (yy + zz)) * s[0], (xy + wz) * s[0], (xz - wy) * s[0], 0,
+      (xy - wz) * s[1], (1 - (xx + zz)) * s[1], (yz + wx) * s[1], 0,
+      (xz + wy) * s[2], (yz - wx) * s[2], (1 - (xx + yy)) * s[2], 0,
+      t[0], t[1], t[2], 1,
+    ]);
+  }
+
   function isSolidTile(tile) {
     return tile === "Wall"
       || tile === "Pillar"
@@ -154,9 +226,9 @@
 
     const wallHalfH = 2.5;
 
-    // Merge contiguous horizontal runs of solid tiles per row into static wall boxes
-    // Slight 0.06m XZ padding prevents skinned armour/limbs from visually clipping wall faces.
-    const wallPad = 0.06;
+    // Merge contiguous horizontal runs of solid tiles per row into static wall boxes.
+    // 0.11m XZ padding prevents skinned armour/limbs from visually clipping wall or door faces.
+    const wallPad = 0.11;
     for (let y = minY; y <= maxY; y++) {
       let runStart = -1;
       for (let x = minX; x <= maxX + 1; x++) {
@@ -219,6 +291,23 @@
       this.elapsedSec = 0;
       this.settleAccum = 0;
       this.accumulator = 0;
+      this.mode = opts.mode === "knockdown" ? "knockdown" : "corpse";
+      this.eventKey = opts.eventKey || null;
+      this.maxSimSec = (typeof opts.maxSimSec === "number" && opts.maxSimSec > 0.1)
+        ? opts.maxSimSec
+        : (this.mode === "knockdown" ? 0.66 : MAX_SIM_SECONDS);
+      this.blendDurationSec = (typeof opts.blendDurationSec === "number" && opts.blendDurationSec > 0.02)
+        ? opts.blendDurationSec
+        : 0.22;
+      this.targetWorldPos = Array.isArray(opts.targetWorldPos) && opts.targetWorldPos.length >= 2
+        ? [Number(opts.targetWorldPos[0]), Number(opts.targetWorldPos[1])]
+        : null;
+      this.landingBounds = opts.landingBounds || null;
+      this.wallSlammed = Boolean(opts.wallSlammed);
+      this.phase = "simulating"; // "simulating" | "blending" | "done"
+      this.blendElapsedSec = 0;
+      this.blendAlpha = 0;
+      this.settledWorldMats = null;
 
       this.world = new CANNON.World({
         gravity: new CANNON.Vec3(0, -16.5, 0),
@@ -247,6 +336,7 @@
       this.initialRootPos = [0, 0, 0];
       this.worldW = (opts.state && opts.state.width) || 64;
       this.worldH = (opts.state && opts.state.height) || 64;
+      this.stateTiles = (opts.state && Array.isArray(opts.state.tiles)) ? opts.state.tiles : null;
 
       this._buildTopologyAndPhysics(opts, envMat, bodyMat);
       this._applyDeathImpulse(opts);
@@ -737,10 +827,21 @@
     step(dtSec) {
       if (this.settled || this.simBodies.length === 0) return false;
       const clampedDt = Math.min(0.05, Math.max(0, dtSec));
+      if (this.mode === "knockdown" && this.phase === "blending") {
+        this.blendElapsedSec += clampedDt;
+        const raw = Math.min(1, Math.max(0, this.blendElapsedSec / Math.max(0.02, this.blendDurationSec)));
+        this.blendAlpha = raw * raw * (3 - 2 * raw);
+        if (raw >= 1) {
+          this.blendAlpha = 1;
+          this.phase = "done";
+          this.settled = true;
+        }
+        return !this.settled;
+      }
       this.accumulator += clampedDt;
       let stepped = false;
       let substeps = 0;
-      while (this.accumulator >= FIXED_DT && substeps < 8 && !this.settled) {
+      while (this.accumulator >= FIXED_DT && substeps < 8 && !this.settled && this.phase === "simulating") {
         this._stepFixed();
         this.accumulator -= FIXED_DT;
         substeps++;
@@ -748,23 +849,58 @@
       }
       if (stepped) {
         this._syncOutputs();
+        if (this.mode === "knockdown" && this.phase === "blending" && !this.settledWorldMats) {
+          this._snapshotSettledWorldMats();
+        }
       }
       return !this.settled;
     }
 
     fastForward() {
       if (this.settled || this.simBodies.length === 0) return;
-      const maxSteps = Math.ceil(MAX_SIM_SECONDS / FIXED_DT);
-      for (let i = 0; i < maxSteps && !this.settled; i++) {
+      const maxSteps = Math.ceil(this.maxSimSec / FIXED_DT) + 4;
+      for (let i = 0; i < maxSteps && !this.settled && this.phase === "simulating"; i++) {
         this._stepFixed();
       }
-      this.settled = true;
       this._syncOutputs();
+      if (this.mode === "knockdown") {
+        this._snapshotSettledWorldMats();
+        this.phase = "done";
+        this.blendAlpha = 1;
+        this.settled = true;
+      } else {
+        this.settled = true;
+      }
+    }
+
+    _snapshotSettledWorldMats() {
+      this.settledWorldMats = new Map();
+      for (const [k, m] of this.worldMatsById.entries()) {
+        this.settledWorldMats.set(k, new Float32Array(m));
+      }
     }
 
     _stepFixed() {
       this.world.step(FIXED_DT);
       this.elapsedSec += FIXED_DT;
+
+      // For survivable knockdowns, gently steer the sprawling body onto the authoritative landing tile
+      // after the initial throw / wall-rebound impulse so limbs never desync from the tactical grid.
+      if (this.mode === "knockdown" && this.targetWorldPos && this.rootBody && this.elapsedSec >= 0.14) {
+        const rb = this.rootBody.body;
+        const steerT = Math.min(1, (this.elapsedSec - 0.14) / 0.38);
+        const dx = this.targetWorldPos[0] - rb.position.x;
+        const dz = this.targetWorldPos[1] - rb.position.z;
+        const kPull = (8.5 + steerT * 14.0) * FIXED_DT;
+        const damp = Math.max(0.76, 0.94 - steerT * 0.14);
+        for (const entry of this.simBodies) {
+          const b = entry.body;
+          const weight = entry === this.rootBody ? 1.0 : 0.45;
+          b.velocity.x = b.velocity.x * damp + dx * kPull * weight;
+          b.velocity.z = b.velocity.z * damp + dz * kPull * weight;
+          b.angularVelocity.scale(0.92, b.angularVelocity);
+        }
+      }
 
       let maxLinSq = 0;
       let maxAngSq = 0;
@@ -783,7 +919,44 @@
         if (b.position.z < 0.15) { b.position.z = 0.15; if (b.velocity.z < 0) b.velocity.z *= -0.2; }
         if (b.position.z > this.worldH - 0.15) { b.position.z = this.worldH - 0.15; if (b.velocity.z > 0) b.velocity.z *= -0.2; }
 
-        // Extra ground contact rolling resistance so corpses stop cleanly without rolling like spheres
+        // Prevent high-impulse limbs from resting inside solid wall/door tiles
+        if (this.stateTiles) {
+          const tx = Math.floor(b.position.x);
+          const tz = Math.floor(b.position.z);
+          if (tx >= 0 && tx < this.worldW && tz >= 0 && tz < this.worldH && isSolidTile(this.stateTiles[tz * this.worldW + tx])) {
+            const cands = [
+              [tx - 1, tz, tx - 0.14, b.position.z],
+              [tx + 1, tz, tx + 1.14, b.position.z],
+              [tx, tz - 1, b.position.x, tz - 0.14],
+              [tx, tz + 1, b.position.x, tz + 1.14],
+            ];
+            let best = null;
+            let bestD = Infinity;
+            for (const [nx, nz, px, pz] of cands) {
+              if (nx < 0 || nx >= this.worldW || nz < 0 || nz >= this.worldH) continue;
+              if (isSolidTile(this.stateTiles[nz * this.worldW + nx])) continue;
+              const d = Math.hypot(px - b.position.x, pz - b.position.z);
+              if (d < bestD) { bestD = d; best = [px, pz]; }
+            }
+            if (best) {
+              b.position.x = best[0];
+              b.position.z = best[1];
+              b.velocity.x *= -0.2;
+              b.velocity.z *= -0.2;
+            }
+          }
+        }
+
+        // Enforce walkable landing bounds for survivable knockdowns
+        if (this.mode === "knockdown" && this.landingBounds && entry === this.rootBody && this.elapsedSec >= 0.24) {
+          const lb = this.landingBounds;
+          if (b.position.x < lb.minX) { b.position.x = lb.minX; if (b.velocity.x < 0) b.velocity.x *= -0.2; }
+          if (b.position.x > lb.maxX) { b.position.x = lb.maxX; if (b.velocity.x > 0) b.velocity.x *= -0.2; }
+          if (b.position.z < lb.minZ) { b.position.z = lb.minZ; if (b.velocity.z < 0) b.velocity.z *= -0.2; }
+          if (b.position.z > lb.maxZ) { b.position.z = lb.maxZ; if (b.velocity.z > 0) b.velocity.z *= -0.2; }
+        }
+
+        // Extra ground contact rolling resistance so bodies stop cleanly without rolling like spheres
         if (b.position.y <= entry.radius * 1.45) {
           b.velocity.x *= 0.945;
           b.velocity.z *= 0.945;
@@ -796,18 +969,97 @@
         if (angSq > maxAngSq) maxAngSq = angSq;
       }
 
-      if (maxLinSq < SETTLE_SPEED * SETTLE_SPEED && maxAngSq < SETTLE_ANG_SPEED * SETTLE_ANG_SPEED) {
+      const holdNeeded = this.mode === "knockdown" ? 0.08 : SETTLE_HOLD_SECONDS;
+      const speedThresh = this.mode === "knockdown" ? SETTLE_SPEED * 1.8 : SETTLE_SPEED;
+      const angThresh = this.mode === "knockdown" ? SETTLE_ANG_SPEED * 1.8 : SETTLE_ANG_SPEED;
+      if (maxLinSq < speedThresh * speedThresh && maxAngSq < angThresh * angThresh) {
         this.settleAccum += FIXED_DT;
-        if (this.settleAccum >= SETTLE_HOLD_SECONDS) {
-          this.settled = true;
+        if (this.settleAccum >= holdNeeded) {
+          if (this.mode === "knockdown") {
+            this.phase = "blending";
+          } else {
+            this.settled = true;
+          }
         }
       } else {
         this.settleAccum = 0;
       }
 
-      if (this.elapsedSec >= MAX_SIM_SECONDS) {
-        this.settled = true;
+      if (this.elapsedSec >= this.maxSimSec) {
+        if (this.mode === "knockdown") {
+          this.phase = "blending";
+        } else {
+          this.settled = true;
+        }
       }
+    }
+
+    // Smoothly blend settled ragdoll bone transforms into an articulated Prone pose (alpha in 0..1)
+    applyProneBlend(targetModelMat, targetPose, skinJoints) {
+      if (!this.isSkinnedGltf || !this.jointMats || !targetPose || !targetPose.nodeWorldMats) {
+        return this.jointMats;
+      }
+      if (!this.settledWorldMats) {
+        this._snapshotSettledWorldMats();
+      }
+      const alpha = Math.min(1, Math.max(0, this.blendAlpha));
+      for (let i = 0; i < MAX_JOINTS; i++) {
+        const o = i * 16;
+        this.jointMats[o] = 1; this.jointMats[o + 1] = 0; this.jointMats[o + 2] = 0; this.jointMats[o + 3] = 0;
+        this.jointMats[o + 4] = 0; this.jointMats[o + 5] = 1; this.jointMats[o + 6] = 0; this.jointMats[o + 7] = 0;
+        this.jointMats[o + 8] = 0; this.jointMats[o + 9] = 0; this.jointMats[o + 10] = 1; this.jointMats[o + 11] = 0;
+        this.jointMats[o + 12] = 0; this.jointMats[o + 13] = 0; this.jointMats[o + 14] = 0; this.jointMats[o + 15] = 1;
+      }
+      const joints = skinJoints || this.nodes;
+      for (const j of joints) {
+        const jIdx = j.index !== undefined ? j.index : j.jointIndex;
+        if (jIdx === undefined || jIdx < 0 || jIdx >= MAX_JOINTS) continue;
+        const name = j.name || j.id;
+        const targetLocal = targetPose.nodeWorldMats.get(name);
+        const targetWorld = targetLocal ? mat4Mul(targetModelMat, targetLocal) : (this.settledWorldMats.get(name) || mat4Identity());
+        const fromWorld = this.settledWorldMats.get(name) || targetWorld;
+
+        let blendedWorld = targetWorld;
+        if (alpha < 0.999) {
+          const dA = mat4DecomposeTRS(fromWorld);
+          const dB = mat4DecomposeTRS(targetWorld);
+          const t = [
+            dA.t[0] + (dB.t[0] - dA.t[0]) * alpha,
+            dA.t[1] + (dB.t[1] - dA.t[1]) * alpha,
+            dA.t[2] + (dB.t[2] - dA.t[2]) * alpha,
+          ];
+          const q = quatSlerpArr(dA.q, dB.q, alpha);
+          const s = [
+            dA.s[0] + (dB.s[0] - dA.s[0]) * alpha,
+            dA.s[1] + (dB.s[1] - dA.s[1]) * alpha,
+            dA.s[2] + (dB.s[2] - dA.s[2]) * alpha,
+          ];
+          const cand = mat4FromTRSArr(t, q, s);
+          if (cand.every(Number.isFinite)) {
+            blendedWorld = cand;
+          }
+        }
+        this.worldMatsById.set(name, blendedWorld);
+        const jm = j.ibm ? mat4Mul(blendedWorld, j.ibm) : blendedWorld;
+        this.jointMats.set(jm, jIdx * 16);
+      }
+      return this.jointMats;
+    }
+
+    // Resolve an equipment socket's world transform from live/blended ragdoll parent joint matrices
+    getSocketWorldMat(socketName, model) {
+      if (!socketName || !model || !Array.isArray(model.nodes)) return null;
+      const direct = this.worldMatsById.get(socketName);
+      if (direct) return direct;
+      const sock = model.nodes.find((n) => n.name === socketName);
+      if (!sock || sock.parent < 0 || !model.nodes[sock.parent]) return null;
+      const pName = model.nodes[sock.parent].name;
+      const pMat = this.worldMatsById.get(pName);
+      if (!pMat) return null;
+      const locT = sock.translation || [0, 0, 0];
+      const locR = sock.rotation || [0, 0, 0, 1];
+      const locS = sock.scale || [1, 1, 1];
+      return mat4Mul(pMat, mat4FromTRSArr(locT, locR, locS));
     }
 
     _syncOutputs() {
@@ -857,7 +1109,8 @@
 
   class RagdollManager {
     constructor() {
-      this.instances = new Map(); // actorId -> RagdollInstance
+      this.instances = new Map(); // actorId -> corpse RagdollInstance
+      this.knockdowns = new Map(); // actorId -> survivable knockdown RagdollInstance
       this.zoneKey = null;
       this.lastStepMs = null;
     }
@@ -868,6 +1121,7 @@
 
     clear() {
       this.instances.clear();
+      this.knockdowns.clear();
       this.zoneKey = null;
       this.lastStepMs = null;
     }
@@ -877,6 +1131,7 @@
       const nextKey = `${state.seed || 0}:${state.zone_id || "Keep"}:${state.width}x${state.height}`;
       if (this.zoneKey !== null && this.zoneKey !== nextKey) {
         this.instances.clear();
+        this.knockdowns.clear();
       }
       this.zoneKey = nextKey;
     }
@@ -885,9 +1140,21 @@
       return this.instances.get(actorId) || null;
     }
 
+    getKnockdown(actorId) {
+      return this.knockdowns.get(actorId) || null;
+    }
+
+    releaseKnockdown(actorId) {
+      if (this.knockdowns.delete(actorId)) {
+        this._publishStatus();
+      }
+    }
+
     ensureForGltf(actor, model, modelMat0, initialPose, state, opts = {}) {
       if (!CANNON || !actor || !model || !model.skin) return null;
       this.syncZone(state);
+      // Death supersedes any active survivable knockdown cleanly
+      this.knockdowns.delete(actor.id);
       const existing = this.instances.get(actor.id);
       if (existing) return existing;
 
@@ -907,6 +1174,7 @@
 
       const inst = new RagdollInstance({
         actorId: actor.id,
+        mode: "corpse",
         deathInfo: actor.death_info || opts.deathInfo || null,
         massKg: actor.mass_kg || 75,
         nodes,
@@ -925,8 +1193,61 @@
       return inst;
     }
 
+    ensureKnockdownForGltf(actor, model, modelMat0, initialPose, state, spec = {}) {
+      if (!CANNON || !actor || !model || !model.skin) return null;
+      this.syncZone(state);
+      const eventKey = spec.eventKey || `kd_${actor.id}_${spec.tick || 0}`;
+      const existing = this.knockdowns.get(actor.id);
+      if (existing && existing.eventKey === eventKey) {
+        return existing;
+      }
+
+      const nodes = [];
+      for (const j of model.skin.joints) {
+        const nodeLocalWorld = (initialPose && initialPose.nodeWorldMats && initialPose.nodeWorldMats.get(j.name))
+          || mat4Identity();
+        const worldMat0 = mat4Mul(modelMat0, nodeLocalWorld);
+        nodes.push({
+          id: j.name,
+          parentId: j.parentJointName,
+          worldMat0,
+          ibm: j.ibm,
+          jointIndex: j.index,
+        });
+      }
+
+      const dir = Array.isArray(spec.impulseDir) ? spec.impulseDir : [1, 0];
+      const force = typeof spec.impactForce === "number" ? spec.impactForce : 8.5;
+      const inst = new RagdollInstance({
+        actorId: actor.id,
+        mode: "knockdown",
+        eventKey,
+        deathInfo: {
+          death_tick: spec.tick || 0,
+          impulse_dir: dir,
+          impact_force: force,
+          hit_zone: spec.hitZone || "Torso",
+        },
+        targetWorldPos: spec.targetWorldPos || null,
+        landingBounds: spec.landingBounds || null,
+        wallSlammed: Boolean(spec.wallSlammed),
+        maxSimSec: spec.maxSimSec || 0.66,
+        blendDurationSec: spec.blendDurationSec || 0.22,
+        massKg: actor.mass_kg || 75,
+        nodes,
+        isSkinnedGltf: true,
+        skinJointCount: model.skin.joints.length,
+        state,
+      });
+
+      this.lastStepMs = null;
+      this.knockdowns.set(actor.id, inst);
+      this._publishStatus();
+      return inst;
+    }
+
     stepAll(nowMs) {
-      if (this.instances.size === 0) {
+      if (this.instances.size === 0 && this.knockdowns.size === 0) {
         this.lastStepMs = nowMs;
         return false;
       }
@@ -942,12 +1263,21 @@
           if (!inst.settled) anyActive = true;
         }
       }
+      for (const inst of this.knockdowns.values()) {
+        if (!inst.settled) {
+          inst.step(dt);
+          if (!inst.settled) anyActive = true;
+        }
+      }
       this._publishStatus();
       return anyActive;
     }
 
     hasActiveRagdolls() {
       for (const inst of this.instances.values()) {
+        if (!inst.settled) return true;
+      }
+      for (const inst of this.knockdowns.values()) {
         if (!inst.settled) return true;
       }
       return false;
@@ -959,7 +1289,27 @@
         const pos = inst.getRootWorldPos();
         corpses.push({
           actorId: inst.actorId,
+          mode: "corpse",
           settled: inst.settled,
+          bodies: inst.simBodies.length,
+          impactForce: Math.round(inst.impactForce * 100) / 100,
+          displacementXZ: Math.round(inst.getDisplacementXZ() * 1000) / 1000,
+          x: Math.round(pos[0] * 100) / 100,
+          y: Math.round(pos[1] * 100) / 100,
+          z: Math.round(pos[2] * 100) / 100,
+        });
+      }
+      const knockdowns = [];
+      for (const inst of this.knockdowns.values()) {
+        const pos = inst.getRootWorldPos();
+        knockdowns.push({
+          actorId: inst.actorId,
+          mode: "knockdown",
+          eventKey: inst.eventKey,
+          phase: inst.phase,
+          blendAlpha: Math.round(inst.blendAlpha * 100) / 100,
+          settled: inst.settled,
+          wallSlammed: inst.wallSlammed,
           bodies: inst.simBodies.length,
           impactForce: Math.round(inst.impactForce * 100) / 100,
           displacementXZ: Math.round(inst.getDisplacementXZ() * 1000) / 1000,
@@ -972,8 +1322,10 @@
         engine: "cannon-es",
         available: !!CANNON,
         totalCorpses: corpses.length,
-        activeRagdolls: corpses.filter((c) => !c.settled).length,
+        totalKnockdowns: knockdowns.length,
+        activeRagdolls: corpses.filter((c) => !c.settled).length + knockdowns.filter((k) => !k.settled).length,
         corpses,
+        knockdowns,
       };
     }
 

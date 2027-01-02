@@ -1,3 +1,42 @@
 block_blunt_mitigation_factor = 0.75
 parry_stagger_ticks = 68
 interrupt_flinch_ticks = 32
+
+# Guard / Parry / Recoil / Guard-Crush
+parry_threshold_base = 2
+parry_recoil_tiles = 1
+firm_shield_recoil_max_stagger = 10
+off_balance_ticks = 140
+guard_crush_stagger_threshold = 28
+guard_crush_stamina_cost = 22
+guard_crush_throw_tiles = 2
+guard_crush_stagger_ticks = 45
+wall_slam_damage = 8
+wall_slam_stagger_ticks = 90
+
+# Equip-Load Tiers & Dive-Dodge / Prone / Stand-Up
+equip_load_light_max_g = 6500
+equip_load_medium_max_g = 12500
+equip_load_skill_relief_max = 0.15
+dive_light_stamina = 14
+dive_light_ticks = 42
+dive_medium_stamina = 22
+dive_medium_ticks = 58
+dive_heavy_stamina = 30
+dive_heavy_ticks = 68
+stand_up_light_ticks = 35
+stand_up_light_stamina = 6
+stand_up_medium_ticks = 55
+stand_up_medium_stamina = 10
+stand_up_heavy_ticks = 85
+stand_up_heavy_stamina = 16
+prone_damage_mult = 1.35
+
+# Enemy Stamina, Winded State & Opening Armour Bypass
+winded_stamina_ratio = 0.30
+winded_recovery_ticks = 120
+winded_brute_recovery_ticks = 155
+winded_block_mult = 0.60
+winded_speed_penalty = 14
+opening_armour_res_mult = 0.45
+opening_gap_bonus = 0.30

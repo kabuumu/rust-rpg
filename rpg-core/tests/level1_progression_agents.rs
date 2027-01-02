@@ -604,21 +604,74 @@ fn test_agent_level1_melee_heavy_armour_fighter_clears_ironcrown() {
             .map(|a| (a.id, a.footprint, a.footprint.edge_distance(p_fp)));
 
         if let Some((tid, tfp, dist)) = nearest_hostile {
+            if state.player().unwrap().is_prone {
+                step_action(&mut state, &reg, PlayerAction::Move { dx: 0, dy: -1 });
+                continue;
+            }
             let danger = enemy_telegraph_tiles(&state, p_id);
             let in_telegraph = p_fp.tiles().iter().any(|pt| danger.contains(pt));
+            let in_crushing = state.actors.iter().any(|a| {
+                a.is_alive()
+                    && !a.is_player
+                    && a.telegraph.as_ref().is_some_and(|t| {
+                        t.is_crushing(&reg)
+                            && t.target_tiles.iter().any(|&(tx, ty)| p_fp.contains(tx, ty))
+                    })
+            });
             if in_telegraph {
+                let wait_prev = rpg_core::preview_action(&state, &reg, &PlayerAction::Wait);
+                if wait_prev.player_parried && wait_prev.player_hp_loss == 0 {
+                    step_action(&mut state, &reg, PlayerAction::Wait);
+                    continue;
+                }
                 let hp_ratio =
                     state.player().unwrap().hp as f32 / state.player().unwrap().max_hp.max(1) as f32;
-                if hp_ratio < 0.60 {
-                    if let Some((dx, dy)) = find_safe_sidestep(&state) {
-                        step_action(&mut state, &reg, PlayerAction::Move { dx, dy });
-                        continue;
+                if in_crushing || wait_prev.player_guard_crushed || hp_ratio < 0.60 {
+                    // Prefer a preview-verified 0-damage 1-step or 2-tile Dive out of Crushing slams
+                    let dirs8 = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)];
+                    let mut best_evade: Option<(PlayerAction, i32)> = None;
+                    for (dx, dy) in dirs8 {
+                        let act = PlayerAction::Move { dx, dy };
+                        let pr = rpg_core::preview_action(&state, &reg, &act);
+                        if pr.player_dest != pr.player_from
+                            && best_evade.as_ref().is_none_or(|b| pr.player_hp_loss < b.1)
+                        {
+                            best_evade = Some((act, pr.player_hp_loss));
+                            if pr.player_hp_loss == 0 {
+                                break;
+                            }
+                        }
+                    }
+                    if best_evade.as_ref().is_none_or(|b| b.1 > 0) {
+                        for (dx, dy) in dirs8 {
+                            let act = PlayerAction::Dive { dx: dx * 2, dy: dy * 2 };
+                            let pr = rpg_core::preview_action(&state, &reg, &act);
+                            if pr.player_dest != pr.player_from
+                                && best_evade.as_ref().is_none_or(|b| pr.player_hp_loss < b.1)
+                            {
+                                best_evade = Some((act, pr.player_hp_loss));
+                                if pr.player_hp_loss == 0 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if let Some((act, loss)) = best_evade {
+                        if in_crushing || wait_prev.player_guard_crushed || loss < wait_prev.player_hp_loss {
+                            step_action(&mut state, &reg, act);
+                            continue;
+                        }
                     }
                 }
                 step_action(&mut state, &reg, PlayerAction::Wait);
                 continue;
             }
-            if dist <= 1 {
+            if state.player().unwrap().stamina < 12 {
+                step_action(&mut state, &reg, PlayerAction::Wait);
+                continue;
+            }
+            let reach = state.player().unwrap().weapon_reach(&reg);
+            if dist <= reach {
                 step_action(&mut state, &reg, PlayerAction::Attack { target_id: tid });
             } else {
                 walk_toward(&mut state, &reg, (tfp.x, tfp.y), 1, None);

@@ -475,6 +475,16 @@ pub struct WeaponDef {
     #[serde(default)]
     pub parry_window: bool,
     #[serde(default)]
+    pub parry_threshold_bonus: i32,
+    #[serde(default)]
+    pub guard_stamina_drain: i32,
+    #[serde(default)]
+    pub armour_pierce_pct: f32,
+    #[serde(default)]
+    pub punish_mult: f32,
+    #[serde(default)]
+    pub spacing_bonus_mult: f32,
+    #[serde(default)]
     pub ammo_type: Option<String>,
     pub weight_g: u32,
     pub base_durability: i32,
@@ -635,7 +645,107 @@ pub struct CombatRules {
     pub block_blunt_mitigation_factor: f32,
     pub parry_stagger_ticks: u32,
     pub interrupt_flinch_ticks: u32,
+    #[serde(default = "default_parry_threshold_base")]
+    pub parry_threshold_base: i32,
+    #[serde(default = "default_parry_recoil_tiles")]
+    pub parry_recoil_tiles: u32,
+    #[serde(default = "default_firm_shield_recoil_max_stagger")]
+    pub firm_shield_recoil_max_stagger: i32,
+    #[serde(default = "default_off_balance_ticks")]
+    pub off_balance_ticks: u64,
+    #[serde(default = "default_guard_crush_stagger_threshold")]
+    pub guard_crush_stagger_threshold: i32,
+    #[serde(default = "default_guard_crush_stamina_cost")]
+    pub guard_crush_stamina_cost: i32,
+    #[serde(default = "default_guard_crush_throw_tiles")]
+    pub guard_crush_throw_tiles: u32,
+    #[serde(default = "default_guard_crush_stagger_ticks")]
+    pub guard_crush_stagger_ticks: u64,
+    #[serde(default = "default_wall_slam_damage")]
+    pub wall_slam_damage: i32,
+    #[serde(default = "default_wall_slam_stagger_ticks")]
+    pub wall_slam_stagger_ticks: u64,
+    #[serde(default = "default_equip_load_light_max_g")]
+    pub equip_load_light_max_g: u32,
+    #[serde(default = "default_equip_load_medium_max_g")]
+    pub equip_load_medium_max_g: u32,
+    #[serde(default = "default_equip_load_skill_relief_max")]
+    pub equip_load_skill_relief_max: f32,
+    #[serde(default = "default_dive_light_stamina")]
+    pub dive_light_stamina: i32,
+    #[serde(default = "default_dive_light_ticks")]
+    pub dive_light_ticks: u32,
+    #[serde(default = "default_dive_medium_stamina")]
+    pub dive_medium_stamina: i32,
+    #[serde(default = "default_dive_medium_ticks")]
+    pub dive_medium_ticks: u32,
+    #[serde(default = "default_dive_heavy_stamina")]
+    pub dive_heavy_stamina: i32,
+    #[serde(default = "default_dive_heavy_ticks")]
+    pub dive_heavy_ticks: u32,
+    #[serde(default = "default_stand_up_light_ticks")]
+    pub stand_up_light_ticks: u32,
+    #[serde(default = "default_stand_up_light_stamina")]
+    pub stand_up_light_stamina: i32,
+    #[serde(default = "default_stand_up_medium_ticks")]
+    pub stand_up_medium_ticks: u32,
+    #[serde(default = "default_stand_up_medium_stamina")]
+    pub stand_up_medium_stamina: i32,
+    #[serde(default = "default_stand_up_heavy_ticks")]
+    pub stand_up_heavy_ticks: u32,
+    #[serde(default = "default_stand_up_heavy_stamina")]
+    pub stand_up_heavy_stamina: i32,
+    #[serde(default = "default_prone_damage_mult")]
+    pub prone_damage_mult: f32,
+    #[serde(default = "default_winded_stamina_ratio")]
+    pub winded_stamina_ratio: f32,
+    #[serde(default = "default_winded_recovery_ticks")]
+    pub winded_recovery_ticks: u64,
+    #[serde(default = "default_winded_brute_recovery_ticks")]
+    pub winded_brute_recovery_ticks: u64,
+    #[serde(default = "default_winded_block_mult")]
+    pub winded_block_mult: f32,
+    #[serde(default = "default_winded_speed_penalty")]
+    pub winded_speed_penalty: i32,
+    #[serde(default = "default_opening_armour_res_mult")]
+    pub opening_armour_res_mult: f32,
+    #[serde(default = "default_opening_gap_bonus")]
+    pub opening_gap_bonus: f32,
 }
+
+fn default_parry_threshold_base() -> i32 { 4 }
+fn default_parry_recoil_tiles() -> u32 { 1 }
+fn default_firm_shield_recoil_max_stagger() -> i32 { 10 }
+fn default_off_balance_ticks() -> u64 { 140 }
+fn default_guard_crush_stagger_threshold() -> i32 { 28 }
+fn default_guard_crush_stamina_cost() -> i32 { 22 }
+fn default_guard_crush_throw_tiles() -> u32 { 2 }
+fn default_guard_crush_stagger_ticks() -> u64 { 45 }
+fn default_wall_slam_damage() -> i32 { 8 }
+fn default_wall_slam_stagger_ticks() -> u64 { 90 }
+fn default_equip_load_light_max_g() -> u32 { 6500 }
+fn default_equip_load_medium_max_g() -> u32 { 12500 }
+fn default_equip_load_skill_relief_max() -> f32 { 0.15 }
+fn default_dive_light_stamina() -> i32 { 14 }
+fn default_dive_light_ticks() -> u32 { 42 }
+fn default_dive_medium_stamina() -> i32 { 22 }
+fn default_dive_medium_ticks() -> u32 { 58 }
+fn default_dive_heavy_stamina() -> i32 { 30 }
+fn default_dive_heavy_ticks() -> u32 { 68 }
+fn default_stand_up_light_ticks() -> u32 { 35 }
+fn default_stand_up_light_stamina() -> i32 { 6 }
+fn default_stand_up_medium_ticks() -> u32 { 55 }
+fn default_stand_up_medium_stamina() -> i32 { 10 }
+fn default_stand_up_heavy_ticks() -> u32 { 85 }
+fn default_stand_up_heavy_stamina() -> i32 { 16 }
+fn default_prone_damage_mult() -> f32 { 1.35 }
+fn default_winded_stamina_ratio() -> f32 { 0.30 }
+fn default_winded_recovery_ticks() -> u64 { 120 }
+fn default_winded_brute_recovery_ticks() -> u64 { 155 }
+fn default_winded_block_mult() -> f32 { 0.60 }
+fn default_winded_speed_penalty() -> i32 { 14 }
+fn default_opening_armour_res_mult() -> f32 { 0.45 }
+fn default_opening_gap_bonus() -> f32 { 0.30 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreatureDef {
@@ -2016,6 +2126,37 @@ impl ContentRegistry {
                 "combat.toml: parry_stagger_ticks and interrupt_flinch_ticks must be > 0".into(),
             );
         }
+        if cr.equip_load_light_max_g == 0
+            || cr.equip_load_medium_max_g <= cr.equip_load_light_max_g
+        {
+            return Err(
+                "combat.toml: equip_load_light_max_g must be > 0 and < equip_load_medium_max_g"
+                    .into(),
+            );
+        }
+        if cr.dive_light_ticks == 0
+            || cr.dive_medium_ticks == 0
+            || cr.dive_heavy_ticks == 0
+            || cr.stand_up_light_ticks == 0
+            || cr.stand_up_medium_ticks == 0
+            || cr.stand_up_heavy_ticks == 0
+        {
+            return Err("combat.toml: dive and stand_up ticks must all be > 0".into());
+        }
+        if !(0.05..=0.80).contains(&cr.winded_stamina_ratio)
+            || !(0.10..=1.0).contains(&cr.opening_armour_res_mult)
+            || cr.prone_damage_mult < 1.0
+        {
+            return Err("combat.toml: invalid winded / opening / prone multipliers".into());
+        }
+        for w in self.weapons.values() {
+            if !(0.0..=0.95).contains(&w.armour_pierce_pct) {
+                return Err(format!(
+                    "weapons.toml: weapon '{}' armour_pierce_pct must be in 0.0..=0.95",
+                    w.id
+                ));
+            }
+        }
         self.validate_magic()?;
         if self.overworld.locations.is_empty() {
             return Err("overworld.toml must define at least one location".into());
@@ -2305,7 +2446,14 @@ impl ContentRegistry {
                 if let Some(cond) = &node.entry_condition {
                     self.validate_dialogue_condition(&d.id, cond)?;
                 }
+                let mut seen_choice_ids = std::collections::BTreeSet::new();
                 for ch in &node.choices {
+                    if !seen_choice_ids.insert(ch.id.as_str()) {
+                        return Err(format!(
+                            "Dialogue '{}' node '{}' has duplicate choice id '{}'",
+                            d.id, node.id, ch.id
+                        ));
+                    }
                     if let Some(next_id) = &ch.next_node {
                         if d.find_node(next_id).is_none() {
                             return Err(format!(
@@ -2667,10 +2815,13 @@ impl ContentRegistry {
                     ));
                 }
             }
-            DialogueCondition::All { conditions } => {
+            DialogueCondition::All { conditions } | DialogueCondition::Any { conditions } => {
                 for sub in conditions {
                     self.validate_dialogue_condition(dialogue_id, sub)?;
                 }
+            }
+            DialogueCondition::Not { condition } => {
+                self.validate_dialogue_condition(dialogue_id, condition)?;
             }
             DialogueCondition::HasPatronEffect { effect_id }
             | DialogueCondition::LacksPatronEffect { effect_id } => {
