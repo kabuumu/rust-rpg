@@ -692,6 +692,10 @@ pub struct Actor {
     pub ally_returned_flag: Option<String>,
     #[serde(default)]
     pub last_parry_tick: u64,
+    #[serde(default)]
+    pub last_attacker_id: Option<u64>,
+    #[serde(default)]
+    pub last_attacked_tick: u64,
     pub magic_state: ActorMagicState,
     #[serde(default)]
     pub known_spells: Vec<String>,
@@ -896,6 +900,8 @@ impl Actor {
             ally_fallen_flag: def.ally_fallen_flag.clone(),
             ally_returned_flag: def.ally_returned_flag.clone(),
             last_parry_tick: 0,
+            last_attacker_id: None,
+            last_attacked_tick: 0,
             magic_state: ActorMagicState::default(),
             known_spells: Vec::new(),
             channeling: None,
@@ -1535,6 +1541,8 @@ impl Actor {
         self.is_prone = false;
         self.stepped_back_since_attack = false;
         self.shield_advancing = false;
+        self.last_attacker_id = None;
+        self.last_attacked_tick = 0;
         self.channeling = None;
     }
 

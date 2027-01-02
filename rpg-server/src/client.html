@@ -1854,13 +1854,24 @@
               state && Array.isArray(state.initiative_queue) && state.initiative_queue.some((e) => !e.is_player)
             );
             const hudTopSafeY = turnStripVisible ? 19 : 6;
-            const hoveredTooltipRect = drawNpcMarkersAndNameplates(hudTopSafeY);
-            blStackTopY = drawCombatPreviewOverlay(p, dispHp, dispMaxHp, blStackTopY, hudTopSafeY, hoveredTooltipRect);
+            const nameplateInfo = drawNpcMarkersAndNameplates(hudTopSafeY);
+            const hoveredTooltipRect = nameplateInfo ? nameplateInfo.hoveredTooltipRect : null;
+            const nameplateRects = nameplateInfo ? nameplateInfo.placedRects : [];
+            const defensePillRect = drawPlayerThreatDefensePill(p, hudTopSafeY, nameplateRects);
+            const previewAvoidRects = defensePillRect ? [...nameplateRects, defensePillRect] : nameplateRects;
+            blStackTopY = drawCombatPreviewOverlay(p, dispHp, dispMaxHp, blStackTopY, hudTopSafeY, hoveredTooltipRect, previewAvoidRects);
             // Floating combat popups render above nameplates and GUARD badges, vertically stacked to avoid overlap
             if (floatingPopups.length > 0 && window.SceneRenderer && window.SceneRenderer.worldToVirtual) {
               const nowMs = performance.now();
               floatingPopups = floatingPopups.filter((fp) => nowMs - fp.startMs < fp.durationMs);
               const placed = [];
+              if (defensePillRect) {
+                placed.push({
+                  tx: defensePillRect.x + Math.floor(defensePillRect.w * 0.5),
+                  ty: defensePillRect.y + 3,
+                  pw: defensePillRect.w,
+                });
+              }
               for (const fp of floatingPopups) {
                 const pRatio = (nowMs - fp.startMs) / fp.durationMs;
                 const pt = window.SceneRenderer.worldToVirtual(fp.wx, fp.wy + pRatio * 0.75, fp.wz);
@@ -1891,7 +1902,7 @@
                       ty = prev.ty - 13;
                     }
                   }
-                  const by = Math.max(6, Math.min(VIRTUAL_H - ph - 6, ty - 3));
+                  const by = Math.max(hudTopSafeY, Math.min(VIRTUAL_H - ph - 6, ty - 3));
                   placed.push({ tx, ty: by + 3, pw });
                   drawNineSliceFrame(bx, by, pw, ph, {
                     variant: fp.variant || "iron",
@@ -4178,6 +4189,29 @@
               col: UI_PAL.amber,
               variant: "active",
             };
+          } else if (gPrev && gPrev.player_hp_loss > 0) {
+            const hasShieldEq = Boolean(
+              state && state.equipment && state.equipment.off_hand
+              && String(state.equipment.off_hand.kind || "").toLowerCase() === "shield"
+            );
+            const hasRangedTel = Boolean(
+              p && state && Array.isArray(state.actors) && state.actors.some(
+                (a) => a.alive && !a.is_player && a.telegraph_is_ranged
+                  && Array.isArray(a.telegraph_tiles)
+                  && a.telegraph_tiles.some(([tx, ty]) => tx >= p.x && tx < p.x + p.w && ty >= p.y && ty < p.y + p.h)
+              )
+            );
+            tip = {
+              l1: (!hasShieldEq && hasRangedTel)
+                ? `CANNOT BLOCK! -${gPrev.player_hp_loss} HP`
+                : `UNBLOCKED! -${gPrev.player_hp_loss} HP`,
+              l2: (!hasShieldEq && hasRangedTel)
+                ? `SHIELD REQUIRED VS BOLTS · SHIFT+CLICK DIVE OR SIDESTEP!`
+                : `FLANKED OR GUARD BROKEN · SHIFT+CLICK DIVE OR SIDESTEP!`,
+              cx: VIRTUAL_W * 0.5,
+              col: "#ff7a6e",
+              variant: "alert",
+            };
           } else {
             const recStm = gPrev && gPrev.player_stamina_delta > 0 ? gPrev.player_stamina_delta : 10;
             tip = {
@@ -4365,6 +4399,89 @@
         );
       }
 
+      function isPlayerOverlappingActiveTelegraph(p) {
+        if (!p || !p.alive || !state || !Array.isArray(state.actors)) return false;
+        for (const a of state.actors) {
+          if (!a.alive || a.is_player || !Array.isArray(a.telegraph_tiles) || a.telegraph_tiles.length === 0) continue;
+          for (const [tx, ty] of a.telegraph_tiles) {
+            if (tx >= p.x && tx < p.x + p.w && ty >= p.y && ty < p.y + p.h) return true;
+          }
+        }
+        return false;
+      }
+
+      function drawPlayerThreatDefensePill(p, topSafeY = 6, avoidRects = []) {
+        if (!p || !p.alive || p.is_prone || !state || state.active_dialogue || isAnyModalOpen()) return null;
+        if (!window.SceneRenderer || !window.SceneRenderer.worldToVirtual) return null;
+        const bp = state.block_preview;
+        if (!bp || !isPlayerOverlappingActiveTelegraph(p)) return null;
+
+        let label = "";
+        let variant = "active";
+        let bg = "#2c2010";
+        let col = UI_PAL.amber;
+        if (bp.player_parried) {
+          label = "[SPC] PARRY";
+          variant = "sage";
+          bg = "#102a2a";
+          col = "#7ef2f0";
+        } else if (bp.player_guard_crushed) {
+          label = "[SPC] CRUSH!";
+          variant = "alert";
+          bg = "#3e1210";
+          col = "#ff7c6e";
+        } else if (bp.player_blocked) {
+          const dmg = Math.max(0, bp.player_hp_loss || 0);
+          label = dmg > 0 ? `[SPC] BLOCK -${dmg}` : "[SPC] BLOCK 0";
+          variant = "active";
+          bg = "#2c2010";
+          col = UI_PAL.amber;
+        } else if ((bp.player_hp_loss || 0) > 0) {
+          label = `[SPC] HIT -${Math.max(0, bp.player_hp_loss || 0)}`;
+          variant = "alert";
+          bg = "#3e1210";
+          col = "#ff7c6e";
+        } else {
+          return null;
+        }
+
+        const pt = window.SceneRenderer.worldToVirtual(p.x + p.w * 0.5, 2.38, p.y + p.h * 0.5);
+        if (!pt) return null;
+        const pw = measureText(label) + 10;
+        const ph = 11;
+        const maxBottomY = 196 - ph;
+        let px = Math.max(6, Math.min(VIRTUAL_W - pw - 6, Math.round(pt.vx - pw * 0.5)));
+        let py = Math.max(topSafeY, Math.min(maxBottomY, Math.round(pt.vy - ph - 4)));
+
+        const blockers = Array.isArray(avoidRects) ? avoidRects.filter(Boolean) : [];
+        const overlaps = (rx, ry) => blockers.some(
+          (b) => rx < b.x + b.w + 2 && rx + pw + 2 > b.x && ry < b.y + b.h + 2 && ry + ph + 2 > b.y
+        );
+        for (let step = 0; step < 6 && overlaps(px, py); step++) {
+          const blocker = blockers.find(
+            (b) => px < b.x + b.w + 2 && px + pw + 2 > b.x && py < b.y + b.h + 2 && py + ph + 2 > b.y
+          );
+          if (!blocker) break;
+          const aboveY = blocker.y - ph - 2;
+          const belowY = blocker.y + blocker.h + 2;
+          if (aboveY >= topSafeY && !overlaps(px, aboveY)) {
+            py = aboveY;
+          } else if (belowY <= maxBottomY && !overlaps(px, belowY)) {
+            py = belowY;
+          } else if (aboveY >= topSafeY) {
+            py = aboveY;
+          } else if (belowY <= maxBottomY) {
+            py = belowY;
+          } else {
+            break;
+          }
+        }
+
+        drawNineSliceFrame(px, py, pw, ph, { variant, bg, rivets: false, thin: true });
+        drawText(label, px + Math.floor(pw * 0.5), py + 3, col, "#07080c", "center");
+        return { x: px, y: py, w: pw, h: ph };
+      }
+
       function hasNearbyCombatThreat() {
         const p = getPlayer();
         if (!p || !state || !Array.isArray(state.actors)) return false;
@@ -4468,7 +4585,7 @@
         } catch (_) {}
       }
 
-      function drawCombatPreviewOverlay(p, hp, maxHp, blStackTopY = 202, topSafeY = 6, avoidRect = null) {
+      function drawCombatPreviewOverlay(p, hp, maxHp, blStackTopY = 202, topSafeY = 6, avoidRect = null, extraAvoidRects = []) {
         if (!p || !state) return blStackTopY;
         const activePrev = getEffectiveActionPreview();
         if (!activePrev) return blStackTopY;
@@ -4630,7 +4747,13 @@
           : [];
         if (previewTargetList.length > 0 && window.SceneRenderer && window.SceneRenderer.worldToVirtual) {
           const hoveredId = mouseIntent && mouseIntent.target ? mouseIntent.target.id : null;
-          const placedPreviewRects = avoidRect ? [avoidRect] : [];
+          const placedPreviewRects = [];
+          if (avoidRect) placedPreviewRects.push(avoidRect);
+          if (Array.isArray(extraAvoidRects)) {
+            for (const r of extraAvoidRects) {
+              if (r) placedPreviewRects.push(r);
+            }
+          }
           const overlapsAny = (rx, ry, rw, rh) => placedPreviewRects.some(
             (b) => rx < b.x + b.w + 2 && rx + rw + 2 > b.x && ry < b.y + b.h + 2 && ry + rh + 2 > b.y
           );
@@ -4721,10 +4844,11 @@
       }
 
       function drawNpcMarkersAndNameplates(topSafeY = 6) {
-        if (!window.SceneRenderer || !window.SceneRenderer.worldToVirtual) return null;
+        if (!window.SceneRenderer || !window.SceneRenderer.worldToVirtual) return { hoveredTooltipRect: null, placedRects: [] };
         const w = state.width;
         const vis = state.visible || [];
         const guardBadges = [];
+        const placedRects = [];
         let hoveredTooltipRect = null;
         let deferredHoveredActor = null;
         for (const a of (state.actors || [])) {
@@ -4775,6 +4899,7 @@
                 // Miniature HP + Stamina bar
                 hudCtx.fillStyle = "#07080c";
                 hudCtx.fillRect(bx - 1, by - 1, bw + 2, 7);
+                placedRects.push({ x: bx - 1, y: by - 1, w: bw + 2, h: 7 });
                 const hpFrac = Math.max(0, Math.min(1, a.hp / Math.max(1, a.max_hp)));
                 const stmFrac = Math.max(0, Math.min(1, a.stamina / Math.max(1, a.max_stamina)));
                 hudCtx.fillStyle = isAlly ? "#0f241a" : "#241010";
@@ -4805,6 +4930,7 @@
                   const ty = Math.max(topSafeY, by - 12);
                   drawNineSliceFrame(tx, ty, tw, 10, { variant: badge.variant, bg: badge.bg, rivets: false, thin: true });
                   drawText(badge.txt, tx + Math.floor(tw * 0.5), ty + 2, badge.col, "#07080c", "center");
+                  placedRects.push({ x: tx, y: ty, w: tw, h: 10 });
                 }
               }
             } else {
@@ -4973,8 +5099,10 @@
                 }
                 drawText(tags, cx + 6, cy + 18, prevTgt.is_kill ? "#ff8878" : (prevTgt.wall_slam ? "#ffd266" : UI_PAL.amber), "#07080c");
                 hoveredTooltipRect = { x: cx, y: cy, w: cw, h: ch };
+                placedRects.push(hoveredTooltipRect);
               } else {
                 hoveredTooltipRect = drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 4, { align: "center", variant, topSafeY });
+                if (hoveredTooltipRect) placedRects.push(hoveredTooltipRect);
               }
             }
           }
@@ -5005,7 +5133,8 @@
                   ? `DOUSE \u00b7 ${nRad}T NOISE`
                   : `DISTRACT \u00b7 ${nRad}T NOISE`;
               }
-              drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 10, { align: "center", variant, topSafeY });
+              const tipR = drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 10, { align: "center", variant, topSafeY });
+              if (tipR) placedRects.push(tipR);
             }
           }
         }
@@ -5025,7 +5154,8 @@
             const variant = (isOwnedDoor && di.locked && mouseIntent.kind === "attack")
               ? "alert"
               : (isOwnedDoor && di.locked ? "active" : "iron");
-            drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 4, { align: "center", variant, topSafeY });
+            const tipR = drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 4, { align: "center", variant, topSafeY });
+            if (tipR) placedRects.push(tipR);
           }
         }
         // Hover tooltip for visible/explored ground items (highlights OWNED / STEAL goods)
@@ -5046,7 +5176,8 @@
               ? `OWNED · STEAL${priceTag}${isAdjPickup ? " · CLICK TO TAKE" : ""}`
               : `${isAdjPickup ? "CLICK TO TAKE" : "GROUND ITEM"}${priceTag}`;
             const variant = isOwned ? (isAdjPickup ? "alert" : "active") : "iron";
-            drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 8, { align: "center", variant, topSafeY });
+            const tipR = drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 8, { align: "center", variant, topSafeY });
+            if (tipR) placedRects.push(tipR);
           }
         }
         // Hover tooltip for visible/explored travel portals (Keep Road Gate & Approach Camp Return Exit)
@@ -5056,7 +5187,8 @@
           if (pt) {
             const line1 = fitLabel(hp.label || "TRAVEL EXIT", 28);
             const line2 = "STEP ONTO GATE TO TRAVEL";
-            drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 6, { align: "center", variant: "active", topSafeY });
+            const tipR = drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 6, { align: "center", variant: "active", topSafeY });
+            if (tipR) placedRects.push(tipR);
           }
         }
         // Draw GUARD badges after enemy nameplates so active defense stays readable

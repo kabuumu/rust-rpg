@@ -957,3 +957,250 @@ fn test_headless_ironcrown_balance_ranged_vs_melee_vs_ally() {
         "Recruiting Bram should meaningfully shift Garrison attrition (solo: hp={melee_hp}, rem={melee_rem}, t={melee_turns}; with Bram: hp={ally_p_hp}, rem={ally_rem}, t={ally_turns}, bram_hp={bram_hp:?})"
     );
 }
+
+#[test]
+fn test_recruited_bram_shares_aggro_and_holds_facing_for_flank() {
+    let reg = load_reg();
+
+    // Run a deterministic multi-turn Ironcrown Keep engagement with Watchman Bram (`Follow`).
+    // Returns (final_hash, bram_hp_damage_taken, bram_max_hp, bram_final_hp, flanked_strike_count).
+    let run_engagement = || -> (u64, i32, i32, i32, usize) {
+        let mut s = GameState::new_village_with_character(
+            42,
+            &spec_for(&reg, "traveller", &["arming_sword"]),
+            &reg,
+        )
+        .unwrap();
+        accept_ironcrown_contract_in_village(&mut s, &reg);
+        let bram_id = recruit_bram_in_village(&mut s, &reg);
+        assert_eq!(s.ally_order, AllyOrder::Follow);
+
+        // Travel to Ironcrown Keep Garrison Hall and position player + Bram facing the garrison guards
+        s.transition_to_zone(ZoneId::Dungeon, (28, 30), &reg)
+            .expect("travel to Ironcrown Keep with Bram");
+
+        let mut garrison_ids = Vec::new();
+        for a in &mut s.actors {
+            if a.faction == "ironcrown_garrison" && a.is_alive() {
+                a.disposition = Disposition::Hostile;
+                a.alert_state = AlertState::Alerted;
+                a.challenged_player = true;
+                garrison_ids.push(a.id);
+            } else if !a.is_player && !a.is_player_ally {
+                a.disposition = Disposition::Pacified;
+            }
+        }
+        assert!(
+            garrison_ids.len() >= 3,
+            "Ironcrown Garrison Hall must contain multiple guards"
+        );
+
+        let bram_max_hp = s
+            .actors
+            .iter()
+            .find(|a| a.id == bram_id)
+            .expect("Bram present")
+            .max_hp;
+
+        let mut bram_hp_damage_taken = 0i32;
+        let mut flanked_strike_count = 0usize;
+
+        for _step in 0..35 {
+            let Some(p) = s.player().cloned() else { break };
+            if !p.is_alive() {
+                break;
+            }
+            let Some(bram) = s.actors.iter().find(|a| a.id == bram_id && a.is_alive()).cloned() else {
+                break;
+            };
+            let alive_guards: Vec<_> = s
+                .actors
+                .iter()
+                .filter(|a| garrison_ids.contains(&a.id) && a.is_alive())
+                .cloned()
+                .collect();
+            if alive_guards.is_empty() {
+                break;
+            }
+
+            // Pick a melee guard that Bram is currently engaging (or closest guard to Bram)
+            let focus_guard = alive_guards
+                .iter()
+                .min_by_key(|g| (bram.footprint.edge_distance(g.footprint), g.id))
+                .unwrap()
+                .clone();
+
+            let p_dist = p.footprint.edge_distance(focus_guard.footprint);
+            let b_dist = bram.footprint.edge_distance(focus_guard.footprint);
+
+            // Check whether attacking `focus_guard` right now would be a genuine Flanked / Rear Flank strike
+            // while Bram is pinning the guard's frontal facing.
+            let atk_act = PlayerAction::Attack {
+                target_id: focus_guard.id,
+            };
+            let atk_prev = if p_dist <= p.weapon_reach(&reg)
+                && rpg_core::fov::has_line_of_sight(&s.grid, p.footprint, focus_guard.footprint)
+            {
+                Some(preview_action(&s, &reg, &atk_act))
+            } else {
+                None
+            };
+
+            let action = if let Some(ref prev) = atk_prev {
+                let is_flanked_strike = prev
+                    .targets
+                    .iter()
+                    .any(|t| t.actor_id == focus_guard.id && t.flanked);
+                if is_flanked_strike && b_dist <= 2 {
+                    atk_act.clone()
+                } else if b_dist <= 2 {
+                    // Step or dive around the guard toward the opposite side of its facing vector
+                    let target_behind = Footprint::new(
+                        focus_guard.footprint.x - focus_guard.facing.0 * 2,
+                        focus_guard.footprint.y - focus_guard.facing.1 * 2,
+                        2,
+                        2,
+                    );
+                    if let Some((dx, dy)) = rpg_core::ai::next_footprint_step(
+                        &s.grid,
+                        p.id,
+                        p.footprint,
+                        target_behind,
+                        &s.actors,
+                    ) {
+                        PlayerAction::Move { dx, dy }
+                    } else {
+                        atk_act.clone()
+                    }
+                } else {
+                    // Let Bram step forward into frontline contact and absorb aggro first
+                    PlayerAction::Wait
+                }
+            } else if b_dist <= 2 {
+                // Move to flank behind the guard that Bram is pinning
+                let target_behind = Footprint::new(
+                    focus_guard.footprint.x - focus_guard.facing.0 * 2,
+                    focus_guard.footprint.y - focus_guard.facing.1 * 2,
+                    2,
+                    2,
+                );
+                if let Some((dx, dy)) = rpg_core::ai::next_footprint_step(
+                    &s.grid,
+                    p.id,
+                    p.footprint,
+                    target_behind,
+                    &s.actors,
+                ) {
+                    PlayerAction::Move { dx, dy }
+                } else if let Some((dx, dy)) = rpg_core::ai::next_footprint_step(
+                    &s.grid,
+                    p.id,
+                    p.footprint,
+                    focus_guard.footprint,
+                    &s.actors,
+                ) {
+                    PlayerAction::Move { dx, dy }
+                } else {
+                    PlayerAction::Wait
+                }
+            } else {
+                // Close in slightly so Bram charges into melee contact
+                if p_dist > 5 {
+                    if let Some((dx, dy)) = rpg_core::ai::next_footprint_step(
+                        &s.grid,
+                        p.id,
+                        p.footprint,
+                        focus_guard.footprint,
+                        &s.actors,
+                    ) {
+                        PlayerAction::Move { dx, dy }
+                    } else {
+                        PlayerAction::Wait
+                    }
+                } else {
+                    PlayerAction::Wait
+                }
+            };
+
+            // Verify 1:1 preview_action parity whenever executing a flanked melee attack
+            let preview_before = preview_action(&s, &reg, &action);
+            let evs = step_action(&mut s, &reg, action.clone());
+
+            for ev in &evs {
+                if let GameEvent::AttackResolved {
+                    attacker_id,
+                    defender_id,
+                    outcome,
+                    ..
+                } = ev
+                {
+                    if *defender_id == bram_id && garrison_ids.contains(attacker_id) {
+                        bram_hp_damage_taken += outcome.total_damage;
+                    }
+                    if *attacker_id == p.id && *defender_id == focus_guard.id && outcome.flanked {
+                        flanked_strike_count += 1;
+                        let prev_tgt = preview_before
+                            .targets
+                            .iter()
+                            .find(|t| t.actor_id == focus_guard.id)
+                            .expect("preview must include attacked target");
+                        assert!(
+                            prev_tgt.flanked,
+                            "preview_action must match step_action flanked flag 1:1"
+                        );
+                        let guard_hp_after = s
+                            .actors
+                            .iter()
+                            .find(|a| a.id == focus_guard.id)
+                            .map(|a| a.hp)
+                            .unwrap_or(0);
+                        assert_eq!(
+                            prev_tgt.hp_after, guard_hp_after,
+                            "preview_action hp_after must match step_action 1:1"
+                        );
+                        assert_eq!(
+                            prev_tgt.damage,
+                            (focus_guard.hp - guard_hp_after).max(0),
+                            "preview_action total turn damage must match step_action 1:1"
+                        );
+                    }
+                }
+            }
+
+            if bram_hp_damage_taken > 0 && flanked_strike_count > 0 {
+                break;
+            }
+        }
+
+        let bram_final_hp = s
+            .actors
+            .iter()
+            .find(|a| a.id == bram_id)
+            .map(|a| a.hp)
+            .unwrap_or(0);
+        (
+            state_hash(&s),
+            bram_hp_damage_taken,
+            bram_max_hp,
+            bram_final_hp,
+            flanked_strike_count,
+        )
+    };
+
+    let (h1, dmg1, max_hp1, final_hp1, flanks1) = run_engagement();
+    let (h2, dmg2, max_hp2, final_hp2, flanks2) = run_engagement();
+
+    assert_eq!(
+        h1, h2,
+        "state_hash() must remain 100% deterministic across repeated runs with identical inputs"
+    );
+    assert_eq!((dmg1, max_hp1, final_hp1, flanks1), (dmg2, max_hp2, final_hp2, flanks2));
+    assert!(
+        dmg1 > 0 && final_hp1 < max_hp1,
+        "Ironcrown guards must actively target and deal real damage (> 0) to Watchman Bram on the frontline (dmg={dmg1}, hp={final_hp1}/{max_hp1})"
+    );
+    assert!(
+        flanks1 > 0,
+        "Watchman Bram must hold a guard's frontal facing long enough for the player to land a genuine Flanked / Rear Flank strike (flanks={flanks1}, bram_dmg={dmg1}, hp={final_hp1}/{max_hp1})"
+    );
+}

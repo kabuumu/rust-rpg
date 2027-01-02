@@ -6329,6 +6329,15 @@ fn resolve_pending_attack(
         let impact_force = outcome.impact_force;
         let hit_zone = outcome.hit_zone;
         let attacker_id = attacker_snapshot.id;
+        // Record deterministic aggro threat whenever an opposing combatant engages this defender.
+        if attacker_id != defender_id
+            && (attacker_snapshot.is_player || attacker_snapshot.is_player_ally)
+                != (state.actors[def_idx].is_player || state.actors[def_idx].is_player_ally)
+            && (outcome.total_damage > 0 || outcome.blocked || outcome.parried)
+        {
+            state.actors[def_idx].last_attacker_id = Some(attacker_id);
+            state.actors[def_idx].last_attacked_tick = now;
+        }
         let attacker_fp = attacker_snapshot.footprint;
 
         // Post-impact consequences (Parry recoil + Off-Balance + counter window, Shield Recoil, Guard Crush throw, Mid-attack interrupt)
@@ -7717,6 +7726,8 @@ fn run_player_ally_ai_step(
     let max_s = state.actors[a_idx].max_stamina.max(1);
 
     // Find nearest living, actively alerted hostile enemy within vision (never attacks Neutral/Pacified/Unaware).
+    // In Follow mode, also respond to alerted hostiles actively threatening the player within sight of the squad
+    // so the ally charges into frontline contact instead of hovering behind doorways/pillars.
     let best_hostile: Option<(usize, u32, bool)> = state
         .actors
         .iter()
@@ -7732,14 +7743,100 @@ fn run_player_ally_ai_step(
         })
         .filter_map(|(idx, other)| {
             let d = a_fp.edge_distance(other.footprint);
+            let d_player = p_fp.edge_distance(other.footprint);
             let los = has_line_of_sight(&state.grid, a_fp, other.footprint);
-            if d <= vision.max(reach + 2) && (los || d <= 6) {
+            let p_los = has_line_of_sight(&state.grid, p_fp, other.footprint);
+            let in_ally_sight = d <= vision.max(reach + 2) && (los || d <= 6);
+            let in_squad_fight = state.ally_order == AllyOrder::Follow
+                && d_player <= vision
+                && p_los
+                && d <= vision + 6;
+            if in_ally_sight || in_squad_fight {
                 Some((idx, d, los))
             } else {
                 None
             }
         })
         .min_by_key(|&(idx, d, los)| (u8::from(!los), d, state.actors[idx].id));
+
+    // In Follow mode, if an alerted hostile is at reach==2 (not yet in tight dist==1 frontline contact)
+    // and the player is at equal or closer distance, proactively step into dist==1 melee contact on a
+    // clear tile (preferring a position off-axis from the player to pin the enemy's facing for flanks).
+    if state.ally_order == AllyOrder::Follow {
+        if let Some((h_idx, h_dist, _)) = best_hostile {
+            let h_fp = state.actors[h_idx].footprint;
+            let p_dist = p_fp.edge_distance(h_fp);
+            if h_dist > 1 && h_dist <= reach && p_dist <= h_dist {
+                const FRONT_DIRS: [(i32, i32); 8] = [
+                    (0, -1), (0, 1), (-1, 0), (1, 0),
+                    (-1, -1), (1, -1), (-1, 1), (1, 1),
+                ];
+                let best_front = FRONT_DIRS
+                    .iter()
+                    .filter_map(|&(dx, dy)| {
+                        if dx != 0 && dy != 0 {
+                            if !state.grid.can_place_footprint(a_fp.shifted(dx, 0))
+                                || !state.grid.can_place_footprint(a_fp.shifted(0, dy))
+                            {
+                                return None;
+                            }
+                        }
+                        let cand = a_fp.shifted(dx, dy);
+                        if cand.edge_distance(h_fp) == 1
+                            && state.grid.can_place_footprint(cand)
+                            && state.is_footprint_free(cand, Some(aid))
+                        {
+                            // Prefer stepping to a tile further from the player to split angles & set up flanks
+                            let sep_from_player = cand.edge_distance(p_fp);
+                            Some((dx, dy, cand, sep_from_player))
+                        } else {
+                            None
+                        }
+                    })
+                    .max_by_key(|&(dx, dy, _, sep)| (sep, -dy.abs(), -dx.abs(), dx, dy));
+                if let Some((dx, dy, next_fp, _)) = best_front {
+                    let h_ranged = state.actors[h_idx]
+                        .equipment
+                        .main_weapon_def(reg)
+                        .is_some_and(|w| w.is_ranged);
+                    state.actors[a_idx].footprint = next_fp;
+                    let (ncx, ncy) = next_fp.center_f32();
+                    let (hcx, hcy) = h_fp.center_f32();
+                    let fdx = (hcx - ncx).round() as i32;
+                    let fdy = (hcy - ncy).round() as i32;
+                    state.actors[a_idx].facing = if fdx != 0 || fdy != 0 {
+                        (fdx.clamp(-1, 1), fdy.clamp(-1, 1))
+                    } else {
+                        (dx, dy)
+                    };
+                    state.actors[a_idx].shield_advancing =
+                        h_ranged && state.actors[a_idx].has_shield(reg) && !state.actors[a_idx].is_winded_at(now, reg);
+                    let mv_ticks = state.actors[a_idx].move_ticks(dx, dy, false, reg);
+                    record_actor_action(
+                        &mut state.actors[a_idx],
+                        ActorActionKind::Move,
+                        now,
+                        mv_ticks,
+                        Some((a_fp.x, a_fp.y)),
+                        None,
+                    );
+                    let (nr, nv) = move_noise_profile(&state.actors[a_idx], reg);
+                    emit_footstep_noise(state, next_fp, nr, nv, events);
+                    events.push(GameEvent::Moved {
+                        tick: now,
+                        actor_id: aid,
+                        from_x: a_fp.x,
+                        from_y: a_fp.y,
+                        x: next_fp.x,
+                        y: next_fp.y,
+                        duration_ticks: mv_ticks,
+                        nudged: false,
+                    });
+                    return mv_ticks;
+                }
+            }
+        }
+    }
 
     // Engage active hostile in weapon reach (both Follow and Hold defend themselves in melee reach).
     if let Some((h_idx, h_dist, h_los)) = best_hostile {
@@ -8129,6 +8226,16 @@ fn run_single_ai_step(
                     reg,
                     &mut state.rng,
                 );
+
+                // Record deterministic aggro threat on opposing defenders hit by a telegraph
+                if attacker_snap.id != state.actors[def_idx].id
+                    && (attacker_snap.is_player || attacker_snap.is_player_ally)
+                        != (state.actors[def_idx].is_player || state.actors[def_idx].is_player_ally)
+                    && (outcome.total_damage > 0 || outcome.blocked || outcome.parried)
+                {
+                    state.actors[def_idx].last_attacker_id = Some(attacker_snap.id);
+                    state.actors[def_idx].last_attacked_tick = now;
+                }
 
                 if outcome.parried {
                     state.actors[def_idx].last_parry_tick = now;
@@ -9241,8 +9348,13 @@ fn run_single_ai_step(
         }
     }
 
-    // Generalized opposing target selection: pick closest visible opposing target among {player, active allies}.
-    // When an ally is engaging this enemy at equal/closer melee distance, prefer facing them so the player can flank!
+    // Deterministic threat-weighted target selection across {player} ∪ {living is_player_ally}.
+    // Strongly weights combatants pinning this enemy in melee contact or who recently struck it,
+    // breaking ties deterministically by distance/ally-engagement/actor ID rather than defaulting to player.
+    let my_last_att = state.actors[a_idx].last_attacker_id;
+    let my_last_att_tick = state.actors[a_idx].last_attacked_tick;
+    let my_reach = state.actors[a_idx].weapon_reach(reg);
+    let melee_band = my_reach.clamp(1, 2);
     let tgt_idx: usize = state
         .actors
         .iter()
@@ -9253,8 +9365,23 @@ fn run_single_ai_step(
         .min_by_key(|&(idx, cand)| {
             let d = a_fp.edge_distance(cand.footprint);
             let los = has_line_of_sight(&state.grid, a_fp, cand.footprint);
-            let prefer_ally = u8::from(!(cand.is_player_ally && d <= 2));
-            (u8::from(!los), d, prefer_ally, state.actors[idx].id)
+            let mut threat_score = (d as i32) * 10;
+            if d <= melee_band {
+                threat_score -= 18;
+                if cand.is_player_ally {
+                    threat_score -= 8;
+                }
+            }
+            if my_last_att == Some(cand.id) && now.saturating_sub(my_last_att_tick) <= 450 {
+                threat_score -= 28;
+            }
+            (
+                u8::from(!los),
+                threat_score,
+                d,
+                u8::from(!cand.is_player_ally),
+                state.actors[idx].id,
+            )
         })
         .map(|(idx, _)| idx)
         .unwrap_or(p_idx);
