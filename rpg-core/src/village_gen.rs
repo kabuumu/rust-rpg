@@ -323,6 +323,7 @@ fn build_validation_state(
         village_stolen_item_ids: Vec::new(),
         village_stolen_item_origins: BTreeMap::new(),
         active_dialogue: None,
+        ally_order: crate::actor::AllyOrder::Follow,
         event_history: Vec::new(),
     };
     state.recompute_fov();

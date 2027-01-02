@@ -163,6 +163,7 @@ pub struct ActorView {
     pub faction: String,
     pub color_hex: String,
     pub is_player: bool,
+    pub is_player_ally: bool,
     pub is_friendly_npc: bool,
     pub attackable_by_player: bool,
     pub can_parley: bool,
@@ -212,6 +213,7 @@ pub struct ActorView {
     pub is_winded: bool,
     pub is_off_balance: bool,
     pub off_balance_ticks: u64,
+    pub shield_advancing: bool,
     pub equip_load_tier: String,
     pub dive_stamina_cost: i32,
     pub dive_ticks: u64,
@@ -242,6 +244,7 @@ pub struct ActorView {
     pub telegraph_ticks_until: Option<u64>,
     pub telegraph_shape: Option<String>,
     pub telegraph_is_crushing: bool,
+    pub telegraph_is_ranged: bool,
     pub telegraph_push_dir: Option<(i32, i32)>,
     pub channeling: bool,
     pub channeling_tier: u8,
@@ -616,6 +619,8 @@ pub struct GameView {
     pub effective_force_skill: u32,
     pub arcane_interference: f32,
     pub tile_hazards: Vec<TileHazardView>,
+    pub ally_order: String,
+    pub has_active_ally: bool,
 }
 
 fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry, player_persuasion: u32) -> ItemView {
@@ -1329,6 +1334,7 @@ pub fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
                 faction: a.faction.clone(),
                 color_hex: a.color_hex.clone(),
                 is_player: a.is_player,
+                is_player_ally: a.is_player_ally,
                 is_friendly_npc: a.is_friendly_npc(),
                 attackable_by_player: a.can_be_attacked_by_player(),
                 can_parley: !a.is_player
@@ -1410,6 +1416,7 @@ pub fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
                 is_winded: a.is_winded_at(state.world_tick, reg),
                 is_off_balance: a.is_off_balance_at(state.world_tick),
                 off_balance_ticks: a.off_balance_until_tick.saturating_sub(state.world_tick),
+                shield_advancing: a.shield_advancing,
                 equip_load_tier: a.equip_load_tier(reg).label().to_string(),
                 dive_stamina_cost: a.dive_profile(reg).1,
                 dive_ticks: a.dive_profile(reg).0,
@@ -1469,6 +1476,10 @@ pub fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
                     .telegraph
                     .as_ref()
                     .is_some_and(|t| t.is_crushing(reg)),
+                telegraph_is_ranged: a
+                    .telegraph
+                    .as_ref()
+                    .is_some_and(|t| t.is_ranged || t.shape == "bolt_line"),
                 telegraph_push_dir: a.telegraph.as_ref().and_then(|t| t.push_dir),
                 channeling: a.channeling.is_some(),
                 channeling_tier: a.channeling.as_ref().map(|c| c.tier).unwrap_or(0),
@@ -2392,6 +2403,8 @@ pub fn build_game_view(state: &GameState, reg: &ContentRegistry) -> GameView {
         effective_force_skill,
         arcane_interference,
         tile_hazards,
+        ally_order: state.ally_order.label().to_string(),
+        has_active_ally: state.has_active_ally(),
     }
 }
 

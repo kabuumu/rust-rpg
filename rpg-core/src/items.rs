@@ -247,8 +247,10 @@ impl EquipSocket {
 pub enum AiArchetype {
     PlayerControlled,
     FriendlyNpc,
+    PlayerAlly,
     VerminFlanker,
     TacticalSoldier,
+    RangedSkirmisher,
     TelegraphedBrute,
 }
 
@@ -472,6 +474,8 @@ pub struct WeaponDef {
     pub telegraph_shape: Option<String>,
     #[serde(default)]
     pub windup_ticks: Option<u64>,
+    #[serde(default)]
+    pub reload_ticks: u32,
     #[serde(default)]
     pub parry_window: bool,
     #[serde(default)]
@@ -711,6 +715,14 @@ pub struct CombatRules {
     pub opening_armour_res_mult: f32,
     #[serde(default = "default_opening_gap_bonus")]
     pub opening_gap_bonus: f32,
+    #[serde(default = "default_shield_advance_ranged_mitigation")]
+    pub shield_advance_ranged_mitigation: f32,
+    #[serde(default = "default_ranged_melee_pressure_range")]
+    pub ranged_melee_pressure_range: u32,
+    #[serde(default = "default_ranged_cqc_damage_mult")]
+    pub ranged_cqc_damage_mult: f32,
+    #[serde(default = "default_ranged_cqc_stamina_extra")]
+    pub ranged_cqc_stamina_extra: i32,
 }
 
 fn default_parry_threshold_base() -> i32 { 4 }
@@ -746,6 +758,10 @@ fn default_winded_block_mult() -> f32 { 0.60 }
 fn default_winded_speed_penalty() -> i32 { 14 }
 fn default_opening_armour_res_mult() -> f32 { 0.45 }
 fn default_opening_gap_bonus() -> f32 { 0.30 }
+fn default_shield_advance_ranged_mitigation() -> f32 { 0.72 }
+fn default_ranged_melee_pressure_range() -> u32 { 2 }
+fn default_ranged_cqc_damage_mult() -> f32 { 0.60 }
+fn default_ranged_cqc_stamina_extra() -> i32 { 6 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreatureDef {
@@ -794,6 +810,14 @@ pub struct CreatureDef {
     pub inventory_items: Vec<String>,
     #[serde(default)]
     pub dialogue_id: Option<String>,
+    #[serde(default)]
+    pub recruitable: bool,
+    #[serde(default)]
+    pub ally_recruited_flag: Option<String>,
+    #[serde(default)]
+    pub ally_fallen_flag: Option<String>,
+    #[serde(default)]
+    pub ally_returned_flag: Option<String>,
     #[serde(default)]
     pub starting_gold: u32,
     #[serde(default)]
@@ -2836,6 +2860,8 @@ impl ContentRegistry {
             | DialogueCondition::FlagNotSet { .. }
             | DialogueCondition::SkillAtLeast { .. }
             | DialogueCondition::SpeakerPacified
+            | DialogueCondition::SpeakerIsAlly
+            | DialogueCondition::HasActiveAlly
             | DialogueCondition::IroncrownResolutionIs { .. }
             | DialogueCondition::IroncrownResolved
             | DialogueCondition::BloodlessRecord => {}
@@ -2926,6 +2952,8 @@ impl ContentRegistry {
             | DialogueEffect::PacifySpeakerFaction
             | DialogueEffect::ProvokeSpeakerFaction
             | DialogueEffect::DismissSpeakerFaction
+            | DialogueEffect::RecruitSpeaker
+            | DialogueEffect::DismissAlly
             | DialogueEffect::SetFlag { .. } => {}
         }
         Ok(())

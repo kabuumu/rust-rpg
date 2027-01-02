@@ -49,6 +49,10 @@ pub struct TargetOutcomePreview {
     #[serde(default)]
     pub opening_hit: bool,
     #[serde(default)]
+    pub shielded_front: bool,
+    #[serde(default)]
+    pub cqc_pressured: bool,
+    #[serde(default)]
     pub guard_crushed: bool,
     #[serde(default)]
     pub stamina_drained: i32,
@@ -160,8 +164,9 @@ pub fn preview_action(
     reg: &ContentRegistry,
     action: &PlayerAction,
 ) -> ActionPreview {
-    let action_kind = match action {
+    let mut action_kind = match action {
         PlayerAction::Move { .. } => "move",
+        PlayerAction::SwapWithAlly { .. } => "swap",
         PlayerAction::Dive { .. } => "dive",
         PlayerAction::Wait => "block",
         PlayerAction::Attack { .. } => "attack",
@@ -400,6 +405,8 @@ pub fn preview_action(
         recoiled: bool,
         flanked: bool,
         opening_hit: bool,
+        shielded_front: bool,
+        cqc_pressured: bool,
         guard_crushed: bool,
         stamina_drained: i32,
     }
@@ -407,6 +414,13 @@ pub fn preview_action(
 
     for ev in &events {
         match ev {
+            GameEvent::ActorSwapped {
+                actor_a_id,
+                actor_b_id,
+                ..
+            } if *actor_a_id == p_id || *actor_b_id == p_id => {
+                action_kind = "swap".to_string();
+            }
             GameEvent::TelegraphExecuted { actor_id, .. } => {
                 executed_threat_ids.push(*actor_id);
             }
@@ -466,6 +480,8 @@ pub fn preview_action(
                             recoiled: false,
                             flanked: false,
                             opening_hit: false,
+                            shielded_front: false,
+                            cqc_pressured: false,
                             guard_crushed: false,
                             stamina_drained: 0,
                         });
@@ -499,6 +515,8 @@ pub fn preview_action(
                         recoiled: false,
                         flanked: false,
                         opening_hit: false,
+                        shielded_front: false,
+                        cqc_pressured: false,
                         guard_crushed: false,
                         stamina_drained: 0,
                     });
@@ -528,11 +546,32 @@ pub fn preview_action(
                     if outcome.opening_hit {
                         acc.opening_hit = true;
                     }
+                    if outcome.shielded_front {
+                        acc.shielded_front = true;
+                    }
+                    if outcome.cqc_pressured {
+                        acc.cqc_pressured = true;
+                    }
                     if outcome.guard_crushed {
                         acc.guard_crushed = true;
                     }
                     acc.stamina_drained += outcome.defender_stamina_drained;
-                    if *attacker_id != p_id {
+                    let atk_is_ally = state
+                        .actors
+                        .iter()
+                        .find(|x| x.id == *attacker_id)
+                        .is_some_and(|x| x.is_player_ally);
+                    let def_is_friendly = state
+                        .actors
+                        .iter()
+                        .find(|x| x.id == *defender_id)
+                        .is_some_and(|x| x.is_player_ally || x.disposition == crate::actor::Disposition::Friendly);
+                    // Friendly fire is either player/ally hitting a friendly/ally, or a hostile
+                    // hitting another hostile (e.g. an ogre sweeping a bandit). An ally attacking
+                    // a hostile enemy (or a hostile enemy attacking an ally) is normal combat.
+                    if ((*attacker_id == p_id || atk_is_ally) && def_is_friendly)
+                        || (*attacker_id != p_id && !atk_is_ally && !def_is_friendly)
+                    {
                         acc.friendly_fire = true;
                     }
                 }
@@ -628,6 +667,8 @@ pub fn preview_action(
                         recoiled: false,
                         flanked: false,
                         opening_hit: false,
+                        shielded_front: false,
+                        cqc_pressured: false,
                         guard_crushed: false,
                         stamina_drained: 0,
                     });
@@ -665,6 +706,8 @@ pub fn preview_action(
                             recoiled: false,
                             flanked: false,
                             opening_hit: false,
+                            shielded_front: false,
+                            cqc_pressured: false,
                             guard_crushed: false,
                             stamina_drained: 0,
                         });
@@ -739,6 +782,8 @@ pub fn preview_action(
             recoiled,
             flanked,
             opening_hit,
+            shielded_front,
+            cqc_pressured,
             guard_crushed,
             stamina_drained,
         ) = if let Some(c) = acc {
@@ -757,15 +802,21 @@ pub fn preview_action(
                 c.recoiled,
                 c.flanked,
                 c.opening_hit,
+                c.shielded_front,
+                c.cqc_pressured,
                 c.guard_crushed,
                 c.stamina_drained,
             )
         } else {
             (
                 0, None, false, 0, false, false, false, false, false, false, None, false, false,
-                false, false, 0,
+                false, false, false, false, 0,
             )
         };
+        let friendly_fire = friendly_fire
+            || (has_spell_damage
+                && damage > 0
+                && (a.is_player_ally || a.disposition == crate::actor::Disposition::Friendly));
         let push_dest = push_dest.filter(|&pd| pd != *from_pos && to_pos != *from_pos);
         let (attack_damage, bleed_damage) = if attack_damage == 0 && has_spell_damage {
             (damage, 0)
@@ -800,6 +851,8 @@ pub fn preview_action(
             prone,
             flanked,
             opening_hit,
+            shielded_front,
+            cqc_pressured,
             guard_crushed,
             stamina_drained,
         });

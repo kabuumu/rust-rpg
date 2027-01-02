@@ -94,6 +94,7 @@ fn test_telegraph_graze_friendly_fire_and_fixed_block() {
         push_dir: Some((0, 1)),
         push_tiles: 0,
         recovery_ticks: 100,
+        is_ranged: false,
     });
     state.actors[att_idx].next_act_tick = exec_tick;
 
@@ -503,6 +504,7 @@ fn test_telegraph_cannot_project_or_hit_through_wall_or_closed_door() {
         push_dir: Some((0, -1)),
         push_tiles: 0,
         recovery_ticks: 100,
+        is_ranged: false,
     });
     state.actors[e_idx].next_act_tick = exec_tick;
 
@@ -545,6 +547,7 @@ fn test_telegraph_wall_slam_staggers_player_and_parry_grants_counter_window() {
         push_dir: Some((0, 1)),
         push_tiles: 1,
         recovery_ticks: 100,
+        is_ranged: false,
     });
     state.actors[e_idx].next_act_tick = exec_tick;
 
@@ -583,6 +586,7 @@ fn test_telegraph_wall_slam_staggers_player_and_parry_grants_counter_window() {
         push_dir: Some((0, 1)),
         push_tiles: 0,
         recovery_ticks: 60,
+        is_ranged: false,
     });
     parry_state.actors[ei].next_act_tick = parry_exec;
 
@@ -660,6 +664,7 @@ fn test_state_hash_sensitive_to_facing_action_and_telegraph_metadata() {
         push_dir: Some((0, 1)),
         push_tiles: 0,
         recovery_ticks: 60,
+        is_ranged: false,
     });
     let mut m_tel2 = m_tel1.clone();
     m_tel2.actors[1].telegraph.as_mut().unwrap().shape = "arc".to_string();

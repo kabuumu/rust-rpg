@@ -5,16 +5,17 @@ use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::actor::{
-    Actor, ActorActionKind, AlertState, CharacterCreationSpec, DeathInfo, Disposition,
+    Actor, ActorActionKind, AlertState, AllyOrder, CharacterCreationSpec, DeathInfo, Disposition,
     PendingAttack, TelegraphedAttack, BASE_DOOR_TICKS, BASE_DROP_TICKS, BASE_IDLE_TICKS,
     BASE_OGRE_RECOVERY_TICKS, BASE_OGRE_WINDUP_TICKS, BASE_PICKUP_TICKS, BASE_REST_TICKS,
     CHALLENGE_GRACE_TICKS, PATROL_DWELL_STEPS, PATROL_DWELL_STEP_TICKS,
 };
-use crate::ai::{next_footprint_step, next_footprint_step_exact};
+use crate::ai::{next_footprint_step, next_footprint_step_exact, next_footprint_step_with_dist};
 use crate::combat::{
-    classify_flank, compute_ogre_telegraph_tiles, compute_weapon_telegraph_tiles, is_in_front_arc,
-    resolve_attack_at, roll_defense_for_attack_at, roll_defense_with_stagger_at, roll_interrupt,
-    AttackOutcome, DefenseResult, FlankState,
+    classify_flank, compute_bolt_line_tiles, compute_ogre_telegraph_tiles,
+    compute_weapon_telegraph_tiles, is_in_front_arc, is_projectile_blocker,
+    is_ranged_cqc_pressured, resolve_attack_at, roll_defense_for_attack_at,
+    roll_defense_with_stagger_at, roll_interrupt, AttackOutcome, DefenseResult, FlankState,
 };
 use crate::dialogue::{
     ActiveDialogue, DialogueChoiceDef, DialogueCondition, DialogueDef, DialogueEffect, QuestDef,
@@ -135,6 +136,12 @@ pub enum PlayerAction {
     FeedSpell,
     ReleaseSpell,
     CancelSpell,
+    SwapWithAlly {
+        target_id: u64,
+    },
+    SetAllyOrder {
+        order: AllyOrder,
+    },
     Rest,
     Wait,
 }
@@ -199,6 +206,30 @@ pub enum GameEvent {
         wall_slam_damage: i32,
         applied_prone: bool,
         impact_force: f32,
+    },
+    ActorSwapped {
+        tick: u64,
+        actor_a_id: u64,
+        actor_b_id: u64,
+        a_from: (i32, i32),
+        a_to: (i32, i32),
+        b_from: (i32, i32),
+        b_to: (i32, i32),
+        duration_ticks: u64,
+    },
+    AllyOrderChanged {
+        tick: u64,
+        order: AllyOrder,
+    },
+    AllyRecruited {
+        tick: u64,
+        actor_id: u64,
+        actor_name: String,
+    },
+    AllyDismissed {
+        tick: u64,
+        actor_id: u64,
+        actor_name: String,
     },
     AttackStarted {
         tick: u64,
@@ -685,6 +716,7 @@ pub struct GameState {
     pub overworld_travel_count: u32,
     pub quests: BTreeMap<String, QuestStatus>,
     pub active_dialogue: Option<ActiveDialogue>,
+    pub ally_order: AllyOrder,
     pub event_history: Vec<GameEvent>,
 }
 
@@ -840,6 +872,7 @@ impl GameState {
             village_stolen_item_ids: Vec::new(),
             village_stolen_item_origins: BTreeMap::new(),
             active_dialogue: None,
+            ally_order: AllyOrder::Follow,
             event_history: Vec::new(),
         };
         state.recompute_fov();
@@ -926,6 +959,7 @@ impl GameState {
             village_stolen_item_ids: Vec::new(),
             village_stolen_item_origins: BTreeMap::new(),
             active_dialogue: None,
+            ally_order: AllyOrder::Follow,
             event_history: Vec::new(),
         };
         state.recompute_fov();
@@ -1011,6 +1045,7 @@ impl GameState {
             village_stolen_item_ids: Vec::new(),
             village_stolen_item_origins: BTreeMap::new(),
             active_dialogue: None,
+            ally_order: AllyOrder::Follow,
             event_history: Vec::new(),
         };
         state.recompute_fov();
@@ -1236,6 +1271,13 @@ impl GameState {
                     .find(|a| a.id == sid)
                     .is_some_and(|a| a.disposition == Disposition::Pacified)
             }),
+            DialogueCondition::SpeakerIsAlly => speaker_id.is_some_and(|sid| {
+                self.actors
+                    .iter()
+                    .find(|a| a.id == sid)
+                    .is_some_and(|a| a.is_alive() && a.is_player_ally)
+            }),
+            DialogueCondition::HasActiveAlly => self.has_active_ally(),
             DialogueCondition::IroncrownResolvedPreContract { quest_id } => {
                 self.quest_status(quest_id) == QuestStatus::NotStarted
                     && self.ironcrown_resolution(reg).is_some()
@@ -1319,6 +1361,7 @@ impl GameState {
 
     fn dialogue_effect_is_unconsumed(&self, eff: &DialogueEffect) -> bool {
         match eff {
+            DialogueEffect::RecruitSpeaker | DialogueEffect::DismissAlly => true,
             DialogueEffect::UnlockDoor { door_id } => {
                 self.doors.get(door_id).is_some_and(|d| d.locked && !d.broken)
             }
@@ -1577,6 +1620,28 @@ impl GameState {
         player.action_target = None;
         player.action_kind = ActorActionKind::Idle;
 
+        // Extract all living recruited allies so they travel across zones cleanly without duplication.
+        let mut traveling_allies: Vec<Actor> = Vec::new();
+        let mut i_rem = 0usize;
+        while i_rem < self.actors.len() {
+            if self.actors[i_rem].is_alive() && self.actors[i_rem].is_player_ally {
+                let mut ally = self.actors.remove(i_rem);
+                ally.action_from = None;
+                ally.action_target = None;
+                ally.action_kind = ActorActionKind::Idle;
+                ally.telegraph = None;
+                ally.clear_transient_combat_state();
+                traveling_allies.push(ally);
+            } else {
+                i_rem += 1;
+            }
+        }
+        // Defensive dedup in case the target snapshot ever retained a copy of a traveling ally.
+        let ally_ids: BTreeSet<u64> = traveling_allies.iter().map(|a| a.id).collect();
+        if !ally_ids.is_empty() {
+            incoming.actors.retain(|a| !ally_ids.contains(&a.id));
+        }
+
         let departing = ZoneSnapshot {
             region: self.region.clone(),
             grid: self.grid.clone(),
@@ -1702,6 +1767,62 @@ impl GameState {
         player.next_act_tick = self.world_tick;
         player.last_status_tick = self.world_tick;
         self.actors.insert(0, player);
+
+        // Place traveling recruited allies beside the player (or return them to their home post if
+        // the Ironcrown campaign is resolved and we're returning to their origin village).
+        let ironcrown_done = self.ironcrown_resolution(reg).is_some();
+        for mut ally in traveling_allies {
+            ally.next_act_tick = self.world_tick;
+            ally.last_status_tick = self.world_tick;
+            if ironcrown_done
+                && target == ZoneId::Village
+                && ally.ally_origin_zone == Some(ZoneId::Village)
+            {
+                let home_pos = ally.ally_home_pos.unwrap_or(effective_spawn);
+                let home_fp = Footprint::new(home_pos.0, home_pos.1, ally.footprint.w, ally.footprint.h);
+                let place_fp = self
+                    .find_free_footprint_near(home_fp, target == ZoneId::Village, 0, 8)
+                    .unwrap_or(home_fp);
+                ally.footprint = place_fp;
+                if let Some(hf) = ally.ally_home_facing {
+                    ally.facing = hf;
+                }
+                ally.is_player_ally = false;
+                if let Some(hf) = ally.ally_home_faction.take() {
+                    ally.faction = hf;
+                }
+                if let Some(ha) = ally.ally_home_archetype.take() {
+                    ally.ai_archetype = ha;
+                }
+                ally.disposition = Disposition::Friendly;
+                ally.alert_state = AlertState::Unaware;
+                if let Some(ref rf) = ally.ally_recruited_flag {
+                    self.world_flags.remove(rf);
+                }
+                if let Some(ref retf) = ally.ally_returned_flag {
+                    self.world_flags.insert(retf.clone());
+                }
+                let aname = ally.name.clone();
+                self.actors.push(ally);
+                self.event_history.push(GameEvent::Info {
+                    tick: self.world_tick,
+                    message: format!("{aname} nods and returns to post in Oakhaven square."),
+                });
+            } else {
+                let anchor = Footprint::new(
+                    effective_spawn.0,
+                    effective_spawn.1,
+                    ally.footprint.w,
+                    ally.footprint.h,
+                );
+                let spawn_pos = self
+                    .find_free_footprint_near(anchor, target == ZoneId::Village, 1, 8)
+                    .unwrap_or(anchor);
+                ally.footprint = spawn_pos;
+                ally.facing = self.actors[0].facing;
+                self.actors.push(ally);
+            }
+        }
         self.active_dialogue = None;
         self.overworld_active = false;
         if let Some(loc) = reg.overworld.location_for_zone(self.zone_id) {
@@ -1719,6 +1840,55 @@ impl GameState {
 
     pub fn player_idx(&self) -> Option<usize> {
         self.actors.iter().position(|a| a.is_player)
+    }
+
+    pub fn has_active_ally(&self) -> bool {
+        self.actors.iter().any(|a| a.is_alive() && a.is_player_ally)
+    }
+
+    /// Deterministic BFS/ring search for a walkable footprint near `anchor` avoiding portals,
+    /// living actors, and (optionally) village building interiors.
+    pub fn find_free_footprint_near(
+        &self,
+        anchor: Footprint,
+        avoid_buildings: bool,
+        min_radius: i32,
+        max_radius: i32,
+    ) -> Option<Footprint> {
+        let is_valid = |cand: Footprint| -> bool {
+            if !self.grid.can_place_footprint(cand) {
+                return false;
+            }
+            if !self.is_footprint_free(cand, None) {
+                return false;
+            }
+            if self.portals.iter().any(|p| cand.overlaps(p.footprint())) {
+                return false;
+            }
+            if avoid_buildings
+                && cand
+                    .tiles()
+                    .into_iter()
+                    .any(|(tx, ty)| self.grid.get_building_id(tx, ty).is_some())
+            {
+                return false;
+            }
+            true
+        };
+        for r in min_radius..=max_radius {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs().max(dy.abs()) != r {
+                        continue;
+                    }
+                    let cand = Footprint::new(anchor.x + dx, anchor.y + dy, anchor.w, anchor.h);
+                    if is_valid(cand) {
+                        return Some(cand);
+                    }
+                }
+            }
+        }
+        None
     }
 
     pub fn is_footprint_visible(&self, fp: Footprint) -> bool {
@@ -2056,109 +2226,113 @@ pub fn step_action(
                         });
                     }
                 } else if let Some(npc_idx) = state.actors.iter().position(|a| {
-                a.is_alive()
-                    && a.id != p_id
-                    && !a.is_hostile_to(&state.actors[p_idx])
-                    && a.footprint.overlaps(dest)
-            }) {
-                let npc_id = state.actors[npc_idx].id;
-                let npc_fp = state.actors[npc_idx].footprint;
-                let dest_clear_of_others = state.grid.can_place_footprint(dest)
-                    && state.actors.iter().all(|a| {
-                        !a.is_alive() || a.id == p_id || a.id == npc_id || !a.footprint.overlaps(dest)
-                    });
-                let yield_pair = if dest_clear_of_others {
-                    find_yield_footprint(state, p_id, npc_id, npc_fp, dest, dx, dy)
-                        .map(|npc_dest| (dest, npc_dest, true))
-                } else {
-                    None
-                };
-                // Fallback direct position swap for narrow doorways / pacified NPCs / off-axis bumps.
-                let swap_pair = yield_pair.or_else(|| {
-                    let p_swap = Footprint::new(npc_fp.x, npc_fp.y, p_fp.w, p_fp.h);
-                    let npc_swap = Footprint::new(p_fp.x, p_fp.y, npc_fp.w, npc_fp.h);
-                    let others_clear = |cand: Footprint| {
-                        state.actors.iter().all(|a| {
-                            !a.is_alive()
-                                || a.id == p_id
-                                || a.id == npc_id
-                                || !a.footprint.overlaps(cand)
-                        })
-                    };
-                    if !p_swap.overlaps(npc_swap)
-                        && state.grid.can_place_footprint(p_swap)
-                        && state.grid.can_place_footprint(npc_swap)
-                        && others_clear(p_swap)
-                        && others_clear(npc_swap)
-                    {
-                        Some((p_swap, npc_swap, false))
+                    a.is_alive()
+                        && a.id != p_id
+                        && !a.is_hostile_to(&state.actors[p_idx])
+                        && a.footprint.overlaps(dest)
+                }) {
+                    if state.actors[npc_idx].is_player_ally {
+                        delta_t = execute_ally_tile_swap(state, reg, p_idx, npc_idx, &mut events);
                     } else {
-                        None
+                        let npc_id = state.actors[npc_idx].id;
+                        let npc_fp = state.actors[npc_idx].footprint;
+                        let dest_clear_of_others = state.grid.can_place_footprint(dest)
+                            && state.actors.iter().all(|a| {
+                                !a.is_alive() || a.id == p_id || a.id == npc_id || !a.footprint.overlaps(dest)
+                            });
+                        let yield_pair = if dest_clear_of_others {
+                            find_yield_footprint(state, p_id, npc_id, npc_fp, dest, dx, dy)
+                                .map(|npc_dest| (dest, npc_dest, true))
+                        } else {
+                            None
+                        };
+                        // Fallback direct position swap for narrow doorways / pacified NPCs / off-axis bumps.
+                        let swap_pair = yield_pair.or_else(|| {
+                            let p_swap = Footprint::new(npc_fp.x, npc_fp.y, p_fp.w, p_fp.h);
+                            let npc_swap = Footprint::new(p_fp.x, p_fp.y, npc_fp.w, npc_fp.h);
+                            let others_clear = |cand: Footprint| {
+                                state.actors.iter().all(|a| {
+                                    !a.is_alive()
+                                        || a.id == p_id
+                                        || a.id == npc_id
+                                        || !a.footprint.overlaps(cand)
+                                })
+                            };
+                            if !p_swap.overlaps(npc_swap)
+                                && state.grid.can_place_footprint(p_swap)
+                                && state.grid.can_place_footprint(npc_swap)
+                                && others_clear(p_swap)
+                                && others_clear(npc_swap)
+                            {
+                                Some((p_swap, npc_swap, false))
+                            } else {
+                                None
+                            }
+                        });
+                        if let Some((player_dest, npc_dest, _yielded)) = swap_pair {
+                            let n_dx = (npc_dest.x - npc_fp.x).clamp(-1, 1);
+                            let n_dy = (npc_dest.y - npc_fp.y).clamp(-1, 1);
+                            state.actors[npc_idx].footprint = npc_dest;
+                            if n_dx != 0 || n_dy != 0 {
+                                state.actors[npc_idx].facing = (n_dx, n_dy);
+                            }
+                            let npc_mv = state.actors[npc_idx].move_ticks(n_dx, n_dy, true, reg);
+                            record_actor_action(
+                                &mut state.actors[npc_idx],
+                                ActorActionKind::Move,
+                                now,
+                                npc_mv,
+                                Some((npc_fp.x, npc_fp.y)),
+                                None,
+                            );
+                            events.push(GameEvent::Moved {
+                                tick: now,
+                                actor_id: npc_id,
+                                from_x: npc_fp.x,
+                                from_y: npc_fp.y,
+                                x: npc_dest.x,
+                                y: npc_dest.y,
+                                duration_ticks: npc_mv,
+                                nudged: true,
+                            });
+                            state.actors[p_idx].footprint = player_dest;
+                            let p_dx = (player_dest.x - p_fp.x).clamp(-1, 1);
+                            let p_dy = (player_dest.y - p_fp.y).clamp(-1, 1);
+                            let base_mv = state.actors[p_idx].move_ticks(p_dx, p_dy, false, reg);
+                            delta_t = if state.actors[p_idx].stealth_active {
+                                ((base_mv as f32) * 1.20).round() as u64
+                            } else {
+                                base_mv
+                            };
+                            record_actor_action(
+                                &mut state.actors[p_idx],
+                                ActorActionKind::Move,
+                                now,
+                                delta_t,
+                                Some((p_fp.x, p_fp.y)),
+                                None,
+                            );
+                            let (noise_r, noise_vol) = move_noise_profile(&state.actors[p_idx], reg);
+                            emit_footstep_noise(state, player_dest, noise_r, noise_vol, &mut events);
+                            events.push(GameEvent::Moved {
+                                tick: now,
+                                actor_id: p_id,
+                                from_x: p_fp.x,
+                                from_y: p_fp.y,
+                                x: player_dest.x,
+                                y: player_dest.y,
+                                duration_ticks: delta_t,
+                                nudged: false,
+                            });
+                        } else if state.actors[npc_idx].is_friendly_npc() {
+                            open_npc_dialogue(state, reg, p_idx, npc_id, &mut events);
+                        } else {
+                            events.push(GameEvent::Info {
+                                tick: now,
+                                message: "Path blocked.".into(),
+                            });
+                        }
                     }
-                });
-                if let Some((player_dest, npc_dest, _yielded)) = swap_pair {
-                    let n_dx = (npc_dest.x - npc_fp.x).clamp(-1, 1);
-                    let n_dy = (npc_dest.y - npc_fp.y).clamp(-1, 1);
-                    state.actors[npc_idx].footprint = npc_dest;
-                    if n_dx != 0 || n_dy != 0 {
-                        state.actors[npc_idx].facing = (n_dx, n_dy);
-                    }
-                    let npc_mv = state.actors[npc_idx].move_ticks(n_dx, n_dy, true, reg);
-                    record_actor_action(
-                        &mut state.actors[npc_idx],
-                        ActorActionKind::Move,
-                        now,
-                        npc_mv,
-                        Some((npc_fp.x, npc_fp.y)),
-                        None,
-                    );
-                    events.push(GameEvent::Moved {
-                        tick: now,
-                        actor_id: npc_id,
-                        from_x: npc_fp.x,
-                        from_y: npc_fp.y,
-                        x: npc_dest.x,
-                        y: npc_dest.y,
-                        duration_ticks: npc_mv,
-                        nudged: true,
-                    });
-                    state.actors[p_idx].footprint = player_dest;
-                    let p_dx = (player_dest.x - p_fp.x).clamp(-1, 1);
-                    let p_dy = (player_dest.y - p_fp.y).clamp(-1, 1);
-                    let base_mv = state.actors[p_idx].move_ticks(p_dx, p_dy, false, reg);
-                    delta_t = if state.actors[p_idx].stealth_active {
-                        ((base_mv as f32) * 1.20).round() as u64
-                    } else {
-                        base_mv
-                    };
-                    record_actor_action(
-                        &mut state.actors[p_idx],
-                        ActorActionKind::Move,
-                        now,
-                        delta_t,
-                        Some((p_fp.x, p_fp.y)),
-                        None,
-                    );
-                    let (noise_r, noise_vol) = move_noise_profile(&state.actors[p_idx], reg);
-                    emit_footstep_noise(state, player_dest, noise_r, noise_vol, &mut events);
-                    events.push(GameEvent::Moved {
-                        tick: now,
-                        actor_id: p_id,
-                        from_x: p_fp.x,
-                        from_y: p_fp.y,
-                        x: player_dest.x,
-                        y: player_dest.y,
-                        duration_ticks: delta_t,
-                        nudged: false,
-                    });
-                } else if state.actors[npc_idx].is_friendly_npc() {
-                    open_npc_dialogue(state, reg, p_idx, npc_id, &mut events);
-                } else {
-                    events.push(GameEvent::Info {
-                        tick: now,
-                        message: "Path blocked.".into(),
-                    });
-                }
             } else if let Some(door_id) = closed_door_on_footprint(&state.grid, dest) {
                 if try_unlock_with_key(state, door_id, now, &mut events) {
                     let fps = state.living_footprints();
@@ -3415,6 +3589,36 @@ pub fn step_action(
         PlayerAction::CancelSpell => {
             delta_t = execute_cancel_spell(state, reg, p_idx, &mut events);
         }
+        PlayerAction::SwapWithAlly { target_id } => {
+            if state.actors[p_idx].is_prone {
+                is_standing_up = true;
+                delta_t = execute_stand_up(state, reg, p_idx, &mut events);
+            } else if let Some(ally_idx) = state
+                .actors
+                .iter()
+                .position(|a| a.id == target_id && a.is_alive() && a.is_player_ally)
+            {
+                delta_t = execute_ally_tile_swap(state, reg, p_idx, ally_idx, &mut events);
+            } else {
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: "No adjacent ally to swap tiles with.".into(),
+                });
+            }
+        }
+        PlayerAction::SetAllyOrder { order } => {
+            if state.has_active_ally() {
+                state.ally_order = order;
+                events.push(GameEvent::AllyOrderChanged { tick: now, order });
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: match order {
+                        AllyOrder::Follow => "Ally order: FOLLOW (engaging hostiles and trailing you).".into(),
+                        AllyOrder::Hold => "Ally order: HOLD (holding position in place).".into(),
+                    },
+                });
+            }
+        }
         PlayerAction::Rest => {
             if !state.can_player_rest() {
                 events.push(GameEvent::Info {
@@ -3501,12 +3705,13 @@ pub fn step_action(
 
             // Advance continuous status effects & tile hazards up to state.world_tick
             let act_is_player = state.actors[act_idx].is_player;
+            let act_is_resting_party = is_resting && (act_is_player || state.actors[act_idx].is_player_ally);
             advance_actor_statuses(
                 state,
                 reg,
                 act_idx,
                 state.world_tick,
-                is_resting && act_is_player,
+                act_is_resting_party,
                 (wait_was_guard || is_standing_up) && act_is_player,
                 &mut events,
             );
@@ -3616,6 +3821,26 @@ pub fn step_action(
                         bleed_cured,
                         duration_ticks: elapsed,
                     });
+                    // Apply matching rest recovery (75% max_hp cap, full stamina, bleed cure) to active allies.
+                    for ally in &mut state.actors {
+                        if !ally.is_alive() || !ally.is_player_ally {
+                            continue;
+                        }
+                        let a_cap = (ally.max_hp * 3) / 4;
+                        let a_hp_target = if ally.hp < a_cap { a_cap } else { ally.hp };
+                        if !rest_interrupted {
+                            ally.bleed_turns = 0;
+                            ally.hp = a_hp_target;
+                            ally.stamina = ally.max_stamina;
+                        } else {
+                            let frac_hp =
+                                (((a_hp_target - ally.hp) as u64) * elapsed) / BASE_REST_TICKS.max(1);
+                            let frac_stm = (((ally.max_stamina - ally.stamina).max(0) as u64) * elapsed)
+                                / BASE_REST_TICKS.max(1);
+                            ally.hp = (ally.hp + frac_hp as i32).min(a_hp_target);
+                            ally.stamina = (ally.stamina + frac_stm as i32).min(ally.max_stamina);
+                        }
+                    }
                     if hp_restored == 0 && !rest_interrupted {
                         let msg = if cur_hp >= max_hp {
                             if stamina_restored > 0 && bleed_cured {
@@ -3688,12 +3913,13 @@ pub fn step_action(
             for aid in ids {
                 if let Some(idx) = state.actors.iter().position(|a| a.id == aid) {
                     let is_p = state.actors[idx].is_player;
+                    let is_party_rest = is_resting && (is_p || state.actors[idx].is_player_ally);
                     advance_actor_statuses(
                         state,
                         reg,
                         idx,
                         state.world_tick,
-                        is_resting && is_p,
+                        is_party_rest,
                         (wait_was_guard || is_standing_up) && is_p,
                         &mut events,
                     );
@@ -3837,6 +4063,103 @@ fn find_yield_footprint(
         }
     }
     None
+}
+
+/// Executes an atomic tile swap between the player and an adjacent friendly recruited ally
+/// at standard Move tick cost so a 2x2 ally can never deadlock a 2-tile doorway or corridor.
+fn execute_ally_tile_swap(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    p_idx: usize,
+    ally_idx: usize,
+    events: &mut Vec<GameEvent>,
+) -> u64 {
+    let now = state.world_tick;
+    let p_id = state.actors[p_idx].id;
+    let a_id = state.actors[ally_idx].id;
+    let p_fp = state.actors[p_idx].footprint;
+    let a_fp = state.actors[ally_idx].footprint;
+    if p_fp.edge_distance(a_fp) > 1 {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "Move adjacent to swap tiles with your ally.".into(),
+        });
+        return 0;
+    }
+    let p_dest = Footprint::new(a_fp.x, a_fp.y, p_fp.w, p_fp.h);
+    let a_dest = Footprint::new(p_fp.x, p_fp.y, a_fp.w, a_fp.h);
+    let others_clear = |cand: Footprint| {
+        state.actors.iter().all(|a| {
+            !a.is_alive() || a.id == p_id || a.id == a_id || !a.footprint.overlaps(cand)
+        })
+    };
+    if !state.grid.can_place_footprint(p_dest)
+        || !state.grid.can_place_footprint(a_dest)
+        || !others_clear(p_dest)
+        || !others_clear(a_dest)
+    {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "Cannot swap tiles here.".into(),
+        });
+        return 0;
+    }
+
+    let p_dx = (p_dest.x - p_fp.x).clamp(-1, 1);
+    let p_dy = (p_dest.y - p_fp.y).clamp(-1, 1);
+    let a_dx = (a_dest.x - a_fp.x).clamp(-1, 1);
+    let a_dy = (a_dest.y - a_fp.y).clamp(-1, 1);
+
+    let base_mv = state.actors[p_idx].move_ticks(p_dx, p_dy, false, reg);
+    let delta_t = if state.actors[p_idx].stealth_active {
+        ((base_mv as f32) * 1.20).round() as u64
+    } else {
+        base_mv
+    };
+
+    state.actors[p_idx].footprint = p_dest;
+    if p_dx != 0 || p_dy != 0 {
+        state.actors[p_idx].facing = (p_dx, p_dy);
+    }
+    record_actor_action(
+        &mut state.actors[p_idx],
+        ActorActionKind::Move,
+        now,
+        delta_t,
+        Some((p_fp.x, p_fp.y)),
+        None,
+    );
+
+    state.actors[ally_idx].footprint = a_dest;
+    if a_dx != 0 || a_dy != 0 {
+        state.actors[ally_idx].facing = (a_dx, a_dy);
+    }
+    state.actors[ally_idx].next_act_tick = state.actors[ally_idx].next_act_tick.max(now + delta_t);
+    record_actor_action(
+        &mut state.actors[ally_idx],
+        ActorActionKind::Move,
+        now,
+        delta_t,
+        Some((a_fp.x, a_fp.y)),
+        None,
+    );
+
+    let (p_nr, p_nv) = move_noise_profile(&state.actors[p_idx], reg);
+    emit_footstep_noise(state, p_dest, p_nr, p_nv, events);
+    let (a_nr, a_nv) = move_noise_profile(&state.actors[ally_idx], reg);
+    emit_footstep_noise(state, a_dest, a_nr, a_nv, events);
+
+    events.push(GameEvent::ActorSwapped {
+        tick: now,
+        actor_a_id: p_id,
+        actor_b_id: a_id,
+        a_from: (p_fp.x, p_fp.y),
+        a_to: (p_dest.x, p_dest.y),
+        b_from: (a_fp.x, a_fp.y),
+        b_to: (a_dest.x, a_dest.y),
+        duration_ticks: delta_t,
+    });
+    delta_t
 }
 
 fn closed_door_on_footprint(grid: &TileGrid, fp: Footprint) -> Option<u32> {
@@ -4628,13 +4951,21 @@ fn execute_shoot_prop(
     }
 
     let stance = state.actors[p_idx].stance_def(reg).cloned();
+    let cqc_extra_stam = if weapon.is_ranged
+        && is_ranged_cqc_pressured(&state.actors[p_idx], &state.actors, now, reg)
+    {
+        reg.combat.ranged_cqc_stamina_extra
+    } else {
+        0
+    };
     let stam_cost = ((weapon.stamina_cost as f32)
         * stance.as_ref().map(|s| s.stamina_mult).unwrap_or(1.0)
         + state.actors[p_idx].equipment.stamina_penalty_with_skill(
             state.actors[p_idx].skill_value(SkillKind::BlockArmour, reg),
             reg,
         ) as f32)
-        .round() as i32;
+        .round() as i32
+        + cqc_extra_stam;
     if state.actors[p_idx].stamina < stam_cost {
         events.push(GameEvent::Info {
             tick: now,
@@ -4733,7 +5064,8 @@ fn execute_shoot_prop(
 
     emit_distraction_noise(state, prop_fp, eff_noise_radius, eff_volume, events);
 
-    let shot_ticks = state.actors[p_idx].scale_ticks(weapon.attack_ticks, 1.0, reg);
+    // Snap-shooting a stationary distraction prop doesn't require full combat draw tension
+    let shot_ticks = state.actors[p_idx].scale_ticks(weapon.attack_ticks.min(115), 1.0, reg);
     record_actor_action(
         &mut state.actors[p_idx],
         ActorActionKind::Attack,
@@ -5120,13 +5452,21 @@ fn execute_player_attack(
     }
 
     let stance = state.actors[p_idx].stance_def(reg).cloned();
+    let cqc_extra_stam = if weapon.is_ranged
+        && is_ranged_cqc_pressured(&state.actors[p_idx], &state.actors, now, reg)
+    {
+        reg.combat.ranged_cqc_stamina_extra
+    } else {
+        0
+    };
     let stam_cost = ((weapon.stamina_cost as f32)
         * stance.as_ref().map(|s| s.stamina_mult).unwrap_or(1.0)
         + state.actors[p_idx].equipment.stamina_penalty_with_skill(
             state.actors[p_idx].skill_value(SkillKind::BlockArmour, reg),
             reg,
         ) as f32)
-        .round() as i32;
+        .round() as i32
+        + cqc_extra_stam;
 
     if state.actors[p_idx].stamina < stam_cost {
         events.push(GameEvent::Info {
@@ -5179,21 +5519,34 @@ fn execute_player_attack(
             .insert("village_crime_unforgivable".to_string());
     }
 
-    // Provoking a non-hostile killable NPC flips them hostile, sets zone-scoped crime/bloodstained flag, and alerts nearby ears
+    // Provoking a non-hostile killable NPC flips them hostile, sets zone-scoped crime/bloodstained flag, and alerts nearby ears.
+    // Attacking an active ally directly via Force Attack breaks the alliance cleanly.
     let target_was_non_hostile = state.actors[t_idx].disposition != Disposition::Hostile;
     let t_fp = state.actors[t_idx].footprint;
     if target_was_non_hostile {
         let t_name = state.actors[t_idx].name.clone();
+        let target_is_ally = state.actors[t_idx].is_player_ally;
         let target_is_resident = is_village_resident(&state.actors[t_idx]);
+        if target_is_ally {
+            state.actors[t_idx].is_player_ally = false;
+            if let Some(hf) = state.actors[t_idx].ally_home_faction.take() {
+                state.actors[t_idx].faction = hf;
+            }
+            if let Some(ref rf) = state.actors[t_idx].ally_recruited_flag {
+                state.world_flags.remove(rf);
+            }
+        }
         state.actors[t_idx].disposition = Disposition::Hostile;
         state.actors[t_idx].alert_state = AlertState::Alerted;
-        if state.zone_id == ZoneId::Dungeon {
+        if state.zone_id == ZoneId::Dungeon && !target_is_ally {
             state.world_flags.insert("bloodstained".to_string());
             events.push(GameEvent::Info {
                 tick: now,
                 message: format!("You attacked {t_name}! The vault will remember this bloodshed."),
             });
-        } else if state.zone_id == ZoneId::Village && target_is_resident {
+        } else if state.zone_id == ZoneId::Village
+            && (target_is_resident || (target_is_ally && state.actors[t_idx].ally_origin_zone == Some(ZoneId::Village)))
+        {
             state.world_flags.insert("village_resident_harmed".to_string());
             trigger_village_crime_alarm(
                 state,
@@ -5218,15 +5571,49 @@ fn execute_player_attack(
 
     let is_sweep = weapon.cleave_adjacent;
     let mut target_ids = vec![state.actors[t_idx].id];
-    if is_sweep && !weapon.is_ranged {
+    if weapon.is_ranged {
+        // Check if a living recruited ally stands directly along the shot line between player and target.
+        let ray = compute_bolt_line_tiles(&state.grid, p_fp, t_fp, weapon.reach_tiles);
+        let mut clipped_ally: Option<u64> = None;
+        for &(rx, ry) in &ray {
+            if t_fp.contains(rx, ry) {
+                break;
+            }
+            if let Some(ally) = state.actors.iter().find(|a| {
+                a.is_alive()
+                    && a.id != state.actors[p_idx].id
+                    && a.id != state.actors[t_idx].id
+                    && a.is_player_ally
+                    && a.footprint.contains(rx, ry)
+            }) {
+                clipped_ally = Some(ally.id);
+                break;
+            }
+        }
+        if let Some(ally_id) = clipped_ally {
+            target_ids = vec![ally_id];
+        }
+    } else if is_sweep {
+        let (pcx, pcy) = p_fp.center_f32();
+        let (tcx, tcy) = t_fp.center_f32();
+        let aim_x = tcx - pcx;
+        let aim_y = tcy - pcy;
         for (idx, a) in state.actors.iter().enumerate() {
             if idx != t_idx
                 && idx != p_idx
                 && a.is_alive()
-                && a.is_hostile_to(&state.actors[p_idx])
+                && (a.is_hostile_to(&state.actors[p_idx]) || a.is_player_ally)
                 && p_fp.edge_distance(a.footprint) <= weapon.reach_tiles
                 && has_melee_cleave_path(&state.grid, p_fp, a.footprint)
             {
+                if a.is_player_ally {
+                    // Only clip an adjacent ally if they lie on the forward cleave hemisphere toward the primary target
+                    let (acx, acy) = a.footprint.center_f32();
+                    let dot = (acx - pcx) * aim_x + (acy - pcy) * aim_y;
+                    if dot <= 0.0 {
+                        continue;
+                    }
+                }
                 target_ids.push(a.id);
             }
         }
@@ -5557,6 +5944,9 @@ fn cleanup_expired_combat_state(actor: &mut Actor, now: u64) {
     {
         actor.pending_attack = None;
     }
+    if actor.is_prone || actor.is_staggered_at(now) || actor.is_off_balance_at(now) {
+        actor.shield_advancing = false;
+    }
 }
 
 /// Smart-duration Guard / Wait:
@@ -5830,7 +6220,14 @@ fn resolve_pending_attack(
         let primary_tid = pending.target_ids.first().copied().unwrap_or(defender_id);
         let is_cleave_secondary =
             weapon.cleave_adjacent && !weapon.is_ranged && defender_id != primary_tid;
+        let cqc_pressured = weapon.is_ranged
+            && is_ranged_cqc_pressured(&attacker_snapshot, &state.actors, now, reg);
         let cleave_mult = if is_cleave_secondary { 0.65 } else { 1.0 };
+        let cqc_mult = if cqc_pressured {
+            reg.combat.ranged_cqc_damage_mult
+        } else {
+            1.0
+        };
         let mut outcome = resolve_attack_at(
             &attacker_snapshot,
             &mut state.actors[def_idx],
@@ -5844,15 +6241,29 @@ fn resolve_pending_attack(
             } else {
                 None
             },
-            cleave_mult,
+            cleave_mult * cqc_mult,
             now,
             None,
             reg,
             &mut state.rng,
         );
+        if cqc_pressured {
+            outcome.cqc_pressured = true;
+            outcome.notes.push("Close-Quarters".to_string());
+        }
         if is_cleave_secondary {
             outcome.is_cleave = true;
             outcome.notes.push("Cleave".to_string());
+        }
+        if state.actors[def_idx].is_player_ally && attacker_snapshot.is_player {
+            outcome.notes.push("Friendly Fire".to_string());
+            events.push(GameEvent::Info {
+                tick: now,
+                message: format!(
+                    "Friendly fire! You clipped {} for {} damage.",
+                    state.actors[def_idx].name, outcome.total_damage
+                ),
+            });
         }
         if pending.is_backstab && attacker_snapshot.is_player {
             state.telemetry.backstabs_landed += 1;
@@ -6517,6 +6928,9 @@ fn handle_actor_death(
     let actor_faction = actor.faction.clone();
     let actor_model = actor.model_id.clone();
     let is_dead_player = actor.is_player;
+    let was_player_ally = actor.is_player_ally;
+    let ally_fallen_flag = actor.ally_fallen_flag.clone();
+    let ally_recruited_flag = actor.ally_recruited_flag.clone();
     let was_friendly_npc = actor.ai_archetype == AiArchetype::FriendlyNpc;
     let was_resident = is_village_resident(actor);
     let gold_drop = if !is_dead_player {
@@ -6582,7 +6996,16 @@ fn handle_actor_death(
     if actor_role == "dungeon_hermit" {
         state.world_flags.insert("corvus_slain".to_string());
     }
-    if state.zone_id == ZoneId::Village {
+    if was_player_ally {
+        // Recruited ally fell in battle: permanently remove from roster & record battlefield sacrifice flag
+        // (never conflate battlefield death with murdering a townsperson in Oakhaven square).
+        if let Some(ref rf) = ally_recruited_flag {
+            state.world_flags.remove(rf);
+        }
+        if let Some(ref ff) = ally_fallen_flag {
+            state.world_flags.insert(ff.clone());
+        }
+    } else if state.zone_id == ZoneId::Village {
         if actor_role == "npc_watchman" {
             state.world_flags.insert("village_watchman_killed".to_string());
             state.world_flags.insert("village_resident_harmed".to_string());
@@ -6614,16 +7037,20 @@ fn handle_actor_death(
                 .world_flags
                 .insert("village_assault_crime".to_string());
         }
-    } else if !is_dead_player {
+    } else if !is_dead_player && !was_player_ally {
         state.telemetry.enemies_killed += 1;
     }
 
     // Deterministic mortal-kill tracking and patron vow enforcement (covers melee, ranged,
-    // bleed, Fire/Force magic, lethal knockback slams, actor collisions, and player-lit fire).
-    let killer_is_player = state
-        .player()
-        .is_some_and(|p| death_info.attacker_id == Some(p.id));
-    if !is_dead_player && killer_is_player {
+    // bleed, Fire/Force magic, lethal knockback slams, actor collisions, player-lit fire,
+    // AND mortal kills scored by recruited player allies so allies cannot cheese Sun-Oath vows).
+    let killer_is_player_or_ally = death_info.attacker_id.is_some_and(|kid| {
+        state
+            .actors
+            .iter()
+            .any(|a| a.id == kid && (a.is_player || a.is_player_ally))
+    });
+    if !is_dead_player && killer_is_player_or_ally {
         let is_vermin = actor_role == "vermin"
             || actor_faction == "vermin"
             || actor_model == "rat";
@@ -7230,6 +7657,233 @@ fn run_neutral_patrol_or_investigate_step(
     idle_ticks
 }
 
+/// Deterministic AI step for a recruited `PlayerAlly` (obeys Pass 1/2 stamina, Prone, Winded,
+/// shield/parry rules, `Follow`/`Hold` orders, normal footstep noise, and zero friendly fire on player).
+fn run_player_ally_ai_step(
+    state: &mut GameState,
+    reg: &ContentRegistry,
+    a_idx: usize,
+    p_idx: usize,
+    events: &mut Vec<GameEvent>,
+) -> u64 {
+    let now = state.world_tick;
+    if state.actors[a_idx].is_prone {
+        return execute_stand_up(state, reg, a_idx, events);
+    }
+
+    let aid = state.actors[a_idx].id;
+    let a_fp = state.actors[a_idx].footprint;
+    let p_fp = state.actors[p_idx].footprint;
+    let vision = state.actors[a_idx].vision_radius;
+    let reach = state.actors[a_idx].weapon_reach(reg);
+    let max_s = state.actors[a_idx].max_stamina.max(1);
+
+    // Find nearest living, actively alerted hostile enemy within vision (never attacks Neutral/Pacified/Unaware).
+    let best_hostile: Option<(usize, u32, bool)> = state
+        .actors
+        .iter()
+        .enumerate()
+        .filter(|&(idx, other)| {
+            idx != a_idx
+                && !other.is_player
+                && !other.is_player_ally
+                && other.is_alive()
+                && other.disposition == Disposition::Hostile
+                && other.alert_state == AlertState::Alerted
+                && other.is_hostile_to(&state.actors[a_idx])
+        })
+        .filter_map(|(idx, other)| {
+            let d = a_fp.edge_distance(other.footprint);
+            let los = has_line_of_sight(&state.grid, a_fp, other.footprint);
+            if d <= vision.max(reach + 2) && (los || d <= 6) {
+                Some((idx, d, los))
+            } else {
+                None
+            }
+        })
+        .min_by_key(|&(idx, d, los)| (u8::from(!los), d, state.actors[idx].id));
+
+    // Engage active hostile in weapon reach (both Follow and Hold defend themselves in melee reach).
+    if let Some((h_idx, h_dist, h_los)) = best_hostile {
+        let h_fp = state.actors[h_idx].footprint;
+        let h_id = state.actors[h_idx].id;
+        if h_dist <= reach && h_los {
+            let (acx, acy) = a_fp.center_f32();
+            let (hcx, hcy) = h_fp.center_f32();
+            let fdx = (hcx - acx).round() as i32;
+            let fdy = (hcy - acy).round() as i32;
+            if fdx != 0 || fdy != 0 {
+                state.actors[a_idx].facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
+            }
+            if let Some(weapon) = state.actors[a_idx].equipment.main_weapon_def(reg).cloned() {
+                let stam_cost = actor_weapon_stamina_cost(&state.actors[a_idx], &weapon, reg);
+                if state.actors[a_idx].stamina < stam_cost
+                    || state.actors[a_idx].is_winded_at(now, reg)
+                {
+                    let breath_ticks = state.actors[a_idx].scale_ticks(60, 1.0, reg);
+                    state.actors[a_idx].stamina = (state.actors[a_idx].stamina + 14).min(max_s);
+                    if state.actors[a_idx].stamina >= stam_cost
+                        && !state.actors[a_idx].is_winded_by_stamina(reg)
+                    {
+                        state.actors[a_idx].winded_until_tick = 0;
+                    }
+                    record_actor_action(
+                        &mut state.actors[a_idx],
+                        ActorActionKind::Guard,
+                        now,
+                        breath_ticks,
+                        None,
+                        None,
+                    );
+                    return breath_ticks;
+                }
+                state.actors[a_idx].stamina = (state.actors[a_idx].stamina - stam_cost).max(0);
+                state.actors[a_idx].shield_advancing = false;
+                if state.actors[a_idx].is_winded_by_stamina(reg) {
+                    state.actors[a_idx].winded_until_tick = now + reg.combat.winded_recovery_ticks;
+                }
+                let flanking = matches!(
+                    classify_flank(a_fp, h_fp, state.actors[h_idx].facing),
+                    FlankState::SideFlank | FlankState::RearFlank
+                );
+                // Single-target strike: allies never cleave/friendly-fire the player.
+                return start_actor_attack(
+                    state,
+                    reg,
+                    a_idx,
+                    vec![h_id],
+                    &weapon,
+                    flanking,
+                    None,
+                    false,
+                    1.0,
+                    events,
+                );
+            }
+        }
+    }
+
+    // Hold order: stay parked on current tile, recover stamina, and guard silently (zero movement noise).
+    if state.ally_order == AllyOrder::Hold {
+        let hold_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
+        state.actors[a_idx].stamina = (state.actors[a_idx].stamina + 10).min(max_s);
+        record_actor_action(
+            &mut state.actors[a_idx],
+            ActorActionKind::Guard,
+            now,
+            hold_ticks,
+            None,
+            None,
+        );
+        return hold_ticks;
+    }
+
+    // Follow order: close distance to engage active hostile if present.
+    if let Some((h_idx, _, _)) = best_hostile {
+        let h_fp = state.actors[h_idx].footprint;
+        if let Some((dx, dy)) = next_footprint_step(&state.grid, aid, a_fp, h_fp, &state.actors) {
+            let next_fp = a_fp.shifted(dx, dy);
+            if state.grid.can_place_footprint(next_fp)
+                && state.is_footprint_free(next_fp, Some(aid))
+            {
+                let h_ranged = state.actors[h_idx]
+                    .equipment
+                    .main_weapon_def(reg)
+                    .is_some_and(|w| w.is_ranged);
+                state.actors[a_idx].footprint = next_fp;
+                if h_ranged && state.actors[a_idx].has_shield(reg) && !state.actors[a_idx].is_winded_at(now, reg) {
+                    let (ncx, ncy) = next_fp.center_f32();
+                    let (hcx, hcy) = h_fp.center_f32();
+                    let fdx = (hcx - ncx).round() as i32;
+                    let fdy = (hcy - ncy).round() as i32;
+                    state.actors[a_idx].facing = if fdx != 0 || fdy != 0 {
+                        (fdx.clamp(-1, 1), fdy.clamp(-1, 1))
+                    } else {
+                        (dx, dy)
+                    };
+                    state.actors[a_idx].shield_advancing = true;
+                } else {
+                    state.actors[a_idx].facing = (dx, dy);
+                    state.actors[a_idx].shield_advancing = false;
+                }
+                let mv_ticks = state.actors[a_idx].move_ticks(dx, dy, false, reg);
+                record_actor_action(
+                    &mut state.actors[a_idx],
+                    ActorActionKind::Move,
+                    now,
+                    mv_ticks,
+                    Some((a_fp.x, a_fp.y)),
+                    None,
+                );
+                let (nr, nv) = move_noise_profile(&state.actors[a_idx], reg);
+                emit_footstep_noise(state, next_fp, nr, nv, events);
+                events.push(GameEvent::Moved {
+                    tick: now,
+                    actor_id: aid,
+                    from_x: a_fp.x,
+                    from_y: a_fp.y,
+                    x: next_fp.x,
+                    y: next_fp.y,
+                    duration_ticks: mv_ticks,
+                    nudged: false,
+                });
+                return mv_ticks;
+            }
+        }
+    }
+
+    // No active hostile nearby: trail player at comfortable spacing (edge distance <= 2).
+    if a_fp.edge_distance(p_fp) > 2 {
+        if let Some((dx, dy)) =
+            next_footprint_step_with_dist(&state.grid, aid, a_fp, p_fp, &state.actors, 2)
+        {
+            let next_fp = a_fp.shifted(dx, dy);
+            if state.grid.can_place_footprint(next_fp)
+                && state.is_footprint_free(next_fp, Some(aid))
+            {
+                state.actors[a_idx].footprint = next_fp;
+                state.actors[a_idx].facing = (dx, dy);
+                state.actors[a_idx].shield_advancing = false;
+                let mv_ticks = state.actors[a_idx].move_ticks(dx, dy, false, reg);
+                record_actor_action(
+                    &mut state.actors[a_idx],
+                    ActorActionKind::Move,
+                    now,
+                    mv_ticks,
+                    Some((a_fp.x, a_fp.y)),
+                    None,
+                );
+                let (nr, nv) = move_noise_profile(&state.actors[a_idx], reg);
+                emit_footstep_noise(state, next_fp, nr, nv, events);
+                events.push(GameEvent::Moved {
+                    tick: now,
+                    actor_id: aid,
+                    from_x: a_fp.x,
+                    from_y: a_fp.y,
+                    x: next_fp.x,
+                    y: next_fp.y,
+                    duration_ticks: mv_ticks,
+                    nudged: false,
+                });
+                return mv_ticks;
+            }
+        }
+    }
+
+    let idle_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
+    state.actors[a_idx].stamina = (state.actors[a_idx].stamina + 10).min(max_s);
+    state.actors[a_idx].shield_advancing = false;
+    record_actor_action(
+        &mut state.actors[a_idx],
+        ActorActionKind::Idle,
+        now,
+        idle_ticks,
+        None,
+        None,
+    );
+    idle_ticks
+}
+
 fn run_single_ai_step(
     state: &mut GameState,
     reg: &ContentRegistry,
@@ -7240,6 +7894,9 @@ fn run_single_ai_step(
 ) -> u64 {
     let now = state.world_tick;
     let raw_ai_type = state.actors[a_idx].ai_archetype;
+    if state.actors[a_idx].is_player_ally || raw_ai_type == AiArchetype::PlayerAlly {
+        return run_player_ally_ai_step(state, reg, a_idx, p_idx, events);
+    }
     if state.actors[a_idx].disposition == Disposition::Pacified {
         let idle_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
         record_actor_action(
@@ -7348,30 +8005,50 @@ fn run_single_ai_step(
 
             // Collect all alive targets (friendly or hostile) whose footprint overlaps target_tiles
             // AND still has unobstructed line of sight from the attacker (e.g. closed doors block swings).
-            let candidate_indices: Vec<(usize, f32)> = state
-                .actors
-                .iter()
-                .enumerate()
-                .filter(|&(idx, a)| {
-                    idx != a_idx
-                        && a.is_alive()
-                        && has_line_of_sight(&state.grid, attacker_fp, a.footprint)
-                })
-                .filter_map(|(idx, a)| {
-                    let total_cells = (a.footprint.w * a.footprint.h).max(1);
-                    let overlap_cells = tel
-                        .target_tiles
-                        .iter()
-                        .filter(|&&(tx, ty)| a.footprint.contains(tx, ty))
-                        .count() as u32;
-                    if overlap_cells == 0 {
-                        None
-                    } else {
-                        let dmg_mult = if overlap_cells < total_cells { 0.5 } else { 1.0 };
-                        Some((idx, dmg_mult))
+            // For ranged `bolt_line` telegraphs, dynamically walk the ordered ray from shooter outward:
+            // stop immediately at closed doors/pillars/walls (re-checked at impact time!) OR the first
+            // living actor standing in the lane.
+            let tel_is_ranged = tel.is_ranged || tel.shape == "bolt_line" || weapon.is_ranged;
+            let candidate_indices: Vec<(usize, f32)> = if tel_is_ranged {
+                let mut hit_target: Option<(usize, f32)> = None;
+                for &(tx, ty) in &tel.target_tiles {
+                    if is_projectile_blocker(&state.grid, tx, ty) {
+                        break;
                     }
-                })
-                .collect();
+                    if let Some((idx, _)) = state.actors.iter().enumerate().find(|&(idx, a)| {
+                        idx != a_idx && a.is_alive() && a.footprint.contains(tx, ty)
+                    }) {
+                        hit_target = Some((idx, 1.0));
+                        break;
+                    }
+                }
+                hit_target.into_iter().collect()
+            } else {
+                state
+                    .actors
+                    .iter()
+                    .enumerate()
+                    .filter(|&(idx, a)| {
+                        idx != a_idx
+                            && a.is_alive()
+                            && has_line_of_sight(&state.grid, attacker_fp, a.footprint)
+                    })
+                    .filter_map(|(idx, a)| {
+                        let total_cells = (a.footprint.w * a.footprint.h).max(1);
+                        let overlap_cells = tel
+                            .target_tiles
+                            .iter()
+                            .filter(|&&(tx, ty)| a.footprint.contains(tx, ty))
+                            .count() as u32;
+                        if overlap_cells == 0 {
+                            None
+                        } else {
+                            let dmg_mult = if overlap_cells < total_cells { 0.5 } else { 1.0 };
+                            Some((idx, dmg_mult))
+                        }
+                    })
+                    .collect()
+            };
 
             for (def_idx, dmg_mult) in candidate_indices {
                 if !state.actors[def_idx].is_alive() {
@@ -7389,7 +8066,7 @@ fn run_single_ai_step(
                     roll_defense_with_stagger_at(
                         eff_stagger,
                         &state.actors[def_idx],
-                        weapon.is_ranged,
+                        tel_is_ranged,
                         now,
                         reg,
                         &mut state.rng,
@@ -7457,6 +8134,7 @@ fn run_single_ai_step(
                     }
                     outcome.notes.push("Thrown & Prone!".to_string());
                 } else if matches!(defense, DefenseResult::Blocked { with_shield: true })
+                    && !tel_is_ranged
                     && !weapon.is_ranged
                     && eff_stagger <= reg.combat.firm_shield_recoil_max_stagger
                     && attacker_recoil_from_fp.is_none()
@@ -7584,7 +8262,7 @@ fn run_single_ai_step(
                     duration_ticks: rec_ticks,
                     impact_tick,
                     outcome,
-                    is_ranged: false,
+                    is_ranged: tel_is_ranged,
                 });
                 if tel_total_dmg > 0 && state.actors[def_idx].is_alive() {
                     check_overchannel_interrupt_detonation(
@@ -8026,33 +8704,63 @@ fn run_single_ai_step(
         } else {
             can_enemy_see_player(&state.grid, &state.actors[a_idx], &state.actors[p_idx], reg)
         };
+        let spotted_ally: Option<(usize, String)> = state
+            .actors
+            .iter()
+            .enumerate()
+            .find(|&(_, ally)| {
+                ally.is_alive()
+                    && ally.is_player_ally
+                    && is_in_vision_cone(
+                        &state.grid,
+                        &state.actors[a_idx],
+                        ally.footprint,
+                        state.actors[a_idx].vision_radius,
+                    )
+            })
+            .map(|(i, ally)| (i, ally.name.clone()));
+        let sees_party = sees_player || spotted_ally.is_some();
         let mut perc_reason = if sees_player {
             "in_vision_cone"
+        } else if spotted_ally.is_some() {
+            "spotted_ally"
         } else {
             classify_no_see_reason(state, reg, a_idx, p_idx)
         };
-        if sees_player {
+        if sees_party {
             if state.actors[a_idx].alert_state != AlertState::Alerted {
                 let aid = state.actors[a_idx].id;
                 let aname = state.actors[a_idx].name.clone();
                 state.actors[a_idx].alert_state = AlertState::Alerted;
                 state.actors[a_idx].suspicious_target = None;
                 state.actors[a_idx].suspicious_wait_until_tick = 0;
-                state.actors[p_idx].stealth_active = false;
-                state.telemetry.times_spotted += 1;
-                events.push(GameEvent::PlayerSpotted {
-                    tick: now,
-                    spotter_id: aid,
-                    spotter_name: aname.clone(),
-                });
-                events.push(GameEvent::Info {
-                    tick: now,
-                    message: format!("{aname} spotted you!"),
-                });
+                if sees_player {
+                    state.actors[p_idx].stealth_active = false;
+                    state.telemetry.times_spotted += 1;
+                    events.push(GameEvent::PlayerSpotted {
+                        tick: now,
+                        spotter_id: aid,
+                        spotter_name: aname.clone(),
+                    });
+                    events.push(GameEvent::Info {
+                        tick: now,
+                        message: format!("{aname} spotted you!"),
+                    });
+                } else if let Some((_, ref ally_name)) = spotted_ally {
+                    events.push(GameEvent::Info {
+                        tick: now,
+                        message: format!("{aname} spots {ally_name} and sounds the alarm!"),
+                    });
+                }
             }
-            push_enemy_perception(events, state, reg, a_idx, p_idx, alert_before, true, None, perc_reason);
+            push_enemy_perception(events, state, reg, a_idx, p_idx, alert_before, sees_player, None, perc_reason);
         } else if state.actors[a_idx].alert_state == AlertState::Alerted
             && !has_line_of_sight(&state.grid, a_fp, p_fp)
+            && !state.actors.iter().any(|ally| {
+                ally.is_alive()
+                    && ally.is_player_ally
+                    && has_line_of_sight(&state.grid, a_fp, ally.footprint)
+            })
             && !(state.zone_id == ZoneId::Village
                 && state.actors[a_idx].watches_property
                 && state.world_flags.contains("village_theft_caught"))
@@ -8064,7 +8772,7 @@ fn run_single_ai_step(
             state.actors[a_idx].noise_awareness = 0;
             perc_reason = "lost_los_cooling";
         }
-        if !sees_player && state.actors[a_idx].alert_state != AlertState::Alerted {
+        if !sees_party && state.actors[a_idx].alert_state != AlertState::Alerted {
             // Corpse discovery check for unaware actors (guards recognize fallen allies in their faction family)
             let mut corpse_spotted_id = None;
             if state.actors[a_idx].alert_state == AlertState::Unaware {
@@ -8478,8 +9186,302 @@ fn run_single_ai_step(
         }
     }
 
+    // Generalized opposing target selection: pick closest visible opposing target among {player, active allies}.
+    // When an ally is engaging this enemy at equal/closer melee distance, prefer facing them so the player can flank!
+    let tgt_idx: usize = state
+        .actors
+        .iter()
+        .enumerate()
+        .filter(|&(idx, cand)| {
+            idx != a_idx && cand.is_alive() && (cand.is_player || cand.is_player_ally)
+        })
+        .min_by_key(|&(idx, cand)| {
+            let d = a_fp.edge_distance(cand.footprint);
+            let los = has_line_of_sight(&state.grid, a_fp, cand.footprint);
+            let prefer_ally = u8::from(!(cand.is_player_ally && d <= 2));
+            (u8::from(!los), d, prefer_ally, state.actors[idx].id)
+        })
+        .map(|(idx, _)| idx)
+        .unwrap_or(p_idx);
+    let tgt_fp = state.actors[tgt_idx].footprint;
+    let tgt_id = state.actors[tgt_idx].id;
+    let dist = a_fp.edge_distance(tgt_fp);
     let reach = state.actors[a_idx].weapon_reach(reg);
-    let has_los = has_line_of_sight(&state.grid, a_fp, p_fp);
+    let has_los = has_line_of_sight(&state.grid, a_fp, tgt_fp);
+    let tgt_holds_ranged = state.actors[tgt_idx]
+        .equipment
+        .main_weapon_def(reg)
+        .is_some_and(|w| w.is_ranged);
+
+    // RangedSkirmisher (e.g., Ironcrown Crossbowman): seek clear firing lanes behind shield-bearers,
+    // step back cautiously if crowded in melee, telegraph bolt_line cleanly, and spend stamina/reload ticks.
+    if ai_type == AiArchetype::RangedSkirmisher {
+        if let Some(weapon) = state.actors[a_idx].equipment.main_weapon_def(reg).cloned() {
+            let stam_cost = actor_weapon_stamina_cost(&state.actors[a_idx], &weapon, reg);
+            let max_s = state.actors[a_idx].max_stamina.max(1);
+            let aid = state.actors[a_idx].id;
+            if (state.actors[a_idx].stamina as f32 / max_s as f32) >= 0.65 {
+                state.actors[a_idx].stepped_back_since_attack = false;
+            }
+
+            // 1. If crowded into melee (dist <= 2), take one cautious step back to reopen spacing
+            if dist <= 2 && !state.actors[a_idx].stepped_back_since_attack {
+                const STEP_DIRS: [(i32, i32); 8] = [
+                    (1, 0), (-1, 0), (0, 1), (0, -1),
+                    (1, 1), (1, -1), (-1, 1), (-1, -1),
+                ];
+                let mut best_step: Option<((i32, i32), Footprint, u32)> = None;
+                for &(sdx, sdy) in &STEP_DIRS {
+                    if sdx != 0 && sdy != 0 {
+                        let ax = a_fp.shifted(sdx, 0);
+                        let ay = a_fp.shifted(0, sdy);
+                        if !state.grid.can_place_footprint(ax) || !state.grid.can_place_footprint(ay) {
+                            continue;
+                        }
+                    }
+                    let cand = a_fp.shifted(sdx, sdy);
+                    let nd = cand.edge_distance(tgt_fp);
+                    if nd <= dist
+                        || !state.grid.can_place_footprint(cand)
+                        || !state.is_footprint_free(cand, Some(aid))
+                    {
+                        continue;
+                    }
+                    if best_step.is_none_or(|(_, _, bd)| nd > bd) {
+                        best_step = Some(((sdx, sdy), cand, nd));
+                    }
+                }
+                if let Some(((sdx, sdy), next_fp, _)) = best_step {
+                    state.actors[a_idx].footprint = next_fp;
+                    let (ncx, ncy) = next_fp.center_f32();
+                    let (tcx, tcy) = tgt_fp.center_f32();
+                    let fdx = (tcx - ncx).round() as i32;
+                    let fdy = (tcy - ncy).round() as i32;
+                    if fdx != 0 || fdy != 0 {
+                        state.actors[a_idx].facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
+                    }
+                    state.actors[a_idx].stepped_back_since_attack = true;
+                    let mv_ticks = state.actors[a_idx].move_ticks(sdx, sdy, false, reg);
+                    record_actor_action(
+                        &mut state.actors[a_idx],
+                        ActorActionKind::Move,
+                        now,
+                        mv_ticks,
+                        Some((a_fp.x, a_fp.y)),
+                        None,
+                    );
+                    events.push(GameEvent::Moved {
+                        tick: now,
+                        actor_id: aid,
+                        from_x: a_fp.x,
+                        from_y: a_fp.y,
+                        x: next_fp.x,
+                        y: next_fp.y,
+                        duration_ticks: mv_ticks,
+                        nudged: false,
+                    });
+                    push_enemy_decision(
+                        events,
+                        state,
+                        a_idx,
+                        "ranged_step_back",
+                        Some((next_fp.x, next_fp.y)),
+                        Some(tgt_id),
+                        "crowded_in_melee",
+                    );
+                    return mv_ticks;
+                }
+            }
+
+            // 2. If Winded or short on stamina, pause to reload / catch breath
+            if state.actors[a_idx].stamina < stam_cost || state.actors[a_idx].is_winded_at(now, reg)
+            {
+                let breath_ticks = state.actors[a_idx].scale_ticks(70, 1.0, reg);
+                state.actors[a_idx].stamina = (state.actors[a_idx].stamina + 16).min(max_s);
+                if state.actors[a_idx].stamina >= stam_cost
+                    && !state.actors[a_idx].is_winded_by_stamina(reg)
+                {
+                    state.actors[a_idx].winded_until_tick = 0;
+                    state.actors[a_idx].stepped_back_since_attack = false;
+                }
+                record_actor_action(
+                    &mut state.actors[a_idx],
+                    ActorActionKind::Wait,
+                    now,
+                    breath_ticks,
+                    None,
+                    None,
+                );
+                push_enemy_decision(
+                    events,
+                    state,
+                    a_idx,
+                    "ranged_reload_breath",
+                    None,
+                    Some(tgt_id),
+                    "winded_or_reloading",
+                );
+                return breath_ticks;
+            }
+
+            // 3. If in weapon reach with LOS, check clear bolt lane (sidestep if a friendly shield-bearer blocks the line)
+            if dist <= reach && has_los {
+                let bolt_tiles = compute_bolt_line_tiles(&state.grid, a_fp, tgt_fp, weapon.reach_tiles);
+                let hits_target_tile = bolt_tiles.iter().any(|&(tx, ty)| tgt_fp.contains(tx, ty));
+                let friendly_in_lane = bolt_tiles.iter().take_while(|&&(tx, ty)| !tgt_fp.contains(tx, ty)).any(|&(tx, ty)| {
+                    state.actors.iter().any(|o| {
+                        o.id != aid
+                            && o.is_alive()
+                            && !o.is_hostile_to(&state.actors[a_idx])
+                            && o.footprint.contains(tx, ty)
+                    })
+                });
+                if friendly_in_lane || !hits_target_tile {
+                    const SIDE_DIRS: [(i32, i32); 8] = [
+                        (1, 0), (-1, 0), (0, 1), (0, -1),
+                        (1, 1), (1, -1), (-1, 1), (-1, -1),
+                    ];
+                    let mut best_lane_step: Option<((i32, i32), Footprint)> = None;
+                    for &(sdx, sdy) in &SIDE_DIRS {
+                        if sdx != 0 && sdy != 0 {
+                            let ax = a_fp.shifted(sdx, 0);
+                            let ay = a_fp.shifted(0, sdy);
+                            if !state.grid.can_place_footprint(ax) || !state.grid.can_place_footprint(ay) {
+                                continue;
+                            }
+                        }
+                        let cand = a_fp.shifted(sdx, sdy);
+                        if !state.grid.can_place_footprint(cand)
+                            || !state.is_footprint_free(cand, Some(aid))
+                            || cand.edge_distance(tgt_fp) > weapon.reach_tiles
+                        {
+                            continue;
+                        }
+                        let cand_ray = compute_bolt_line_tiles(&state.grid, cand, tgt_fp, weapon.reach_tiles);
+                        let cand_reaches = cand_ray.iter().any(|&(tx, ty)| tgt_fp.contains(tx, ty));
+                        let cand_blocked = cand_ray.iter().take_while(|&&(tx, ty)| !tgt_fp.contains(tx, ty)).any(|&(tx, ty)| {
+                            state.actors.iter().any(|o| {
+                                o.id != aid
+                                    && o.is_alive()
+                                    && !o.is_hostile_to(&state.actors[a_idx])
+                                    && o.footprint.contains(tx, ty)
+                            })
+                        });
+                        if cand_reaches && !cand_blocked {
+                            best_lane_step = Some(((sdx, sdy), cand));
+                            break;
+                        }
+                    }
+                    if let Some(((sdx, sdy), next_fp)) = best_lane_step {
+                        state.actors[a_idx].footprint = next_fp;
+                        let (ncx, ncy) = next_fp.center_f32();
+                        let (tcx, tcy) = tgt_fp.center_f32();
+                        let fdx = (tcx - ncx).round() as i32;
+                        let fdy = (tcy - ncy).round() as i32;
+                        if fdx != 0 || fdy != 0 {
+                            state.actors[a_idx].facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
+                        }
+                        let mv_ticks = state.actors[a_idx].move_ticks(sdx, sdy, false, reg);
+                        record_actor_action(
+                            &mut state.actors[a_idx],
+                            ActorActionKind::Move,
+                            now,
+                            mv_ticks,
+                            Some((a_fp.x, a_fp.y)),
+                            None,
+                        );
+                        events.push(GameEvent::Moved {
+                            tick: now,
+                            actor_id: aid,
+                            from_x: a_fp.x,
+                            from_y: a_fp.y,
+                            x: next_fp.x,
+                            y: next_fp.y,
+                            duration_ticks: mv_ticks,
+                            nudged: false,
+                        });
+                        push_enemy_decision(
+                            events,
+                            state,
+                            a_idx,
+                            "seek_firing_lane",
+                            Some((next_fp.x, next_fp.y)),
+                            Some(tgt_id),
+                            "clearing_squadmate_lane",
+                        );
+                        return mv_ticks;
+                    }
+                }
+
+                if hits_target_tile && !bolt_tiles.is_empty() {
+                    let (acx, acy) = a_fp.center_f32();
+                    let (tcx, tcy) = tgt_fp.center_f32();
+                    let fdx = (tcx - acx).round() as i32;
+                    let fdy = (tcy - acy).round() as i32;
+                    if fdx != 0 || fdy != 0 {
+                        state.actors[a_idx].facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
+                    }
+                    let tile_count = bolt_tiles.len();
+                    let windup = weapon.windup_ticks.unwrap_or(115);
+                    let executes_at_tick = now + windup;
+                    let attack_name = format!("{} Bolt", weapon.name);
+                    state.actors[a_idx].stamina = (state.actors[a_idx].stamina - stam_cost).max(0);
+                    state.actors[a_idx].stepped_back_since_attack = false;
+                    state.actors[a_idx].shield_advancing = false;
+                    if state.actors[a_idx].is_winded_by_stamina(reg) {
+                        state.actors[a_idx].winded_until_tick =
+                            executes_at_tick + reg.combat.winded_recovery_ticks;
+                    }
+                    state.actors[a_idx].telegraph = Some(TelegraphedAttack {
+                        attack_name: attack_name.clone(),
+                        target_tiles: bolt_tiles,
+                        stagger_power: weapon.stagger_power,
+                        executes_at_tick,
+                        shape: weapon
+                            .telegraph_shape
+                            .clone()
+                            .unwrap_or_else(|| "bolt_line".to_string()),
+                        weapon_def_id: weapon.id.clone(),
+                        stance_id: state.actors[a_idx].stance_id.clone(),
+                        push_dir: None,
+                        push_tiles: 0,
+                        recovery_ticks: weapon.reload_ticks.max(90),
+                        is_ranged: true,
+                    });
+                    events.push(GameEvent::TelegraphStarted {
+                        tick: now,
+                        actor_id: aid,
+                        actor_name: state.actors[a_idx].name.clone(),
+                        attack_name,
+                        tile_count,
+                        executes_at_tick,
+                    });
+                    let tgt_center = (
+                        tgt_fp.x as f32 + tgt_fp.w as f32 * 0.5,
+                        tgt_fp.y as f32 + tgt_fp.h as f32 * 0.5,
+                    );
+                    record_actor_action(
+                        &mut state.actors[a_idx],
+                        ActorActionKind::Windup,
+                        now,
+                        windup,
+                        None,
+                        Some(tgt_center),
+                    );
+                    push_enemy_decision(
+                        events,
+                        state,
+                        a_idx,
+                        "windup_bolt_line",
+                        Some((tgt_fp.x, tgt_fp.y)),
+                        Some(tgt_id),
+                        "ranged_bolt_telegraph",
+                    );
+                    return windup;
+                }
+            }
+        }
+    }
 
     // TelegraphedBrute winds up a visible multi-tile smash scheduled at exact tick
     if ai_type == AiArchetype::TelegraphedBrute && dist <= reach + 1 && has_los {
@@ -8518,7 +9520,7 @@ fn run_single_ai_step(
             );
             return pause_ticks;
         }
-        let target_tiles = compute_ogre_telegraph_tiles(&state.grid, a_fp, p_fp, reach);
+        let target_tiles = compute_ogre_telegraph_tiles(&state.grid, a_fp, tgt_fp, reach);
         if !target_tiles.is_empty() {
             let tile_count = target_tiles.len();
             let weapon_name = weapon_def
@@ -8537,7 +9539,7 @@ fn run_single_ai_step(
                     executes_at_tick + BASE_OGRE_RECOVERY_TICKS as u64 + 40;
             }
             let (acx, acy) = a_fp.center_f32();
-            let (pcx, pcy) = p_fp.center_f32();
+            let (pcx, pcy) = tgt_fp.center_f32();
             let pdx = pcx - acx;
             let pdy = pcy - acy;
             let fdx = pdx.round() as i32;
@@ -8567,6 +9569,7 @@ fn run_single_ai_step(
                 push_dir: Some(push_dir),
                 push_tiles: weapon_def.as_ref().map(|w| w.push_tiles).unwrap_or(0),
                 recovery_ticks: BASE_OGRE_RECOVERY_TICKS,
+                is_ranged: false,
             });
             events.push(GameEvent::TelegraphStarted {
                 tick: now,
@@ -8577,8 +9580,8 @@ fn run_single_ai_step(
                 executes_at_tick,
             });
             let p_center = (
-                p_fp.x as f32 + p_fp.w as f32 * 0.5,
-                p_fp.y as f32 + p_fp.h as f32 * 0.5,
+                tgt_fp.x as f32 + tgt_fp.w as f32 * 0.5,
+                tgt_fp.y as f32 + tgt_fp.h as f32 * 0.5,
             );
             record_actor_action(
                 &mut state.actors[a_idx],
@@ -8593,8 +9596,8 @@ fn run_single_ai_step(
                 state,
                 a_idx,
                 "windup_sweep",
-                Some((p_fp.x, p_fp.y)),
-                Some(state.actors[p_idx].id),
+                Some((tgt_fp.x, tgt_fp.y)),
+                Some(tgt_id),
                 "telegraphed_brute_in_range",
             );
             return windup;
@@ -8603,9 +9606,9 @@ fn run_single_ai_step(
 
     // Standard melee attack, cautious low-stamina step-back, or hold (idle guard) if in reach
     if dist <= reach && has_los {
-        // Face player before engaging (never triggers while a telegraph is already active)
+        // Face target before engaging (never triggers while a telegraph is already active)
         let (acx, acy) = a_fp.center_f32();
-        let (pcx, pcy) = p_fp.center_f32();
+        let (pcx, pcy) = tgt_fp.center_f32();
         let fdx = (pcx - acx).round() as i32;
         let fdy = (pcy - acy).round() as i32;
         if fdx != 0 || fdy != 0 {
@@ -8621,6 +9624,7 @@ fn run_single_ai_step(
             let is_low_stam = state.actors[a_idx].stamina < stam_cost
                 || state.actors[a_idx].is_winded_at(now, reg);
             if is_low_stam {
+                state.actors[a_idx].shield_advancing = false;
                 let aid = state.actors[a_idx].id;
                 // Humanoid TacticalSoldier cautiously steps back ONCE to recover breath (capped to prevent infinite kiting)
                 if ai_type == AiArchetype::TacticalSoldier
@@ -8642,7 +9646,7 @@ fn run_single_ai_step(
                             }
                         }
                         let cand = a_fp.shifted(sdx, sdy);
-                        let nd = cand.edge_distance(p_fp);
+                        let nd = cand.edge_distance(tgt_fp);
                         if nd <= dist
                             || !state.grid.can_place_footprint(cand)
                             || !state.is_footprint_free(cand, Some(aid))
@@ -8667,7 +9671,7 @@ fn run_single_ai_step(
                     }
                     if let Some(((sdx, sdy), next_fp, _)) = best_step {
                         state.actors[a_idx].footprint = next_fp;
-                        // Keep facing toward player while stepping back cautiously
+                        // Keep facing toward target while stepping back cautiously
                         state.actors[a_idx].stepped_back_since_attack = true;
                         state.actors[a_idx].stamina =
                             (state.actors[a_idx].stamina + 12).min(max_s);
@@ -8696,7 +9700,7 @@ fn run_single_ai_step(
                             a_idx,
                             "step_back_recover",
                             Some((next_fp.x, next_fp.y)),
-                            Some(state.actors[p_idx].id),
+                            Some(tgt_id),
                             "low_stamina_spacing",
                         );
                         return mv_ticks;
@@ -8725,21 +9729,22 @@ fn run_single_ai_step(
                     a_idx,
                     "catch_breath",
                     None,
-                    Some(state.actors[p_idx].id),
+                    Some(tgt_id),
                     "winded_recover_stamina",
                 );
                 return breath_ticks;
             }
 
-            // Always attack a staggered/prone player (counter); otherwise attack with `aggression` or hold idle
+            // Always attack a staggered/prone target (counter); otherwise attack with `aggression` or hold idle
             let player_vulnerable =
-                state.actors[p_idx].is_staggered_at(now) || state.actors[p_idx].is_prone;
+                state.actors[tgt_idx].is_staggered_at(now) || state.actors[tgt_idx].is_prone;
             if !player_vulnerable
                 && state.actors[a_idx].can_active_guard(reg)
                 && !state.rng.gen_bool(state.actors[a_idx].aggression as f64)
             {
                 let hold_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
                 state.actors[a_idx].stamina = (state.actors[a_idx].stamina + 8).min(max_s);
+                state.actors[a_idx].shield_advancing = tgt_holds_ranged && state.actors[a_idx].has_shield(reg);
                 record_actor_action(
                     &mut state.actors[a_idx],
                     ActorActionKind::Wait,
@@ -8759,7 +9764,7 @@ fn run_single_ai_step(
                     let target_tiles = compute_weapon_telegraph_tiles(
                         &state.grid,
                         a_fp,
-                        p_fp,
+                        tgt_fp,
                         weapon.reach_tiles,
                         shape,
                     );
@@ -8776,6 +9781,7 @@ fn run_single_ai_step(
                         state.actors[a_idx].stamina =
                             (state.actors[a_idx].stamina - stam_cost).max(0);
                         state.actors[a_idx].stepped_back_since_attack = false;
+                        state.actors[a_idx].shield_advancing = false;
                         if state.actors[a_idx].is_winded_by_stamina(reg) {
                             state.actors[a_idx].winded_until_tick =
                                 executes_at_tick + reg.combat.winded_recovery_ticks;
@@ -8806,6 +9812,7 @@ fn run_single_ai_step(
                             push_dir: Some(push_dir),
                             push_tiles: weapon.push_tiles,
                             recovery_ticks: (weapon.attack_ticks / 2).max(40),
+                            is_ranged: false,
                         });
                         events.push(GameEvent::TelegraphStarted {
                             tick: now,
@@ -8816,8 +9823,8 @@ fn run_single_ai_step(
                             executes_at_tick,
                         });
                         let p_center = (
-                            p_fp.x as f32 + p_fp.w as f32 * 0.5,
-                            p_fp.y as f32 + p_fp.h as f32 * 0.5,
+                            tgt_fp.x as f32 + tgt_fp.w as f32 * 0.5,
+                            tgt_fp.y as f32 + tgt_fp.h as f32 * 0.5,
                         );
                         record_actor_action(
                             &mut state.actors[a_idx],
@@ -8832,8 +9839,8 @@ fn run_single_ai_step(
                             state,
                             a_idx,
                             "windup_attack",
-                            Some((p_fp.x, p_fp.y)),
-                            Some(state.actors[p_idx].id),
+                            Some((tgt_fp.x, tgt_fp.y)),
+                            Some(tgt_id),
                             "telegraphed_melee_in_range",
                         );
                         return windup;
@@ -8843,23 +9850,23 @@ fn run_single_ai_step(
 
             state.actors[a_idx].stamina = (state.actors[a_idx].stamina - stam_cost).max(0);
             state.actors[a_idx].stepped_back_since_attack = false;
+            state.actors[a_idx].shield_advancing = false;
             let flanking = ai_type == AiArchetype::VerminFlanker
                 && state
                     .actors
                     .iter()
                     .filter(|a| {
-                        a.is_alive() && !a.is_player && a.footprint.edge_distance(p_fp) <= 2
+                        a.is_alive() && !a.is_player && !a.is_player_ally && a.footprint.edge_distance(tgt_fp) <= 2
                     })
                     .count()
                     >= 2;
-            let p_id = state.actors[p_idx].id;
             push_enemy_decision(
                 events,
                 state,
                 a_idx,
                 "attack",
-                Some((p_fp.x, p_fp.y)),
-                Some(p_id),
+                Some((tgt_fp.x, tgt_fp.y)),
+                Some(tgt_id),
                 if player_vulnerable {
                     "counter_staggered_player"
                 } else if flanking {
@@ -8868,17 +9875,38 @@ fn run_single_ai_step(
                     "in_weapon_reach"
                 },
             );
-            return start_actor_attack(state, reg, a_idx, vec![p_id], &weapon, flanking, None, false, 1.0, events);
+            return start_actor_attack(state, reg, a_idx, vec![tgt_id], &weapon, flanking, None, false, 1.0, events);
         }
     }
 
-    // Footprint-aware A* steering toward player
+    // Footprint-aware A* steering toward target (with Frontal Shield-Advance against ranged attackers!)
     let aid = state.actors[a_idx].id;
-    if let Some((dx, dy)) = next_footprint_step(&state.grid, aid, a_fp, p_fp, &state.actors) {
+    if let Some((dx, dy)) = next_footprint_step(&state.grid, aid, a_fp, tgt_fp, &state.actors) {
         let next_fp = a_fp.shifted(dx, dy);
         if state.grid.can_place_footprint(next_fp) && state.is_footprint_free(next_fp, Some(aid)) {
             state.actors[a_idx].footprint = next_fp;
-            state.actors[a_idx].facing = (dx, dy);
+            let should_shield_advance = ai_type == AiArchetype::TacticalSoldier
+                && tgt_holds_ranged
+                && state.actors[a_idx].has_shield(reg)
+                && !state.actors[a_idx].is_winded_at(now, reg)
+                && !state.actors[a_idx].is_off_balance_at(now)
+                && !state.actors[a_idx].is_staggered_at(now)
+                && !state.actors[a_idx].is_prone;
+            if should_shield_advance {
+                let (ncx, ncy) = next_fp.center_f32();
+                let (tcx, tcy) = tgt_fp.center_f32();
+                let fdx = (tcx - ncx).round() as i32;
+                let fdy = (tcy - ncy).round() as i32;
+                state.actors[a_idx].facing = if fdx != 0 || fdy != 0 {
+                    (fdx.clamp(-1, 1), fdy.clamp(-1, 1))
+                } else {
+                    (dx, dy)
+                };
+                state.actors[a_idx].shield_advancing = true;
+            } else {
+                state.actors[a_idx].facing = (dx, dy);
+                state.actors[a_idx].shield_advancing = false;
+            }
             let mv_ticks = state.actors[a_idx].move_ticks(dx, dy, false, reg);
             record_actor_action(
                 &mut state.actors[a_idx],
@@ -8902,10 +9930,18 @@ fn run_single_ai_step(
                 events,
                 state,
                 a_idx,
-                "move_to_player",
-                Some((p_fp.x, p_fp.y)),
-                Some(state.actors[p_idx].id),
-                "closing_distance",
+                if should_shield_advance {
+                    "shield_advance"
+                } else {
+                    "move_to_player"
+                },
+                Some((tgt_fp.x, tgt_fp.y)),
+                Some(tgt_id),
+                if should_shield_advance {
+                    "bracing_shield_against_ranged"
+                } else {
+                    "closing_distance"
+                },
             );
             return mv_ticks;
         }
@@ -10019,6 +11055,149 @@ fn apply_dialogue_effect(
                     format!("{sname} packs up and abandons the post.")
                 };
                 events.push(GameEvent::Info { tick: now, message });
+            }
+            None
+        }
+        DialogueEffect::RecruitSpeaker => {
+            if let Some(sp_idx) = state
+                .actors
+                .iter()
+                .position(|a| a.id == speaker_id && a.is_alive())
+            {
+                let cdef = reg.creatures.get(&state.actors[sp_idx].def_id);
+                let recruited_flag = state.actors[sp_idx]
+                    .ally_recruited_flag
+                    .clone()
+                    .or_else(|| cdef.and_then(|c| c.ally_recruited_flag.clone()));
+                let fallen_flag = state.actors[sp_idx]
+                    .ally_fallen_flag
+                    .clone()
+                    .or_else(|| cdef.and_then(|c| c.ally_fallen_flag.clone()));
+                let returned_flag = state.actors[sp_idx]
+                    .ally_returned_flag
+                    .clone()
+                    .or_else(|| cdef.and_then(|c| c.ally_returned_flag.clone()));
+                let origin_zone = state.zone_id;
+                let sp = &mut state.actors[sp_idx];
+                if !sp.is_player_ally {
+                    sp.ally_origin_zone = Some(origin_zone);
+                    sp.ally_home_pos = Some((sp.footprint.x, sp.footprint.y));
+                    sp.ally_home_facing = Some(sp.facing);
+                    sp.ally_home_faction = Some(sp.faction.clone());
+                    sp.ally_home_archetype = Some(sp.ai_archetype);
+                    sp.ally_recruited_flag = recruited_flag.clone();
+                    sp.ally_fallen_flag = fallen_flag;
+                    sp.ally_returned_flag = returned_flag;
+                    sp.is_player_ally = true;
+                    sp.faction = "player_ally".to_string();
+                    sp.disposition = Disposition::Friendly;
+                    sp.ai_archetype = AiArchetype::PlayerAlly;
+                    sp.alert_state = AlertState::Unaware;
+                    sp.patrol_waypoints.clear();
+                    sp.patrol_index = 0;
+                    sp.suspicious_target = None;
+                    sp.challenge_until_tick = 0;
+                    sp.telegraph = None;
+                    sp.pending_attack = None;
+                    let sname = sp.name.clone();
+                    if let Some(rf) = recruited_flag {
+                        state.world_flags.insert(rf);
+                    }
+                    state.ally_order = AllyOrder::Follow;
+                    events.push(GameEvent::AllyRecruited {
+                        tick: now,
+                        actor_id: speaker_id,
+                        actor_name: sname.clone(),
+                    });
+                    events.push(GameEvent::Info {
+                        tick: now,
+                        message: format!(
+                            "{sname} joins your party! Press [O] to toggle Follow / Hold, or left-click them adjacent to swap tiles."
+                        ),
+                    });
+                }
+            }
+            None
+        }
+        DialogueEffect::DismissAlly => {
+            if let Some(sp_idx) = state
+                .actors
+                .iter()
+                .position(|a| a.id == speaker_id && a.is_alive() && a.is_player_ally)
+            {
+                let origin_zone = state.actors[sp_idx].ally_origin_zone;
+                let recruited_flag = state.actors[sp_idx].ally_recruited_flag.clone();
+                let sname = state.actors[sp_idx].name.clone();
+                if let Some(rf) = recruited_flag {
+                    state.world_flags.remove(&rf);
+                }
+                let in_origin_zone = origin_zone.is_none() || origin_zone == Some(state.zone_id);
+                if in_origin_zone {
+                    let home_pos = state.actors[sp_idx].ally_home_pos;
+                    let home_facing = state.actors[sp_idx].ally_home_facing;
+                    let sp = &mut state.actors[sp_idx];
+                    sp.is_player_ally = false;
+                    if let Some(hf) = sp.ally_home_faction.take() {
+                        sp.faction = hf;
+                    }
+                    if let Some(ha) = sp.ally_home_archetype.take() {
+                        sp.ai_archetype = ha;
+                    }
+                    sp.disposition = Disposition::Friendly;
+                    sp.alert_state = AlertState::Unaware;
+                    sp.clear_transient_combat_state();
+                    sp.telegraph = None;
+                    if let Some(hf) = home_facing {
+                        sp.facing = hf;
+                    }
+                    if let Some((hx, hy)) = home_pos {
+                        let w = sp.footprint.w;
+                        let h = sp.footprint.h;
+                        let target_fp = Footprint::new(hx, hy, w, h);
+                        if state.grid.can_place_footprint(target_fp)
+                            && state.is_footprint_free(target_fp, Some(speaker_id))
+                        {
+                            state.actors[sp_idx].footprint = target_fp;
+                        }
+                    }
+                } else {
+                    // Safely extract from hostile/foreign zone and restore into origin zone snapshot so they are never stranded.
+                    let mut ally = state.actors.remove(sp_idx);
+                    ally.is_player_ally = false;
+                    if let Some(hf) = ally.ally_home_faction.take() {
+                        ally.faction = hf;
+                    }
+                    if let Some(ha) = ally.ally_home_archetype.take() {
+                        ally.ai_archetype = ha;
+                    }
+                    ally.disposition = Disposition::Friendly;
+                    ally.alert_state = AlertState::Unaware;
+                    ally.clear_transient_combat_state();
+                    ally.telegraph = None;
+                    if let Some((hx, hy)) = ally.ally_home_pos {
+                        ally.footprint.x = hx;
+                        ally.footprint.y = hy;
+                    }
+                    if let Some(hf) = ally.ally_home_facing {
+                        ally.facing = hf;
+                    }
+                    if let Some(oz) = origin_zone {
+                        if let Some(snap) = state.cached_zones.get_mut(&oz) {
+                            snap.actors.retain(|a| a.id != ally.id);
+                            snap.actors.push(ally);
+                        }
+                    }
+                    state.active_dialogue = None;
+                }
+                events.push(GameEvent::AllyDismissed {
+                    tick: now,
+                    actor_id: speaker_id,
+                    actor_name: sname.clone(),
+                });
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: format!("{sname} returns to post in Oakhaven."),
+                });
             }
             None
         }
@@ -11350,7 +12529,7 @@ fn execute_release_spell(
                 }
             }
 
-            if was_friendly_npc {
+            if was_friendly_npc && !state.actors[t_idx].is_player_ally {
                 state.actors[t_idx].disposition = Disposition::Hostile;
                 state.actors[t_idx].alert_state = AlertState::Alerted;
                 if state.zone_id == ZoneId::Village && is_village_resident(&state.actors[t_idx]) {
@@ -11367,6 +12546,14 @@ fn execute_release_spell(
                 } else if state.zone_id == ZoneId::Dungeon {
                     state.world_flags.insert("bloodstained".to_string());
                 }
+            } else if state.actors[t_idx].is_player_ally {
+                events.push(GameEvent::Info {
+                    tick: now,
+                    message: format!(
+                        "Friendly fire! Your {} scorched {} for {spell_dmg} damage.",
+                        spell.name, state.actors[t_idx].name
+                    ),
+                });
             }
             if !is_self {
                 propagate_allied_combat_alert(state, t_idx, t_fp, true, now, events);
@@ -11682,7 +12869,10 @@ fn trigger_spell_detonation(
         state.actors[t_idx].hp = (state.actors[t_idx].hp - dmg).max(0);
         if !is_self {
             hits += 1;
-            if caster_is_player && state.actors[t_idx].disposition != Disposition::Hostile {
+            if caster_is_player
+                && state.actors[t_idx].disposition != Disposition::Hostile
+                && !state.actors[t_idx].is_player_ally
+            {
                 state.actors[t_idx].disposition = Disposition::Hostile;
                 state.actors[t_idx].alert_state = AlertState::Alerted;
                 if state.zone_id == ZoneId::Village && is_village_resident(&state.actors[t_idx]) {
@@ -11884,7 +13074,7 @@ fn advance_tile_hazards(
                     events,
                 );
             }
-            if player_src && was_friendly_npc {
+            if player_src && was_friendly_npc && !state.actors[idx].is_player_ally {
                 let a_fp = state.actors[idx].footprint;
                 state.actors[idx].disposition = Disposition::Hostile;
                 state.actors[idx].alert_state = AlertState::Alerted;
@@ -12490,7 +13680,7 @@ fn execute_kinetic_impulse(
         hits += 1;
 
         let target_fp = state.actors[t_idx].footprint;
-        if was_friendly_npc {
+        if was_friendly_npc && !state.actors[t_idx].is_player_ally {
             state.actors[t_idx].disposition = Disposition::Hostile;
             state.actors[t_idx].alert_state = AlertState::Alerted;
             if state.zone_id == ZoneId::Village && is_village_resident(&state.actors[t_idx]) {
@@ -12641,7 +13831,7 @@ fn execute_kinetic_impulse(
                     state.actors[o_idx].stagger_until_tick =
                         state.actors[o_idx].stagger_until_tick.max(stag);
                     state.actors[o_idx].next_act_tick = state.actors[o_idx].next_act_tick.max(stag);
-                    if other_friendly {
+                    if other_friendly && !state.actors[o_idx].is_player_ally {
                         state.actors[o_idx].disposition = Disposition::Hostile;
                         state.actors[o_idx].alert_state = AlertState::Alerted;
                         if state.zone_id == ZoneId::Village && is_village_resident(&state.actors[o_idx]) {
@@ -13001,7 +14191,7 @@ fn execute_kinetic_impulse(
                 hazard_id: kinetic.swept_fire_hazard_id.clone(),
                 damage: flame_dmg,
             });
-            if was_friendly_npc {
+            if was_friendly_npc && !state.actors[t_idx].is_player_ally {
                 state.actors[t_idx].disposition = Disposition::Hostile;
                 state.actors[t_idx].alert_state = AlertState::Alerted;
                 if state.zone_id == ZoneId::Village && is_village_resident(&state.actors[t_idx]) {

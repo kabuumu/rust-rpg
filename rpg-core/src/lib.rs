@@ -19,8 +19,8 @@ pub mod village_invariants;
 pub mod world;
 
 pub use actor::{
-    preview_character_creation, AlertState, CharacterCreationPreview, CharacterCreationSpec,
-    DeathInfo, Disposition, SkillProgress,
+    preview_character_creation, AlertState, AllyOrder, CharacterCreationPreview,
+    CharacterCreationSpec, DeathInfo, Disposition, SkillProgress,
 };
 pub use combat::{is_crushing_attack, FlankState};
 pub use dialogue::{

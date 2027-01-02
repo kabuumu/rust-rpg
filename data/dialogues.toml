@@ -1359,6 +1359,17 @@ id = "completed_watchman_dead_bye"
 label = "Leave him to it."
 
 [[dialogues.nodes]]
+id = "contract_completed_watchman_fallen"
+intent = "Post-completion hub honoring Watchman Bram's battlefield sacrifice fighting Ironcrown beside the player."
+subtext = "Heavy with quiet debt; glad the bridge is free, grieving the steady man who bought it."
+text = "Ashwater Bridge is open because you and Bram broke Ironcrown together. We hung his lantern by the north gate. Oakhaven remembers what he gave."
+entry_condition = { kind = "All", conditions = [{ kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "Completed" }, { kind = "FlagSet", flag = "ally_watchman_fallen_in_battle" }, { kind = "FlagNotSet", flag = "village_watchman_killed" }] }
+
+[[dialogues.nodes.choices]]
+id = "completed_watchman_fallen_bye"
+label = "He held the line."
+
+[[dialogues.nodes]]
 id = "contract_completed_village_burned"
 intent = "Post-completion hub when village buildings were burned; note open bridge for rebuilding lumber."
 subtext = "Still tallying charred roof beams in his head; relieved at least carts can haul fresh planks."
@@ -1417,6 +1428,23 @@ effect = { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_con
 
 [[dialogues.nodes.choices]]
 id = "turn_in_later"
+label = "Not yet."
+
+[[dialogues.nodes]]
+id = "turn_in_active_watchman_fallen"
+intent = "Active contract turn-in when Watchman Bram died fighting Ironcrown alongside the player; honor his sacrifice and pay the bounty."
+subtext = "Voice tight with grief, yet grateful Bram died clearing the road instead of waiting for another raid."
+text = "Ironcrown's hold is broken, and Bram fell fighting beside you on the ridge. He chose his post. Take your coin; Oakhaven owes you both."
+entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolvedActive", quest_id = "village_ironcrown_contract" }, { kind = "FlagSet", flag = "ally_watchman_fallen_in_battle" }, { kind = "FlagNotSet", flag = "village_watchman_killed" }] }
+
+[[dialogues.nodes.choices]]
+id = "turn_in_fallen_complete"
+label = "He fought well. Pay the bounty."
+next_node = "turned_in"
+effect = { kind = "CompleteIroncrownContract", quest_id = "village_ironcrown_contract", base_bounty = 100 }
+
+[[dialogues.nodes.choices]]
+id = "turn_in_fallen_later"
 label = "Not yet."
 
 [[dialogues.nodes]]
@@ -1838,6 +1866,24 @@ effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
 [[dialogues.nodes.choices]]
 id = "active_watch_dead_bye"
 label = "Heading north."
+
+[[dialogues.nodes]]
+id = "contract_active_watchman_fallen"
+intent = "Active contract reminder when Watchman Bram fell fighting Ironcrown; grieve his loss without blaming the player and urge finishing the job."
+subtext = "Shaken by the empty watch post, yet knows Bram marched north of his own free will."
+text = "Word reached the square that Bram fell fighting Ironcrown. He marched north knowing the odds. Finish Varek so his blood wasn't spent for nothing."
+entry_condition = { kind = "All", conditions = [{ kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "Active" }, { kind = "FlagSet", flag = "ally_watchman_fallen_in_battle" }, { kind = "FlagNotSet", flag = "village_watchman_killed" }] }
+
+[[dialogues.nodes.choices]]
+id = "active_watch_fallen_transit"
+label = "Give me the Oakhaven Letter of Transit."
+next_node = "reeve_keep_intel_bridge_settled"
+condition = { kind = "FlagNotSet", flag = "oakhaven_transit_letter" }
+effect = { kind = "SetFlag", flag = "oakhaven_transit_letter" }
+
+[[dialogues.nodes.choices]]
+id = "active_watch_fallen_bye"
+label = "I'll finish it."
 
 [[dialogues.nodes]]
 id = "contract_active_village_burned"
@@ -2492,6 +2538,31 @@ id = "resolved_corvus_dead_bye"
 label = "Leave her in peace."
 
 [[dialogues.nodes]]
+id = "healer_watchman_fallen"
+intent = "Mourn Watchman Bram's battlefield sacrifice against Ironcrown while continuing to tend wounds."
+subtext = "Has already set clean linen aside for Bram's wake; steady hands keep grief at bay."
+text = "They told me Bram fell holding the line against Ironcrown. He had no quit in him. Sit if you took steel on the ridge."
+entry_condition = { kind = "All", conditions = [{ kind = "FlagSet", flag = "ally_watchman_fallen_in_battle" }, { kind = "FlagNotSet", flag = "village_watchman_killed" }] }
+
+[[dialogues.nodes.choices]]
+id = "watchman_fallen_free_heal"
+label = "[Sun-Oath Blessed] Take free treatment (restores HP, stamina, clears bleed)."
+next_node = "healer_treated"
+condition = { kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }
+effect = { kind = "HealPlayer" }
+
+[[dialogues.nodes.choices]]
+id = "watchman_fallen_pay_heal"
+label = "Pay for treatment (20g base: restores HP, stamina, clears bleed)."
+next_node = "healer_treated"
+condition = { kind = "LacksPatronEffect", effect_id = "sun_oath_blessing" }
+effect = { kind = "PaidHeal", base_cost = 20, fail_node = "healer_no_gold" }
+
+[[dialogues.nodes.choices]]
+id = "watchman_fallen_bye"
+label = "Rest easy, Sister."
+
+[[dialogues.nodes]]
 id = "healer_resolved_sun_oath"
 intent = "React with deep quiet relief to bloodless Sanctum Clause victory, mention Corvus readying the great dawn-bell, and offer free care."
 subtext = "Years of dread finally lifting; she can smell the old cloister thyme just thinking of the bell."
@@ -2756,6 +2827,22 @@ id = "shop_revoked_bye"
 label = "Leave."
 
 [[dialogues.nodes]]
+id = "shop_watchman_fallen"
+intent = "Acknowledge Watchman Bram's sacrifice fighting Ironcrown with gruff respect and keep the smithy open."
+subtext = "Pounded out dents in Bram's kettle helm twice a year; hates seeing his hook empty by the forge."
+text = "Heard Bram went down fighting Ironcrown. Good mail only carries a man so far. Check my racks if you need steel to finish the work."
+entry_condition = { kind = "All", conditions = [{ kind = "FlagSet", flag = "ally_watchman_fallen_in_battle" }, { kind = "FlagNotSet", flag = "village_watchman_killed" }] }
+
+[[dialogues.nodes.choices]]
+id = "shop_fallen_abbey"
+label = "You used to forge for the old abbey?"
+next_node = "shop_abbey_lore"
+
+[[dialogues.nodes.choices]]
+id = "shop_fallen_bye"
+label = "Let's look at the stock."
+
+[[dialogues.nodes]]
 id = "shop_resolved_stealth"
 intent = "React to Stealth Seal theft; note broken toll while foreshadowing Varek is an ogre still alive on the ridge."
 subtext = "Respects the nerve, keeps a boar-spear behind the anvil anyway."
@@ -2894,6 +2981,39 @@ next_node = "watch_fight"
 effect = { kind = "Multiple", effects = [{ kind = "SetFlag", flag = "village_crime_unforgivable" }, { kind = "ProvokeSpeakerFaction" }] }
 
 [[dialogues.nodes]]
+id = "watch_ally_active"
+intent = "Serve as Watchman Bram's terse field check-in while recruited, allowing the player to keep marching or dismiss him back to Oakhaven."
+subtext = "Shield strap tight and eyes on the next doorway; ready to hold the line or head home on your word."
+text = "I'm on your flank. Keep my shield between you and the heavy swings, or send me back to Oakhaven square if you'd rather go quiet."
+entry_condition = { kind = "SpeakerIsAlly" }
+
+[[dialogues.nodes.choices]]
+id = "watch_ally_dismiss"
+label = "Head back to your post in Oakhaven, Bram."
+next_node = "watch_dismissed"
+effect = { kind = "DismissAlly" }
+
+[[dialogues.nodes.choices]]
+id = "watch_ally_stay"
+label = "Stay with me. Eyes forward."
+
+[[dialogues.nodes]]
+id = "watch_resolved_veteran"
+intent = "Deliver a terse post-resolution veteran nod when Bram survived fighting Ironcrown alongside the player and returned to Oakhaven."
+subtext = "Quiet respect earned under steel; glad to trade Ironcrown bolts for sleepy square duty again."
+text = "Bridge is open and we both walked off Iron Ridge. Solid work up there. I'll stick to watching drunks for a while."
+entry_condition = { kind = "All", conditions = [{ kind = "IroncrownResolved" }, { kind = "FlagSet", flag = "ally_watchman_returned_home" }] }
+
+[[dialogues.nodes.choices]]
+id = "watch_vet_ask_trails"
+label = "How are the roads north of the bridge now?"
+next_node = "watch_trails_lore_resolved"
+
+[[dialogues.nodes.choices]]
+id = "watch_vet_bye"
+label = "Quiet shift, Bram."
+
+[[dialogues.nodes]]
 id = "watch_resolved"
 intent = "Acknowledge Ironcrown's defeat and note Ashwater Bridge and the north road are clear for wagons."
 subtext = "Quietly glad his shift is just watching drunks again instead of worrying about bridge raids."
@@ -2911,9 +3031,15 @@ label = "Quiet shift, Bram."
 
 [[dialogues.nodes]]
 id = "watch_intro"
-intent = "Deliver standard village watch greeting, warn off Greta's stock, and point north to Ashwater Bridge."
-subtext = "Half-asleep on his feet; repeats the same town rules to every armed drifter."
+intent = "Deliver standard village watch greeting, warn off Greta's stock, and offer recruitment when the player holds the Ironcrown contract cleanly."
+subtext = "Half-asleep on his feet; repeats the same town rules to every armed drifter, though Ironcrown's levy wears on him."
 text = "Keep your steel sheathed and your hands off Greta's racks. North gate crosses Ashwater Bridge to the Old Ironcrown Road."
+
+[[dialogues.nodes.choices]]
+id = "watch_ask_recruit"
+label = "Aldric hired me to break Ironcrown Keep. March north with me."
+next_node = "watch_recruit_pitch"
+condition = { kind = "All", conditions = [{ kind = "QuestStatus", quest_id = "village_ironcrown_contract", status = "Active" }, { kind = "FlagNotSet", flag = "village_crime_active" }, { kind = "FlagNotSet", flag = "village_crime_unforgivable" }, { kind = "Not", condition = { kind = "HasActiveAlly" } }, { kind = "Not", condition = { kind = "IroncrownResolved" } }] }
 
 [[dialogues.nodes.choices]]
 id = "watch_ask_trails"
@@ -2923,6 +3049,103 @@ next_node = "watch_trails_lore"
 [[dialogues.nodes.choices]]
 id = "watch_bye"
 label = "Quiet shift, Bram."
+
+[[dialogues.nodes]]
+id = "watch_recruit_pitch"
+intent = "Weigh leaving Oakhaven square to storm Ironcrown Keep and let the player convince Bram via Persuasion or shared duty."
+subtext = "Knows waiting for Varek's raiders to burn the bridge is a fool's watch, just wants to be sure his partner won't fold."
+text = "Storm Ironcrown Keep? Leaving the square unguarded is a heavy bet, and my mail clanks too loud for sneaking. Why should I put my shield on your flank?"
+
+[[dialogues.nodes.choices]]
+id = "watch_recruit_persuade_oath"
+label = "Ashwater stays choked till Varek falls. Stand with me and end it."
+next_node = "watch_recruit_oath_warn"
+condition = { kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }
+skill_check = { skill = "Persuasion", dc = 24, fail_node = "watch_recruit_hesitate" }
+
+[[dialogues.nodes.choices]]
+id = "watch_recruit_persuade"
+label = "Ashwater stays choked till Varek falls. Stand with me and end it."
+next_node = "watch_recruited"
+condition = { kind = "LacksPatronEffect", effect_id = "sun_oath_blessing" }
+effect = { kind = "RecruitSpeaker" }
+skill_check = { skill = "Persuasion", dc = 24, fail_node = "watch_recruit_hesitate" }
+
+[[dialogues.nodes.choices]]
+id = "watch_recruit_duty_oath"
+label = "Aldric signed the writ. Oakhaven needs a shield at Ironcrown's gate."
+next_node = "watch_recruit_oath_warn"
+condition = { kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }
+
+[[dialogues.nodes.choices]]
+id = "watch_recruit_duty"
+label = "Aldric signed the writ. Oakhaven needs a shield at Ironcrown's gate."
+next_node = "watch_recruited"
+condition = { kind = "LacksPatronEffect", effect_id = "sun_oath_blessing" }
+effect = { kind = "RecruitSpeaker" }
+
+[[dialogues.nodes.choices]]
+id = "watch_recruit_decline"
+label = "Hold the square. I'll go alone."
+
+[[dialogues.nodes]]
+id = "watch_recruit_hesitate"
+intent = "Push back after a failed Persuasion pitch while still allowing recruitment through direct shared commitment."
+subtext = "Not moved by speeches, but respects someone who states the town's need plain."
+text = "Save the speeches. If we march up Iron Ridge, we bleed for Oakhaven, not grand words. Are you serious about breaking that gate?"
+
+[[dialogues.nodes.choices]]
+id = "watch_hesitate_confirm_oath"
+label = "Dead serious. Hold the front while I clear the ridge."
+next_node = "watch_recruit_oath_warn"
+condition = { kind = "HasPatronEffect", effect_id = "sun_oath_blessing" }
+
+[[dialogues.nodes.choices]]
+id = "watch_hesitate_confirm"
+label = "Dead serious. Hold the front while I clear the ridge."
+next_node = "watch_recruited"
+condition = { kind = "LacksPatronEffect", effect_id = "sun_oath_blessing" }
+effect = { kind = "RecruitSpeaker" }
+
+[[dialogues.nodes.choices]]
+id = "watch_hesitate_leave"
+label = "Stay on post. I'll handle it myself."
+
+[[dialogues.nodes]]
+id = "watch_recruit_oath_warn"
+intent = "Explicitly warn a Sun-Oath blessed player that Bram's steel kills mortals and will shatter their bloodless vow before confirming recruitment."
+subtext = "Recognizes the abbey's vow-mark and refuses to ruin a pilgrim's oath without saying so plainly."
+text = "Hold on. That Sun-Oath mark means no mortal blood. My sword kills Ironcrown men, and their blood shatters your vow. Still want me on your flank?"
+
+[[dialogues.nodes.choices]]
+id = "watch_oath_confirm"
+label = "I know the cost. Bring your shield."
+next_node = "watch_recruited"
+effect = { kind = "RecruitSpeaker" }
+
+[[dialogues.nodes.choices]]
+id = "watch_oath_decline"
+label = "You're right. Hold the square; I'll keep my vow."
+
+[[dialogues.nodes]]
+id = "watch_recruited"
+intent = "Confirm Watchman Bram has joined the player's party and explain his shield role."
+subtext = "Checks his shield strap and sword edge; grimly relieved to finally take the fight north."
+text = "Shield's strapped and sword's loose. Put me in front when bolts fly, and call Hold if you need to scout ahead."
+
+[[dialogues.nodes.choices]]
+id = "watch_recruited_bye"
+label = "Let's move, Bram."
+
+[[dialogues.nodes]]
+id = "watch_dismissed"
+intent = "Confirm Watchman Bram is returning to his watch post in Oakhaven square."
+subtext = "Nods once; respects knowing when to go quiet."
+text = "Fair enough. I'll head back to Oakhaven square and keep the gate watched. Stay upright out there."
+
+[[dialogues.nodes.choices]]
+id = "watch_dismissed_bye"
+label = "See you in Oakhaven."
 
 [[dialogues.nodes]]
 id = "watch_trails_lore"

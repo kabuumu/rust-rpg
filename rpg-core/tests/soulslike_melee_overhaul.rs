@@ -215,6 +215,7 @@ fn test_smart_guard_parry_recoil_off_balance_and_no_free_stamina() {
         push_dir: Some((0, 1)),
         push_tiles: 0,
         recovery_ticks: 50,
+        is_ranged: false,
     });
     s.actors[e_idx].next_act_tick = exec_tick;
 
@@ -301,6 +302,7 @@ fn test_guard_crush_throws_2_tiles_wall_slams_and_knocks_prone() {
         push_dir: Some((0, 1)),
         push_tiles: 0,
         recovery_ticks: 125,
+        is_ranged: false,
     };
     assert!(tel.is_crushing(&reg), "Varek's greatclub slam must classify as Crushing");
     s.actors[v_idx].telegraph = Some(tel);
@@ -355,6 +357,7 @@ fn test_locked_telegraph_facing_and_player_flanking_plus_trade_preview() {
         push_dir: Some((0, 1)),
         push_tiles: 0,
         recovery_ticks: 60,
+        is_ranged: false,
     });
     s.actors[c_idx].next_act_tick = exec_tick;
 

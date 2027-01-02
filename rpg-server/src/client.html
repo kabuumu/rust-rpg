@@ -901,11 +901,12 @@
           tx = Math.round(anchorVx - tw * 0.5);
         }
         tx = Math.max(6, Math.min(VIRTUAL_W - tw - 6, tx));
+        const minTopY = typeof opts.topSafeY === "number" ? opts.topSafeY : 6;
         let ty = Math.round(anchorVy - th);
-        if (ty < 6) {
+        if (ty < minTopY) {
           ty = Math.round(anchorVy + 16);
         }
-        ty = Math.max(6, Math.min(VIRTUAL_H - th - 6, ty));
+        ty = Math.max(minTopY, Math.min(VIRTUAL_H - th - 6, ty));
         drawNineSliceFrame(tx, ty, tw, th, {
           variant: opts.variant || "iron",
           bg: "#101218",
@@ -916,6 +917,7 @@
         if (line2) {
           drawText(line2, tx + padX, ty + padY + 8, opts.line2Color || UI_PAL.muted, "#07080c", "left");
         }
+        return { x: tx, y: ty, w: tw, h: th };
       }
 
       const ORB_SIZE = 64;
@@ -1404,6 +1406,10 @@
           case "ActorDived":
           case "ActorStoodUp":
           case "ActorKnockedBack":
+          case "ActorSwapped":
+          case "AllyOrderChanged":
+          case "AllyRecruited":
+          case "AllyDismissed":
             return "";
           default:
             return ev.type || "";
@@ -1455,7 +1461,7 @@
           }
         }
         for (const ev of events) {
-          if (ev && (ev.type === "Moved" || ev.type === "ActorDived" || ev.type === "ActorStoodUp" || ev.type === "ActorKnockedBack")) continue;
+          if (ev && (ev.type === "Moved" || ev.type === "ActorDived" || ev.type === "ActorStoodUp" || ev.type === "ActorKnockedBack" || ev.type === "ActorSwapped" || ev.type === "AllyOrderChanged" || ev.type === "AllyRecruited" || ev.type === "AllyDismissed")) continue;
           if (ev && ev.type === "NoiseEmitted" && Array.isArray(ev.tiles) && ev.radius > 0) {
             const isDistraction = Boolean(ev.is_distraction);
             if (!trackNoise && !isDistraction) continue;
@@ -1786,8 +1792,8 @@
               state && Array.isArray(state.initiative_queue) && state.initiative_queue.some((e) => !e.is_player)
             );
             const hudTopSafeY = turnStripVisible ? 19 : 6;
-            drawNpcMarkersAndNameplates(hudTopSafeY);
-            blStackTopY = drawCombatPreviewOverlay(p, dispHp, dispMaxHp, blStackTopY, hudTopSafeY);
+            const hoveredTooltipRect = drawNpcMarkersAndNameplates(hudTopSafeY);
+            blStackTopY = drawCombatPreviewOverlay(p, dispHp, dispMaxHp, blStackTopY, hudTopSafeY, hoveredTooltipRect);
             // Floating combat popups render above nameplates and GUARD badges, vertically stacked to avoid overlap
             if (floatingPopups.length > 0 && window.SceneRenderer && window.SceneRenderer.worldToVirtual) {
               const nowMs = performance.now();
@@ -3102,6 +3108,7 @@
       const BL_DOCK_RECT = { x: 42, y: 211, w: 68, h: 22 };
       let bcSpellDockRect = { x: 140, y: 207, w: 148, h: 26 };
       const BR_DOCK_RECT = { x: 339, y: 211, w: 81, h: 22 };
+      const ALLY_ORDER_RECT = { x: 339, y: 192, w: 81, h: 16 };
       let spellAimId = null;
       let spellDrag = null; // { spellId, originX, originY, startVx, startVy, curTx, curTy, forceDx, forceDy, dragged }
       let suppressNextStageClick = false;
@@ -3111,8 +3118,16 @@
         if (!state || isAnyModalOpen()) return false;
         return (
           vxInRect(vx, vy, BR_DOCK_RECT) ||
-          vxInRect(vx, vy, bcSpellDockRect)
+          vxInRect(vx, vy, bcSpellDockRect) ||
+          (Boolean(state.has_active_ally) && vxInRect(vx, vy, ALLY_ORDER_RECT))
         );
+      }
+
+      function toggleAllyOrder() {
+        if (!state || !state.player_alive || !state.has_active_ally) return;
+        const cur = String(state.ally_order || "Follow");
+        const nextOrder = cur === "Hold" ? "Follow" : "Hold";
+        sendAction({ type: "SetAllyOrder", order: nextOrder });
       }
 
       function isOverAnyHudElement(vx, vy) {
@@ -3446,7 +3461,50 @@
           }
           hitButtons.push({ id: b.id, x: b.x, y: by, w: 16, h: 16, onClick: b.onClick });
           if (isHov) {
-            drawTwoTierTooltip(b.title, b.meta, BR_DOCK_RECT.x + BR_DOCK_RECT.w, by - 3, { align: "right" });
+            const tipY = state.has_active_ally ? (ALLY_ORDER_RECT.y - 3) : (by - 3);
+            drawTwoTierTooltip(b.title, b.meta, BR_DOCK_RECT.x + BR_DOCK_RECT.w, tipY, { align: "right" });
+          }
+        }
+
+        // Compact non-overlapping [O] FOLLOW / HOLD toggle above BR_DOCK_RECT (only when an ally is active)
+        if (state.has_active_ally) {
+          const isHold = String(state.ally_order || "Follow") === "Hold";
+          const ax = ALLY_ORDER_RECT.x;
+          const ay = ALLY_ORDER_RECT.y;
+          const aw = ALLY_ORDER_RECT.w;
+          const ah = ALLY_ORDER_RECT.h;
+          const isAllyHov = Boolean(mouseVirtual && vxInRect(mouseVirtual.vx, mouseVirtual.vy, ALLY_ORDER_RECT));
+          const lbl = isHold ? "[O] HOLD" : "[O] FOLLOW";
+          drawNineSliceFrame(ax, ay, aw, ah, {
+            variant: isHold ? "active" : "sage",
+            bg: isHold ? (isAllyHov ? "#3a2a14" : "#2b1f10") : (isAllyHov ? "#183828" : "#12281e"),
+            rivets: false,
+            thin: true,
+          });
+          drawText(
+            lbl,
+            ax + Math.floor(aw * 0.5),
+            ay + 5,
+            isHold ? UI_PAL.amber : "#7ee8b4",
+            "#07080c",
+            "center"
+          );
+          hitButtons.push({
+            id: "toggle-ally-order",
+            x: ax,
+            y: ay,
+            w: aw,
+            h: ah,
+            onClick: () => toggleAllyOrder(),
+          });
+          if (isAllyHov) {
+            drawTwoTierTooltip(
+              isHold ? "ALLY: HOLD POSITION" : "ALLY: FOLLOW & FIGHT",
+              "CLICK OR [O] TO SWITCH",
+              ax + aw,
+              ay - 3,
+              { align: "right", variant: isHold ? "active" : "sage" }
+            );
           }
         }
       }
@@ -3489,9 +3547,10 @@
 
       function resolveContextualInteraction(p) {
         if (!p || !state || !state.player_alive || state.channeling) return null;
-        // 1. Nearby talkable / parleyable NPC (edge distance <= 2)
+        // 1. Nearby non-ally talkable / parleyable NPC (edge distance <= 2)
+        // Recruited allies stay out of [E]'s top slot so they never hijack nearby NPCs/doors/loot; use [T] to speak with allies.
         const talkNpc = (state.actors || [])
-          .filter((a) => !a.is_player && a.alive && isActorFootprintVisible(a) && (a.can_parley || a.dialogue_id) && edgeDistRects(p.x, p.y, p.w, p.h, a.x, a.y, a.w, a.h) <= 2)
+          .filter((a) => !a.is_player && !a.is_player_ally && a.alive && isActorFootprintVisible(a) && (a.can_parley || a.dialogue_id) && edgeDistRects(p.x, p.y, p.w, p.h, a.x, a.y, a.w, a.h) <= 2)
           .sort((a, b) => edgeDistRects(p.x, p.y, p.w, p.h, a.x, a.y, a.w, a.h) - edgeDistRects(p.x, p.y, p.w, p.h, b.x, b.y, b.w, b.h))[0];
         if (talkNpc) {
           return {
@@ -4259,6 +4318,9 @@
         if (intent.kind === "attack" && intent.target) {
           return { type: "Attack", target_id: intent.target.id };
         }
+        if (intent.kind === "swap" && intent.target) {
+          return { type: "SwapWithAlly", target_id: intent.target.id };
+        }
         if (intent.kind === "dive" && (intent.dx !== 0 || intent.dy !== 0)) {
           return { type: "Dive", dx: intent.dx, dy: intent.dy };
         }
@@ -4330,7 +4392,7 @@
         } catch (_) {}
       }
 
-      function drawCombatPreviewOverlay(p, hp, maxHp, blStackTopY = 202, topSafeY = 6) {
+      function drawCombatPreviewOverlay(p, hp, maxHp, blStackTopY = 202, topSafeY = 6, avoidRect = null) {
         if (!p || !state) return blStackTopY;
         const activePrev = getEffectiveActionPreview();
         if (!activePrev) return blStackTopY;
@@ -4474,6 +4536,10 @@
           : [];
         if (previewTargetList.length > 0 && window.SceneRenderer && window.SceneRenderer.worldToVirtual) {
           const hoveredId = mouseIntent && mouseIntent.target ? mouseIntent.target.id : null;
+          const placedPreviewRects = avoidRect ? [avoidRect] : [];
+          const overlapsAny = (rx, ry, rw, rh) => placedPreviewRects.some(
+            (b) => rx < b.x + b.w + 2 && rx + rw + 2 > b.x && ry < b.y + b.h + 2 && ry + rh + 2 > b.y
+          );
           for (const t of previewTargetList) {
             if (hoveredId !== null && t.actor_id === hoveredId) continue;
             const act = (state.actors || []).find((a) => a.id === t.actor_id);
@@ -4500,7 +4566,19 @@
             const pw = Math.max(46, measureText(tag) + 10);
             const ph = 18;
             const tx = Math.max(6, Math.min(VIRTUAL_W - pw - 6, Math.round(pt.vx - pw * 0.5)));
-            const ty = Math.max(topSafeY, Math.min(VIRTUAL_H - ph - 6, Math.round(pt.vy - 20)));
+            let ty = Math.max(topSafeY, Math.min(VIRTUAL_H - ph - 6, Math.round(pt.vy - 20)));
+            for (let step = 0; step < 6 && overlapsAny(tx, ty, pw, ph); step++) {
+              const blocker = placedPreviewRects.find(
+                (b) => tx < b.x + b.w + 2 && tx + pw + 2 > b.x && ty < b.y + b.h + 2 && ty + ph + 2 > b.y
+              );
+              if (!blocker) break;
+              const belowY = blocker.y + blocker.h + 2;
+              const aboveY = blocker.y - ph - 2;
+              if (belowY + ph <= VIRTUAL_H - 36) ty = belowY;
+              else if (aboveY >= topSafeY) ty = aboveY;
+              else break;
+            }
+            placedPreviewRects.push({ x: tx, y: ty, w: pw, h: ph });
             drawNineSliceFrame(tx, ty, pw, ph, {
               variant: t.is_kill ? "alert" : "active",
               bg: t.is_kill ? "rgba(48, 12, 12, 0.96)" : "rgba(18, 20, 28, 0.95)",
@@ -4549,16 +4627,17 @@
       }
 
       function drawNpcMarkersAndNameplates(topSafeY = 6) {
-        if (!window.SceneRenderer || !window.SceneRenderer.worldToVirtual) return;
+        if (!window.SceneRenderer || !window.SceneRenderer.worldToVirtual) return null;
         const w = state.width;
         const vis = state.visible || [];
         const guardBadges = [];
+        let hoveredTooltipRect = null;
         for (const a of (state.actors || [])) {
           if (!a.alive) continue;
           if (!isActorFootprintVisible(a)) continue;
           const isHovered = Boolean(
             mouseIntent
-            && (mouseIntent.kind === "attack" || mouseIntent.kind === "talk" || mouseIntent.kind === "blocked")
+            && (mouseIntent.kind === "attack" || mouseIntent.kind === "talk" || mouseIntent.kind === "swap" || mouseIntent.kind === "blocked")
             && mouseIntent.target
             && mouseIntent.target.id === a.id
           );
@@ -4576,16 +4655,20 @@
             }
           }
           const isAlertZone = state.zone_id === "Dungeon" || state.zone_id === "Village";
-          // Compact live enemy posture bars (HP + Stamina) and combat status badges (OFF-BALANCE / WINDED / PRONE / CRUSH)
+          // Compact live enemy & recruited-ally posture bars (HP + Stamina) and combat status badges
           if (!a.is_player && !isHovered && !state.active_dialogue) {
+            const isAlly = Boolean(a.is_player_ally);
             const inActiveFight = Boolean(
-              a.disposition === "Hostile"
-              && (a.alert_state === "Alerted" || a.hp < a.max_hp || a.stamina < a.max_stamina
-                || a.is_prone || a.is_winded || a.is_off_balance
-                || (Array.isArray(a.telegraph_tiles) && a.telegraph_tiles.length > 0))
+              isAlly
+              || (a.disposition === "Hostile"
+                && (a.alert_state === "Alerted" || a.hp < a.max_hp || a.stamina < a.max_stamina
+                  || a.is_prone || a.is_winded || a.is_off_balance
+                  || (Array.isArray(a.telegraph_tiles) && a.telegraph_tiles.length > 0)))
             );
             if (inActiveFight) {
-              const barYWorld = actorSize >= 3 ? 2.85 : 2.15;
+              const barYWorld = a.is_prone
+                ? (actorSize >= 3 ? 1.35 : 0.95)
+                : (actorSize >= 3 ? 2.85 : 2.15);
               const bpt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, barYWorld, a.y + a.h * 0.5);
               if (bpt) {
                 const bw = actorSize >= 3 ? 34 : 24;
@@ -4596,11 +4679,11 @@
                 hudCtx.fillRect(bx - 1, by - 1, bw + 2, 7);
                 const hpFrac = Math.max(0, Math.min(1, a.hp / Math.max(1, a.max_hp)));
                 const stmFrac = Math.max(0, Math.min(1, a.stamina / Math.max(1, a.max_stamina)));
-                hudCtx.fillStyle = "#241010";
+                hudCtx.fillStyle = isAlly ? "#0f241a" : "#241010";
                 hudCtx.fillRect(bx, by, bw, 3);
                 const hpW = Math.round(bw * hpFrac);
                 if (hpW > 0) {
-                  hudCtx.fillStyle = "#cf4e42";
+                  hudCtx.fillStyle = isAlly ? "#46c48a" : "#cf4e42";
                   hudCtx.fillRect(bx, by, hpW, 3);
                 }
                 hudCtx.fillStyle = "#10141c";
@@ -4616,6 +4699,8 @@
                 else if (a.is_off_balance) badge = { txt: "OFF-BALANCE", variant: "active", bg: "#2e2210", col: UI_PAL.amber };
                 else if (a.is_winded) badge = { txt: "WINDED", variant: "stealth", bg: "#141d2e", col: "#8ec8f0" };
                 else if (a.telegraph_is_crushing) badge = { txt: "CRUSH!", variant: "alert", bg: "#3e1210", col: "#ffd066" };
+                else if (a.telegraph_is_ranged) badge = { txt: "BOLT!", variant: "alert", bg: "#3a1a12", col: "#ffd066" };
+                else if (isAlly) badge = { txt: "ALLY", variant: "sage", bg: "#10281e", col: "#7ee8b4" };
                 if (badge) {
                   const tw = measureText(badge.txt) + 8;
                   const tx = Math.max(6, Math.min(VIRTUAL_W - tw - 6, Math.round(bpt.vx - tw * 0.5)));
@@ -4668,7 +4753,21 @@
               let line1 = String(a.name || "ACTOR");
               let line2 = `HP ${a.hp}/${a.max_hp}`;
               let variant = "iron";
-              if (a.is_friendly_npc && a.disposition !== "Hostile") {
+              if (a.is_player_ally && a.disposition !== "Hostile") {
+                if (cursorActionMode === "attack" && a.attackable_by_player) {
+                  line2 = `ATTACK ALLY \u00b7 HP ${a.hp}/${a.max_hp}`;
+                  variant = "alert";
+                } else if (mouseIntent && mouseIntent.kind === "swap") {
+                  const swTicks = hoverPreview && hoverPreview.action_kind === "swap" && hoverPreview.ticks_elapsed
+                    ? ` (${hoverPreview.ticks_elapsed}T)`
+                    : "";
+                  line2 = `SWAP TILES${swTicks} \u00b7 [T] TALK \u00b7 HP ${a.hp}/${a.max_hp}`;
+                  variant = "sage";
+                } else {
+                  line2 = `ALLY \u00b7 [T] TALK \u00b7 HP ${a.hp}/${a.max_hp} \u00b7 STM ${a.stamina}/${a.max_stamina}`;
+                  variant = "sage";
+                }
+              } else if (a.is_friendly_npc && a.disposition !== "Hostile") {
                 if (cursorActionMode === "attack" && a.attackable_by_player) {
                   line2 = `ATTACK \u00b7 HP ${a.hp}/${a.max_hp}`;
                   variant = "alert";
@@ -4728,6 +4827,9 @@
                 if (hoverPreview && hoverPreview.is_trade) tags = `TRADE ${tags} (YOU -${hoverPreview.player_hp_loss})`;
                 if (prevTgt.flanked) tags += " FLANK";
                 else if (prevTgt.opening_hit) tags += " OPEN!";
+                if (prevTgt.shielded_front) tags += " SHIELDED FRONT";
+                if (prevTgt.cqc_pressured) tags += " CLOSE-QUARTERS";
+                if (prevTgt.friendly_fire) tags += " [FRIENDLY]";
                 if (prevTgt.bleed_damage > 0) tags += ` +${prevTgt.bleed_damage} BLD`;
                 if (prevTgt.wall_slam) tags += ` +${prevTgt.wall_slam_damage || 8} SLAM`;
                 else if (prevTgt.push_dest) tags += " PUSH";
@@ -4767,8 +4869,9 @@
                   }
                 }
                 drawText(tags, cx + 6, cy + 18, prevTgt.is_kill ? "#ff8878" : (prevTgt.wall_slam ? "#ffd266" : UI_PAL.amber), "#07080c");
+                hoveredTooltipRect = { x: cx, y: cy, w: cw, h: ch };
               } else {
-                drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 4, { align: "center", variant });
+                hoveredTooltipRect = drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 4, { align: "center", variant, topSafeY });
               }
             }
           }
@@ -4799,7 +4902,7 @@
                   ? `DOUSE \u00b7 ${nRad}T NOISE`
                   : `DISTRACT \u00b7 ${nRad}T NOISE`;
               }
-              drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 10, { align: "center", variant });
+              drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 10, { align: "center", variant, topSafeY });
             }
           }
         }
@@ -4819,7 +4922,7 @@
             const variant = (isOwnedDoor && di.locked && mouseIntent.kind === "attack")
               ? "alert"
               : (isOwnedDoor && di.locked ? "active" : "iron");
-            drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 4, { align: "center", variant });
+            drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 4, { align: "center", variant, topSafeY });
           }
         }
         // Hover tooltip for visible/explored ground items (highlights OWNED / STEAL goods)
@@ -4840,7 +4943,7 @@
               ? `OWNED · STEAL${priceTag}${isAdjPickup ? " · CLICK TO TAKE" : ""}`
               : `${isAdjPickup ? "CLICK TO TAKE" : "GROUND ITEM"}${priceTag}`;
             const variant = isOwned ? (isAdjPickup ? "alert" : "active") : "iron";
-            drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 8, { align: "center", variant });
+            drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 8, { align: "center", variant, topSafeY });
           }
         }
         // Hover tooltip for visible/explored travel portals (Keep Road Gate & Approach Camp Return Exit)
@@ -4850,7 +4953,7 @@
           if (pt) {
             const line1 = fitLabel(hp.label || "TRAVEL EXIT", 28);
             const line2 = "STEP ONTO GATE TO TRAVEL";
-            drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 6, { align: "center", variant: "active" });
+            drawTwoTierTooltip(line1, line2, pt.vx, pt.vy - 6, { align: "center", variant: "active", topSafeY });
           }
         }
         // Draw GUARD badges after enemy nameplates so active defense stays readable
@@ -4882,11 +4985,15 @@
             if (!isVis) continue;
             const pt = window.SceneRenderer.worldToVirtual(ptInfo.x + ptInfo.w * 0.5, 1.35, ptInfo.y + ptInfo.h * 0.5);
             if (!pt) continue;
+            // Suppress off-screen or HUD-obscured portal signposts so they never overlap bottom-left ammo/HP or docks
+            if (pt.vx < -8 || pt.vx > VIRTUAL_W + 8 || pt.vy < topSafeY + 6 || pt.vy > 184) continue;
             const rawLbl = String(ptInfo.label || "ROAD EXIT");
             const lbl = fitLabel(rawLbl, 38);
             const tw = measureText(lbl) + 10;
             const tx = Math.max(4, Math.min(VIRTUAL_W - tw - 4, Math.round(pt.vx - tw * 0.5)));
-            const ty = Math.max(24, Math.min(VIRTUAL_H - 18, Math.round(pt.vy - 6)));
+            const ty = Math.max(topSafeY + 6, Math.min(182, Math.round(pt.vy - 6)));
+            // Also skip when hovering an actor card nearby so world signs never draw over NPC hover tooltips
+            if (mouseIntent && (mouseIntent.kind === "attack" || mouseIntent.kind === "talk" || mouseIntent.kind === "swap" || mouseIntent.kind === "blocked") && mouseIntent.target) continue;
             drawNineSliceFrame(tx, ty, tw, 11, { variant: "active", bg: "#1c160e", rivets: false, thin: true });
             drawText(lbl, tx + Math.floor(tw * 0.5), ty + 3, UI_PAL.amber, "#07080c", "center");
             if (window.__UI_LAYOUT_AUDIT_ENABLED && window.__uiLayoutTelemetry) {
@@ -4902,6 +5009,7 @@
             }
           }
         }
+        return hoveredTooltipRect;
       }
 
       let draftCharSpec = null;
@@ -7428,6 +7536,24 @@
               });
             }
             tracksById.set(ev.actor_id, list);
+          } else if (ev.type === "ActorSwapped") {
+            const dur = Math.max(1, ev.duration_ticks || 1);
+            const pushSwap = (aid, fromPos, toPos) => {
+              if (!Array.isArray(fromPos) || !Array.isArray(toPos)) return;
+              const list = tracksById.get(aid) || [];
+              list.push({
+                kind: "Move",
+                startTick: ev.tick,
+                endTick: ev.tick + dur,
+                fromX: fromPos[0],
+                fromY: fromPos[1],
+                toX: toPos[0],
+                toY: toPos[1],
+              });
+              tracksById.set(aid, list);
+            };
+            pushSwap(ev.actor_a_id, ev.a_from, ev.a_to);
+            pushSwap(ev.actor_b_id, ev.b_from, ev.b_to);
           } else if (ev.type === "ActorDived") {
             const list = tracksById.get(ev.actor_id) || [];
             const dur = Math.max(1, ev.duration_ticks || 1);
@@ -8287,6 +8413,44 @@
             (targetActor.is_friendly_npc && targetActor.disposition !== "Hostile")
             || targetActor.disposition === "Pacified"
           );
+          if (targetActor.is_player_ally && targetActor.disposition !== "Hostile" && !isExplicitAttackMod) {
+            if (eDist <= 1) {
+              return {
+                kind: "swap",
+                target: targetActor,
+                tile: { x: targetActor.x, y: targetActor.y },
+                dest: { x: targetActor.x, y: targetActor.y, w: p.w, h: p.h },
+                dx: Math.sign(tcx - px),
+                dy: Math.sign(tcz - pz),
+                screenDir,
+                action: { type: "SwapWithAlly", target_id: targetActor.id },
+                label: "SWAP TILES",
+              };
+            }
+            if (eDist <= 2) {
+              return {
+                kind: "talk",
+                target: targetActor,
+                tile: { x: targetActor.x, y: targetActor.y },
+                dx: Math.sign(tcx - px),
+                dy: Math.sign(tcz - pz),
+                screenDir,
+                action: { type: "TalkTo", target_id: targetActor.id },
+                label: "TALK",
+              };
+            }
+            const step = stepTowardActor(p, targetActor);
+            return {
+              kind: "talk",
+              target: targetActor,
+              tile: { x: targetActor.x, y: targetActor.y },
+              dx: step ? step.dx : Math.sign(tcx - px),
+              dy: step ? step.dy : Math.sign(tcz - pz),
+              screenDir,
+              action: step ? { type: "Move", dx: step.dx, dy: step.dy } : null,
+              label: "TALK",
+            };
+          }
           const playerHasWeaponEquipped = Boolean((p.equipment && p.equipment.main_hand) || p.visual_main_hand);
           const playerPersuasion = getPlayerPersuasionSkill(p);
           const shouldAutoTalk = Boolean(
@@ -9575,7 +9739,7 @@
         const { vx, vy } = clientToVirtual(e.clientX, e.clientY);
         if (isOverAnyHudElement(vx, vy)) return;
         const intent = resolveMouseIntent(vx, vy);
-        if (intent && intent.kind === "dive" && intent.action) {
+        if (intent && (intent.kind === "dive" || intent.kind === "swap") && intent.action) {
           cancelAutoWalk();
           sendAction(intent.action);
           return;
@@ -10097,7 +10261,7 @@
             let bestD = 999;
             for (const a of (state.actors || [])) {
               if (!a.alive || a.is_player) continue;
-              const maxR = a.is_friendly_npc ? 2 : ((a.can_parley && a.alert_state !== "Alerted") || a.disposition === "Pacified" ? 6 : 0);
+              const maxR = (a.is_friendly_npc || a.is_player_ally) ? 2 : ((a.can_parley && a.alert_state !== "Alerted") || a.disposition === "Pacified" ? 6 : 0);
               if (maxR <= 0) continue;
               const ex = Math.max(0, a.x - (p.x + p.w - 1), p.x - (a.x + a.w - 1));
               const ey = Math.max(0, a.y - (p.y + p.h - 1), p.y - (a.y + a.h - 1));
@@ -10132,6 +10296,13 @@
         if (k === "Tab" || k === "n" || k === "N") {
           e.preventDefault();
           sendAction({ type: "ToggleStealth" });
+          return;
+        }
+        if (k === "o" || k === "O") {
+          if (state && state.has_active_ally) {
+            e.preventDefault();
+            toggleAllyOrder();
+          }
           return;
         }
         if (k === "p" || k === "P") {

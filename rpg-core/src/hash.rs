@@ -1,4 +1,4 @@
-use crate::actor::{Actor, ActorActionKind, AlertState, Disposition};
+use crate::actor::{Actor, ActorActionKind, AlertState, AllyOrder, Disposition};
 use crate::dialogue::QuestStatus;
 use crate::dungeon::GroundItem;
 use crate::equipment::AccessorySlot;
@@ -180,8 +180,39 @@ fn mix_actors(h: &mut u64, actors: &[Actor]) {
         mix_u64(h, a.winded_until_tick);
         mix_bytes(
             h,
-            &[u8::from(a.is_prone), u8::from(a.stepped_back_since_attack)],
+            &[
+                u8::from(a.is_prone),
+                u8::from(a.stepped_back_since_attack),
+                u8::from(a.shield_advancing),
+                u8::from(a.is_player_ally),
+            ],
         );
+        if let Some(oz) = a.ally_origin_zone {
+            mix_bytes(
+                h,
+                &[
+                    1,
+                    match oz {
+                        ZoneId::Village => 1,
+                        ZoneId::Dungeon => 4,
+                        ZoneId::Shrine => 5,
+                    },
+                ],
+            );
+        } else {
+            mix_bytes(h, &[0]);
+        }
+        if let Some((hx, hy)) = a.ally_home_pos {
+            mix_bytes(h, &[1]);
+            mix_i32(h, hx);
+            mix_i32(h, hy);
+        } else {
+            mix_bytes(h, &[0]);
+        }
+        mix_opt_str(h, a.ally_home_faction.as_deref());
+        mix_opt_str(h, a.ally_recruited_flag.as_deref());
+        mix_opt_str(h, a.ally_fallen_flag.as_deref());
+        mix_opt_str(h, a.ally_returned_flag.as_deref());
         mix_u64(h, a.combat_skill as u64);
         mix_u64(h, a.might_skill as u64);
         mix_u64(h, a.stealth_skill as u64);
@@ -307,6 +338,7 @@ fn mix_actors(h: &mut u64, actors: &[Actor]) {
             }
             mix_u64(h, tel.push_tiles as u64);
             mix_u64(h, tel.recovery_ticks as u64);
+            mix_bytes(h, &[u8::from(tel.is_ranged)]);
             mix_u64(h, tel.target_tiles.len() as u64);
             for &(tx, ty) in &tel.target_tiles {
                 mix_i32(h, tx);
@@ -607,6 +639,14 @@ pub fn state_hash(state: &GameState) -> u64 {
     for loc_id in &state.overworld_visited {
         mix_str(&mut h, loc_id);
     }
+
+    mix_bytes(
+        &mut h,
+        &[match state.ally_order {
+            AllyOrder::Follow => 0,
+            AllyOrder::Hold => 1,
+        }],
+    );
 
     h
 }

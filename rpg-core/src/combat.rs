@@ -49,6 +49,10 @@ pub struct AttackOutcome {
     #[serde(default)]
     pub opening_hit: bool,
     #[serde(default)]
+    pub shielded_front: bool,
+    #[serde(default)]
+    pub cqc_pressured: bool,
+    #[serde(default)]
     pub defender_stamina_drained: i32,
     pub block_mitigated: i32,
     pub total_damage: i32,
@@ -360,6 +364,8 @@ pub fn resolve_attack_at(
                 defender_prone_applied: false,
                 flanked: false,
                 opening_hit: false,
+                shielded_front: false,
+                cqc_pressured: false,
                 defender_stamina_drained: 0,
                 block_mitigated: 0,
                 total_damage: 0,
@@ -452,6 +458,8 @@ pub fn resolve_attack_at(
             defender_prone_applied: false,
             flanked: false,
             opening_hit: false,
+            shielded_front: false,
+            cqc_pressured: false,
             defender_stamina_drained: PARRY_STAMINA_COST,
             block_mitigated: raw_mit.max(0),
             total_damage: 0,
@@ -463,12 +471,9 @@ pub fn resolve_attack_at(
         };
     }
 
-    // Geometric flanking (SideFlank / RearFlank) plus explicit pack-flanking
-    let flank_state = if weapon.is_ranged {
-        FlankState::Frontal
-    } else {
-        classify_flank(attacker.footprint, defender.footprint, defender.facing)
-    };
+    // Geometric flanking (SideFlank / RearFlank) plus explicit pack-flanking.
+    // Applies to both melee and ranged attacks so flanking a shield-advancing front-liner bypasses their shield!
+    let flank_state = classify_flank(attacker.footprint, defender.footprint, defender.facing);
     let mut flanked = false;
     match flank_state {
         FlankState::RearFlank => {
@@ -515,6 +520,20 @@ pub fn resolve_attack_at(
         || flanked
         || is_backstab;
 
+    // Frontal Shield-Advance projectile mitigation: when a shielded enemy actively advances
+    // braced toward a ranged attacker (not Prone/Off-Balance/Winded/Staggered/Flanked/Backstab),
+    // frontal shots strike the raised shield for strong data-driven mitigation.
+    let shielded_front = weapon.is_ranged
+        && flank_state == FlankState::Frontal
+        && !opening_hit
+        && defender.has_shield(reg)
+        && (defender.shield_advancing || matches!(effective_defense, DefenseResult::Blocked { with_shield: true }));
+    let effective_defense = if shielded_front && matches!(effective_defense, DefenseResult::Open) {
+        DefenseResult::Blocked { with_shield: true }
+    } else {
+        effective_defense
+    };
+
     // Opening punish multiplier (e.g. Rondel Dagger excels against Off-Balance/Winded/Flanked/Prone,
     // without multiplicatively stacking on top of stealth Backstab's own multiplier).
     if opening_hit
@@ -553,8 +572,13 @@ pub fn resolve_attack_at(
             let block_skill = defender.skill_value(SkillKind::BlockArmour, reg);
             let skill_mit_bonus = (block_skill.saturating_sub(20).min(80) as f32 / 80.0)
                 * reg.progression.block_mitigation_skill_bonus_max;
-            let mut base_mit = (bdef.map(|w| w.block_mitigation).unwrap_or(0.35) + skill_mit_bonus)
-                .clamp(0.1, 0.90);
+            let raw_item_mit = bdef.map(|w| w.block_mitigation).unwrap_or(0.35);
+            let mut base_mit = if shielded_front && defender.shield_advancing {
+                (reg.combat.shield_advance_ranged_mitigation.max(raw_item_mit) + skill_mit_bonus * 0.5)
+                    .clamp(0.1, 0.90)
+            } else {
+                (raw_item_mit + skill_mit_bonus).clamp(0.1, 0.90)
+            };
             if defender_winded {
                 base_mit *= reg.combat.winded_block_mult;
             }
@@ -576,6 +600,8 @@ pub fn resolve_attack_at(
             let label = bdef.map(|w| w.name.as_str()).unwrap_or("Guard");
             let block_stam_cost = if is_guard_crush {
                 reg.combat.guard_crush_stamina_cost
+            } else if shielded_front && defender.shield_advancing {
+                4
             } else {
                 6 + weapon.guard_stamina_drain.max(0)
             };
@@ -584,6 +610,8 @@ pub fn resolve_attack_at(
             defender_stamina_drained = (prev_stam - defender.stamina).max(0);
             if is_guard_crush {
                 notes.push(format!("Guard Crushed ({label})"));
+            } else if shielded_front {
+                notes.push("Shielded Front".to_string());
             } else {
                 notes.push(format!("Blocked ({label})"));
             }
@@ -756,6 +784,8 @@ pub fn resolve_attack_at(
         defender_prone_applied: false,
         flanked,
         opening_hit,
+        shielded_front,
+        cqc_pressured: false,
         defender_stamina_drained,
         block_mitigated,
         total_damage,
@@ -899,4 +929,81 @@ pub fn compute_ogre_telegraph_tiles(
     reach: u32,
 ) -> Vec<(i32, i32)> {
     compute_weapon_telegraph_tiles(grid, attacker_fp, target_fp, reach, "slam")
+}
+
+/// Returns true when a tile physically blocks projectile flight (walls, pillars, solid props, closed doors).
+pub fn is_projectile_blocker(grid: &TileGrid, x: i32, y: i32) -> bool {
+    match grid.get(x, y) {
+        None => true,
+        Some(
+            TileKind::Wall
+            | TileKind::Pillar
+            | TileKind::PropSolid
+            | TileKind::LinkedDoor { open: false, .. },
+        ) => true,
+        Some(_) => false,
+    }
+}
+
+/// Traces an ordered projectile ray (`bolt_line`) from `attacker_fp` center through `target_fp`
+/// up to `max_range` tiles (stopping cleanly at the first solid obstacle or 1 tile past `target_fp`).
+/// Returned tiles are ordered strictly from shooter outward so execution can resolve cover/intercepts dynamically.
+pub fn compute_bolt_line_tiles(
+    grid: &TileGrid,
+    attacker_fp: Footprint,
+    target_fp: Footprint,
+    max_range: u32,
+) -> Vec<(i32, i32)> {
+    let (acx, acy) = attacker_fp.center_f32();
+    let (tcx, tcy) = target_fp.center_f32();
+    let dx = tcx - acx;
+    let dy = tcy - acy;
+    let dist_center = (dx * dx + dy * dy).sqrt();
+    if dist_center < 0.01 {
+        return Vec::new();
+    }
+    let ux = dx / dist_center;
+    let uy = dy / dist_center;
+    // Extend cleanly through target footprint (+1.25 tiles past center), capped by weapon reach + footprint span
+    let max_len = (dist_center + 1.25).min((max_range as f32) + 2.0);
+    let step = 0.10f32;
+    let steps = (max_len / step).ceil() as usize;
+    let mut tiles: Vec<(i32, i32)> = Vec::new();
+    for i in 1..=steps {
+        let d = (i as f32) * step;
+        let wx = acx + ux * d;
+        let wy = acy + uy * d;
+        let tx = wx.floor() as i32;
+        let ty = wy.floor() as i32;
+        if attacker_fp.contains(tx, ty) {
+            continue;
+        }
+        if is_projectile_blocker(grid, tx, ty) {
+            break;
+        }
+        if !tiles.contains(&(tx, ty)) {
+            tiles.push((tx, ty));
+        }
+    }
+    tiles
+}
+
+/// Returns `true` when `attacker` is pressured in close-quarters melee by an active hostile
+/// (alive, alerted, non-prone, non-staggered) within `reg.combat.ranged_melee_pressure_range`.
+pub fn is_ranged_cqc_pressured(
+    attacker: &Actor,
+    actors: &[Actor],
+    now: u64,
+    reg: &ContentRegistry,
+) -> bool {
+    let range = reg.combat.ranged_melee_pressure_range;
+    actors.iter().any(|other| {
+        other.id != attacker.id
+            && other.is_alive()
+            && other.is_hostile_to(attacker)
+            && other.alert_state == crate::actor::AlertState::Alerted
+            && !other.is_prone
+            && !other.is_staggered_at(now)
+            && attacker.footprint.edge_distance(other.footprint) <= range
+    })
 }

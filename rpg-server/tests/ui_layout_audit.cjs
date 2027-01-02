@@ -174,6 +174,132 @@ async function main() {
     await page.waitForTimeout(400);
     results.push(await auditScreen(page, "ironcrown_keep", opts.outDir));
 
+    // 7. Active-Ally HUD State (Oakhaven with Watchman Bram recruited, [O] FOLLOW button visible)
+    const recruited = await page.evaluate(async () => {
+      const post = async (url, body) =>
+        (await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        })).json();
+      const getSt = async () => (await fetch("/api/state")).json();
+      const isWalkable = (st, x, y, w, h, skipIds) => {
+        if (x < 0 || y < 0 || x + w > st.width || y + h > st.height) return false;
+        for (let dy = 0; dy < h; dy++) {
+          for (let dx = 0; dx < w; dx++) {
+            const t = st.tiles[(y + dy) * st.width + (x + dx)];
+            if (typeof t === "string") {
+              if (t === "Wall" || t === "Pillar" || t === "PropSolid" || t === "Grate1x1") return false;
+            } else if (t && t.LinkedDoor && !t.LinkedDoor.open) {
+              // Allow walking up to unlocked closed doors so Move auto-opens them
+            }
+          }
+        }
+        for (const a of (st.actors || [])) {
+          if (!a.alive || skipIds.has(a.id)) continue;
+          if (x < a.x + a.w && x + w > a.x && y < a.y + a.h && y + h > a.y) return false;
+        }
+        return true;
+      };
+      const bfsNextStep = (st, p, npc, stopDist = 1) => {
+        const skip = new Set([p.id]);
+        const q = [[p.x, p.y, null]];
+        const seen = new Set([`${p.x},${p.y}`]);
+        const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+        while (q.length > 0) {
+          const [cx, cy, first] = q.shift();
+          const ex = Math.max(0, npc.x - (cx + p.w - 1), cx - (npc.x + npc.w - 1));
+          const ey = Math.max(0, npc.y - (cy + p.h - 1), cy - (npc.y + npc.h - 1));
+          if (Math.max(ex, ey) <= stopDist && first) return first;
+          for (const [dx, dy] of dirs) {
+            const nx = cx + dx, ny = cy + dy;
+            const k = `${nx},${ny}`;
+            if (seen.has(k)) continue;
+            if (!isWalkable(st, nx, ny, p.w, p.h, skip)) continue;
+            seen.add(k);
+            q.push([nx, ny, first || [dx, dy]]);
+          }
+        }
+        return null;
+      };
+      await post("/api/reset", { seed: 42, zone: "village", preset: "traveller" });
+      const findDoorTarget = (st, visitedDoors) => {
+        const coords = [];
+        for (let y = 0; y < st.height; y++) {
+          for (let x = 0; x < st.width; x++) {
+            const t = st.tiles[y * st.width + x];
+            if (t && t.LinkedDoor && !t.LinkedDoor.open && !visitedDoors.has(t.LinkedDoor.door_id)) {
+              const dObj = (st.doors || []).find((d) => d.door_id === t.LinkedDoor.door_id);
+              if (!dObj || !dObj.locked) coords.push({ id: t.LinkedDoor.door_id, x, y, w: 1, h: 1 });
+            }
+          }
+        }
+        return coords[0] || null;
+      };
+      const walkAndTalk = async (role) => {
+        const visitedDoors = new Set();
+        for (let step = 0; step < 180; step++) {
+          const st = await getSt();
+          if (st.active_dialogue) return st;
+          const p = (st.actors || []).find((a) => a.is_player);
+          const npc = (st.actors || []).find((a) => a.role === role && a.alive);
+          if (!p) return st;
+          if (npc) {
+            const dist = Math.max(
+              Math.max(0, npc.x - (p.x + p.w - 1), p.x - (npc.x + npc.w - 1)),
+              Math.max(0, npc.y - (p.y + p.h - 1), p.y - (npc.y + npc.h - 1))
+            );
+            if (dist <= 2) {
+              await post("/api/action", { type: "TalkTo", target_id: npc.id });
+              const st2 = await getSt();
+              if (st2.active_dialogue) return st2;
+            }
+            const stepDir = bfsNextStep(st, p, npc, 1);
+            if (!stepDir) break;
+            await post("/api/action", { type: "Move", dx: stepDir[0], dy: stepDir[1] });
+          } else {
+            const doorTgt = findDoorTarget(st, visitedDoors);
+            if (!doorTgt) break;
+            const dist = Math.max(
+              Math.max(0, doorTgt.x - (p.x + p.w - 1), p.x - doorTgt.x),
+              Math.max(0, doorTgt.y - (p.y + p.h - 1), p.y - doorTgt.y)
+            );
+            if (dist <= 1) {
+              await post("/api/action", { type: "ToggleDoor", door_id: doorTgt.id });
+              visitedDoors.add(doorTgt.id);
+              continue;
+            }
+            const stepDir = bfsNextStep(st, p, doorTgt, 1);
+            if (!stepDir) {
+              visitedDoors.add(doorTgt.id);
+              continue;
+            }
+            await post("/api/action", { type: "Move", dx: stepDir[0], dy: stepDir[1] });
+          }
+        }
+        return getSt();
+      };
+      // Accept Ironcrown contract from Mayor Aldric
+      const stMayor = await walkAndTalk("npc_quest_giver");
+      if (!stMayor.active_dialogue) return { ok: false, reason: "mayor_not_reached" };
+      await post("/api/action", { type: "DialogueReply", choice_id: "accept_standard" });
+      await post("/api/action", { type: "CloseDialogue" });
+      // Recruit Watchman Bram
+      const stBram = await walkAndTalk("npc_watchman");
+      if (!stBram.active_dialogue) return { ok: false, reason: "bram_not_reached" };
+      await post("/api/action", { type: "DialogueReply", choice_id: "watch_ask_recruit" });
+      await post("/api/action", { type: "DialogueReply", choice_id: "watch_recruit_duty" });
+      await post("/api/action", { type: "CloseDialogue" });
+      const finalSt = await getSt();
+      return { ok: Boolean(finalSt && finalSt.has_active_ally), reason: finalSt && finalSt.has_active_ally ? "ok" : "not_recruited" };
+    });
+    if (!recruited || !recruited.ok) {
+      throw new Error(`Failed to recruit Watchman Bram for active_ally_hud layout audit (${recruited && recruited.reason})!`);
+    }
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForTimeout(400);
+    results.push(await auditScreen(page, "active_ally_hud", opts.outDir));
+
     if (consoleErrors.length > 0) {
       console.error("[layout-audit] Browser console errors:", consoleErrors);
     }

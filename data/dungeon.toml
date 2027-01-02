@@ -395,6 +395,12 @@ key_drop_item_id = "iron_signet_ring"
 key_drop_name = "Garrison Gate Key"
 key_drop_tag = "garrison_key"
 
+[[actor_spawns]]
+role = "dungeon_crossbowman"
+faction = "ironcrown_garrison"
+pos = [36, 22]
+facing = [0, 1]
+
 # Room 4: Shadow Cloister Patrol Guard (keeps northern gap clear of postern guard's lure path)
 [[actor_spawns]]
 role = "dungeon_patrol"
@@ -461,6 +467,13 @@ pos = [20, 58]
 facing = [-1, 0]
 patrol_waypoints = [[20, 58], [24, 58]]
 
+# Outdoor Bailey Crossbowman (paired behind Warden & Patrol; watches east flank so parley road stays open)
+[[actor_spawns]]
+role = "dungeon_crossbowman"
+faction = "ironcrown_bailey"
+pos = [38, 57]
+facing = [1, 0]
+
 # =============================================================================
 # Loot & Props (covering all 5 body armour + 6 accessory slots in-dungeon)
 # =============================================================================
@@ -474,6 +487,10 @@ pos = [33, 51]
 item_id = "apothecary_tonic"
 
 [[loot_spawns]]
+pos = [34, 51]
+item_id = "iron_arrows"
+
+[[loot_spawns]]
 pos = [18, 22]
 item_id = "mail_hauberk"
 
@@ -484,6 +501,10 @@ item_id = "kettle_helm"
 [[loot_spawns]]
 pos = [39, 22]
 item_id = "raven_warhammer"
+
+[[loot_spawns]]
+pos = [39, 23]
+item_id = "iron_arrows"
 
 [[loot_spawns]]
 pos = [3, 18]

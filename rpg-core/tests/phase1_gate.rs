@@ -2147,7 +2147,8 @@ fn test_ranged_bow_and_arrow_combat_and_ammo_conservation() {
     let reg = load_reg();
     let mut state = make_arena(101, &reg, &[("bandit_skirmisher", 18, 12)]);
 
-    // 1. Starter player has hunting_bow and iron_arrows (qty 20) in inventory.
+    // 1. Starter player has hunting_bow and iron_arrows (data-driven bundle_size) in inventory.
+    let expected_bundle = reg.ammo.get("iron_arrows").unwrap().bundle_size;
     let bow_id = player_pack_id(&state, "hunting_bow");
     let arrow_item = state
         .player()
@@ -2156,10 +2157,10 @@ fn test_ranged_bow_and_arrow_combat_and_ammo_conservation() {
         .iter_items()
         .find(|i| i.def_id() == "iron_arrows")
         .expect("player starts with iron_arrows");
-    assert_eq!(arrow_item.quantity, 20);
+    assert_eq!(arrow_item.quantity, expected_bundle);
     assert_eq!(
         state.player().unwrap().ammo_count_for_type("arrow", &reg),
-        20
+        expected_bundle
     );
     let arrow_id = arrow_item.instance_id;
 
@@ -2235,7 +2236,10 @@ fn test_ranged_bow_and_arrow_combat_and_ammo_conservation() {
         assert!(!outcome.parried, "ranged attacks must never be parried");
         let post_hp = s.actors.iter().find(|a| a.id == target_id).unwrap().hp;
         assert!(post_hp < pre_hp || outcome.blocked);
-        assert_eq!(s.player().unwrap().ammo_count_for_type("arrow", &reg), 19);
+        assert_eq!(
+            s.player().unwrap().ammo_count_for_type("arrow", &reg),
+            expected_bundle - 1
+        );
         state_hash(&s)
     };
     assert_eq!(run_shot(), run_shot());
@@ -2255,7 +2259,7 @@ fn test_ranged_bow_and_arrow_combat_and_ammo_conservation() {
     assert_eq!(state.world_tick, tick_before);
     assert_eq!(
         state.player().unwrap().ammo_count_for_type("arrow", &reg),
-        20
+        expected_bundle
     );
 
     // 6. Out of ammo rejects the shot with 0 stamina & 0 tick cost.

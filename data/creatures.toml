@@ -289,6 +289,42 @@ skin = [184, 142, 116]
 eye = [224, 206, 170]
 
 [[creatures]]
+id = "dungeon_crossbowman"
+name = "Ironcrown Crossbowman"
+role = "dungeon_crossbowman"
+faction = "ironcrown_garrison"
+footprint_w = 2
+footprint_h = 2
+max_hp = 28
+max_stamina = 52
+base_speed = 92
+base_move_ticks = 58
+base_attack_ticks = 100
+vision_radius = 11
+ai_archetype = "RangedSkirmisher"
+combat_skill = 32
+might_skill = 28
+poise = 8
+stealth_skill = 22
+persuasion_skill = 20
+perception_skill = 34
+aggression = 0.85
+default_stance = "balanced"
+main_hand = "ironcrown_crossbow"
+equipped_armour = ["padded_coif", "linen_gambeson", "padded_chausses", "leather_boots"]
+inventory_items = ["iron_bolts"]
+gold_drop = 12
+color_hex = "#c97a4a"
+model_id = "human"
+model_scale = 0.97
+mass_kg = 72.0
+
+[creatures.palette_overrides]
+tunic = [122, 62, 42]
+skin = [194, 150, 120]
+eye = [234, 212, 164]
+
+[[creatures]]
 id = "dungeon_captain"
 name = "Ironcrown Captain"
 role = "dungeon_captain"
@@ -512,6 +548,10 @@ id = "village_watchman"
 name = "Watchman Bram"
 role = "npc_watchman"
 faction = "village_watch"
+recruitable = true
+ally_recruited_flag = "ally_watchman_recruited"
+ally_fallen_flag = "ally_watchman_fallen_in_battle"
+ally_returned_flag = "ally_watchman_returned_home"
 footprint_w = 2
 footprint_h = 2
 max_hp = 96

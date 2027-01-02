@@ -71,6 +71,8 @@ pub enum DialogueCondition {
         min: u32,
     },
     SpeakerPacified,
+    SpeakerIsAlly,
+    HasActiveAlly,
     IroncrownResolvedPreContract {
         quest_id: String,
     },
@@ -137,6 +139,8 @@ pub enum DialogueEffect {
     PacifySpeakerFaction,
     ProvokeSpeakerFaction,
     DismissSpeakerFaction,
+    RecruitSpeaker,
+    DismissAlly,
     UnlockDoor { door_id: u32 },
     SetFlag { flag: String },
     GiveItem { item_id: String },

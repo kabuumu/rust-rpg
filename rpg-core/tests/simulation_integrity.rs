@@ -1126,6 +1126,7 @@ fn test_balanced_4_3_3_vs_brawler_loadout_tiers_and_varek_guard_crush() {
         push_dir: Some((0, 1)),
         push_tiles: 1,
         recovery_ticks: 125,
+        is_ranged: false,
     });
     s.actors[boss_idx].next_act_tick = exec_tick;
     let stam_before = s.actors[0].stamina;

@@ -40,3 +40,9 @@ winded_block_mult = 0.60
 winded_speed_penalty = 14
 opening_armour_res_mult = 0.45
 opening_gap_bonus = 0.30
+
+# Ranged Balance: Frontal Shield-Advance & Close-Quarters Pressure
+shield_advance_ranged_mitigation = 0.72
+ranged_melee_pressure_range = 2
+ranged_cqc_damage_mult = 0.60
+ranged_cqc_stamina_extra = 6

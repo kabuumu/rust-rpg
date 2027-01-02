@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::combat::{is_crushing_attack, weapon_hit_fraction};
 use crate::equipment::{EquipLoadTier, Equipment, InventoryGrid};
-use crate::grid::Footprint;
+use crate::grid::{Footprint, ZoneId};
 use crate::items::{
     ActorMagicState, AiArchetype, ContentRegistry, CreatureDef, EquipSocket, HandSlot, HitZone,
     PatronEffectKind, SkillKind, StanceDef,
@@ -442,6 +442,22 @@ pub enum Disposition {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+pub enum AllyOrder {
+    #[default]
+    Follow,
+    Hold,
+}
+
+impl AllyOrder {
+    pub fn label(self) -> &'static str {
+        match self {
+            AllyOrder::Follow => "Follow",
+            AllyOrder::Hold => "Hold",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 pub enum AlertState {
     #[default]
     Unaware,
@@ -502,6 +518,8 @@ pub struct TelegraphedAttack {
     pub push_tiles: u32,
     #[serde(default)]
     pub recovery_ticks: u32,
+    #[serde(default)]
+    pub is_ranged: bool,
 }
 
 impl TelegraphedAttack {
@@ -653,6 +671,26 @@ pub struct Actor {
     #[serde(default)]
     pub stepped_back_since_attack: bool,
     #[serde(default)]
+    pub shield_advancing: bool,
+    #[serde(default)]
+    pub is_player_ally: bool,
+    #[serde(default)]
+    pub ally_origin_zone: Option<ZoneId>,
+    #[serde(default)]
+    pub ally_home_pos: Option<(i32, i32)>,
+    #[serde(default)]
+    pub ally_home_facing: Option<(i32, i32)>,
+    #[serde(default)]
+    pub ally_home_faction: Option<String>,
+    #[serde(default)]
+    pub ally_home_archetype: Option<AiArchetype>,
+    #[serde(default)]
+    pub ally_recruited_flag: Option<String>,
+    #[serde(default)]
+    pub ally_fallen_flag: Option<String>,
+    #[serde(default)]
+    pub ally_returned_flag: Option<String>,
+    #[serde(default)]
     pub last_parry_tick: u64,
     pub magic_state: ActorMagicState,
     #[serde(default)]
@@ -726,7 +764,11 @@ impl Actor {
         }
 
         let is_player = def.ai_archetype == AiArchetype::PlayerControlled;
-        let disposition = if is_player || def.ai_archetype == AiArchetype::FriendlyNpc {
+        let disposition = if is_player
+            || matches!(
+                def.ai_archetype,
+                AiArchetype::FriendlyNpc | AiArchetype::PlayerAlly
+            ) {
             Disposition::Friendly
         } else {
             Disposition::Hostile
@@ -843,6 +885,16 @@ impl Actor {
             winded_until_tick: 0,
             is_prone: false,
             stepped_back_since_attack: false,
+            shield_advancing: false,
+            is_player_ally: def.ai_archetype == AiArchetype::PlayerAlly,
+            ally_origin_zone: None,
+            ally_home_pos: None,
+            ally_home_facing: None,
+            ally_home_faction: None,
+            ally_home_archetype: None,
+            ally_recruited_flag: def.ally_recruited_flag.clone(),
+            ally_fallen_flag: def.ally_fallen_flag.clone(),
+            ally_returned_flag: def.ally_returned_flag.clone(),
             last_parry_tick: 0,
             magic_state: ActorMagicState::default(),
             known_spells: Vec::new(),
@@ -1482,6 +1534,7 @@ impl Actor {
         self.winded_until_tick = 0;
         self.is_prone = false;
         self.stepped_back_since_attack = false;
+        self.shield_advancing = false;
         self.channeling = None;
     }
 

@@ -2171,8 +2171,64 @@
       if (visTiles.length === 0) continue;
       const shape = a.telegraph_shape || "slam";
       const isCrushing = Boolean(a.telegraph_is_crushing);
+      const isBoltLine = Boolean(a.telegraph_is_ranged || shape === "bolt_line");
       const ticksUntil = typeof a.telegraph_ticks_until === "number" ? a.telegraph_ticks_until : 0;
       const dim = ticksUntil > 180 ? 0.68 : 0.92;
+      if (isBoltLine) {
+        // Distinct ranged bolt-line telegraph: glowing flight trajectory line + crisp crimson-gold target crosshair
+        const startX = a.x + a.w * 0.5;
+        const startZ = a.y + a.h * 0.5;
+        const lastTile = visTiles[visTiles.length - 1];
+        const endX = lastTile[0] + 0.5;
+        const endZ = lastTile[1] + 0.5;
+        const rdx = endX - startX;
+        const rdz = endZ - startZ;
+        const rLen = Math.hypot(rdx, rdz);
+        const lineCol = pulseOn ? [255, 212, 92] : [238, 86, 62];
+        const edgeCol = pulseOn ? [255, 224, 118] : [248, 108, 72];
+        mb.texId = TEX_NONE;
+        if (rLen > 0.2) {
+          const yaw = Math.atan2(rdx, rdz);
+          const steps = Math.max(2, Math.floor(rLen * 2.5));
+          for (let si = 0; si < steps; si++) {
+            const t0 = (si + 0.15) / steps;
+            const t1 = (si + 0.72) / steps;
+            const mx = startX + rdx * ((t0 + t1) * 0.5);
+            const mz = startZ + rdz * ((t0 + t1) * 0.5);
+            const segLen = rLen * (t1 - t0);
+            const segMat = mat4RotateY(mat4Translate(mat4Identity(), mx, 0.048, mz), yaw);
+            mb.addTaperedBox(segMat, 0.09, 0.04, 0.09, 0.04, segLen, 0, lineCol, 0.0);
+          }
+          // Arrowhead chevron at target end of the bolt lane
+          const headMat = mat4RotateY(mat4Translate(mat4Identity(), endX, 0.056, endZ), yaw);
+          const tipMat = mat4RotateX(headMat, Math.PI * 0.5);
+          mb.addCone(tipMat, 0.18, 0.025, 0.34, 4, edgeCol, 0.0);
+        }
+        for (let ti = 0; ti < visTiles.length; ti++) {
+          const [tx, ty] = visTiles[ti];
+          const isTerminal = ti === visTiles.length - 1;
+          mb.texId = TEX_DITHER_OVERLAY;
+          const pad = isTerminal ? 0.08 : 0.24;
+          const fillCol = isTerminal
+            ? (pulseOn ? [220, 48, 42] : [238, 118, 52])
+            : (pulseOn ? [184, 78, 44] : [206, 132, 58]);
+          mb.addFlatRect(
+            tx + pad,
+            0.026,
+            ty + pad,
+            tx + 1 - pad,
+            ty + 1 - pad,
+            [Math.round(fillCol[0] * dim), Math.round(fillCol[1] * dim), Math.round(fillCol[2] * dim)]
+          );
+          mb.texId = TEX_NONE;
+          if (isTerminal) {
+            addFloorBrackets(tx + 0.03, ty + 0.03, 0.94, 0.94, edgeCol, 0.052, 0.28, 0.038);
+          } else {
+            addFloorBrackets(tx + 0.16, ty + 0.16, 0.68, 0.68, lineCol, 0.026, 0.16, 0.030);
+          }
+        }
+        continue;
+      }
       for (const [tx, ty] of visTiles) {
         const stacked = (tileHeat.get(`${tx},${ty}`) || 1) > 1;
         let fillCol;
@@ -2995,6 +3051,21 @@
       let crossfadeSource = "clip";
       let trackCrossfade = false;
 
+      // Friendly ally ground ring so recruited companions read immediately at 428x240
+      if (!isCorpse && a.is_player_ally) {
+        const ringPad = 0.06;
+        addFloorBrackets(
+          cx - a.w * 0.5 + ringPad,
+          cz - a.h * 0.5 + ringPad,
+          a.w - ringPad * 2,
+          a.h - ringPad * 2,
+          [82, 214, 156],
+          0.055,
+          0.32,
+          0.032
+        );
+      }
+
       if (window.QuaterniusAssets && window.QuaterniusAssets.isReady()) {
         const bpForScale = ModelEngine.get(a.model_id);
         const idleH = bpForScale ? bpForScale.idleHeight : 1.7;
@@ -3136,6 +3207,13 @@
               swOpts = {
                 ...commonOpts,
                 mode: "winded",
+                zone: "mid",
+                progress: 0,
+              };
+            } else if (a.shield_advancing && sw.offhandIsShield) {
+              swOpts = {
+                ...commonOpts,
+                mode: "shield_advance",
                 zone: "mid",
                 progress: 0,
               };

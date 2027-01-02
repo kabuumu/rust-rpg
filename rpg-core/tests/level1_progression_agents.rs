@@ -585,6 +585,12 @@ fn test_agent_level1_melee_heavy_armour_fighter_clears_ironcrown() {
         if use_healing_if_needed(&mut state, &reg, 0.48) {
             continue;
         }
+        if state.can_player_rest()
+            && state.player().unwrap().hp * 10 < state.player().unwrap().max_hp * 7
+        {
+            step_action(&mut state, &reg, PlayerAction::Rest);
+            continue;
+        }
 
         let p_fp = state.player().unwrap().footprint;
         let p_id = state.player().unwrap().id;
@@ -813,87 +819,59 @@ fn test_agent_level1_ranged_dodge_skirmisher_clears_ironcrown() {
                     && a.footprint.edge_distance(p_fp) <= 10
                     && rpg_core::fov::has_line_of_sight(&state.grid, p_fp, a.footprint)
             })
-            .min_by_key(|a| a.footprint.edge_distance(p_fp))
+            .min_by_key(|a| {
+                let d = a.footprint.edge_distance(p_fp);
+                // Prefer unshielded / ranged targets when at bow range; handle close melee threats first
+                let shield_pen = if d > 2 && a.shield_advancing { 6 } else { 0 };
+                (d + shield_pen, a.id)
+            })
             .map(|a| (a.id, a.footprint, a.footprint.edge_distance(p_fp)));
 
         if let Some((tid, tfp, dist)) = nearest_hostile {
-            // Re-equip bow if we swapped to sword to smash a door
-            let bow_equipped = state
+            let has_arrows = state.player().unwrap().ammo_count_for_type("arrow", &reg) > 0;
+            let use_melee_sidearm = !has_arrows || dist <= 2;
+            let desired_wep = if use_melee_sidearm { "arming_sword" } else { "hunting_bow" };
+            let desired_equipped = state
                 .player()
                 .unwrap()
                 .equipment
                 .main_hand
                 .as_ref()
-                .is_some_and(|w| w.def_id() == "hunting_bow");
-            if !bow_equipped {
-                let bid = state
+                .is_some_and(|w| w.def_id() == desired_wep);
+            if !desired_equipped {
+                let wid = state
                     .player()
                     .unwrap()
                     .inventory
                     .iter_items()
-                    .find(|i| i.def_id() == "hunting_bow")
+                    .find(|i| i.def_id() == desired_wep)
                     .map(|i| i.instance_id);
-                if let Some(bid) = bid {
+                if let Some(wid) = wid {
                     step_action(
                         &mut state,
                         &reg,
                         PlayerAction::EquipItemToSlot {
-                            item_id: bid,
+                            item_id: wid,
                             target_slot: Some(PaperdollSlot::MainHand),
                         },
                     );
                     continue;
                 }
             }
-            let has_arrows = state.player().unwrap().ammo_count_for_type("arrow", &reg) > 0;
-            if has_arrows && dist <= 10 {
-                if dist <= 1 {
-                    let dx = (p_fp.x - tfp.x).signum();
-                    let dy = (p_fp.y - tfp.y).signum();
-                    let mut retreated = false;
-                    for (rx, ry) in [(dx, dy), (0, dy), (dx, 0), (0, 1)] {
-                        if rx == 0 && ry == 0 {
-                            continue;
-                        }
-                        let retreat_fp = p_fp.shifted(rx, ry);
-                        if state.grid.can_place_footprint(retreat_fp)
-                            && state.is_footprint_free(retreat_fp, Some(state.actors[0].id))
-                        {
-                            step_action(&mut state, &reg, PlayerAction::Move { dx: rx, dy: ry });
-                            retreated = true;
-                            break;
-                        }
-                    }
-                    if retreated {
-                        continue;
-                    }
-                }
+            if state.player().unwrap().stamina < 18 {
+                step_action(&mut state, &reg, PlayerAction::Wait);
+                continue;
+            }
+            if !use_melee_sidearm && dist <= 10 {
                 let evs = step_action(&mut state, &reg, PlayerAction::Attack { target_id: tid });
                 let shot_blocked = evs.iter().any(|e| matches!(e, GameEvent::Error { .. } | GameEvent::Info { .. }));
                 if shot_blocked {
                     walk_toward(&mut state, &reg, (tfp.x, tfp.y), 1, None);
                 }
                 continue;
-            } else if !has_arrows {
-                // Out of arrows: swap to sidearm sword and finish in melee
-                let sw_id = state
-                    .player()
-                    .unwrap()
-                    .inventory
-                    .iter_items()
-                    .find(|i| i.def_id() == "arming_sword")
-                    .map(|i| i.instance_id);
-                if let Some(sw_id) = sw_id {
-                    step_action(
-                        &mut state,
-                        &reg,
-                        PlayerAction::EquipItemToSlot {
-                            item_id: sw_id,
-                            target_slot: Some(PaperdollSlot::MainHand),
-                        },
-                    );
-                }
-                if dist <= 1 {
+            } else {
+                let reach = state.player().unwrap().weapon_reach(&reg);
+                if dist <= reach {
                     step_action(&mut state, &reg, PlayerAction::Attack { target_id: tid });
                 } else {
                     walk_toward(&mut state, &reg, (tfp.x, tfp.y), 1, None);

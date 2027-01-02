@@ -964,3 +964,73 @@ test("Pass 2 articulated Dive, Prone, Stand-Up, Recoil, Off-Balance, and Winded 
     assert.ok(blended && blended.jointMats.every(Number.isFinite), `brute crossfade@${alpha} finite`);
   }
 });
+
+test("Pass 3 Shield-Advance and Crossbowman/bow_2h aim/reload poses have 0 self-collisions (<5mm) across normal, winded, off_balance, and prone", () => {
+  const colFailures = [];
+
+  // 1. Shield-Advance braced pose across normal, winded, off_balance, and prone
+  const shieldStates = [
+    { label: "shield_advance", mode: "shield_advance", progress: 0 },
+    { label: "shield_winded", mode: "winded", progress: 0 },
+    { label: "shield_off_balance", mode: "off_balance", progress: 0 },
+    { label: "shield_prone", mode: "prone", progress: 0 },
+  ];
+  for (const st of shieldStates) {
+    for (const t of [0.0, 0.5, 1.2]) {
+      const p = solver.evaluateFighterPose(humanModel, {
+        mode: st.mode,
+        progress: st.progress,
+        timeSec: t,
+        attackStyle: "slash_1h",
+        hasOffhand: true,
+        offhandIsShield: true,
+        contactY: 0.64,
+        tipY: 0.88,
+      });
+      assert.ok(p && p.jointMats.every(Number.isFinite), `${st.label}@${t} finite`);
+      assert.ok(p.weaponOffWorld, `${st.label}@${t} shield matrix built`);
+      const col = solver.detectPoseSelfCollisions(humanModel, p, { minPenetration: 0.005 });
+      for (const v of col.violations) {
+        colFailures.push(`${st.label}@${t}: ${v.kind} ${v.aName}/${v.bName} ${(v.penetration * 1000).toFixed(1)}mm`);
+      }
+    }
+  }
+
+  // 2. Crossbowman / bow_2h aim windup (0..0.32), release (0.42..0.65), reload recovery (0.85..1.0),
+  //    plus winded, off_balance, and prone at 5mm collision threshold
+  const bowSamples = [
+    { label: "bow_aim_0", mode: "attack", progress: 0.0 },
+    { label: "bow_aim_windup", mode: "attack", progress: 0.28 },
+    { label: "bow_release", mode: "attack", progress: 0.52 },
+    { label: "bow_reload", mode: "attack", progress: 0.88 },
+    { label: "bow_guard", mode: "guard", progress: 0.0 },
+    { label: "bow_winded", mode: "winded", progress: 0.0 },
+    { label: "bow_off_balance", mode: "off_balance", progress: 0.0 },
+    { label: "bow_prone", mode: "prone", progress: 0.0 },
+  ];
+  for (const bs of bowSamples) {
+    const p = solver.evaluateFighterPose(humanModel, {
+      mode: bs.mode,
+      progress: bs.progress,
+      timeSec: 0.4,
+      attackStyle: "bow_2h",
+      hasOffhand: false,
+      offhandIsShield: false,
+      bowRestNockZ: -0.18,
+      bowMaxDraw: 0.52,
+      tipY: 0.42,
+      targetDistance: 4.5,
+    });
+    assert.ok(p && p.jointMats.every(Number.isFinite), `${bs.label} finite`);
+    const col = solver.detectPoseSelfCollisions(humanModel, p, { minPenetration: 0.005 });
+    for (const v of col.violations) {
+      colFailures.push(`${bs.label}: ${v.kind} ${v.aName}/${v.bName} ${(v.penetration * 1000).toFixed(1)}mm`);
+    }
+  }
+
+  assert.equal(
+    colFailures.length,
+    0,
+    `Pass 3 pose self-collisions (>=5mm):\n${colFailures.slice(0, 20).join("\n")}`
+  );
+});

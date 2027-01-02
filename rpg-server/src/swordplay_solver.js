@@ -1855,6 +1855,24 @@
       nonWeaponArmSplayRad = 0.62 * peak;
       nonWeaponOffPitchRad = -0.28 * peak;
       nonWeaponOffSplayRad = 0.52 * peak;
+    } else if (mode === "shield_advance") {
+      // Braced forward shield advance against ranged fire: low grounded stance, shield angled across front arc
+      const bob = Math.sin(timeSec * 4.2 + (opts.phaseOffset || 0));
+      rootDy = -(guard.drop + 0.08) * legS + bob * 0.012 * H;
+      rootDz = 0.08 * legS;
+      torsoPitchDeg = guard.torso[0] + 10;
+      torsoCoilDeg = guard.torso[1] + 16;
+      torsoRollDeg = -3;
+      headExtraPitchDeg = -4;
+      leadFootZ = (guard.stanceSplit + 0.06) * legS;
+      rearFootZ = (-guard.stanceSplit - 0.04) * legS;
+      handTarget = [0.34 * armS * S, 1.02 * H + bob * 0.01 * H, 0.16 * armS];
+      bladeDir = vecNormalize([0.24 * S, 0.54, 0.80]);
+      edgeDir = vecNormalize([0.0, 0.82, 0.57]);
+      offHandTarget = [-0.10 * armS * S, rig.bodyZones.mid.y + 0.04 * H + bob * 0.008 * H, 0.36 * armS];
+      shieldNormal = vecNormalize([-0.14 * S, 0.08, 0.98]);
+      shieldUp = [0.04 * S, 1.0, 0.0];
+      cloakLagPitch = 0.10;
     } else if (mode === "off_balance") {
       // Persistent open-guard vulnerable window: visibly twisted torso, weapon wide, unsteady sway
       const sway = Math.sin(timeSec * 3.1 + (opts.phaseOffset || 0));
