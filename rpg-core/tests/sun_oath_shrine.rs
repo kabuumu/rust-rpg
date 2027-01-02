@@ -503,7 +503,7 @@ fn oakhaven_npcs_signpost_sun_oath_abbey_and_react_to_blessing() {
     assert!(state.world_flags.contains("bridge_toll_resolved"));
     step_action(&mut state, &reg, PlayerAction::CloseDialogue);
 
-    // 3. Mayor Aldric: Sun-Oath diplomacy turn-in node
+    // 3. Mayor Aldric: Sun-Oath Sanctum Clause diplomacy turn-in node
     let mayor = state
         .actors
         .iter()
@@ -518,6 +518,8 @@ fn oakhaven_npcs_signpost_sun_oath_abbey_and_react_to_blessing() {
         rpg_core::QuestStatus::Active,
     );
     state.world_flags.insert("boss_persuaded".to_string());
+    state.world_flags.insert("varek_yielded_sun_oath".to_string());
+    state.world_flags.insert("ironcrown_resolved_bloodlessly".to_string());
     step_action(&mut state, &reg, PlayerAction::TalkTo { target_id: mayor.id });
     assert_eq!(
         state.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
@@ -525,11 +527,19 @@ fn oakhaven_npcs_signpost_sun_oath_abbey_and_react_to_blessing() {
     );
     step_action(&mut state, &reg, PlayerAction::CloseDialogue);
 
-    // 4. Sister Maren cursed reaction
+    // 4. Sister Maren cursed reaction (both post-resolution and pre-resolution)
     state.actors[0].apply_patron_effect("sun_oath_curse", &reg);
     state.actors[0].footprint.x = healer.footprint.x;
     state.actors[0].footprint.y = healer.footprint.y + 2;
     state.recompute_fov();
+    step_action(&mut state, &reg, PlayerAction::TalkTo { target_id: healer.id });
+    assert_eq!(
+        state.active_dialogue.as_ref().map(|d| d.node_id.as_str()),
+        Some("healer_resolved_cursed")
+    );
+    step_action(&mut state, &reg, PlayerAction::CloseDialogue);
+
+    state.world_flags.remove("boss_persuaded");
     step_action(&mut state, &reg, PlayerAction::TalkTo { target_id: healer.id });
     assert_eq!(
         state.active_dialogue.as_ref().map(|d| d.node_id.as_str()),

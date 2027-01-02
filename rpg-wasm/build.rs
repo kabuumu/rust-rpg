@@ -29,16 +29,41 @@ fn main() {
         ("shrine", "shrine.toml"),
     ];
 
+    let out_dir = env::var("OUT_DIR").unwrap();
+    let out_dir_path = Path::new(&out_dir);
+
     let mut out = String::new();
     out.push_str("pub fn embedded_sources() -> rpg_core::ContentSources<'static> {\n");
     out.push_str("    rpg_core::ContentSources {\n");
     for (field, file) in toml_files {
         let abs = data_dir.join(file).canonicalize().unwrap();
         println!("cargo:rerun-if-changed={}", abs.display());
-        out.push_str(&format!(
-            "        {field}: include_str!({:?}),\n",
-            abs.to_string_lossy()
-        ));
+        if field == "dialogues" {
+            // Strip authoring-only `intent` / `subtext` metadata before embedding into WASM.
+            let raw = fs::read_to_string(&abs).unwrap();
+            let stripped: String = raw
+                .lines()
+                .filter(|line| {
+                    let trimmed = line.trim_start();
+                    !trimmed.starts_with("intent =")
+                        && !trimmed.starts_with("subtext =")
+                        && !trimmed.starts_with("intent=")
+                        && !trimmed.starts_with("subtext=")
+                })
+                .map(|line| format!("{line}\n"))
+                .collect();
+            let runtime_path = out_dir_path.join("dialogues.runtime.toml");
+            fs::write(&runtime_path, stripped).unwrap();
+            out.push_str(&format!(
+                "        {field}: include_str!({:?}),\n",
+                runtime_path.to_string_lossy()
+            ));
+        } else {
+            out.push_str(&format!(
+                "        {field}: include_str!({:?}),\n",
+                abs.to_string_lossy()
+            ));
+        }
     }
 
     let models_dir = data_dir.join("models");
@@ -64,6 +89,5 @@ fn main() {
     out.push_str("        ],\n");
     out.push_str("    }\n}\n");
 
-    let out_dir = env::var("OUT_DIR").unwrap();
-    fs::write(Path::new(&out_dir).join("embedded_data.rs"), out).unwrap();
+    fs::write(out_dir_path.join("embedded_data.rs"), out).unwrap();
 }

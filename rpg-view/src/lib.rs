@@ -3089,4 +3089,33 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_active_dialogue_view_omits_authoring_intent_and_subtext() {
+        let reg = load_reg();
+        let mut state = GameState::new_village(42, &reg).expect("new_village");
+        let mayor = state
+            .actors
+            .iter()
+            .find(|a| a.role == "npc_quest_giver")
+            .expect("mayor present")
+            .clone();
+        state.active_dialogue = Some(rpg_core::ActiveDialogue {
+            npc_id: mayor.id,
+            prop_id: None,
+            dialogue_id: "village_quest_giver".to_string(),
+            node_id: "intro".to_string(),
+        });
+        let view = build_game_view(&state, &reg);
+        let dlg = view
+            .active_dialogue
+            .as_ref()
+            .expect("active_dialogue view built");
+        assert_eq!(dlg.node_id, "intro");
+        assert!(
+            !dlg.text.contains("sweating through his collar")
+                && !dlg.text.contains("leverage problem"),
+            "ActiveDialogueView.text must contain only spoken text, never intent/subtext"
+        );
+    }
 }

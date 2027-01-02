@@ -91,6 +91,12 @@ pub enum DialogueCondition {
     All {
         conditions: Vec<DialogueCondition>,
     },
+    Any {
+        conditions: Vec<DialogueCondition>,
+    },
+    Not {
+        condition: Box<DialogueCondition>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,6 +171,11 @@ pub struct DialogueChoiceDef {
     pub skill_check: Option<DialogueSkillCheck>,
 }
 
+/// A single dialogue node loaded from `data/dialogues.toml`.
+///
+/// Authoring-only fields (`intent`, `subtext`) present in `data/dialogues.toml`
+/// are intentionally ignored on deserialization (no `deny_unknown_fields`) so they
+/// never enter runtime memory, `rpg-view` JSON, WASM exports, or `state_hash()`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DialogueNodeDef {
     pub id: String,

@@ -7,11 +7,11 @@
 [[effects]]
 id = "sun_oath_blessing"
 patron_id = "sun_oath"
-name = "Oath of the Unstained Sun"
+name = "Sun-Oath Blessing"
 short_badge = "Sun-Oath"
 kind = "Blessing"
 color_hex = "#e8c468"
-description = "Vow of non-violence (+18 Persuasion). Keepers know your mark. Slaying any mortal shatters this vow."
+description = "Vow to end Varek's occupation without slaying any mortal (+18 Persuasion). Keepers know your mark; mindless vermin are exempt."
 replaces_effects = ["sun_oath_curse"]
 
 [effects.skill_bonuses]
@@ -23,7 +23,7 @@ exempt_roles = ["vermin"]
 exempt_factions = ["vermin"]
 exempt_models = ["rat"]
 curse_effect_id = "sun_oath_curse"
-violation_message = "Mortal blood stains your hands! The Oath of the Unstained Sun shatters, branding you with the Brand of the Broken Oath."
+violation_message = "You slew a mortal! Your Sun-Oath shatters, and the Sun-Oath Blessing turns to the Brand of the Broken Oath."
 
 [[effects]]
 id = "sun_oath_curse"
