@@ -25,7 +25,7 @@ pub fn next_footprint_step_exact(
     goal_fp: Footprint,
     actors: &[Actor],
 ) -> Option<(i32, i32)> {
-    next_footprint_step_inner(grid, mover_id, mover_fp, goal_fp, actors, 0, true)
+    next_footprint_step_inner(grid, mover_id, mover_fp, goal_fp, actors, 0, true, None)
 }
 
 /// Deterministic footprint-aware A* next step stopping within `stop_dist` edge distance of `goal_fp`.
@@ -38,7 +38,29 @@ pub fn next_footprint_step_with_dist(
     actors: &[Actor],
     stop_dist: u32,
 ) -> Option<(i32, i32)> {
-    next_footprint_step_inner(grid, mover_id, mover_fp, goal_fp, actors, stop_dist, false)
+    next_footprint_step_inner(grid, mover_id, mover_fp, goal_fp, actors, stop_dist, false, None)
+}
+
+/// Same as `next_footprint_step` but ignores living actors in `ignored_faction` so AI can detect
+/// when a teammate is temporarily holding a narrow choke point ahead of them.
+pub fn next_footprint_step_ignoring_faction(
+    grid: &TileGrid,
+    mover_id: u64,
+    mover_fp: Footprint,
+    goal_fp: Footprint,
+    actors: &[Actor],
+    ignored_faction: &str,
+) -> Option<(i32, i32)> {
+    next_footprint_step_inner(
+        grid,
+        mover_id,
+        mover_fp,
+        goal_fp,
+        actors,
+        1,
+        false,
+        Some(ignored_faction),
+    )
 }
 
 fn next_footprint_step_inner(
@@ -49,6 +71,7 @@ fn next_footprint_step_inner(
     actors: &[Actor],
     stop_dist: u32,
     exact: bool,
+    ignored_faction: Option<&str>,
 ) -> Option<(i32, i32)> {
     let at_goal = |fp: Footprint| -> bool {
         if exact {
@@ -70,9 +93,12 @@ fn next_footprint_step_inner(
     }
 
     let is_occupied = |fp: Footprint| -> bool {
-        actors
-            .iter()
-            .any(|a| a.is_alive() && a.id != mover_id && a.footprint.overlaps(fp))
+        actors.iter().any(|a| {
+            a.is_alive()
+                && a.id != mover_id
+                && !ignored_faction.is_some_and(|fac| !fac.is_empty() && a.faction == fac)
+                && a.footprint.overlaps(fp)
+        })
     };
 
     let start = (mover_fp.x, mover_fp.y);

@@ -11,6 +11,8 @@ guard_crush_stagger_threshold = 28
 guard_crush_stamina_cost = 22
 guard_crush_throw_tiles = 2
 guard_crush_stagger_ticks = 45
+heavy_knockdown_stagger_threshold = 20
+heavy_knockdown_stagger_ticks = 45
 wall_slam_damage = 8
 wall_slam_stagger_ticks = 90
 

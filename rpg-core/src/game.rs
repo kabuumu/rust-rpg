@@ -10,7 +10,10 @@ use crate::actor::{
     BASE_OGRE_RECOVERY_TICKS, BASE_OGRE_WINDUP_TICKS, BASE_PICKUP_TICKS, BASE_REST_TICKS,
     CHALLENGE_GRACE_TICKS, PATROL_DWELL_STEPS, PATROL_DWELL_STEP_TICKS,
 };
-use crate::ai::{next_footprint_step, next_footprint_step_exact, next_footprint_step_with_dist};
+use crate::ai::{
+    next_footprint_step, next_footprint_step_exact, next_footprint_step_ignoring_faction,
+    next_footprint_step_with_dist,
+};
 use crate::combat::{
     classify_flank, compute_bolt_line_tiles, compute_ogre_telegraph_tiles,
     compute_weapon_telegraph_tiles, is_in_front_arc, is_projectile_blocker,
@@ -2529,6 +2532,26 @@ pub fn step_action(
                     duration_ticks: delta_t,
                     nudged: true,
                 });
+            } else if let Some(ally_idx) = {
+                let step_fp = p_fp.shifted(dx, dy);
+                let blockers: Vec<usize> = state
+                    .actors
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, a)| a.is_alive() && a.id != p_id && a.footprint.overlaps(step_fp))
+                    .map(|(i, _)| i)
+                    .collect();
+                if blockers.len() == 1
+                    && state.actors[blockers[0]].is_player_ally
+                    && !state.actors[blockers[0]].is_hostile_to(&state.actors[p_idx])
+                    && p_fp.edge_distance(state.actors[blockers[0]].footprint) <= 1
+                {
+                    Some(blockers[0])
+                } else {
+                    None
+                }
+            } {
+                delta_t = execute_ally_tile_swap(state, reg, p_idx, ally_idx, &mut events);
             } else {
                 events.push(GameEvent::Info {
                     tick: now,
@@ -5701,7 +5724,7 @@ fn execute_stand_up(
     ticks
 }
 
-/// Executes a strictly 8-directional 1- or 2-tile Dive-Dodge burst.
+/// Executes a 1- or 2-tile Dive-Dodge burst in any direction (Chebyshev radius 1–2).
 fn execute_player_dive(
     state: &mut GameState,
     reg: &ContentRegistry,
@@ -5719,11 +5742,10 @@ fn execute_player_dive(
         return 0;
     }
     let len = dx.abs().max(dy.abs());
-    let is_8dir = (len == 1 || len == 2) && (dx == 0 || dy == 0 || dx.abs() == dy.abs());
-    if !is_8dir {
+    if len != 1 && len != 2 {
         events.push(GameEvent::Info {
             tick: now,
-            message: "Dive must be 1 or 2 tiles along a cardinal or diagonal line.".into(),
+            message: "Dive must be 1 or 2 tiles in any direction.".into(),
         });
         return 0;
     }
@@ -5738,36 +5760,59 @@ fn execute_player_dive(
 
     let p_id = state.actors[p_idx].id;
     let p_fp = state.actors[p_idx].footprint;
-    let sx = dx.signum();
-    let sy = dy.signum();
+    let dest = p_fp.shifted(dx, dy);
+    let can_stand = |fp: Footprint| {
+        state.grid.can_place_footprint(fp) && state.is_footprint_free(fp, Some(p_id))
+    };
+    let diag_hop_clear = |from: Footprint, sx: i32, sy: i32| {
+        // Prevent squeezing through two diagonal walls touching at a solid corner,
+        // while allowing a diagonal dive past a single pillar/doorpost/ally.
+        state.grid.can_place_footprint(from.shifted(sx, 0))
+            || state.grid.can_place_footprint(from.shifted(0, sy))
+    };
 
-    // Validate every swept step along the 8-way ray (including diagonal anti-corner-cutting)
-    let mut cur_fp = p_fp;
-    for _ in 0..len {
-        let next_fp = cur_fp.shifted(sx, sy);
-        if sx != 0 && sy != 0 {
-            let adj_x = cur_fp.shifted(sx, 0);
-            let adj_y = cur_fp.shifted(0, sy);
-            if !state.grid.can_place_footprint(adj_x) || !state.grid.can_place_footprint(adj_y) {
-                events.push(GameEvent::Info {
-                    tick: now,
-                    message: "Dive path blocked by corner obstacle.".into(),
-                });
-                return 0;
-            }
-        }
-        if !state.grid.can_place_footprint(next_fp) || !state.is_footprint_free(next_fp, Some(p_id))
-        {
-            events.push(GameEvent::Info {
-                tick: now,
-                message: "Dive landing path is blocked.".into(),
-            });
-            return 0;
-        }
-        cur_fp = next_fp;
+    if !can_stand(dest) {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "Dive landing path is blocked.".into(),
+        });
+        return 0;
     }
 
-    let dest = cur_fp;
+    let sx = dx.signum();
+    let sy = dy.signum();
+    let path_ok = if len == 1 {
+        if sx != 0 && sy != 0 {
+            diag_hop_clear(p_fp, sx, sy)
+        } else {
+            true
+        }
+    } else if dx == 0 || dy == 0 {
+        // Straight 2-tile cardinal dive
+        can_stand(p_fp.shifted(sx, sy))
+    } else if dx.abs() == dy.abs() {
+        // Straight 2-tile diagonal dive
+        let mid = p_fp.shifted(sx, sy);
+        can_stand(mid) && diag_hop_clear(p_fp, sx, sy) && diag_hop_clear(mid, sx, sy)
+    } else {
+        // Knight-style 2x1 / 1x2 offset: require at least one unobstructed 2-step route
+        let mid_diag = p_fp.shifted(sx, sy);
+        let mid_card = if dx.abs() == 2 {
+            p_fp.shifted(sx, 0)
+        } else {
+            p_fp.shifted(0, sy)
+        };
+        (can_stand(mid_diag) && diag_hop_clear(p_fp, sx, sy))
+            || (can_stand(mid_card) && diag_hop_clear(mid_card, dest.x - mid_card.x, dest.y - mid_card.y))
+    };
+    if !path_ok {
+        events.push(GameEvent::Info {
+            tick: now,
+            message: "Dive path is blocked.".into(),
+        });
+        return 0;
+    }
+
     let load_label = state.actors[p_idx].equip_load_tier(reg).label();
     state.actors[p_idx].stamina -= stam_cost;
     state.actors[p_idx].stealth_active = false;
@@ -6515,10 +6560,11 @@ fn resolve_pending_attack(
             }
         }
 
-        // Spatial pushback (e.g. raven_warhammer push_tiles = 1) along 8-way attacker→target vector
+        // Spatial pushback & symmetric heavy knockdown (poise stability check for both sides)
         // + wall slam bonus, with deterministic post-stagger immunity for >= 4×4 bosses.
         // Blocked or parried hits do not push the defender.
-        if weapon.push_tiles > 0
+        let is_heavy_kd = crate::combat::is_heavy_knockdown_attack(weapon.stagger_power, reg);
+        if (weapon.push_tiles > 0 || is_heavy_kd)
             && !matches!(defense, DefenseResult::Parried | DefenseResult::Blocked { .. })
             && outcome.total_damage > 0
             && state.actors[def_idx].is_alive()
@@ -6557,66 +6603,47 @@ fn resolve_pending_attack(
                         outcome.notes.push("Heavy stagger!".to_string());
                     }
                 } else {
-                    let mut pushed_fp = dfp;
-                    let mut slammed = false;
-                    for _ in 0..weapon.push_tiles {
-                        let cand = pushed_fp.shifted(step_x, step_y);
-                        if state.grid.can_place_footprint(cand)
-                            && state.is_footprint_free(cand, Some(defender_id))
-                        {
-                            pushed_fp = cand;
-                        } else {
-                            slammed = true;
-                            break;
-                        }
-                    }
-                    if pushed_fp != dfp {
-                        state.actors[def_idx].footprint = pushed_fp;
+                    let fails_poise = is_heavy_kd
+                        && weapon.stagger_power
+                            > crate::combat::knockdown_resistance(&state.actors[def_idx], now, reg);
+                    let push_n = weapon.push_tiles.max(if fails_poise { 1 } else { 0 });
+                    let att_recovery_rem = state
+                        .actors
+                        .get(att_idx)
+                        .map(|a| a.action_end_tick.saturating_sub(now))
+                        .unwrap_or(0);
+                    let kd_stagger = if fails_poise {
+                        reg.combat
+                            .heavy_knockdown_stagger_ticks
+                            .max(att_recovery_rem.saturating_add(10))
+                    } else {
+                        0
+                    };
+                    let (moved, slam) = apply_spatial_push(
+                        state,
+                        reg,
+                        def_idx,
+                        step_x,
+                        step_y,
+                        push_n,
+                        fails_poise,
+                        kd_stagger,
+                        KnockbackCause::HeavyKnockback,
+                        if fails_poise { 7.5 } else { 5.2 },
+                        player_next,
+                        events,
+                    );
+                    if moved {
                         outcome.knocked_back = true;
-                        events.push(GameEvent::Moved {
-                            tick: now,
-                            actor_id: defender_id,
-                            from_x: dfp.x,
-                            from_y: dfp.y,
-                            x: pushed_fp.x,
-                            y: pushed_fp.y,
-                            duration_ticks: 24,
-                            nudged: false,
-                        });
                     }
-                    if slammed {
-                        let slam_dmg = 8;
-                        state.actors[def_idx].hp = (state.actors[def_idx].hp - slam_dmg).max(0);
-                        outcome.total_damage += slam_dmg;
-                        outcome.wall_slam_damage = slam_dmg;
-                        let stagger_until = now + 90;
-                        state.actors[def_idx].telegraph = None;
-                        state.actors[def_idx].stagger_until_tick =
-                            state.actors[def_idx].stagger_until_tick.max(stagger_until);
-                        state.actors[def_idx].next_act_tick =
-                            state.actors[def_idx].next_act_tick.max(stagger_until);
-                        if state.actors[def_idx].is_player {
-                            *player_next = (*player_next).max(stagger_until);
-                        }
+                    if fails_poise {
+                        outcome.defender_prone_applied = true;
+                        outcome.notes.push("Knocked Prone!".to_string());
+                    }
+                    if slam > 0 {
+                        outcome.total_damage += slam;
+                        outcome.wall_slam_damage += slam;
                         outcome.notes.push("Wall slam!".to_string());
-                    }
-                    if pushed_fp != dfp || slammed {
-                        events.push(GameEvent::ActorKnockedBack {
-                            tick: now,
-                            actor_id: defender_id,
-                            from_x: dfp.x,
-                            from_y: dfp.y,
-                            to_x: pushed_fp.x,
-                            to_y: pushed_fp.y,
-                            dir_x: step_x,
-                            dir_y: step_y,
-                            duration_ticks: 24,
-                            cause: KnockbackCause::HeavyKnockback,
-                            wall_slammed: slammed,
-                            wall_slam_damage: if slammed { 8 } else { 0 },
-                            applied_prone: false,
-                            impact_force: if slammed { 6.5 } else { 5.2 },
-                        });
                     }
                 }
             }
@@ -6960,7 +6987,8 @@ fn handle_actor_death(
                 crate::items::ItemKind::Armour(_)
                 | crate::items::ItemKind::Accessory(_)
                 | crate::items::ItemKind::Consumable(_)
-                | crate::items::ItemKind::Ammo(_) => true,
+                | crate::items::ItemKind::Ammo(_)
+                | crate::items::ItemKind::Key(_) => true,
             };
             if droppable {
                 drops.push(item);
@@ -8145,15 +8173,26 @@ fn run_single_ai_step(
                     outcome.notes.push("Shield Recoil!".to_string());
                 }
 
-                // Apply knockback push & wall slam on telegraphed heavy strikes (blocked/parried hits do not push)
+                // Apply knockback push, symmetric heavy knockdown (poise check), & wall slam on telegraphed
+                // heavy strikes (blocked/parried hits are handled above and do not push here).
+                let is_heavy_kd = crate::combat::is_heavy_knockdown_attack(eff_stagger, reg);
                 if !outcome.parried
                     && !outcome.blocked
                     && outcome.total_damage > 0
-                    && tel.push_tiles > 0
+                    && (tel.push_tiles > 0 || is_heavy_kd)
                     && state.actors[def_idx].is_alive()
                     && def_fp.w < 4
                     && def_fp.h < 4
                 {
+                    let fails_poise = is_heavy_kd
+                        && eff_stagger
+                            > crate::combat::knockdown_resistance(&state.actors[def_idx], now, reg);
+                    let push_n = tel.push_tiles.max(if fails_poise { 1 } else { 0 });
+                    let kd_stagger = if fails_poise {
+                        reg.combat.heavy_knockdown_stagger_ticks
+                    } else {
+                        0
+                    };
                     let (pdx, pdy) = tel
                         .push_dir
                         .unwrap_or_else(|| push_dir_8way(attacker_fp, def_fp));
@@ -8163,17 +8202,23 @@ fn run_single_ai_step(
                         def_idx,
                         pdx,
                         pdy,
-                        tel.push_tiles,
-                        false,
-                        0,
+                        push_n,
+                        fails_poise,
+                        kd_stagger,
                         KnockbackCause::HeavyKnockback,
-                        6.5,
+                        if fails_poise { 8.5 } else { 6.5 },
                         player_next,
                         events,
                     );
                     if moved {
                         outcome.knocked_back = true;
-                        outcome.notes.push("Knocked back!".to_string());
+                        if !fails_poise {
+                            outcome.notes.push("Knocked back!".to_string());
+                        }
+                    }
+                    if fails_poise {
+                        outcome.defender_prone_applied = true;
+                        outcome.notes.push("Thrown & Prone!".to_string());
                     }
                     if slam > 0 {
                         outcome.total_damage += slam;
@@ -9876,6 +9921,88 @@ fn run_single_ai_step(
                 },
             );
             return start_actor_attack(state, reg, a_idx, vec![tgt_id], &weapon, flanking, None, false, 1.0, events);
+        } else {
+            // Unarmed hostile (e.g. a provoked FriendlyNpc like Brother Corvus without a weapon):
+            // retreat away from the attacker instead of stalling with target_unreachable.
+            let aid = state.actors[a_idx].id;
+            const FLEE_DIRS: [(i32, i32); 8] = [
+                (-1, 0), (1, 0), (0, -1), (0, 1),
+                (-1, -1), (1, -1), (-1, 1), (1, 1),
+            ];
+            let best_flee = FLEE_DIRS
+                .iter()
+                .filter_map(|&(fdx, fdy)| {
+                    if fdx != 0 && fdy != 0 {
+                        if !state.grid.can_place_footprint(a_fp.shifted(fdx, 0))
+                            || !state.grid.can_place_footprint(a_fp.shifted(0, fdy))
+                        {
+                            return None;
+                        }
+                    }
+                    let cand = a_fp.shifted(fdx, fdy);
+                    let nd = cand.edge_distance(tgt_fp);
+                    if nd > dist
+                        && state.grid.can_place_footprint(cand)
+                        && state.is_footprint_free(cand, Some(aid))
+                    {
+                        Some((nd, fdx, fdy, cand))
+                    } else {
+                        None
+                    }
+                })
+                .max_by_key(|&(nd, fdx, fdy, _)| (nd, fdx, fdy));
+            if let Some((_, fdx, fdy, next_fp)) = best_flee {
+                state.actors[a_idx].footprint = next_fp;
+                state.actors[a_idx].facing = (fdx, fdy);
+                let mv_ticks = state.actors[a_idx].move_ticks(fdx, fdy, false, reg);
+                record_actor_action(
+                    &mut state.actors[a_idx],
+                    ActorActionKind::Move,
+                    now,
+                    mv_ticks,
+                    Some((a_fp.x, a_fp.y)),
+                    None,
+                );
+                events.push(GameEvent::Moved {
+                    tick: now,
+                    actor_id: aid,
+                    from_x: a_fp.x,
+                    from_y: a_fp.y,
+                    x: next_fp.x,
+                    y: next_fp.y,
+                    duration_ticks: mv_ticks,
+                    nudged: false,
+                });
+                push_enemy_decision(
+                    events,
+                    state,
+                    a_idx,
+                    "flee",
+                    Some((next_fp.x, next_fp.y)),
+                    Some(tgt_id),
+                    "unarmed_retreat",
+                );
+                return mv_ticks;
+            }
+            let cower_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
+            push_enemy_decision(
+                events,
+                state,
+                a_idx,
+                "cower",
+                None,
+                Some(tgt_id),
+                "cornered_unarmed",
+            );
+            record_actor_action(
+                &mut state.actors[a_idx],
+                ActorActionKind::Idle,
+                now,
+                cower_ticks,
+                None,
+                None,
+            );
+            return cower_ticks;
         }
     }
 
@@ -9945,6 +10072,108 @@ fn run_single_ai_step(
             );
             return mv_ticks;
         }
+    }
+
+    // Same-faction choke-point check: if a teammate is temporarily holding a narrow passage ahead
+    // of us (e.g. two guards on a 2-tile bridge), close up behind them or hold formation cleanly
+    // rather than failing with target_unreachable.
+    let my_faction = state.actors[a_idx].faction.clone();
+    if !my_faction.is_empty()
+        && next_footprint_step_ignoring_faction(
+            &state.grid,
+            aid,
+            a_fp,
+            tgt_fp,
+            &state.actors,
+            &my_faction,
+        )
+        .is_some()
+    {
+        const CLOSE_DIRS: [(i32, i32); 8] = [
+            (-1, 0), (1, 0), (0, -1), (0, 1),
+            (-1, -1), (1, -1), (-1, 1), (1, 1),
+        ];
+        let step_up = CLOSE_DIRS
+            .iter()
+            .filter_map(|&(cdx, cdy)| {
+                if cdx != 0 && cdy != 0 {
+                    if !state.grid.can_place_footprint(a_fp.shifted(cdx, 0))
+                        || !state.grid.can_place_footprint(a_fp.shifted(0, cdy))
+                    {
+                        return None;
+                    }
+                }
+                let cand = a_fp.shifted(cdx, cdy);
+                let nd = cand.edge_distance(tgt_fp);
+                if nd < dist
+                    && state.grid.can_place_footprint(cand)
+                    && state.is_footprint_free(cand, Some(aid))
+                {
+                    Some((nd, cdx, cdy, cand))
+                } else {
+                    None
+                }
+            })
+            .min_by_key(|&(nd, cdx, cdy, _)| (nd, cdy, cdx));
+        if let Some((_, cdx, cdy, next_fp)) = step_up {
+            state.actors[a_idx].footprint = next_fp;
+            state.actors[a_idx].facing = (cdx, cdy);
+            let mv_ticks = state.actors[a_idx].move_ticks(cdx, cdy, false, reg);
+            record_actor_action(
+                &mut state.actors[a_idx],
+                ActorActionKind::Move,
+                now,
+                mv_ticks,
+                Some((a_fp.x, a_fp.y)),
+                None,
+            );
+            events.push(GameEvent::Moved {
+                tick: now,
+                actor_id: aid,
+                from_x: a_fp.x,
+                from_y: a_fp.y,
+                x: next_fp.x,
+                y: next_fp.y,
+                duration_ticks: mv_ticks,
+                nudged: false,
+            });
+            push_enemy_decision(
+                events,
+                state,
+                a_idx,
+                "move_to_player",
+                Some((tgt_fp.x, tgt_fp.y)),
+                Some(tgt_id),
+                "closing_behind_ally",
+            );
+            return mv_ticks;
+        }
+        let (acx, acy) = a_fp.center_f32();
+        let (tcx, tcy) = tgt_fp.center_f32();
+        let fdx = (tcx - acx).round() as i32;
+        let fdy = (tcy - acy).round() as i32;
+        if fdx != 0 || fdy != 0 {
+            state.actors[a_idx].facing = (fdx.clamp(-1, 1), fdy.clamp(-1, 1));
+        }
+        let hold_ticks = state.actors[a_idx].scale_ticks(BASE_IDLE_TICKS, 1.0, reg);
+        push_enemy_decision(
+            events,
+            state,
+            a_idx,
+            "hold_formation",
+            Some((tgt_fp.x, tgt_fp.y)),
+            Some(tgt_id),
+            "ally_blocking_choke",
+        );
+        record_actor_action(
+            &mut state.actors[a_idx],
+            ActorActionKind::Idle,
+            now,
+            hold_ticks,
+            None,
+            None,
+        );
+        return hold_ticks;
     }
 
     // Unreachable target fallback (e.g. 4x4 boss sniped through a 2-tile doorway):

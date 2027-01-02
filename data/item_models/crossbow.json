@@ -1,0 +1,132 @@
+{
+  "id": "crossbow",
+  "name": "Ironcrown Crossbow",
+  "scale": 1.0,
+  "rot_deg": [14, -28, -16],
+  "icon_rot_deg": [26, -34, -24],
+  "mount_socket": "OffHand",
+  "grip_offset": [0.0, 0.0, 0.0],
+  "grip_anchor": [0.0, 0.0, -0.06],
+  "offhand_grip_anchor": [0.0, 0.0, -0.22],
+  "tip_anchor": [0.0, 0.04, 0.52],
+  "bowstring": {
+    "top": [0.46, 0.04, 0.16],
+    "bottom": [-0.46, 0.04, 0.16],
+    "radius": 0.012,
+    "max_draw": 0.36,
+    "material_role": "trim"
+  },
+  "grip_rot_deg": [0.0, 0.0, 0.0],
+  "hand_scale": 1.0,
+  "ground_rot_deg": [0.0, 0.0, 0.0],
+  "ground_scale": 0.9,
+  "materials": {
+    "wood": {
+      "rgb": [112, 74, 42],
+      "metalness": 0.04,
+      "roughness": 0.78
+    },
+    "primary": {
+      "rgb": [132, 138, 148],
+      "metalness": 0.85,
+      "roughness": 0.32
+    },
+    "trim": {
+      "rgb": [212, 198, 164],
+      "metalness": 0.15,
+      "roughness": 0.65
+    }
+  },
+  "parts": [
+    {
+      "material_role": "wood",
+      "offset": [0.0, 0.0, -0.34],
+      "rot_deg": [90, 0, 0],
+      "kind": "frustum",
+      "bottom": [0.068, 0.088],
+      "top": [0.056, 0.072],
+      "height": 0.78,
+      "sides": 4
+    },
+    {
+      "material_role": "wood",
+      "offset": [0.0, -0.04, -0.44],
+      "rot_deg": [78, 0, 0],
+      "kind": "frustum",
+      "bottom": [0.076, 0.11],
+      "top": [0.066, 0.088],
+      "height": 0.24,
+      "sides": 4
+    },
+    {
+      "material_role": "primary",
+      "offset": [0.0, 0.04, 0.36],
+      "rot_deg": [0, 0, -90],
+      "kind": "frustum",
+      "bottom": [0.052, 0.044],
+      "top": [0.036, 0.032],
+      "height": 0.26,
+      "sides": 4
+    },
+    {
+      "material_role": "primary",
+      "offset": [0.24, 0.04, 0.34],
+      "rot_deg": [0, -28, -90],
+      "kind": "frustum",
+      "bottom": [0.036, 0.032],
+      "top": [0.022, 0.022],
+      "height": 0.26,
+      "sides": 4
+    },
+    {
+      "material_role": "primary",
+      "offset": [0.0, 0.04, 0.36],
+      "rot_deg": [0, 0, 90],
+      "kind": "frustum",
+      "bottom": [0.052, 0.044],
+      "top": [0.036, 0.032],
+      "height": 0.26,
+      "sides": 4
+    },
+    {
+      "material_role": "primary",
+      "offset": [-0.24, 0.04, 0.34],
+      "rot_deg": [0, 28, 90],
+      "kind": "frustum",
+      "bottom": [0.036, 0.032],
+      "top": [0.022, 0.022],
+      "height": 0.26,
+      "sides": 4
+    },
+    {
+      "material_role": "primary",
+      "offset": [0.0, 0.02, 0.44],
+      "rot_deg": [90, 0, 0],
+      "kind": "frustum",
+      "bottom": [0.088, 0.064],
+      "top": [0.072, 0.052],
+      "height": 0.12,
+      "sides": 4
+    },
+    {
+      "material_role": "trim",
+      "offset": [0.0, 0.055, -0.02],
+      "rot_deg": [90, 0, 0],
+      "kind": "frustum",
+      "bottom": [0.024, 0.024],
+      "top": [0.024, 0.024],
+      "height": 0.46,
+      "sides": 4
+    },
+    {
+      "material_role": "primary",
+      "offset": [0.0, -0.05, -0.14],
+      "rot_deg": [120, 0, 0],
+      "kind": "frustum",
+      "bottom": [0.018, 0.022],
+      "top": [0.014, 0.018],
+      "height": 0.14,
+      "sides": 4
+    }
+  ]
+}

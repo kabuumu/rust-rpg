@@ -223,6 +223,15 @@ pub fn validate_items_reference_item_models(
             ));
         }
     }
+    for k in reg.keys.values() {
+        let icon_id = k.icon_model_id.as_deref().unwrap_or(&k.silhouette);
+        if !item_models.contains_key(icon_id) {
+            return Err(format!(
+                "Key '{}' references unknown item model '{}'",
+                k.id, icon_id
+            ));
+        }
+    }
     Ok(())
 }
 

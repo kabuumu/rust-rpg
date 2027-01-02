@@ -289,6 +289,9 @@
       let shakeUntilMs = 0;
       let shakeMag = 0;
       let staminaFlashUntilMs = 0;
+      let playerHurtFlashUntilMs = 0;
+      let autoWalkAlertedIds = new Set();
+      let resolvedAttackTicksByActor = new Map();
       function shortestAngleDelta(from, to) {
         let d = (to - from) % (Math.PI * 2);
         if (d > Math.PI) d -= Math.PI * 2;
@@ -352,11 +355,17 @@
           if (hz && hz.hazard_id === "fire") fireSet.add(`${hz.x},${hz.y}`);
         }
         const occSet = new Set();
+        const allySet = new Set();
         for (const a of (state.actors || [])) {
           if (a.is_player || !a.alive) continue;
           if (hasFov && !isActorFootprintVisible(a)) continue;
+          const isSwappableAlly = Boolean(a.is_player_ally && a.disposition !== "Hostile");
           for (let dy = 0; dy < a.h; dy++) {
-            for (let dx = 0; dx < a.w; dx++) occSet.add(`${a.x + dx},${a.y + dy}`);
+            for (let dx = 0; dx < a.w; dx++) {
+              const key = `${a.x + dx},${a.y + dy}`;
+              if (isSwappableAlly) allySet.add(key);
+              else occSet.add(key);
+            }
           }
         }
         const storeAndReturn = (steps) => {
@@ -376,6 +385,14 @@
             }
           }
           return true;
+        };
+        const overlapsAlly = (fx, fy) => {
+          for (let dy = 0; dy < p.h; dy++) {
+            for (let dx = 0; dx < p.w; dx++) {
+              if (allySet.has(`${fx + dx},${fy + dy}`)) return true;
+            }
+          }
+          return false;
         };
         const goalContains = (fx, fy) =>
           goalTx >= fx && goalTx < fx + p.w && goalTy >= fy && goalTy < fy + p.h;
@@ -430,7 +447,8 @@
               if (!canStand(cur.x + dx, cur.y) || !canStand(cur.x, cur.y + dy)) continue;
             }
             const turnPenalty = (cur.pdx !== 0 || cur.pdy !== 0) && (dx !== cur.pdx || dy !== cur.pdy) ? 1 : 0;
-            const tentativeG = cur.g + stepCost + turnPenalty;
+            const allyPenalty = overlapsAlly(nx, ny) ? 6 : 0;
+            const tentativeG = cur.g + stepCost + turnPenalty + allyPenalty;
             if (tentativeG < (gScore.get(nk) ?? Infinity)) {
               gScore.set(nk, tentativeG);
               parent.set(nk, { prev: cur.key, x: nx, y: ny, dx, dy });
@@ -471,8 +489,41 @@
           cancelAutoWalk();
           return;
         }
+        if (hasActiveTelegraph()) {
+          cancelAutoWalk();
+          return;
+        }
+        for (const a of (state.actors || [])) {
+          if (!a.is_player && a.alive && a.disposition === "Hostile" && a.alert_state === "Alerted" && isActorFootprintVisible(a)) {
+            if (!autoWalkAlertedIds.has(a.id)) {
+              cancelAutoWalk();
+              return;
+            }
+          }
+        }
         const next = autoWalkQueue[0];
         const nextDest = { x: p.x + next.dx, y: p.y + next.dy, w: p.w, h: p.h };
+        const blockingAlly = (state.actors || []).find(
+          (a) => a.alive && !a.is_player && a.is_player_ally && a.disposition !== "Hostile"
+            && nextDest.x < a.x + a.w && nextDest.x + nextDest.w > a.x
+            && nextDest.y < a.y + a.h && nextDest.y + nextDest.h > a.y
+        );
+        if (blockingAlly) {
+          const ex = Math.max(0, blockingAlly.x - (p.x + p.w - 1), p.x - (blockingAlly.x + blockingAlly.w - 1));
+          const ey = Math.max(0, blockingAlly.y - (p.y + p.h - 1), p.y - (blockingAlly.y + blockingAlly.h - 1));
+          if (Math.max(ex, ey) <= 1) {
+            // Advance queue past any steps covered by the full ally swap destination
+            autoWalkQueue.shift();
+            while (autoWalkQueue.length > 0 && autoWalkQueue[0].x === blockingAlly.x && autoWalkQueue[0].y === blockingAlly.y) {
+              autoWalkQueue.shift();
+            }
+            autoWalkCurrentStep = { x: blockingAlly.x, y: blockingAlly.y, dx: blockingAlly.x - p.x, dy: blockingAlly.y - p.y };
+            autoWalkLastHp = p.hp;
+            autoWalkWasSpotted = state.stealth_status === "SPOTTED";
+            sendAction({ type: "SwapWithAlly", target_id: blockingAlly.id });
+            return;
+          }
+        }
         if (nextDest.x !== next.x || nextDest.y !== next.y || !canPlaceFootprint(nextDest)) {
           cancelAutoWalk();
           return;
@@ -1704,6 +1755,17 @@
 
           if (!hasOverlayModal) {
             drawHealthGlobe(dispHp, dispMaxHp, performance.now());
+
+            // Subtle crimson edge flash whenever the player takes damage so hits are unmistakable
+            const hurtNowMs = performance.now();
+            if (hurtNowMs < playerHurtFlashUntilMs) {
+              const alpha = Math.min(0.32, ((playerHurtFlashUntilMs - hurtNowMs) / 360) * 0.32);
+              hudCtx.fillStyle = `rgba(210, 34, 28, ${alpha.toFixed(3)})`;
+              hudCtx.fillRect(0, 0, VIRTUAL_W, 5);
+              hudCtx.fillRect(0, VIRTUAL_H - 5, VIRTUAL_W, 5);
+              hudCtx.fillRect(0, 5, 5, VIRTUAL_H - 10);
+              hudCtx.fillRect(VIRTUAL_W - 5, 5, 5, VIRTUAL_H - 10);
+            }
 
             // Framed stamina bar tucked cleanly beside the health orb
             let blStackTopY = 222;
@@ -3036,7 +3098,7 @@
         }
 
         if (hit.kind === "alcove") {
-          if (d.source !== "slot" && d.item.kind !== "Consumable") {
+          if (d.source !== "slot" && d.item.kind !== "Consumable" && d.item.kind !== "Ammo" && d.item.kind !== "Key") {
             sendAction({ type: "EquipItemToSlot", item_id: d.item.instance_id, target_slot: null });
           } else {
             renderHud();
@@ -4303,6 +4365,20 @@
         );
       }
 
+      function hasNearbyCombatThreat() {
+        const p = getPlayer();
+        if (!p || !state || !Array.isArray(state.actors)) return false;
+        for (const a of state.actors) {
+          if (!a.alive || a.is_player || a.is_player_ally) continue;
+          if (a.disposition !== "Hostile" && a.alert_state !== "Alerted" && a.alert_state !== "Suspicious") continue;
+          if (!isActorFootprintVisible(a)) continue;
+          const ex = Math.max(0, a.x - (p.x + p.w - 1), p.x - (a.x + a.w - 1));
+          const ey = Math.max(0, a.y - (p.y + p.h - 1), p.y - (a.y + a.h - 1));
+          if (Math.max(ex, ey) <= 14) return true;
+        }
+        return false;
+      }
+
       function intentToPreviewAction(intent) {
         if (!intent || !state || !state.player_alive || isAnyModalOpen()) return null;
         if (intent.kind === "spell_aim" && intent.spellId && intent.tile) {
@@ -4324,7 +4400,7 @@
         if (intent.kind === "dive" && (intent.dx !== 0 || intent.dy !== 0)) {
           return { type: "Dive", dx: intent.dx, dy: intent.dy };
         }
-        if (intent.kind === "move" && (hasActiveTelegraph() || (getPlayer() && getPlayer().is_prone)) && (intent.dx !== 0 || intent.dy !== 0)) {
+        if (intent.kind === "move" && (hasActiveTelegraph() || hasNearbyCombatThreat() || (getPlayer() && getPlayer().is_prone)) && (intent.dx !== 0 || intent.dy !== 0)) {
           return { type: "Move", dx: intent.dx, dy: intent.dy };
         }
         return null;
@@ -4397,9 +4473,12 @@
         const activePrev = getEffectiveActionPreview();
         if (!activePrev) return blStackTopY;
 
-        // 1. Player incoming damage / backlash / detonation / block / dive / trade preview bar + compact badge
+        // 1. Player incoming damage / backlash / detonation / block / dive / trade / provoked-telegraph preview bar + compact badge
         const isDivePrev = activePrev.action_kind === "dive";
         const isStandUpPrev = Boolean(activePrev.player_stood_up);
+        const newProjTels = Array.isArray(activePrev.projected_telegraphs)
+          ? activePrev.projected_telegraphs.filter((pt) => pt && pt.is_new)
+          : [];
         const showPlayerBanner =
           !hoveredGuardButton && (
             activePrev.player_hp_loss > 0 ||
@@ -4407,6 +4486,8 @@
             activePrev.player_parried ||
             activePrev.player_blocked ||
             activePrev.player_guard_crushed ||
+            activePrev.player_knocked_prone_by_hit ||
+            newProjTels.length > 0 ||
             isDivePrev ||
             isStandUpPrev
           );
@@ -4444,12 +4525,18 @@
             const primaryDmg = Array.isArray(activePrev.targets) && activePrev.targets[0]
               ? activePrev.targets[0].damage
               : 0;
-            label = `TRADE · DEAL ${primaryDmg} / TAKE -${activePrev.player_hp_loss} HP`;
+            const proneBit = activePrev.player_knocked_prone_by_hit ? " · PRONE!" : "";
+            label = `TRADE · DEAL ${primaryDmg} / TAKE -${activePrev.player_hp_loss} HP${proneBit}`;
             variant = "alert";
             col = "#ff9668";
           } else if (activePrev.player_guard_crushed) {
             const slamBit = activePrev.player_wall_slam ? " +SLAM" : "";
             label = `GUARD CRUSH! -${activePrev.player_hp_loss} HP · THROWN 2T${slamBit} & PRONE`;
+            variant = "alert";
+            col = "#ff7266";
+          } else if (activePrev.player_knocked_prone_by_hit) {
+            const slamBit = activePrev.player_wall_slam ? " +SLAM" : "";
+            label = `HEAVY HIT! -${activePrev.player_hp_loss} HP · THROWN${slamBit} & PRONE`;
             variant = "alert";
             col = "#ff7266";
           } else if (activePrev.player_parried) {
@@ -4468,19 +4555,26 @@
             variant = "active";
             col = UI_PAL.amber;
           } else if (activePrev.player_grazed) {
-            label = `GRAZE -${activePrev.player_hp_loss}`;
+            label = `GRAZE -${activePrev.player_hp_loss} HP`;
             variant = "active";
             col = UI_PAL.amber;
           } else if (activePrev.player_too_slow) {
-            label = `TOO SLOW -${activePrev.player_hp_loss}`;
+            label = `TOO SLOW -${activePrev.player_hp_loss} HP`;
             variant = "alert";
             col = "#f08276";
-          } else {
-            label = `INCOMING -${activePrev.player_hp_loss}`;
+          } else if (activePrev.player_hp_loss > 0) {
+            label = `INCOMING -${activePrev.player_hp_loss} HP`;
             variant = "alert";
             col = "#f08276";
+          } else if (newProjTels.length > 0) {
+            const pt0 = newProjTels[0];
+            const kindWord = pt0.is_crushing ? "CRUSH" : (pt0.is_ranged ? "BOLT" : "WINDUP");
+            const extra = newProjTels.length > 1 ? ` +${newProjTels.length - 1}` : "";
+            label = `PROVOKES ${kindWord} (${pt0.ticks_until}T)${extra}`;
+            variant = "active";
+            col = UI_PAL.amber;
           }
-          if (!activePrev.player_guard_crushed) {
+          if (!activePrev.player_guard_crushed && !activePrev.player_knocked_prone_by_hit) {
             if (activePrev.player_wall_slam) label += " · SLAM";
             else if (activePrev.player_push_dest) label += " · PUSH";
           }
@@ -4632,6 +4726,7 @@
         const vis = state.visible || [];
         const guardBadges = [];
         let hoveredTooltipRect = null;
+        let deferredHoveredActor = null;
         for (const a of (state.actors || [])) {
           if (!a.alive) continue;
           if (!isActorFootprintVisible(a)) continue;
@@ -4642,6 +4737,9 @@
             && mouseIntent.target.id === a.id
           );
           const actorSize = Math.max(a.w, a.h);
+          if (!a.is_player && isHovered && !state.active_dialogue) {
+            deferredHoveredActor = { a, actorSize };
+          }
           if (!a.is_player && a.is_friendly_npc && a.disposition !== "Hostile" && a.quest_marker && !state.active_dialogue) {
             const pt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, 2.25, a.y + a.h * 0.5);
             if (pt) {
@@ -4746,7 +4844,11 @@
           if (a.guarding) {
             guardBadges.push({ a, actorSize });
           }
-          if (!a.is_player && isHovered && !state.active_dialogue) {
+        }
+        // Draw hovered actor tooltip AFTER all other actors' ALLY/HP/status badges so it sits cleanly on top
+        if (deferredHoveredActor) {
+          const { a, actorSize } = deferredHoveredActor;
+          {
             const labelY = actorSize >= 3 ? 3.15 : 2.45;
             const pt = window.SceneRenderer.worldToVirtual(a.x + a.w * 0.5, labelY, a.y + a.h * 0.5);
             if (pt) {
@@ -4833,6 +4935,7 @@
                 if (prevTgt.bleed_damage > 0) tags += ` +${prevTgt.bleed_damage} BLD`;
                 if (prevTgt.wall_slam) tags += ` +${prevTgt.wall_slam_damage || 8} SLAM`;
                 else if (prevTgt.push_dest) tags += " PUSH";
+                if (prevTgt.prone) tags += " PRONE!";
                 if (prevTgt.interrupted) tags += " INT!";
                 if (prevTgt.is_cleave) tags += " CLV";
                 const cw = Math.max(76, Math.max(measureText(line1), measureText(tags)) + 14);
@@ -7634,13 +7737,18 @@
           } else if (ev.type === "AttackResolved") {
             const list = tracksById.get(ev.attacker_id) || [];
             const dur = Math.max(1, ev.duration_ticks || 1);
+            // Clamp resolved attacks to finish within the playback window so an already-resolved
+            // strike never freezes an enemy with a raised sword looking like an active windup.
+            const resolvedEnd = Math.min(ev.tick + dur, endTick);
+            const rawImpact = ev.impact_tick || (ev.tick + Math.floor(dur * 0.45));
+            const clampedImpact = Math.min(rawImpact, Math.max(ev.tick, resolvedEnd));
             const existing = list.find((s) => s.kind === "Attack" && s.startTick === ev.tick);
             if (existing) {
-              existing.endTick = ev.tick + dur;
+              existing.endTick = Math.max(existing.startTick + 1, resolvedEnd);
               if (existing.defenderId == null) {
                 existing.defenderId = ev.defender_id;
               }
-              existing.impactTick = ev.impact_tick || (ev.tick + Math.floor(dur * 0.45));
+              existing.impactTick = clampedImpact;
               if (existing.defenderId === ev.defender_id) {
                 existing.targetBlocked = Boolean(ev.outcome && ev.outcome.blocked);
               }
@@ -7648,9 +7756,9 @@
               list.push({
                 kind: "Attack",
                 startTick: ev.tick,
-                endTick: ev.tick + dur,
+                endTick: Math.max(ev.tick + 1, resolvedEnd),
                 defenderId: ev.defender_id,
-                impactTick: ev.impact_tick || (ev.tick + Math.floor(dur * 0.45)),
+                impactTick: clampedImpact,
                 strikeZone: getOrRollStrikeZone(ev.attacker_id, ev.tick),
                 targetBlocked: Boolean(ev.outcome && ev.outcome.blocked),
               });
@@ -7927,9 +8035,19 @@
         if (!playbackTimeline) {
           for (const a of (state.actors || [])) {
             if (a.alive && a.action_kind === "Attack" && (a.action_end_tick || 0) > (a.action_start_tick || 0)) {
-              overrides[a.id] = {
-                strikeZone: getOrRollStrikeZone(a.id, a.action_start_tick),
-              };
+              if (resolvedAttackTicksByActor.get(a.id) === a.action_start_tick) {
+                // Attack already resolved & played its impact; return to neutral combat stance
+                // instead of freezing with weapon raised looking like an un-telegraphed windup.
+                overrides[a.id] = {
+                  hasTimeline: true,
+                  animType: null,
+                  animProgress: 0,
+                };
+              } else {
+                overrides[a.id] = {
+                  strikeZone: getOrRollStrikeZone(a.id, a.action_start_tick),
+                };
+              }
             }
           }
           return applySmoothedFacingYaws(applyPendingFacingHolds(overrides));
@@ -8128,6 +8246,9 @@
           activeProjectiles,
           activeCombatVfx,
           activeKnockdowns,
+          projectedTelegraphs: (!isAnyModalOpen() && hoverPreview && Array.isArray(hoverPreview.projected_telegraphs))
+            ? hoverPreview.projected_telegraphs.filter((pt) => pt && pt.is_new)
+            : null,
           spellPreviewTiles: (spellAimId && hoverPreview && Array.isArray(hoverPreview.spell_tiles)) ? hoverPreview.spell_tiles : null,
           spellPreviewOverchannel: Boolean(spellAimId && hoverPreview && hoverPreview.spell_overchanneling),
           channelHoverMode: hoveredSpellAction,
@@ -8185,30 +8306,66 @@
 
       const OCT_DIRS = [[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];
 
-      function canDiveRay(p, sx, sy, len) {
-        if (!p || !p.alive || p.is_prone || (len !== 1 && len !== 2)) return false;
-        let cx = p.x, cy = p.y;
-        for (let step = 0; step < len; step++) {
-          const nx = cx + sx;
-          const ny = cy + sy;
-          if (sx !== 0 && sy !== 0) {
-            if (!canPlaceFootprint({ x: cx + sx, y: cy, w: p.w, h: p.h })) return false;
-            if (!canPlaceFootprint({ x: cx, y: cy + sy, w: p.w, h: p.h })) return false;
+      function canPlaceTerrainOnly(fp) {
+        if (!state) return false;
+        if (fp.x < 0 || fp.y < 0 || fp.x + fp.w > state.width || fp.y + fp.h > state.height) return false;
+        for (let dy = 0; dy < fp.h; dy++) {
+          for (let dx = 0; dx < fp.w; dx++) {
+            const t = state.tiles[(fp.y + dy) * state.width + (fp.x + dx)];
+            if (t === "Wall" || t === "Pillar" || t === "PropSolid") return false;
+            if (t && typeof t === "object" && t.LinkedDoor && !t.LinkedDoor.open) return false;
+            if (t === "Grate1x1" && (fp.w > 1 || fp.h > 1)) return false;
           }
-          if (!canPlaceFootprint({ x: nx, y: ny, w: p.w, h: p.h })) return false;
-          cx = nx;
-          cy = ny;
         }
         return true;
+      }
+
+      function diagDiveHopClear(fp, sx, sy) {
+        return canPlaceTerrainOnly({ x: fp.x + sx, y: fp.y, w: fp.w, h: fp.h })
+          || canPlaceTerrainOnly({ x: fp.x, y: fp.y + sy, w: fp.w, h: fp.h });
+      }
+
+      function canDiveOffset(p, dx, dy) {
+        if (!p || !p.alive || p.is_prone) return false;
+        const len = Math.max(Math.abs(dx), Math.abs(dy));
+        if (len !== 1 && len !== 2) return false;
+        const dest = { x: p.x + dx, y: p.y + dy, w: p.w, h: p.h };
+        if (!canPlaceFootprint(dest)) return false;
+        const sx = Math.sign(dx);
+        const sy = Math.sign(dy);
+        if (len === 1) {
+          return (sx !== 0 && sy !== 0) ? diagDiveHopClear(p, sx, sy) : true;
+        }
+        if (dx === 0 || dy === 0) {
+          return canPlaceFootprint({ x: p.x + sx, y: p.y + sy, w: p.w, h: p.h });
+        }
+        if (Math.abs(dx) === Math.abs(dy)) {
+          const mid = { x: p.x + sx, y: p.y + sy, w: p.w, h: p.h };
+          return canPlaceFootprint(mid) && diagDiveHopClear(p, sx, sy) && diagDiveHopClear(mid, sx, sy);
+        }
+        // Knight-style 2x1 / 1x2 offset: require at least one clear 2-step route
+        const midDiag = { x: p.x + sx, y: p.y + sy, w: p.w, h: p.h };
+        const midCard = Math.abs(dx) === 2
+          ? { x: p.x + sx, y: p.y, w: p.w, h: p.h }
+          : { x: p.x, y: p.y + sy, w: p.w, h: p.h };
+        const viaDiag = canPlaceFootprint(midDiag) && diagDiveHopClear(p, sx, sy);
+        const viaCard = canPlaceFootprint(midCard) && diagDiveHopClear(midCard, dest.x - midCard.x, dest.y - midCard.y);
+        return viaDiag || viaCard;
+      }
+
+      function canDiveRay(p, sx, sy, len) {
+        return canDiveOffset(p, sx * len, sy * len);
       }
 
       function computeValidDiveTargets(p) {
         if (!p || !p.alive || p.is_prone) return [];
         const out = [];
-        for (const [sx, sy] of OCT_DIRS) {
-          for (const len of [1, 2]) {
-            if (canDiveRay(p, sx, sy, len)) {
-              out.push({ x: p.x + sx * len, y: p.y + sy * len, w: p.w, h: p.h, dx: sx * len, dy: sy * len });
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const len = Math.max(Math.abs(dx), Math.abs(dy));
+            if (len !== 1 && len !== 2) continue;
+            if (canDiveOffset(p, dx, dy)) {
+              out.push({ x: p.x + dx, y: p.y + dy, w: p.w, h: p.h, dx, dy });
             }
           }
         }
@@ -8223,16 +8380,32 @@
         const rz = wz - pcz;
         const rDist = Math.hypot(rx, rz);
         if (rDist < 0.25) return null;
-        const oct = ((Math.round(Math.atan2(rz, rx) / (Math.PI / 4)) % 8) + 8) % 8;
-        const [sx, sy] = OCT_DIRS[oct];
-        const desiredLen = rDist <= 1.45 ? 1 : 2;
-        if (desiredLen === 2 && canDiveRay(p, sx, sy, 2)) {
-          return { dx: sx * 2, dy: sy * 2, dest: { x: p.x + sx * 2, y: p.y + sy * 2, w: p.w, h: p.h } };
+        // Scale pointer vector into Chebyshev radius 1..2 so any direction (including 2x1) is directly targetable
+        const maxAxis = Math.max(Math.abs(rx), Math.abs(rz));
+        const scale = maxAxis > 2.0 ? (2.0 / maxAxis) : 1.0;
+        const tx = Math.max(-2, Math.min(2, Math.round(rx * scale)));
+        const ty = Math.max(-2, Math.min(2, Math.round(rz * scale)));
+        if ((tx !== 0 || ty !== 0) && canDiveOffset(p, tx, ty)) {
+          return { dx: tx, dy: ty, dest: { x: p.x + tx, y: p.y + ty, w: p.w, h: p.h } };
         }
-        if (canDiveRay(p, sx, sy, 1)) {
-          return { dx: sx, dy: sy, dest: { x: p.x + sx, y: p.y + sy, w: p.w, h: p.h } };
+        // Fallback: pick the closest valid dive target in radius 1..2 along the cursor direction
+        const valid = computeValidDiveTargets(p);
+        let best = null;
+        let bestScore = Infinity;
+        const ux = rx / rDist;
+        const uz = rz / rDist;
+        const targetDist = Math.min(2.2, Math.max(1.0, rDist));
+        for (const v of valid) {
+          const vLen = Math.hypot(v.dx, v.dy);
+          const dot = (v.dx * ux + v.dy * uz) / vLen;
+          if (dot < 0.55) continue;
+          const score = Math.hypot(v.dx - ux * targetDist, v.dy - uz * targetDist) + (1 - dot) * 1.5;
+          if (score < bestScore) {
+            bestScore = score;
+            best = { dx: v.dx, dy: v.dy, dest: { x: v.x, y: v.y, w: p.w, h: p.h } };
+          }
         }
-        return null;
+        return best;
       }
 
       function canPlaceFootprint(fp) {
@@ -9172,6 +9345,7 @@
             activeCombatVfx.length = 0;
             activeKnockdowns = {};
             attackZoneByKey.clear();
+            resolvedAttackTicksByActor.clear();
             lastStrikeZones.length = 0;
             if (window.RagdollPhysics) window.RagdollPhysics.clear();
             const zp = getPlayer();
@@ -9296,6 +9470,7 @@
                 });
               }
             } else if (ev && ev.type === "AttackResolved") {
+              resolvedAttackTicksByActor.set(ev.attacker_id, ev.tick);
               const pre = preSnapshot[ev.defender_id] || { hp: 1, alive: true, x: 0, y: 0, w: 1, h: 1 };
               const strikeZone = getOrRollStrikeZone(ev.attacker_id, ev.tick);
               const blocked = Boolean(ev.outcome && ev.outcome.blocked);
@@ -9303,8 +9478,12 @@
               const guardCrushed = Boolean(ev.outcome && ev.outcome.guard_crushed);
               const attackerRecoiled = Boolean(ev.outcome && ev.outcome.attacker_recoiled);
               const interrupted = Boolean(ev.outcome && ev.outcome.interrupted);
+              const grazed = Boolean(ev.outcome && ev.outcome.grazed);
+              const knockedProne = Boolean(ev.outcome && ev.outcome.defender_prone_applied);
               const dmg = ev.outcome ? ev.outcome.total_damage : 0;
               const lethal = Boolean(diedIds.has(ev.defender_id) || (pre.alive && dmg >= pre.hp));
+              const endTickLimit = state ? state.world_tick : (ev.tick + 1);
+              const clampedImpactTick = Math.min(ev.impact_tick || (ev.tick + 1), endTickLimit);
               lastStrikeZones.push({
                 tick: ev.tick,
                 attackerId: ev.attacker_id,
@@ -9316,7 +9495,7 @@
               pendingImpacts.push({
                 attackerId: ev.attacker_id,
                 defenderId: ev.defender_id,
-                impactTick: ev.impact_tick || (ev.tick + 1),
+                impactTick: clampedImpactTick,
                 preHp: pre.hp,
                 preAlive: pre.alive,
                 damage: dmg,
@@ -9327,6 +9506,8 @@
                 guardCrushed,
                 attackerRecoiled,
                 interrupted,
+                grazed,
+                knockedProne,
                 wx: pre.x + pre.w * 0.5,
                 wy: strikeZone === "high" ? 1.55 : strikeZone === "low" ? 0.72 : 1.18,
                 wz: pre.y + pre.h * 0.5,
@@ -9404,7 +9585,7 @@
             displayTick = state ? state.world_tick : 0;
           }
 
-          if (action && action.type === "Move" && (autoWalkCurrentStep || autoWalkQueue.length > 0)) {
+          if (action && (action.type === "Move" || action.type === "SwapWithAlly") && (autoWalkCurrentStep || autoWalkQueue.length > 0)) {
             const postP = getPlayer();
             const reachedStep = Boolean(
               postP && autoWalkCurrentStep
@@ -9412,14 +9593,20 @@
             );
             const tookDamage = Boolean(postP && autoWalkLastHp !== null && postP.hp < autoWalkLastHp);
             const gotSpotted = Boolean(!autoWalkWasSpotted && state && state.stealth_status === "SPOTTED");
+            const activeThreat = hasActiveTelegraph() || Boolean(
+              state && Array.isArray(state.actors) && state.actors.some(
+                (a) => !a.is_player && a.alive && a.disposition === "Hostile" && a.alert_state === "Alerted"
+                  && isActorFootprintVisible(a) && !autoWalkAlertedIds.has(a.id)
+              )
+            );
             if (
               !playbackTimeline || !postP || !postP.alive || !reachedStep ||
               isAnyModalOpen() || (state && (state.active_dialogue || (state.overworld && state.overworld.active) || state.channeling)) ||
               spellAimId
             ) {
               cancelAutoWalk();
-            } else if (tookDamage || gotSpotted) {
-              // Finish animating the current step so the hit/detection is clearly visible, then stop.
+            } else if (tookDamage || gotSpotted || activeThreat) {
+              // Finish animating the current step so the hit/detection/telegraph is clearly visible, then stop.
               autoWalkQueue = [];
             }
           }
@@ -9697,11 +9884,14 @@
           } else if (hit.item.kind === "Ammo") {
             eventLog.unshift("ARROWS ARE DRAWN AUTOMATICALLY.");
             renderHud();
+          } else if (hit.item.kind === "Key") {
+            eventLog.unshift("KEYS UNLOCK MATCHING GATES AUTOMATICALLY.");
+            renderHud();
           } else {
             sendAction({ type: "EquipItemToSlot", item_id: hit.item.instance_id, target_slot: null });
           }
         } else if (hit.kind === "ground") {
-          if (hit.item.kind === "Consumable" || hit.item.kind === "Ammo") {
+          if (hit.item.kind === "Consumable" || hit.item.kind === "Ammo" || hit.item.kind === "Key") {
             sendAction({ type: "PickupItem", instance_id: hit.item.instance_id });
           } else {
             sendAction({ type: "EquipItemToSlot", item_id: hit.item.instance_id, target_slot: null });
@@ -9759,7 +9949,26 @@
             autoWalkCurrentStep = first;
             autoWalkLastHp = p.hp;
             autoWalkWasSpotted = state.stealth_status === "SPOTTED";
-            sendAction({ type: "Move", dx: first.dx, dy: first.dy });
+            autoWalkAlertedIds = new Set(
+              (state.actors || [])
+                .filter((a) => !a.is_player && a.alive && a.disposition === "Hostile" && a.alert_state === "Alerted" && isActorFootprintVisible(a))
+                .map((a) => a.id)
+            );
+            const firstDest = { x: p.x + first.dx, y: p.y + first.dy, w: p.w, h: p.h };
+            const firstAlly = (state.actors || []).find(
+              (a) => a.alive && !a.is_player && a.is_player_ally && a.disposition !== "Hostile"
+                && firstDest.x < a.x + a.w && firstDest.x + firstDest.w > a.x
+                && firstDest.y < a.y + a.h && firstDest.y + firstDest.h > a.y
+            );
+            if (firstAlly) {
+              while (autoWalkQueue.length > 0 && autoWalkQueue[0].x === firstAlly.x && autoWalkQueue[0].y === firstAlly.y) {
+                autoWalkQueue.shift();
+              }
+              autoWalkCurrentStep = { x: firstAlly.x, y: firstAlly.y, dx: firstAlly.x - p.x, dy: firstAlly.y - p.y };
+              sendAction({ type: "SwapWithAlly", target_id: firstAlly.id });
+            } else {
+              sendAction({ type: "Move", dx: first.dx, dy: first.dy });
+            }
             return;
           }
         }
@@ -10233,6 +10442,19 @@
         if (moveMap[k]) {
           e.preventDefault();
           const [dx, dy] = moveMap[k];
+          if (e.shiftKey) {
+            const p = getPlayer();
+            if (p && !p.is_prone) {
+              if (canDiveOffset(p, dx * 2, dy * 2)) {
+                sendAction({ type: "Dive", dx: dx * 2, dy: dy * 2 });
+                return;
+              }
+              if (canDiveOffset(p, dx, dy)) {
+                sendAction({ type: "Dive", dx, dy });
+                return;
+              }
+            }
+          }
           sendAction({ type: "Move", dx, dy });
           return;
         }
@@ -10367,24 +10589,48 @@
             for (const imp of playbackTimeline.pendingImpacts) {
               if (!imp.triggered && displayTick >= imp.impactTick) {
                 imp.triggered = true;
-                playbackTimeline.hitstopUntil = nowMs + (imp.lethal ? 72 : imp.guardCrushed ? 68 : 45);
+                const pNow = getPlayer();
+                const hitPlayer = Boolean(pNow && imp.defenderId === pNow.id);
+                playbackTimeline.hitstopUntil = nowMs + (imp.lethal ? 72 : (imp.guardCrushed || imp.knockedProne) ? 68 : 45);
                 if (imp.lethal) {
                   triggerScreenShake(0.14, 160, nowMs);
-                } else if (imp.guardCrushed) {
+                } else if (imp.guardCrushed || imp.knockedProne) {
                   triggerScreenShake(0.16, 170, nowMs);
+                } else if (hitPlayer && imp.damage > 0) {
+                  triggerScreenShake(Math.min(0.13, 0.055 + imp.damage * 0.0025), 135, nowMs);
+                }
+                if (hitPlayer && imp.damage > 0) {
+                  playerHurtFlashUntilMs = Math.max(playerHurtFlashUntilMs, nowMs + 360);
                 }
                 if (imp.parried || (imp.blocked && imp.attackerRecoiled)) {
                   spawnCombatVfx("parry_spark", imp.wx, imp.wy, imp.wz, 0, 0, 230, nowMs);
                 }
+                const hitText = imp.whiffed
+                  ? "MISS"
+                  : imp.guardCrushed
+                    ? `GUARD CRUSH! -${imp.damage}`
+                    : imp.parried
+                      ? "PARRY!"
+                      : imp.interrupted
+                        ? (imp.damage > 0 ? `-${imp.damage} INTERRUPT!` : "INTERRUPT!")
+                        : imp.knockedProne
+                          ? `-${imp.damage} PRONE!`
+                          : imp.blocked
+                            ? (imp.damage > 0 ? `BLOCK -${imp.damage}` : "BLOCK")
+                            : imp.grazed && imp.damage > 0
+                              ? `-${imp.damage} GRAZE`
+                              : imp.damage > 0
+                                ? `-${imp.damage}`
+                                : "DEFLECT";
                 floatingPopups.push({
                   wx: imp.wx,
                   wy: imp.wy,
                   wz: imp.wz,
-                  text: imp.whiffed ? "MISS" : imp.guardCrushed ? `GUARD CRUSH! -${imp.damage}` : imp.parried ? "PARRY!" : imp.interrupted ? (imp.damage > 0 ? `-${imp.damage} INTERRUPT!` : "INTERRUPT!") : imp.blocked ? (imp.damage > 0 ? `BLOCK -${imp.damage}` : "BLOCK") : imp.damage > 0 ? `-${imp.damage}` : "DEFLECT",
-                  color: imp.whiffed ? UI_PAL.muted : imp.guardCrushed ? "#ff8e72" : imp.parried ? UI_PAL.amber : imp.interrupted ? UI_PAL.amber : imp.blocked ? UI_PAL.indigo : imp.damage > 0 ? "#e87064" : UI_PAL.muted,
-                  variant: imp.guardCrushed ? "alert" : (imp.parried || imp.interrupted) ? "active" : imp.blocked ? "stealth" : imp.damage > 0 ? "alert" : "iron",
+                  text: hitText,
+                  color: imp.whiffed ? UI_PAL.muted : (imp.guardCrushed || imp.knockedProne) ? "#ff8e72" : imp.parried ? UI_PAL.amber : imp.interrupted ? UI_PAL.amber : imp.blocked ? UI_PAL.indigo : imp.damage > 0 ? "#ff685a" : UI_PAL.muted,
+                  variant: (imp.guardCrushed || imp.knockedProne) ? "alert" : (imp.parried || imp.interrupted) ? "active" : imp.blocked ? "stealth" : imp.damage > 0 ? "alert" : "iron",
                   startMs: nowMs,
-                  durationMs: imp.guardCrushed ? 880 : 700,
+                  durationMs: (imp.guardCrushed || imp.knockedProne) ? 960 : (hitPlayer && imp.damage > 0 ? 880 : 700),
                 });
               }
             }
@@ -10416,7 +10662,7 @@
               advanceAutoWalkStep();
             }
           }
-        } else if (floatingPopups.length > 0) {
+        } else if (floatingPopups.length > 0 || nowMs < playerHurtFlashUntilMs) {
           needsHud = true;
         }
 

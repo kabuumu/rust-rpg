@@ -211,6 +211,33 @@ pub fn defender_poise(defender: &Actor, reg: &ContentRegistry) -> i32 {
     (base + innate_resist / 2 + acc_resist / 5).max(1)
 }
 
+/// Data-driven check: does an incoming attack's `stagger_power` qualify for heavy knockdown?
+pub fn is_heavy_knockdown_attack(stagger_power: i32, reg: &ContentRegistry) -> bool {
+    stagger_power >= reg.combat.heavy_knockdown_stagger_threshold
+}
+
+/// Symmetric defensive stability check against heavy knockdowns (used for both player and enemies).
+/// Combines creature poise, BlockArmour stability training, worn armour mass, and penalizes
+/// Winded or Off-Balance defenders so exhausted/staggered combatants are far easier to floor.
+pub fn knockdown_resistance(defender: &Actor, now_tick: u64, reg: &ContentRegistry) -> i32 {
+    let base = defender_poise(defender, reg);
+    let block_skill = defender.skill_value(SkillKind::BlockArmour, reg);
+    let skill_bonus = (block_skill.saturating_sub(20) / 10) as i32;
+    let armour_weight_g: u32 = defender
+        .equipment
+        .armour
+        .values()
+        .map(|inst| inst.weight_g(reg))
+        .sum();
+    let armour_bonus = (armour_weight_g / 2500) as i32;
+    let penalty = if defender.is_winded_at(now_tick, reg) || defender.is_off_balance_at(now_tick) {
+        8
+    } else {
+        0
+    };
+    (base + skill_bonus + armour_bonus - penalty).max(1)
+}
+
 /// Deterministically checks whether a hit dealing `damage > 0` interrupts a winding-up defender.
 pub fn roll_interrupt(
     attacker: &Actor,

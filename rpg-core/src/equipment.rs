@@ -370,7 +370,10 @@ impl InventoryGrid {
                 .min_by_key(|p| {
                     let is_essential = matches!(
                         p.item.kind,
-                        ItemKind::Consumable(_) | ItemKind::Ammo(_) | ItemKind::Weapon(_)
+                        ItemKind::Consumable(_)
+                            | ItemKind::Ammo(_)
+                            | ItemKind::Weapon(_)
+                            | ItemKind::Key(_)
                     );
                     (is_essential, p.w * p.h, p.item.instance_id)
                 })
@@ -577,6 +580,11 @@ impl Equipment {
                 return Err(
                     "Ammunition is drawn automatically from your pack when firing a ranged weapon."
                         .into(),
+                );
+            }
+            ItemKind::Key(_) => {
+                return Err(
+                    "Keys are carried in your pack and unlock matching gates automatically.".into(),
                 );
             }
             ItemKind::Armour(id) => {
@@ -875,7 +883,7 @@ impl Equipment {
                     }
                 }
             }
-            ItemKind::Consumable(_) | ItemKind::Ammo(_) => {}
+            ItemKind::Consumable(_) | ItemKind::Ammo(_) | ItemKind::Key(_) => {}
         }
         out
     }

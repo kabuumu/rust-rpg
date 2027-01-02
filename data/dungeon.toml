@@ -365,7 +365,7 @@ role = "dungeon_hermit"
 pos = [24, 48]
 facing = [1, 0]
 disposition = "Friendly"
-key_drop_item_id = "iron_signet_ring"
+key_drop_item_id = "iron_key"
 key_drop_name = "Corvus's Brass Key"
 key_drop_tag = "hermit_key"
 
@@ -391,7 +391,7 @@ faction = "ironcrown_garrison"
 pos = [28, 22]
 facing = [1, 0]
 patrol_waypoints = [[28, 22], [33, 22], [24, 22]]
-key_drop_item_id = "iron_signet_ring"
+key_drop_item_id = "iron_key"
 key_drop_name = "Garrison Gate Key"
 key_drop_tag = "garrison_key"
 
@@ -424,7 +424,7 @@ faction = "ironcrown_tribute"
 pos = [50, 29]
 facing = [0, 1]
 patrol_waypoints = [[50, 29], [53, 29], [53, 33], [50, 33]]
-key_drop_item_id = "iron_signet_ring"
+key_drop_item_id = "iron_key"
 key_drop_name = "Tribute Gallery Key"
 key_drop_tag = "tribute_key"
 
@@ -433,7 +433,7 @@ key_drop_tag = "tribute_key"
 role = "dungeon_warlord"
 pos = [27, 10]
 facing = [0, 1]
-key_drop_item_id = "iron_signet_ring"
+key_drop_item_id = "iron_key"
 key_drop_name = "Vault Master Key"
 key_drop_tag = "vault_master_key"
 
@@ -455,7 +455,7 @@ faction = "ironcrown_bailey"
 pos = [32, 57]
 facing = [0, 1]
 disposition = "Neutral"
-key_drop_item_id = "iron_signet_ring"
+key_drop_item_id = "iron_key"
 key_drop_name = "Outer Gate Key"
 key_drop_tag = "outer_gate_key"
 

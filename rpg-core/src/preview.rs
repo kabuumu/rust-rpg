@@ -59,6 +59,18 @@ pub struct TargetOutcomePreview {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectedTelegraph {
+    pub actor_id: u64,
+    pub actor_name: String,
+    pub attack_name: String,
+    pub tiles: Vec<(i32, i32)>,
+    pub is_ranged: bool,
+    pub is_crushing: bool,
+    pub ticks_until: u64,
+    pub is_new: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActionPreview {
     pub action_kind: String,
     pub ticks_elapsed: u64,
@@ -94,9 +106,15 @@ pub struct ActionPreview {
     #[serde(default)]
     pub player_lands_prone: bool,
     #[serde(default)]
+    pub player_knocked_prone_by_hit: bool,
+    #[serde(default)]
+    pub player_incoming_hits: u32,
+    #[serde(default)]
     pub player_stood_up: bool,
     #[serde(default)]
     pub is_trade: bool,
+    #[serde(default)]
+    pub projected_telegraphs: Vec<ProjectedTelegraph>,
     #[serde(default)]
     pub parry_recoil_target_id: Option<u64>,
     #[serde(default)]
@@ -204,8 +222,11 @@ pub fn preview_action(
             player_is_prone_before: false,
             player_is_prone_after: false,
             player_lands_prone: false,
+            player_knocked_prone_by_hit: false,
+            player_incoming_hits: 0,
             player_stood_up: false,
             is_trade: false,
+            projected_telegraphs: Vec::new(),
             parry_recoil_target_id: None,
             parry_recoil_wall_slam: false,
             parry_recoil_dest: None,
@@ -367,6 +388,8 @@ pub fn preview_action(
     let mut player_grazed = false;
     let mut player_wall_slam = false;
     let mut player_wall_slam_damage = 0i32;
+    let mut player_incoming_hits = 0u32;
+    let mut player_knocked_prone_by_hit = false;
     let mut player_push_dest: Option<(i32, i32)> = None;
     let mut player_hit_zone: Option<HitZone> = None;
     let mut parry_recoil_target_id: Option<u64> = None;
@@ -448,6 +471,12 @@ pub fn preview_action(
                     if outcome.wall_slam_damage > 0 {
                         player_wall_slam = true;
                         player_wall_slam_damage += outcome.wall_slam_damage;
+                    }
+                    if outcome.total_damage > 0 {
+                        player_incoming_hits += 1;
+                    }
+                    if outcome.defender_prone_applied {
+                        player_knocked_prone_by_hit = true;
                     }
                     if outcome.knocked_back && (!outcome.blocked || outcome.guard_crushed) && !outcome.parried {
                         if let Some(pos) = pending_push_pos.remove(&p_id) {
@@ -966,9 +995,41 @@ pub fn preview_action(
     let player_stamina_cost = (p_stamina_before - p_stamina_after).max(0);
     let player_stamina_delta = p_stamina_after - p_stamina_before;
     let spell_stamina_cost = player_stamina_cost;
-    let is_trade = matches!(action, PlayerAction::Attack { .. })
-        && !threats_before.is_empty()
-        && p_hp_loss > 0;
+    let is_trade = matches!(action, PlayerAction::Attack { .. }) && p_hp_loss > 0;
+
+    let prior_tel_ids: std::collections::BTreeSet<(u64, u64)> = state
+        .actors
+        .iter()
+        .filter_map(|a| {
+            if a.is_alive() && !a.is_player {
+                a.telegraph.as_ref().map(|t| (a.id, t.executes_at_tick))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let mut projected_telegraphs: Vec<ProjectedTelegraph> = Vec::new();
+    for a in &sim.actors {
+        if !a.is_alive() || a.is_player {
+            continue;
+        }
+        if let Some(ref tel) = a.telegraph {
+            if tel.target_tiles.is_empty() {
+                continue;
+            }
+            let is_new = !prior_tel_ids.contains(&(a.id, tel.executes_at_tick));
+            projected_telegraphs.push(ProjectedTelegraph {
+                actor_id: a.id,
+                actor_name: a.name.clone(),
+                attack_name: tel.attack_name.clone(),
+                tiles: tel.target_tiles.clone(),
+                is_ranged: tel.is_ranged,
+                is_crushing: crate::combat::is_crushing_attack(tel.stagger_power, reg),
+                ticks_until: tel.executes_at_tick.saturating_sub(sim.world_tick),
+                is_new,
+            });
+        }
+    }
 
     let player_push_dest = player_push_dest.filter(|&pd| pd != p_from && p_dest != p_from);
     ActionPreview {
@@ -996,8 +1057,11 @@ pub fn preview_action(
         player_is_prone_before: p_is_prone_before,
         player_is_prone_after: p_is_prone_after,
         player_lands_prone,
+        player_knocked_prone_by_hit,
+        player_incoming_hits,
         player_stood_up,
         is_trade,
+        projected_telegraphs,
         parry_recoil_target_id,
         parry_recoil_wall_slam,
         parry_recoil_dest,

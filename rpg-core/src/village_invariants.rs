@@ -893,6 +893,7 @@ pub fn validate_village_invariants(state: &GameState, reg: &ContentRegistry) -> 
                         has_healing = true;
                     }
                 }
+                ItemKind::Key(_) => {}
             }
         }
         for (ok, desc) in [

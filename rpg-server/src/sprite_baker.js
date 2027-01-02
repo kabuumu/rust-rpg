@@ -2175,7 +2175,7 @@
       const ticksUntil = typeof a.telegraph_ticks_until === "number" ? a.telegraph_ticks_until : 0;
       const dim = ticksUntil > 180 ? 0.68 : 0.92;
       if (isBoltLine) {
-        // Distinct ranged bolt-line telegraph: glowing flight trajectory line + crisp crimson-gold target crosshair
+        // Distinct ranged bolt-line telegraph: thick high-contrast glowing flight lane + crisp crimson-gold crosshair
         const startX = a.x + a.w * 0.5;
         const startZ = a.y + a.h * 0.5;
         const lastTile = visTiles[visTiles.length - 1];
@@ -2184,37 +2184,37 @@
         const rdx = endX - startX;
         const rdz = endZ - startZ;
         const rLen = Math.hypot(rdx, rdz);
-        const lineCol = pulseOn ? [255, 212, 92] : [238, 86, 62];
-        const edgeCol = pulseOn ? [255, 224, 118] : [248, 108, 72];
+        const lineCol = pulseOn ? [255, 224, 108] : [255, 96, 68];
+        const edgeCol = pulseOn ? [255, 236, 138] : [255, 118, 82];
         mb.texId = TEX_NONE;
         if (rLen > 0.2) {
           const yaw = Math.atan2(rdx, rdz);
-          const steps = Math.max(2, Math.floor(rLen * 2.5));
+          const steps = Math.max(2, Math.floor(rLen * 2.4));
           for (let si = 0; si < steps; si++) {
-            const t0 = (si + 0.15) / steps;
-            const t1 = (si + 0.72) / steps;
+            const t0 = (si + 0.10) / steps;
+            const t1 = (si + 0.78) / steps;
             const mx = startX + rdx * ((t0 + t1) * 0.5);
             const mz = startZ + rdz * ((t0 + t1) * 0.5);
             const segLen = rLen * (t1 - t0);
-            const segMat = mat4RotateY(mat4Translate(mat4Identity(), mx, 0.048, mz), yaw);
-            mb.addTaperedBox(segMat, 0.09, 0.04, 0.09, 0.04, segLen, 0, lineCol, 0.0);
+            const segMat = mat4RotateY(mat4Translate(mat4Identity(), mx, 0.062, mz), yaw);
+            mb.addTaperedBox(segMat, 0.15, 0.052, 0.15, 0.052, segLen, 0, lineCol, 0.0);
           }
           // Arrowhead chevron at target end of the bolt lane
-          const headMat = mat4RotateY(mat4Translate(mat4Identity(), endX, 0.056, endZ), yaw);
+          const headMat = mat4RotateY(mat4Translate(mat4Identity(), endX, 0.072, endZ), yaw);
           const tipMat = mat4RotateX(headMat, Math.PI * 0.5);
-          mb.addCone(tipMat, 0.18, 0.025, 0.34, 4, edgeCol, 0.0);
+          mb.addCone(tipMat, 0.24, 0.032, 0.40, 4, edgeCol, 0.0);
         }
         for (let ti = 0; ti < visTiles.length; ti++) {
           const [tx, ty] = visTiles[ti];
           const isTerminal = ti === visTiles.length - 1;
           mb.texId = TEX_DITHER_OVERLAY;
-          const pad = isTerminal ? 0.08 : 0.24;
+          const pad = isTerminal ? 0.05 : 0.14;
           const fillCol = isTerminal
-            ? (pulseOn ? [220, 48, 42] : [238, 118, 52])
-            : (pulseOn ? [184, 78, 44] : [206, 132, 58]);
+            ? (pulseOn ? [238, 52, 44] : [248, 128, 56])
+            : (pulseOn ? [208, 86, 48] : [228, 148, 66]);
           mb.addFlatRect(
             tx + pad,
-            0.026,
+            0.028,
             ty + pad,
             tx + 1 - pad,
             ty + 1 - pad,
@@ -2222,9 +2222,12 @@
           );
           mb.texId = TEX_NONE;
           if (isTerminal) {
-            addFloorBrackets(tx + 0.03, ty + 0.03, 0.94, 0.94, edgeCol, 0.052, 0.28, 0.038);
+            addFloorBrackets(tx + 0.02, ty + 0.02, 0.96, 0.96, edgeCol, 0.060, 0.30, 0.042);
+            const dm = mat4RotateY(mat4Translate(mat4Identity(), tx + 0.5, 0.042, ty + 0.5), Math.PI * 0.25);
+            mb.addTaperedBox(dm, 0.34, 0.045, 0.34, 0.045, 0.026, 0, edgeCol, 0.0);
+            mb.addTaperedBox(mat4RotateY(dm, Math.PI * 0.5), 0.34, 0.045, 0.34, 0.045, 0.026, 0, edgeCol, 0.0);
           } else {
-            addFloorBrackets(tx + 0.16, ty + 0.16, 0.68, 0.68, lineCol, 0.026, 0.16, 0.030);
+            addFloorBrackets(tx + 0.10, ty + 0.10, 0.80, 0.80, lineCol, 0.034, 0.20, 0.034);
           }
         }
         continue;
@@ -2278,6 +2281,33 @@
         const base = mat4RotateY(mat4Translate(mat4Identity(), cx, 0.045, cz), yaw);
         const tipMat = mat4RotateX(mat4Translate(base, 0, 0.015, 0.12), Math.PI * 0.5);
         mb.addCone(tipMat, 0.24, 0.035, 0.28, 4, [238, 214, 128], 0.0);
+      }
+    }
+
+    // Preview projected enemy telegraphs that will start if the hovered player action is taken.
+    const projTels = sceneOpts && Array.isArray(sceneOpts.projectedTelegraphs)
+      ? sceneOpts.projectedTelegraphs
+      : null;
+    if (projTels && projTels.length > 0) {
+      for (const pt of projTels) {
+        if (!pt || !Array.isArray(pt.tiles) || pt.tiles.length === 0) continue;
+        const visPT = visible
+          ? pt.tiles.filter(([tx, ty]) => visible[ty * w + tx])
+          : pt.tiles;
+        if (visPT.length === 0) continue;
+        const pCol = pt.is_crushing
+          ? [255, 112, 72]
+          : (pt.is_ranged ? [255, 198, 92] : [245, 162, 82]);
+        for (const [tx, ty] of visPT) {
+          mb.texId = TEX_DITHER_OVERLAY;
+          mb.addFlatRect(tx + 0.14, 0.022, ty + 0.14, tx + 0.86, ty + 0.86, [
+            Math.round(pCol[0] * 0.55),
+            Math.round(pCol[1] * 0.55),
+            Math.round(pCol[2] * 0.55),
+          ]);
+          mb.texId = TEX_NONE;
+          addFloorBrackets(tx + 0.08, ty + 0.08, 0.84, 0.84, pCol, 0.030, 0.18, 0.028);
+        }
       }
     }
 

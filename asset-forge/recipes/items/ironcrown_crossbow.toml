@@ -1,0 +1,102 @@
+name = "ironcrown_crossbow"
+
+[contact]
+kind = "point"
+local_point = [0.0, 0.04, 0.44]
+local_axis = [0.0, 0.0, 1.0]
+strike_normal = [0.0, 0.0, 1.0]
+
+[materials.wood_oak]
+texture = "wood_oak"
+roughness = 0.78
+metallic = 0.0
+
+[materials.iron_hammered]
+texture = "iron_hammered"
+roughness = 0.36
+metallic = 0.82
+
+[materials.bowstring]
+texture = "bone_aged"
+roughness = 0.72
+metallic = 0.02
+
+# Heavy wooden tiller stock along Z
+[[parts]]
+kind = "profile_extrude"
+offset = [0.0, 0.0, 0.0]
+rotation = [0.0, 90.0, 0.0]
+material_id = "wood_oak"
+thickness = 0.058
+bevel = 0.008
+points = [
+  [-0.38, -0.05],
+  [0.40, -0.03],
+  [0.40, 0.04],
+  [-0.36, 0.04],
+  [-0.48, -0.02],
+  [-0.48, -0.09],
+]
+
+# Right horizontal steel prod limb
+[[parts]]
+kind = "profile_extrude"
+offset = [0.0, 0.04, 0.34]
+rotation = [90.0, 0.0, 0.0]
+material_id = "iron_hammered"
+thickness = 0.034
+bevel = 0.005
+points = [
+  [0.00, 0.02],
+  [0.24, 0.00],
+  [0.46, -0.14],
+  [0.44, -0.18],
+  [0.22, -0.04],
+  [0.00, -0.02],
+]
+
+# Left horizontal steel prod limb
+[[parts]]
+kind = "profile_extrude"
+offset = [0.0, 0.04, 0.34]
+rotation = [90.0, 0.0, 0.0]
+material_id = "iron_hammered"
+thickness = 0.034
+bevel = 0.005
+points = [
+  [0.00, -0.02],
+  [-0.22, -0.04],
+  [-0.44, -0.18],
+  [-0.46, -0.14],
+  [-0.24, 0.00],
+  [0.00, 0.02],
+]
+
+# Front iron foot stirrup loop
+[[parts]]
+kind = "lathe"
+offset = [0.0, 0.01, 0.42]
+rotation = [90.0, 0.0, 0.0]
+material_id = "iron_hammered"
+segments = 6
+hard_edges = true
+closed = true
+profile = [
+  [0.042, 0.00],
+  [0.048, 0.05],
+  [0.036, 0.10],
+]
+
+# Horizontal taut bowstring spanning left to right prod tips
+[[parts]]
+kind = "lathe"
+offset = [-0.45, 0.04, 0.18]
+rotation = [0.0, 0.0, -90.0]
+material_id = "bowstring"
+segments = 5
+hard_edges = true
+closed = true
+profile = [
+  [0.008, 0.00],
+  [0.008, 0.90],
+]

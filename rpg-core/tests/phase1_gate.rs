@@ -467,6 +467,9 @@ fn test_telegraphed_sweep_hit_and_dodge() {
 fn test_bandit_captain_loot_drop_equip_and_conservation() {
     let reg = load_reg();
     let mut state = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
+    // Start fighter in unarmoured torso so equipping the Captain's dropped Plate is a true upgrade
+    // (previously this test passed accidentally when the Captain's gate key was a stat ring).
+    state.actors[0].equipment.armour.remove(&HitZone::Torso);
     let initial_ids = count_all_items(&state);
 
     // Move player next to Ironcrown Captain on an open strip and defeat him

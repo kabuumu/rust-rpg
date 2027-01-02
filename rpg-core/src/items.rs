@@ -555,6 +555,29 @@ pub struct ConsumableDef {
     pub base_value: u32,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyDef {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub default_material: String,
+    pub weight_g: u32,
+    #[serde(default = "default_key_silhouette")]
+    pub silhouette: String,
+    #[serde(default = "default_grid_1")]
+    pub grid_w: u8,
+    #[serde(default = "default_grid_1")]
+    pub grid_h: u8,
+    #[serde(default)]
+    pub icon_model_id: Option<String>,
+    #[serde(default)]
+    pub base_value: u32,
+}
+
+fn default_key_silhouette() -> String {
+    "key".to_string()
+}
+
 fn default_consumable_silhouette() -> String {
     "tonic".to_string()
 }
@@ -665,6 +688,10 @@ pub struct CombatRules {
     pub guard_crush_throw_tiles: u32,
     #[serde(default = "default_guard_crush_stagger_ticks")]
     pub guard_crush_stagger_ticks: u64,
+    #[serde(default = "default_heavy_knockdown_stagger_threshold")]
+    pub heavy_knockdown_stagger_threshold: i32,
+    #[serde(default = "default_heavy_knockdown_stagger_ticks")]
+    pub heavy_knockdown_stagger_ticks: u64,
     #[serde(default = "default_wall_slam_damage")]
     pub wall_slam_damage: i32,
     #[serde(default = "default_wall_slam_stagger_ticks")]
@@ -733,6 +760,8 @@ fn default_guard_crush_stagger_threshold() -> i32 { 28 }
 fn default_guard_crush_stamina_cost() -> i32 { 22 }
 fn default_guard_crush_throw_tiles() -> u32 { 2 }
 fn default_guard_crush_stagger_ticks() -> u64 { 45 }
+fn default_heavy_knockdown_stagger_threshold() -> i32 { 20 }
+fn default_heavy_knockdown_stagger_ticks() -> u64 { 45 }
 fn default_wall_slam_damage() -> i32 { 8 }
 fn default_wall_slam_stagger_ticks() -> u64 { 90 }
 fn default_equip_load_light_max_g() -> u32 { 6500 }
@@ -877,6 +906,7 @@ pub enum ItemKind {
     Accessory(String),
     Consumable(String),
     Ammo(String),
+    Key(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -904,7 +934,8 @@ impl ItemInstance {
             | ItemKind::Armour(id)
             | ItemKind::Accessory(id)
             | ItemKind::Consumable(id)
-            | ItemKind::Ammo(id) => id.as_str(),
+            | ItemKind::Ammo(id)
+            | ItemKind::Key(id) => id.as_str(),
         }
     }
 
@@ -914,6 +945,10 @@ impl ItemInstance {
 
     pub fn is_ammo(&self) -> bool {
         matches!(self.kind, ItemKind::Ammo(_))
+    }
+
+    pub fn is_key(&self) -> bool {
+        matches!(self.kind, ItemKind::Key(_))
     }
 
     pub fn durability_factor(&self) -> f32 {
@@ -954,6 +989,11 @@ impl ItemInstance {
                 .get(id)
                 .map(|a| a.name.as_str())
                 .unwrap_or(id.as_str()),
+            ItemKind::Key(id) => reg
+                .keys
+                .get(id)
+                .map(|k| k.name.as_str())
+                .unwrap_or(id.as_str()),
         };
         let default_mat = match &self.kind {
             ItemKind::Weapon(id) => reg.weapons.get(id).map(|w| w.default_material.as_str()),
@@ -963,6 +1003,7 @@ impl ItemInstance {
                 reg.consumables.get(id).map(|c| c.default_material.as_str())
             }
             ItemKind::Ammo(id) => reg.ammo.get(id).map(|a| a.default_material.as_str()),
+            ItemKind::Key(id) => reg.keys.get(id).map(|k| k.default_material.as_str()),
         };
         if default_mat == Some(self.material_id.as_str()) {
             base.to_string()
@@ -991,6 +1032,7 @@ impl ItemInstance {
                 .get(id)
                 .map(|a| a.weight_g_per_unit * self.quantity)
                 .unwrap_or(0),
+            ItemKind::Key(id) => reg.keys.get(id).map(|k| k.weight_g).unwrap_or(0),
         }
     }
 
@@ -1000,7 +1042,7 @@ impl ItemInstance {
             ItemKind::Armour(id) => reg.armour.get(id).map(|a| a.equip_ticks).unwrap_or(120),
             ItemKind::Accessory(id) => reg.accessories.get(id).map(|a| a.equip_ticks).unwrap_or(60),
             ItemKind::Consumable(id) => reg.consumables.get(id).map(|c| c.use_ticks).unwrap_or(60),
-            ItemKind::Ammo(_) => 0,
+            ItemKind::Ammo(_) | ItemKind::Key(_) => 0,
         }
     }
 
@@ -1030,6 +1072,11 @@ impl ItemInstance {
                 .ammo
                 .get(id)
                 .map(|a| (a.grid_w.max(1), a.grid_h.max(1)))
+                .unwrap_or((1, 1)),
+            ItemKind::Key(id) => reg
+                .keys
+                .get(id)
+                .map(|k| (k.grid_w.max(1), k.grid_h.max(1)))
                 .unwrap_or((1, 1)),
         }
     }
@@ -1081,6 +1128,15 @@ impl ItemInstance {
                         .unwrap_or_else(|| a.silhouette.clone())
                 })
                 .unwrap_or_else(|| "arrows".to_string()),
+            ItemKind::Key(id) => reg
+                .keys
+                .get(id)
+                .map(|k| {
+                    k.icon_model_id
+                        .clone()
+                        .unwrap_or_else(|| k.silhouette.clone())
+                })
+                .unwrap_or_else(|| "key".to_string()),
         }
     }
 
@@ -1091,6 +1147,7 @@ impl ItemInstance {
             ItemKind::Accessory(id) => reg.accessories.get(id).map(|a| a.base_value).unwrap_or(0),
             ItemKind::Consumable(id) => reg.consumables.get(id).map(|c| c.base_value).unwrap_or(0),
             ItemKind::Ammo(id) => reg.ammo.get(id).map(|a| a.base_value).unwrap_or(0),
+            ItemKind::Key(id) => reg.keys.get(id).map(|k| k.base_value).unwrap_or(0),
         }
     }
 
@@ -1098,7 +1155,10 @@ impl ItemInstance {
         match &self.kind {
             ItemKind::Weapon(id) => reg.weapons.get(id).map(|w| w.min_strength).unwrap_or(0),
             ItemKind::Armour(id) => reg.armour.get(id).map(|a| a.min_strength).unwrap_or(0),
-            ItemKind::Accessory(_) | ItemKind::Consumable(_) | ItemKind::Ammo(_) => 0,
+            ItemKind::Accessory(_)
+            | ItemKind::Consumable(_)
+            | ItemKind::Ammo(_)
+            | ItemKind::Key(_) => 0,
         }
     }
 }
@@ -1158,6 +1218,8 @@ struct WeaponsFile {
 #[derive(Debug, Deserialize)]
 struct ConsumablesFile {
     consumables: Vec<ConsumableDef>,
+    #[serde(default)]
+    keys: Vec<KeyDef>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1883,6 +1945,7 @@ pub struct ContentRegistry {
     pub weapons: BTreeMap<String, WeaponDef>,
     pub consumables: BTreeMap<String, ConsumableDef>,
     pub ammo: BTreeMap<String, AmmoDef>,
+    pub keys: BTreeMap<String, KeyDef>,
     pub stances: BTreeMap<String, StanceDef>,
     pub creatures: BTreeMap<String, CreatureDef>,
     pub quests: BTreeMap<String, QuestDef>,
@@ -2092,6 +2155,10 @@ impl ContentRegistry {
         for c in con_file.consumables {
             insert_unique(&mut consumables, c.id.clone(), c, "consumable")?;
         }
+        let mut keys = BTreeMap::new();
+        for k in con_file.keys {
+            insert_unique(&mut keys, k.id.clone(), k, "key")?;
+        }
         let mut ammo = BTreeMap::new();
         for a in ammo_file.ammo {
             insert_unique(&mut ammo, a.id.clone(), a, "ammo")?;
@@ -2124,6 +2191,7 @@ impl ContentRegistry {
             weapons,
             consumables,
             ammo,
+            keys,
             stances,
             creatures,
             quests,
@@ -2351,6 +2419,22 @@ impl ContentRegistry {
                 || self.consumables.contains_key(&a.id)
             {
                 return Err(format!("Ammo '{}' duplicates another item id", a.id));
+            }
+        }
+        for k in self.keys.values() {
+            if !self.materials.contains_key(&k.default_material) {
+                return Err(format!(
+                    "Key '{}' references unknown material '{}'",
+                    k.id, k.default_material
+                ));
+            }
+            if self.armour.contains_key(&k.id)
+                || self.accessories.contains_key(&k.id)
+                || self.weapons.contains_key(&k.id)
+                || self.consumables.contains_key(&k.id)
+                || self.ammo.contains_key(&k.id)
+            {
+                return Err(format!("Key '{}' duplicates another item id", k.id));
             }
         }
         for c in self.creatures.values() {
@@ -2792,6 +2876,7 @@ impl ContentRegistry {
             || self.weapons.contains_key(item_id)
             || self.consumables.contains_key(item_id)
             || self.ammo.contains_key(item_id)
+            || self.keys.contains_key(item_id)
     }
 
     fn validate_dialogue_condition(
@@ -3100,6 +3185,35 @@ impl ContentRegistry {
         })
     }
 
+    pub fn instantiate_key(
+        &self,
+        instance_id: u64,
+        key_id: &str,
+        material_override: Option<&str>,
+    ) -> Result<ItemInstance, String> {
+        let def = self
+            .keys
+            .get(key_id)
+            .ok_or_else(|| format!("Unknown key '{key_id}'"))?;
+        let mat_id = material_override.unwrap_or(&def.default_material);
+        let mat = self
+            .materials
+            .get(mat_id)
+            .ok_or_else(|| format!("Unknown material '{mat_id}'"))?;
+        Ok(ItemInstance {
+            instance_id,
+            kind: ItemKind::Key(def.id.clone()),
+            material_id: mat.id.clone(),
+            durability: 1,
+            max_durability: 1,
+            quantity: 1,
+            magic_hook: None,
+            custom_name: None,
+            quest_tag: None,
+            owner_id: None,
+        })
+    }
+
     pub fn instantiate_by_id(
         &self,
         instance_id: u64,
@@ -3116,6 +3230,8 @@ impl ContentRegistry {
             self.instantiate_consumable(instance_id, def_id, material_override)
         } else if self.ammo.contains_key(def_id) {
             self.instantiate_ammo(instance_id, def_id, material_override)
+        } else if self.keys.contains_key(def_id) {
+            self.instantiate_key(instance_id, def_id, material_override)
         } else {
             Err(format!("Unknown item definition '{def_id}'"))
         }

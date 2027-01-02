@@ -1547,3 +1547,277 @@ fn sun_oath_dialogue_polish_hails_altar_heal_mayor_and_varek_choices() {
         Some("turned_in_sun_oath")
     );
 }
+
+#[test]
+fn test_unblocked_heavy_and_crushing_hits_knock_prone_on_failed_poise_both_sides() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+
+    // 1. Enemy -> Player: Warlord Varek's unblocked Greatclub Sweep pushes & knocks Fighter Prone
+    let mut s = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
+    let p_idx = s.player_idx().unwrap();
+    let v_idx = s.actors.iter().position(|a| a.role == "dungeon_warlord").unwrap();
+    let v_id = s.actors[v_idx].id;
+    s.actors[v_idx].footprint = Footprint::new(27, 11, 4, 4);
+    s.actors[v_idx].alert_state = AlertState::Alerted;
+    s.actors[v_idx].disposition = Disposition::Hostile;
+    s.actors[p_idx].footprint = Footprint::new(28, 15, 2, 2);
+    s.actors[p_idx].facing = (0, -1);
+    s.recompute_fov();
+
+    // Let Varek wind up his Ironbound Greatclub Sweep
+    let mut varek_wound_up = false;
+    for _ in 0..4 {
+        step_action(&mut s, &reg, PlayerAction::Wait);
+        if s.actors[v_idx].telegraph.is_some() {
+            varek_wound_up = true;
+            break;
+        }
+    }
+    assert!(varek_wound_up, "Warlord Varek should wind up his telegraphed Greatclub Sweep");
+
+    // Advance until Varek's telegraph executes during a player Attack (unblocked)
+    let mut player_knocked_prone = false;
+    let mut preview_predicted_prone = false;
+    for _ in 0..4 {
+        let prev = rpg_core::preview::preview_action(&s, &reg, &PlayerAction::Attack { target_id: v_id });
+        if prev.player_knocked_prone_by_hit && prev.player_lands_prone {
+            preview_predicted_prone = true;
+        }
+        let evs = step_action(&mut s, &reg, PlayerAction::Attack { target_id: v_id });
+        if evs.iter().any(|e| matches!(
+            e,
+            GameEvent::AttackResolved { attacker_id, defender_id, outcome, .. }
+                if *attacker_id == v_id && *defender_id == s.actors[p_idx].id && outcome.defender_prone_applied
+        )) {
+            player_knocked_prone = true;
+            break;
+        }
+    }
+    assert!(preview_predicted_prone, "ActionPreview must warn when an unblocked heavy hit will knock player Prone");
+    assert!(player_knocked_prone, "Warlord Varek's unblocked Greatclub Sweep must knock player Prone");
+    assert!(s.actors[p_idx].is_prone, "Player must be Prone after failing poise check against Greatclub Sweep");
+    assert_ne!(
+        (s.actors[p_idx].footprint.x, s.actors[p_idx].footprint.y),
+        (28, 15),
+        "Warlord Varek's unblocked Greatclub Sweep must also push the player back"
+    );
+
+    // 2. Player -> Enemy: Player swinging raven_warhammer (stagger 24, push 1) knocks low-poise Sentry Prone
+    let mut s2 = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
+    let p2 = s2.player_idx().unwrap();
+    let e2 = s2.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
+    let e2_id = s2.actors[e2].id;
+    let wh = reg.instantiate_weapon(999_001, "raven_warhammer", None).unwrap();
+    s2.actors[p2].equipment.main_hand = Some(wh);
+    s2.actors[p2].equipment.off_hand = None;
+    s2.actors[e2].footprint = Footprint::new(28, 37, 2, 2);
+    s2.actors[e2].alert_state = AlertState::Alerted;
+    s2.actors[e2].disposition = Disposition::Hostile;
+    s2.actors[e2].hp = 90;
+    s2.actors[e2].max_hp = 90;
+    s2.actors[e2].stamina = 0; // open / unblocked
+    s2.actors[e2].next_act_tick = s2.world_tick + 120; // mid-recovery so sentry doesn't step out of reach at t=0
+    s2.actors[p2].footprint = Footprint::new(28, 39, 2, 2);
+    s2.actors[p2].facing = (0, -1);
+    s2.recompute_fov();
+
+    let prev2 = rpg_core::preview::preview_action(&s2, &reg, &PlayerAction::Attack { target_id: e2_id });
+    assert!(
+        prev2.targets.iter().any(|t| t.actor_id == e2_id && t.prone),
+        "Preview must indicate target will be knocked Prone by heavy warhammer"
+    );
+    let evs2 = step_action(&mut s2, &reg, PlayerAction::Attack { target_id: e2_id });
+    assert!(
+        evs2.iter().any(|e| matches!(
+            e,
+            GameEvent::AttackResolved { defender_id, outcome, .. }
+                if *defender_id == e2_id && outcome.defender_prone_applied
+        )),
+        "Player heavy warhammer hit should knock low-poise enemy Prone; evs={evs2:?}"
+    );
+    assert!(s2.actors[e2].is_prone, "Enemy must be Prone after failing poise check against player's warhammer");
+}
+
+#[test]
+fn test_dive_1_to_2_tiles_in_any_direction_including_knight_offsets() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("traveller"), &reg).unwrap();
+    let p_idx = s.player_idx().unwrap();
+    // Open courtyard floor in Outer Bailey around (28, 60)
+    for &(dx, dy) in &[(2, 1), (-2, 1), (1, -2), (-1, -2), (1, 1), (-2, 0)] {
+        s.actors[p_idx].footprint = Footprint::new(28, 60, 2, 2);
+        s.actors[p_idx].stamina = s.actors[p_idx].max_stamina;
+        s.actors[p_idx].is_prone = false;
+        let evs = step_action(&mut s, &reg, PlayerAction::Dive { dx, dy });
+        assert!(
+            evs.iter().any(|e| matches!(e, GameEvent::ActorDived { x, y, .. } if *x == 28 + dx && *y == 60 + dy)),
+            "Expected Dive ({dx}, {dy}) to succeed from (28, 60); got {evs:?}"
+        );
+    }
+    // Still rejects radius > 2
+    s.actors[p_idx].footprint = Footprint::new(28, 60, 2, 2);
+    s.actors[p_idx].stamina = s.actors[p_idx].max_stamina;
+    let bad = step_action(&mut s, &reg, PlayerAction::Dive { dx: 3, dy: 0 });
+    assert!(!bad.iter().any(|e| matches!(e, GameEvent::ActorDived { .. })));
+}
+
+#[test]
+fn test_move_into_adjacent_ally_in_doorway_auto_swaps() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("traveller"), &reg).unwrap();
+    let p_idx = s.player_idx().unwrap();
+    // Spawn a recruited Watchman Bram standing in the 2-tile Crossroads doorway (28, 44)
+    let mut next_item_id = 900_000u64;
+    let watchman_def = reg
+        .creatures
+        .values()
+        .find(|c| c.role == "npc_watchman")
+        .expect("npc_watchman creature def");
+    let mut bram = rpg_core::actor::Actor::from_creature_def(
+        777,
+        watchman_def,
+        28,
+        44,
+        &mut next_item_id,
+        &reg,
+    )
+    .unwrap();
+    bram.facing = (0, 1);
+    bram.is_player_ally = true;
+    bram.disposition = Disposition::Friendly;
+    let bram_id = bram.id;
+    s.actors.push(bram);
+    for (tx, ty) in [(28, 44), (29, 44)] {
+        if let Some(rpg_core::grid::TileKind::LinkedDoor { door_id, .. }) = s.grid.get(tx, ty) {
+            s.grid.set(tx, ty, rpg_core::grid::TileKind::LinkedDoor { door_id, open: true });
+        }
+    }
+    s.actors[p_idx].footprint = Footprint::new(28, 46, 2, 2);
+    s.recompute_fov();
+
+    let evs = step_action(&mut s, &reg, PlayerAction::Move { dx: 0, dy: -1 });
+    assert!(
+        evs.iter().any(|e| matches!(e, GameEvent::ActorSwapped { actor_b_id, .. } if *actor_b_id == bram_id)),
+        "Moving into an adjacent ally blocking a doorway must auto-swap tiles; evs={evs:?}"
+    );
+    assert_eq!((s.actors[p_idx].footprint.x, s.actors[p_idx].footprint.y), (28, 44));
+    let bram_after = s.actors.iter().find(|a| a.id == bram_id).unwrap();
+    assert_eq!((bram_after.footprint.x, bram_after.footprint.y), (28, 46));
+}
+
+#[test]
+fn test_gate_keys_are_dedicated_key_kind_and_crossbow_has_crossbow_icon() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+
+    // Crossbow uses dedicated crossbow silhouette/icon
+    let xbow = reg.weapons.get("ironcrown_crossbow").expect("ironcrown_crossbow");
+    assert_eq!(xbow.silhouette, "crossbow");
+
+    // Dungeon keys are ItemKind::Key, render as "key", cannot be equipped to ring slots, and unlock gates
+    let mut s = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
+    let p_idx = s.player_idx().unwrap();
+    let key_inst = s
+        .actors
+        .iter()
+        .flat_map(|a| a.inventory.placements.iter().map(|pl| &pl.item))
+        .find(|it| it.quest_tag.as_deref() == Some("outer_gate_key"))
+        .expect("outer_gate_key carrier");
+    assert!(key_inst.is_key(), "Gate key must be ItemKind::Key, got {:?}", key_inst.kind);
+    assert_eq!(key_inst.icon_model_id(&reg), "key");
+
+    let ring_before = s.actors[p_idx].equipment.accessories.clone();
+    let max_hp_before = s.actors[p_idx].max_hp;
+    let mut dropped_key = key_inst.clone();
+    dropped_key.instance_id = 888_123;
+    s.ground_items.push(rpg_core::dungeon::GroundItem {
+        x: s.actors[p_idx].footprint.x,
+        y: s.actors[p_idx].footprint.y,
+        item: dropped_key,
+    });
+    // Attempting EquipItemToSlot on a Key must NOT displace equipped rings or alter max_hp
+    step_action(
+        &mut s,
+        &reg,
+        PlayerAction::EquipItemToSlot {
+            item_id: 888_123,
+            target_slot: None,
+        },
+    );
+    assert_eq!(s.actors[p_idx].equipment.accessories, ring_before);
+    assert_eq!(s.actors[p_idx].max_hp, max_hp_before);
+}
+
+#[test]
+fn test_corvus_and_bridge_footpad_never_stall_target_unreachable() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+
+    // 1. Brother Corvus provoked at dist=1 flees/cowers instead of logging target_unreachable
+    let mut s = GameState::new_dungeon(42, Some("fighter"), &reg).unwrap();
+    let p_idx = s.player_idx().unwrap();
+    let c_idx = s.actors.iter().position(|a| a.role == "dungeon_hermit").unwrap();
+    let c_id = s.actors[c_idx].id;
+    s.actors[p_idx].footprint = Footprint::new(26, 50, 2, 2);
+    s.actors[c_idx].footprint = Footprint::new(24, 48, 2, 2);
+    s.actors[c_idx].hp = 120;
+    s.actors[c_idx].max_hp = 120;
+    s.recompute_fov();
+
+    let mut all_evs = step_action(&mut s, &reg, PlayerAction::Attack { target_id: c_id });
+    all_evs.extend(step_action(&mut s, &reg, PlayerAction::Wait));
+    all_evs.extend(step_action(&mut s, &reg, PlayerAction::Wait));
+    assert!(
+        !all_evs.iter().any(|e| matches!(
+            e,
+            GameEvent::EnemyDecisionMade { actor_id, reason, .. }
+                if *actor_id == c_id && reason.contains("unreachable")
+        )),
+        "Unarmed provoked Brother Corvus must never log target_unreachable"
+    );
+
+    // 2. Ironcrown Footpad behind Toll-Sergeant Dren on the 2-tile Oakhaven bridge holds formation cleanly
+    let mut sv = GameState::new_village_with_preset(42, Some("fighter"), &reg).unwrap();
+    let pv = sv.player_idx().unwrap();
+    let dren_idx = sv.actors.iter().position(|a| a.role == "village_bridge_tollkeeper").unwrap();
+    let foot_idx = sv.actors.iter().position(|a| a.role == "village_bridge_guard").unwrap();
+    let foot_id = sv.actors[foot_idx].id;
+    sv.actors[pv].footprint = Footprint::new(24, 4, 2, 2);
+    sv.actors[dren_idx].disposition = Disposition::Hostile;
+    sv.actors[dren_idx].alert_state = AlertState::Alerted;
+    sv.actors[foot_idx].disposition = Disposition::Hostile;
+    sv.actors[foot_idx].alert_state = AlertState::Alerted;
+    sv.recompute_fov();
+
+    let mut v_evs = Vec::new();
+    for _ in 0..3 {
+        v_evs.extend(step_action(&mut sv, &reg, PlayerAction::Wait));
+    }
+    assert!(
+        !v_evs.iter().any(|e| matches!(
+            e,
+            GameEvent::EnemyDecisionMade { actor_id, reason, .. }
+                if *actor_id == foot_id && reason.contains("unreachable")
+        )),
+        "Trailing bridge Footpad blocked by Dren must hold formation / close up instead of target_unreachable"
+    );
+}
+
+#[test]
+fn test_action_preview_surfaces_projected_telegraphs_and_same_turn_trades() {
+    let reg = ContentRegistry::load_from_dir(Path::new("../data")).unwrap();
+    let mut s = GameState::new_dungeon(42, Some("traveller"), &reg).unwrap();
+    let p_idx = s.player_idx().unwrap();
+    let e_idx = s.actors.iter().position(|a| a.role == "dungeon_sentry").unwrap();
+    s.actors[e_idx].footprint = Footprint::new(28, 37, 2, 2);
+    s.actors[e_idx].alert_state = AlertState::Alerted;
+    s.actors[e_idx].disposition = Disposition::Hostile;
+    s.actors[e_idx].next_act_tick = s.world_tick + 5;
+    s.actors[p_idx].footprint = Footprint::new(28, 41, 2, 2);
+    s.recompute_fov();
+
+    // Moving 1 step into melee range provokes the Sentry to wind up a telegraph -> projected_telegraphs!
+    let prev_move = rpg_core::preview::preview_action(&s, &reg, &PlayerAction::Move { dx: 0, dy: -1 });
+    assert!(
+        prev_move.projected_telegraphs.iter().any(|pt| pt.actor_id == s.actors[e_idx].id && pt.is_new),
+        "Move preview into enemy range should surface newly provoked telegraph; got {prev_move:?}"
+    );
+}

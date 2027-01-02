@@ -22,7 +22,7 @@ pub use actor::{
     preview_character_creation, AlertState, AllyOrder, CharacterCreationPreview,
     CharacterCreationSpec, DeathInfo, Disposition, SkillProgress,
 };
-pub use combat::{is_crushing_attack, FlankState};
+pub use combat::{is_crushing_attack, is_heavy_knockdown_attack, knockdown_resistance, FlankState};
 pub use dialogue::{
     ActiveDialogue, DialogueChoiceDef, DialogueCondition, DialogueDef, DialogueEffect,
     DialogueNodeDef, DialogueSkillCheck, QuestDef, QuestStatus,

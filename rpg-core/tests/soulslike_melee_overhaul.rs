@@ -69,10 +69,16 @@ fn test_equip_load_tiers_dive_prone_and_weighted_stand_up() {
     light.actors[p_idx].footprint = Footprint::new(26, 28, 2, 2);
     assert_eq!(light.actors[p_idx].equip_load_tier(&reg), EquipLoadTier::Light);
 
-    // Reject non-8-directional knight move (2, 1)
-    let bad_evs = step_action(&mut light, &reg, PlayerAction::Dive { dx: 2, dy: 1 });
+    // Reject dives beyond radius 2, while allowing any 1–2 tile direction (including knight moves like (2, 1))
+    let bad_evs = step_action(&mut light, &reg, PlayerAction::Dive { dx: 3, dy: 0 });
     assert_eq!(light.actors[p_idx].footprint, Footprint::new(26, 28, 2, 2));
     assert!(bad_evs.iter().any(|e| matches!(e, GameEvent::Info { .. })));
+
+    let _ = step_action(&mut light, &reg, PlayerAction::Dive { dx: 2, dy: 1 });
+    assert_eq!(light.actors[p_idx].footprint, Footprint::new(28, 29, 2, 2));
+    assert!(!light.actors[p_idx].is_prone, "Light Dive must land Upright");
+    light.actors[p_idx].footprint = Footprint::new(26, 28, 2, 2);
+    light.actors[p_idx].stamina = light.actors[p_idx].max_stamina;
 
     let stm_before = light.actors[p_idx].stamina;
     let (light_ticks, light_stm, light_prone) = light.actors[p_idx].dive_profile(&reg);
@@ -710,25 +716,28 @@ fn run_tactical_duel(
                 let _ = step_action(&mut s, reg, PlayerAction::Wait);
                 continue;
             }
-            let mut best_step: Option<(PlayerAction, i32, u32)> = None;
+            let mut best_step: Option<(PlayerAction, i32, bool, u32)> = None;
             for &(dx, dy) in &dirs8 {
                 let act = PlayerAction::Move { dx, dy };
                 let pr = preview_action(&s, reg, &act);
                 if pr.player_dest == pr.player_from {
                     continue;
                 }
-                let nd = Footprint::new(pr.player_dest.0, pr.player_dest.1, p.footprint.w, p.footprint.h)
-                    .edge_distance(t.footprint);
-                let cand = (act, pr.player_hp_loss, nd);
+                let next_fp = Footprint::new(pr.player_dest.0, pr.player_dest.1, p.footprint.w, p.footprint.h);
+                let still_in_tel = t.telegraph.as_ref().is_some_and(|tel| {
+                    tel.target_tiles.iter().any(|&(tx, ty)| next_fp.contains(tx, ty))
+                });
+                let nd = next_fp.edge_distance(t.footprint);
+                let cand = (act, pr.player_hp_loss, still_in_tel, nd);
                 if best_step
                     .as_ref()
-                    .is_none_or(|b| (cand.1, cand.2) < (b.1, b.2))
+                    .is_none_or(|b| (cand.1, cand.2, cand.3) < (b.1, b.2, b.3))
                 {
                     best_step = Some(cand);
                 }
             }
-            if let Some((ref act, loss, _)) = best_step {
-                if loss == 0 {
+            if let Some((ref act, loss, still_in, _)) = best_step {
+                if loss == 0 && !still_in {
                     let _ = step_action(&mut s, reg, act.clone());
                     continue;
                 }
@@ -760,7 +769,7 @@ fn run_tactical_duel(
                 continue;
             }
             // Fallback: pick lowest damage step
-            if let Some((act, _, _)) = best_step {
+            if let Some((act, _, _, _)) = best_step {
                 let _ = step_action(&mut s, reg, act);
                 continue;
             }

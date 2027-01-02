@@ -923,6 +923,60 @@ fn item_to_view(inst: &ItemInstance, reg: &ContentRegistry, player_persuasion: u
                 owner_id,
             }
         }
+        ItemKind::Key(id) => {
+            let def = reg.keys.get(id);
+            ItemView {
+                instance_id: inst.instance_id,
+                def_id: id.clone(),
+                name: inst.display_name(reg),
+                description: def.map(|d| d.description.clone()).unwrap_or_default(),
+                kind: "Key".to_string(),
+                material_id: inst.material_id.clone(),
+                material_name: mat_name,
+                color_hex,
+                color_rgb,
+                trim_rgb,
+                metalness,
+                roughness,
+                silhouette: def
+                    .map(|d| d.silhouette.clone())
+                    .unwrap_or_else(|| "key".to_string()),
+                icon_model_id,
+                grid_w,
+                grid_h,
+                allowed_slots,
+                durability: inst.durability,
+                max_durability: inst.max_durability,
+                quantity: inst.quantity,
+                ammo_type: None,
+                weight_g: inst.weight_g(reg),
+                equip_ticks: inst.equip_ticks(reg),
+                zone: None,
+                armour_class: None,
+                blunt_transmission: None,
+                slot_kind: None,
+                mods: None,
+                hand_slot: None,
+                reach_tiles: None,
+                slash_dmg: None,
+                pierce_dmg: None,
+                blunt_dmg: None,
+                is_ranged: None,
+                heal_hp: None,
+                restore_stamina: None,
+                stops_bleeding: None,
+                use_ticks: None,
+                slash_res: None,
+                pierce_res: None,
+                blunt_res: None,
+                coverage: None,
+                base_value,
+                buy_price,
+                sell_price,
+                min_strength,
+                owner_id,
+            }
+        }
     }
 }
 
