@@ -126,7 +126,7 @@ fn next_footprint_step_inner(
 
     while let Some(Reverse((_, g, cy, cx))) = open.pop() {
         expansions += 1;
-        if expansions > 850 {
+        if expansions > 2400 {
             break;
         }
         let cur = (cx, cy);

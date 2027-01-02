@@ -1774,13 +1774,14 @@ fn test_corvus_and_bridge_footpad_never_stall_target_unreachable() {
         "Unarmed provoked Brother Corvus must never log target_unreachable"
     );
 
-    // 2. Ironcrown Footpad behind Toll-Sergeant Dren on the 2-tile Oakhaven bridge holds formation cleanly
+    // 2. Ironcrown Footpad behind Toll-Sergeant Dren on the Oakhaven bridge holds formation cleanly
     let mut sv = GameState::new_village_with_preset(42, Some("fighter"), &reg).unwrap();
     let pv = sv.player_idx().unwrap();
     let dren_idx = sv.actors.iter().position(|a| a.role == "village_bridge_tollkeeper").unwrap();
     let foot_idx = sv.actors.iter().position(|a| a.role == "village_bridge_guard").unwrap();
     let foot_id = sv.actors[foot_idx].id;
-    sv.actors[pv].footprint = Footprint::new(24, 4, 2, 2);
+    let bridge_return = sv.default_spawn;
+    sv.actors[pv].footprint = Footprint::new(bridge_return.0, bridge_return.1 + 1, 2, 2);
     sv.actors[dren_idx].disposition = Disposition::Hostile;
     sv.actors[dren_idx].alert_state = AlertState::Alerted;
     sv.actors[foot_idx].disposition = Disposition::Hostile;

@@ -646,6 +646,7 @@ pub struct ZoneSnapshot {
     pub doors: BTreeMap<u32, DoorState>,
     pub portals: Vec<ZonePortal>,
     pub sub_regions: Vec<SubRegionBox>,
+    pub sparring_yard_bounds: Option<(i32, i32, i32, i32)>,
     pub default_spawn: (i32, i32),
     pub is_outdoor: bool,
 }
@@ -710,6 +711,7 @@ pub struct GameState {
     pub victory: Option<VictorySummary>,
     pub portals: Vec<ZonePortal>,
     pub sub_regions: Vec<SubRegionBox>,
+    pub sparring_yard_bounds: Option<(i32, i32, i32, i32)>,
     pub default_spawn: (i32, i32),
     pub is_outdoor: bool,
     pub cached_zones: BTreeMap<ZoneId, ZoneSnapshot>,
@@ -863,6 +865,7 @@ impl GameState {
             victory: None,
             portals: village.portals,
             sub_regions: village.sub_regions,
+            sparring_yard_bounds: village.sparring_yard_bounds,
             default_spawn: village.gate_return_spawn,
             is_outdoor: true,
             cached_zones: BTreeMap::new(),
@@ -950,6 +953,7 @@ impl GameState {
             victory: None,
             portals: Self::dungeon_return_portals((0, 0), &reg.village_gen.return_portal_label),
             sub_regions: dungeon.sub_regions,
+            sparring_yard_bounds: None,
             default_spawn: (reg.dungeon.player_spawn[0], reg.dungeon.player_spawn[1]),
             is_outdoor: false,
             cached_zones: BTreeMap::new(),
@@ -1036,6 +1040,7 @@ impl GameState {
             victory: None,
             portals: shrine.portals,
             sub_regions: shrine.sub_regions,
+            sparring_yard_bounds: None,
             default_spawn: shrine.player_spawn,
             is_outdoor: true,
             cached_zones: BTreeMap::new(),
@@ -1509,6 +1514,7 @@ impl GameState {
                         doors: village.doors,
                         portals: village.portals,
                         sub_regions: village.sub_regions,
+                        sparring_yard_bounds: village.sparring_yard_bounds,
                         default_spawn: village.gate_return_spawn,
                         is_outdoor: true,
                     }
@@ -1550,6 +1556,7 @@ impl GameState {
                             &reg.village_gen.return_portal_label,
                         ),
                         sub_regions: dungeon.sub_regions,
+                        sparring_yard_bounds: None,
                         default_spawn: (reg.dungeon.player_spawn[0], reg.dungeon.player_spawn[1]),
                         is_outdoor: false,
                     }
@@ -1588,6 +1595,7 @@ impl GameState {
                         doors: BTreeMap::new(),
                         portals: shrine.portals,
                         sub_regions: shrine.sub_regions,
+                        sparring_yard_bounds: None,
                         default_spawn: shrine.player_spawn,
                         is_outdoor: true,
                     }
@@ -1660,6 +1668,7 @@ impl GameState {
             doors: std::mem::take(&mut self.doors),
             portals: std::mem::take(&mut self.portals),
             sub_regions: std::mem::take(&mut self.sub_regions),
+            sparring_yard_bounds: self.sparring_yard_bounds.take(),
             default_spawn: self.default_spawn,
             is_outdoor: self.is_outdoor,
         };
@@ -1763,6 +1772,7 @@ impl GameState {
         self.doors = incoming.doors;
         self.portals = incoming.portals;
         self.sub_regions = incoming.sub_regions;
+        self.sparring_yard_bounds = incoming.sparring_yard_bounds;
         self.default_spawn = incoming.default_spawn;
         self.is_outdoor = incoming.is_outdoor;
 

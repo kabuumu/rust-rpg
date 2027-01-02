@@ -37,6 +37,8 @@ pub struct GeneratedVillage {
     pub doors: BTreeMap<u32, DoorState>,
     pub portals: Vec<ZonePortal>,
     pub sub_regions: Vec<SubRegionBox>,
+    /// Walkable interior bounding box `(x, y, w, h)` of the Militia Sparring Yard, if present.
+    pub sparring_yard_bounds: Option<(i32, i32, i32, i32)>,
     pub archetype_id: String,
     pub character_spec: Option<CharacterCreationSpec>,
     pub starting_weapons: Vec<String>,

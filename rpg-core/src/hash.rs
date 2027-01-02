@@ -150,6 +150,8 @@ fn mix_actors(h: &mut u64, actors: &[Actor]) {
         mix_u64(h, a.last_status_tick);
         mix_u64(h, a.last_attack_tick.unwrap_or(u64::MAX));
         mix_u64(h, a.last_parry_tick);
+        mix_u64(h, a.last_attacker_id.unwrap_or(u64::MAX));
+        mix_u64(h, a.last_attacked_tick);
         mix_bytes(
             h,
             &[match a.action_kind {
@@ -465,11 +467,24 @@ fn mix_portals(h: &mut u64, portals: &[ZonePortal]) {
     }
 }
 
+fn mix_opt_rect(h: &mut u64, r: Option<(i32, i32, i32, i32)>) {
+    if let Some((x, y, w, hh)) = r {
+        mix_bytes(h, &[1]);
+        mix_i32(h, x);
+        mix_i32(h, y);
+        mix_i32(h, w);
+        mix_i32(h, hh);
+    } else {
+        mix_bytes(h, &[0]);
+    }
+}
+
 fn mix_zone_snapshot(h: &mut u64, snap: &ZoneSnapshot) {
     mix_grid_and_doors(h, &snap.grid, &snap.explored, &snap.doors);
     mix_actors(h, &snap.actors);
     mix_ground_and_props(h, &snap.ground_items, &snap.props, &snap.decals);
     mix_portals(h, &snap.portals);
+    mix_opt_rect(h, snap.sparring_yard_bounds);
     mix_i32(h, snap.default_spawn.0);
     mix_i32(h, snap.default_spawn.1);
 }
@@ -528,6 +543,7 @@ pub fn state_hash(state: &GameState) -> u64 {
 
     mix_grid_and_doors(&mut h, &state.grid, &state.explored, &state.doors);
     mix_portals(&mut h, &state.portals);
+    mix_opt_rect(&mut h, state.sparring_yard_bounds);
     mix_i32(&mut h, state.default_spawn.0);
     mix_i32(&mut h, state.default_spawn.1);
 

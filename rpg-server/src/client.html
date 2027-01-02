@@ -5070,9 +5070,11 @@
             const ty = Math.max(6, Math.min(VIRTUAL_H - 11 - 6, Math.round(pt.vy - 11)));
             drawNineSliceFrame(tx, ty, tw, 11, { variant: "stealth", bg: "#101420", rivets: false, thin: true });
             drawText(label, tx + Math.floor(tw * 0.5), ty + 3, UI_PAL.indigo, "#07080c", "center");
+            placedRects.push({ x: tx, y: ty, w: tw, h: 11 });
           }
         }
         // Draw compact signpost labels above visible road / zone exit portals (strictly FOW-gated)
+        const drawnSignRects = [];
         if ((state.zone_id === "World" || state.zone_id === "Village" || state.zone_id === "Dungeon" || state.zone_id === "Shrine") && Array.isArray(state.portals) && !state.active_dialogue) {
           for (const ptInfo of state.portals) {
             if (mouseIntent && mouseIntent.hoveredPortal === ptInfo) continue;
@@ -5099,6 +5101,7 @@
             if (mouseIntent && (mouseIntent.kind === "attack" || mouseIntent.kind === "talk" || mouseIntent.kind === "swap" || mouseIntent.kind === "blocked") && mouseIntent.target) continue;
             drawNineSliceFrame(tx, ty, tw, 11, { variant: "active", bg: "#1c160e", rivets: false, thin: true });
             drawText(lbl, tx + Math.floor(tw * 0.5), ty + 3, UI_PAL.amber, "#07080c", "center");
+            drawnSignRects.push({ x: tx, y: ty, w: tw, h: 11 });
             if (window.__UI_LAYOUT_AUDIT_ENABLED && window.__uiLayoutTelemetry) {
               window.__uiLayoutTelemetry.signs.push({
                 raw: rawLbl,
@@ -5112,7 +5115,54 @@
             }
           }
         }
-        return hoveredTooltipRect;
+        // Draw compact diegetic signpost labels above nearby visible labeled props (e.g. road/yard signposts)
+        const signPlayer = getPlayer();
+        if (Array.isArray(state.props) && !state.active_dialogue && signPlayer) {
+          const skipForActorTooltip = Boolean(
+            mouseIntent
+            && (mouseIntent.kind === "attack" || mouseIntent.kind === "talk" || mouseIntent.kind === "swap" || mouseIntent.kind === "blocked")
+            && mouseIntent.target
+          );
+          if (!skipForActorTooltip) {
+            for (const pr of state.props) {
+              if (!pr || pr.dialogue_id || !pr.interact_label) continue;
+              if (pr.x < 0 || pr.y < 0 || pr.x >= w || pr.y >= state.height) continue;
+              if (!vis[pr.y * w + pr.x]) continue;
+              const isHovSign = Boolean(hoverTile && hoverTile.x === pr.x && hoverTile.y === pr.y);
+              const ex = Math.max(0, pr.x - (signPlayer.x + signPlayer.w - 1), signPlayer.x - pr.x);
+              const ey = Math.max(0, pr.y - (signPlayer.y + signPlayer.h - 1), signPlayer.y - pr.y);
+              const signDist = Math.max(ex, ey);
+              if (!isHovSign && signDist > 6) continue;
+              const pt = window.SceneRenderer.worldToVirtual(pr.x + 0.5, 1.55, pr.y + 0.5);
+              if (!pt) continue;
+              if (pt.vx < 10 || pt.vx > VIRTUAL_W - 10 || pt.vy < topSafeY + 12 || pt.vy > 180) continue;
+              const rawLbl = String(pr.interact_label);
+              const lbl = fitLabel(rawLbl, 34);
+              const tw = measureText(lbl) + 10;
+              const tx = Math.max(4, Math.min(VIRTUAL_W - tw - 4, Math.round(pt.vx - tw * 0.5)));
+              const ty = Math.max(topSafeY + 8, Math.min(178, Math.round(pt.vy - 10)));
+              const overlapsExisting = drawnSignRects.some((r) =>
+                tx < r.x + r.w + 2 && tx + tw + 2 > r.x && ty < r.y + r.h + 2 && ty + 11 + 2 > r.y
+              );
+              if (overlapsExisting) continue;
+              drawNineSliceFrame(tx, ty, tw, 11, { variant: "muted", bg: "#17130e", rivets: false, thin: true });
+              drawText(lbl, tx + Math.floor(tw * 0.5), ty + 3, UI_PAL.parchment, "#07080c", "center");
+              drawnSignRects.push({ x: tx, y: ty, w: tw, h: 11 });
+              if (window.__UI_LAYOUT_AUDIT_ENABLED && window.__uiLayoutTelemetry) {
+                window.__uiLayoutTelemetry.signs.push({
+                  raw: rawLbl,
+                  rendered: lbl,
+                  truncated: lbl.endsWith("...") || lbl.length < rawLbl.length,
+                  x: tx,
+                  y: ty,
+                  w: tw,
+                  h: 11,
+                });
+              }
+            }
+          }
+        }
+        return { hoveredTooltipRect, placedRects };
       }
 
       let draftCharSpec = null;

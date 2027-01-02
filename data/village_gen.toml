@@ -1,8 +1,9 @@
 # Procedural Campaign Village generator configuration.
-# Keeps map bounds, tiles, buildings, roofs, lamps, and props compatible with the existing renderer.
+# Reusable spatial grammar for frontier settlements (different seeds/profiles can tune
+# dimensions, approach road buffer, roof-side padding, exterior yards, and sparring ring).
 
-width = 38
-height = 26
+width = 60
+height = 56
 max_attempts = 24
 
 region_id = "oakhaven_village"
@@ -23,6 +24,7 @@ smithy_front_name = "Greta's Smithy & Shop"
 smithy_backroom_name = "Smithy Backroom"
 smithy_alley_name = "Smithy Shadow Alley"
 apothecary_name = "Sister Maren's Apothecary"
+sparring_yard_name = "Militia Sparring Yard"
 filler_names = [
   "Boarded Cottage",
   "Empty Granary",
@@ -31,12 +33,26 @@ filler_names = [
   "Lean-to Storehall"
 ]
 
-gate_x_min = 6
-gate_x_max = 30
-square_w_min = 8
-square_w_max = 11
-square_h_min = 5
-square_h_max = 6
+gate_x_min = 10
+gate_x_max = 48
+approach_road_buffer_min = 16
+approach_road_buffer_max = 20
+road_lane_width = 4
+# Camera sits SE looking NW (pitch 30 deg, yaw -45 deg): pitched roofs project visually
+# north (-y) and west (-x), so bias building clearance onto the roof-occluded sides.
+building_pad_north = 5
+building_pad_south = 3
+building_pad_west = 4
+building_pad_east = 3
+yard_depth_front = 3
+
+square_w_min = 10
+square_w_max = 13
+square_h_min = 7
+square_h_max = 9
+
+sparring_yard_inner_w = 10
+sparring_yard_inner_h = 10
 
 filler_building_min = 1
 filler_building_max = 2
@@ -53,8 +69,8 @@ shop_stock_extra_max = 5
 heavy_strength_min = 6
 low_noise_armour_max = 2
 
-street_lamp_min = 4
-street_lamp_max = 6
+street_lamp_min = 6
+street_lamp_max = 9
 street_lamp_radius = 5.0
 street_lamp_alley_buffer = 1.25
 indoor_lamp_radius = 4.5
@@ -62,12 +78,12 @@ smithy_front_lamp_radius = 5.5
 
 watchman_waypoints_min = 3
 watchman_waypoints_max = 5
-watchman_min_waypoint_spacing = 4
+watchman_min_waypoint_spacing = 5
 
-tree_count_min = 8
-tree_count_max = 15
-decor_prop_count_min = 4
-decor_prop_count_max = 8
+tree_count_min = 18
+tree_count_max = 28
+decor_prop_count_min = 6
+decor_prop_count_max = 12
 
 roof_model = "cottage_roof"
 gate_arch_model = "gate_arch"
@@ -80,5 +96,7 @@ chest_model = "wood_chest"
 anvil_model = "forge_anvil"
 barrel_model = "wood_barrel"
 crate_model = "wood_crate"
+fence_model = "wood_fence"
+signpost_model = "road_signpost"
 tree_models = ["village_tree", "village_pine"]
 decor_models = ["wood_barrel", "wood_crate"]

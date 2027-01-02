@@ -413,6 +413,119 @@ pub fn validate_village_invariants(state: &GameState, reg: &ContentRegistry) -> 
         return Err("No valid 2x2 path from player spawn to Keep Gate return landing".to_string());
     }
 
+    // 4b. Expanded Oakhaven Separation, Village-Perimeter Bounds & 10x10 Sparring Yard Invariants
+    let min_perimeter_y = 6 + cfg.approach_road_buffer_min;
+    if cfg.approach_road_buffer_min >= 15 {
+        // Every building tile must sit past the approach road buffer (>= 15 tiles south of bridgehead)
+        let mut min_building_y = i32::MAX;
+        for y in 0..state.grid.height as i32 {
+            for x in 0..state.grid.width as i32 {
+                if state.grid.get_building_id(x, y).is_some() {
+                    min_building_y = min_building_y.min(y);
+                }
+            }
+        }
+        if min_building_y < min_perimeter_y {
+            return Err(format!(
+                "Village building tile at y={min_building_y} intrudes into the approach road buffer (must be >= {min_perimeter_y})"
+            ));
+        }
+        if state.world_tick == 0 && p_fp.y < min_perimeter_y {
+            return Err(format!(
+                "Player spawn ({},{}) must lie inside village perimeter (y >= {min_perimeter_y}), not on bridge approach road",
+                p_fp.x, p_fp.y
+            ));
+        }
+        for &(wx, wy) in &watchman.patrol_waypoints {
+            if wy < min_perimeter_y {
+                return Err(format!(
+                    "Watchman patrol waypoint ({wx},{wy}) intrudes onto bridge approach road (must have y >= {min_perimeter_y})"
+                ));
+            }
+        }
+
+        // Verify bridge guards (Toll-Sergeant Dren & Footpad) sit far outside Oakhaven central square
+        // and Mayor Aldric's doorstep (outside vision/aggro range and >= 15 tiles from buildings).
+        let square_box = state
+            .sub_regions
+            .iter()
+            .find(|sr| sr.name == cfg.region_name);
+        for guard in state.actors.iter().filter(|a| {
+            !a.is_player
+                && a.is_alive()
+                && (cfg.bridge_tollkeeper_role.as_deref() == Some(a.role.as_str())
+                    || cfg.bridge_guard_role.as_deref() == Some(a.role.as_str()))
+        }) {
+            let guard_bottom_y = guard.footprint.y + guard.footprint.h as i32 - 1;
+            if min_building_y - guard_bottom_y < 15 {
+                return Err(format!(
+                    "Bridge guard '{}' at y={} is only {} tiles north of village buildings (need >= 15)",
+                    guard.name,
+                    guard.footprint.y,
+                    min_building_y - guard_bottom_y
+                ));
+            }
+            if let Some(sq) = square_box {
+                let sq_fp = Footprint::new(sq.x, sq.y, sq.w, sq.h);
+                let sq_dist = guard.footprint.edge_distance(sq_fp);
+                if sq_dist <= guard.vision_radius.max(14) {
+                    return Err(format!(
+                        "Bridge guard '{}' is too close to Oakhaven central square (edge_distance={sq_dist}, vision={})",
+                        guard.name, guard.vision_radius
+                    ));
+                }
+            }
+            let hall_dist = guard.footprint.edge_distance(quest_giver.footprint);
+            if hall_dist <= guard.vision_radius.max(14) {
+                return Err(format!(
+                    "Bridge guard '{}' is too close to {} (edge_distance={hall_dist})",
+                    guard.name, quest_giver.name
+                ));
+            }
+        }
+    }
+
+    // Militia Sparring Yard: >= 10x10 walkable interior, 2x2 reachable, and > 14 tiles from bridge guards
+    let Some((sy_x, sy_y, sy_w, sy_h)) = state.sparring_yard_bounds else {
+        return Err("Village missing sparring_yard_bounds for Militia Sparring Yard".to_string());
+    };
+    if sy_w < cfg.sparring_yard_inner_w || sy_h < cfg.sparring_yard_inner_h {
+        return Err(format!(
+            "Militia Sparring Yard interior {}x{} smaller than configured {}x{}",
+            sy_w, sy_h, cfg.sparring_yard_inner_w, cfg.sparring_yard_inner_h
+        ));
+    }
+    for y in sy_y..(sy_y + sy_h) {
+        for x in sy_x..(sy_x + sy_w) {
+            if state.grid.get(x, y) != Some(TileKind::Floor)
+                || state.grid.get_building_id(x, y).is_some()
+            {
+                return Err(format!(
+                    "Militia Sparring Yard interior tile ({x},{y}) must be open outdoor Floor"
+                ));
+            }
+        }
+    }
+    let yard_center_fp = Footprint::new(sy_x + sy_w / 2 - 1, sy_y + sy_h / 2 - 1, 2, 2);
+    if !reachable.contains(&(yard_center_fp.x, yard_center_fp.y)) {
+        return Err("Militia Sparring Yard center is not 2x2 reachable from player spawn".to_string());
+    }
+    let yard_fp = Footprint::new(sy_x, sy_y, sy_w as u32, sy_h as u32);
+    for guard in state.actors.iter().filter(|a| {
+        !a.is_player
+            && a.is_alive()
+            && (cfg.bridge_tollkeeper_role.as_deref() == Some(a.role.as_str())
+                || cfg.bridge_guard_role.as_deref() == Some(a.role.as_str()))
+    }) {
+        let yard_dist = guard.footprint.edge_distance(yard_fp);
+        if yard_dist <= 14 {
+            return Err(format!(
+                "Militia Sparring Yard is only {yard_dist} tiles from bridge guard '{}' (must be > 14 outside vision/noise/alarm radii)",
+                guard.name
+            ));
+        }
+    }
+
     // Unobstructed conversation/trade access with clear LOS inside each core building
     for (label, npc) in [
         ("Quest-Giver", quest_giver),

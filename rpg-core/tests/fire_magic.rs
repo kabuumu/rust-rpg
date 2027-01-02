@@ -533,9 +533,13 @@ fn test_village_fire_triggers_town_hostility() {
     let target_prop = state
         .props
         .iter()
-        .find(|p| reg.magic.flammability.prop_rule(&p.tile_model_id).is_some())
+        .find(|p| {
+            p.building_id.is_some()
+                && p.cutaway_role.is_none()
+                && reg.magic.flammability.prop_rule(&p.tile_model_id).is_some()
+        })
         .cloned()
-        .expect("village must have flammable wooden props");
+        .expect("village must have flammable wooden building props");
 
     let mut cast_fp = None;
     for oy in -5..=5 {

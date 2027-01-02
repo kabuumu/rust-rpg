@@ -46,6 +46,15 @@ impl Rect {
         }
     }
 
+    fn expanded_dirs(&self, left: i32, right: i32, top: i32, bottom: i32) -> Self {
+        Self {
+            x: self.x - left,
+            y: self.y - top,
+            w: self.w + left + right,
+            h: self.h + top + bottom,
+        }
+    }
+
     fn overlaps(&self, other: Rect) -> bool {
         self.x < other.x + other.w
             && self.x + self.w > other.x
@@ -307,6 +316,7 @@ fn build_validation_state(
         victory: None,
         portals: village.portals.clone(),
         sub_regions: village.sub_regions.clone(),
+        sparring_yard_bounds: village.sparring_yard_bounds,
         default_spawn: village.gate_return_spawn,
         is_outdoor: true,
         cached_zones: BTreeMap::new(),
@@ -349,15 +359,16 @@ fn try_generate_village_candidate(
     let mut doors: BTreeMap<u32, DoorState> = BTreeMap::new();
     let mut sub_regions: Vec<SubRegionBox> = Vec::new();
 
-    let push_prop = |props: &mut Vec<DungeonPropPlacement>,
-                     next_prop_id: &mut u32,
-                     x: i32,
-                     y: i32,
-                     model: &str,
-                     yaw_deg: f32,
-                     building_id: Option<u16>,
-                     cutaway_role: Option<&str>,
-                     light_radius: f32| {
+    let push_prop_labeled = |props: &mut Vec<DungeonPropPlacement>,
+                             next_prop_id: &mut u32,
+                             x: i32,
+                             y: i32,
+                             model: &str,
+                             yaw_deg: f32,
+                             building_id: Option<u16>,
+                             cutaway_role: Option<&str>,
+                             light_radius: f32,
+                             interact_label: Option<&str>| {
         let pid = *next_prop_id;
         *next_prop_id += 1;
         props.push(DungeonPropPlacement {
@@ -378,9 +389,32 @@ fn try_generate_village_candidate(
             extinguished: false,
             hit_count: 0,
             dialogue_id: None,
-            interact_label: None,
+            interact_label: interact_label.map(str::to_string),
             cursed_light_radius: None,
         });
+    };
+
+    let push_prop = |props: &mut Vec<DungeonPropPlacement>,
+                     next_prop_id: &mut u32,
+                     x: i32,
+                     y: i32,
+                     model: &str,
+                     yaw_deg: f32,
+                     building_id: Option<u16>,
+                     cutaway_role: Option<&str>,
+                     light_radius: f32| {
+        push_prop_labeled(
+            props,
+            next_prop_id,
+            x,
+            y,
+            model,
+            yaw_deg,
+            building_id,
+            cutaway_role,
+            light_radius,
+            None,
+        );
     };
 
     // Base outdoor grass + outer perimeter walls
@@ -481,106 +515,146 @@ fn try_generate_village_candidate(
     let gate_res_x1 = (gate_x + 5).min(w - 2);
     let gate_reserved = Rect::new(gate_res_x0, 1, gate_res_x1 - gate_res_x0 + 1, 6);
 
+    // Open staging pocket south of bridgehead (y = 7..=11) for Stealth, Ally Hold, or flanking
+    let staging_pocket = Rect::new(
+        (gate_x - 6).max(2),
+        7,
+        ((gate_x + 7).min(w - 3) - (gate_x - 6).max(2) + 1).max(4),
+        5,
+    );
+
     // =========================================================================
-    // 2. Central Cobbled Square & Walkable Road Spine (with bends/junctions)
+    // 2. Ashwater Bridge Approach Road Buffer, Central Cobbled Square & Wide Spine
     // =========================================================================
+    let approach_buffer = rng.gen_range(cfg.approach_road_buffer_min..=cfg.approach_road_buffer_max);
+    let village_perimeter_y = (6 + approach_buffer).min(h - 18);
+    let lane_w = cfg.road_lane_width.max(3);
+
     let sq_w = rng.gen_range(cfg.square_w_min..=cfg.square_w_max);
     let sq_h = rng.gen_range(cfg.square_h_min..=cfg.square_h_max);
-    let sq_x_min = 9;
-    let sq_x_max = (w - 9 - sq_w).max(sq_x_min);
-    let sq_y_min = 8;
-    let sq_y_max = (h - 8 - sq_h).max(sq_y_min);
+    let sq_x_min = 14.min((w - sq_w - 4).max(4));
+    let sq_x_max = (w - 14 - sq_w).max(sq_x_min);
+    let sq_y_min = (village_perimeter_y + 6).min((h - 10 - sq_h).max(village_perimeter_y + 2));
+    let sq_y_max = (h - 10 - sq_h).max(sq_y_min);
     let sq_x0 = rng.gen_range(sq_x_min..=sq_x_max);
     let sq_y0 = rng.gen_range(sq_y_min..=sq_y_max);
     let square_rect = Rect::new(sq_x0, sq_y0, sq_w, sq_h);
 
     let mut road_tiles: BTreeSet<(i32, i32)> = BTreeSet::new();
+    let mut village_road_tiles: BTreeSet<(i32, i32)> = BTreeSet::new();
     let mut spine_reserved: BTreeSet<(i32, i32)> = BTreeSet::new();
 
     for y in square_rect.y..(square_rect.y + square_rect.h) {
         for x in square_rect.x..(square_rect.x + square_rect.w) {
             grid.set_surface(x, y, TileSurface::Cobble);
             road_tiles.insert((x, y));
+            village_road_tiles.insert((x, y));
             spine_reserved.insert((x, y));
         }
     }
 
     let paint_road_tile = |grid: &mut TileGrid,
                            road_tiles: &mut BTreeSet<(i32, i32)>,
+                           village_road_tiles: &mut BTreeSet<(i32, i32)>,
                            x: i32,
                            y: i32| {
-        if x >= 1 && x <= w - 2 && y >= 1 && y <= h - 2 && matches!(grid.get(x, y), Some(TileKind::Floor)) {
+        if x >= 1
+            && x <= w - 2
+            && y >= 1
+            && y <= h - 2
+            && matches!(grid.get(x, y), Some(TileKind::Floor))
+        {
             if grid.get_surface(x, y) == TileSurface::Grass as u8 {
                 grid.set_surface(x, y, TileSurface::Dirt);
             }
             road_tiles.insert((x, y));
+            if y >= village_perimeter_y {
+                village_road_tiles.insert((x, y));
+            }
         }
     };
 
-    // North spine from Keep Gate return landing (gate_x, 5) with an elbow bend into square
-    let bend_y_min = 5;
-    let bend_y_max = (square_rect.y - 2).max(bend_y_min);
+    // North approach road from Ashwater Bridgehead (y=4..=6) down into Oakhaven Square.
+    // Keep bridgehead (y=4..=6) spine_reserved narrow (gate_x-1..=gate_x+1) so Dren & Footpad
+    // stand cleanly on the bridge flanks, then widen to full `lane_w` (4 tiles) along the approach road.
+    let bend_y_min = 12.min((village_perimeter_y - lane_w - 1).max(7));
+    let bend_y_max = (village_perimeter_y - lane_w - 1).max(bend_y_min);
     let bend_y = rng.gen_range(bend_y_min..=bend_y_max);
     let entry_x_min = square_rect.x + 1;
-    let entry_x_max = (square_rect.x + square_rect.w - 3).max(entry_x_min);
+    let entry_x_max = (square_rect.x + square_rect.w - lane_w - 1).max(entry_x_min);
     let entry_x = rng.gen_range(entry_x_min..=entry_x_max);
+    let leg1_x0 = (gate_x - 1).max(2);
+    let leg1_x1 = (leg1_x0 + lane_w - 1).min(w - 3);
 
-    // Leg 1: south from gate_return_spawn to bend_y (3 tiles wide for snag-free 2x2 traversal)
-    for y in 4..=(bend_y + 1) {
+    // Bridgehead connector (y = 4..=6)
+    for y in 4..=6 {
         for x in (gate_x - 1).max(1)..=(gate_x + 1).min(w - 2) {
-            paint_road_tile(&mut grid, &mut road_tiles, x, y);
+            paint_road_tile(&mut grid, &mut road_tiles, &mut village_road_tiles, x, y);
             spine_reserved.insert((x, y));
         }
     }
-    // Horizontal elbow from gate_x to entry_x (2 tiles tall so 2x2 walks smoothly)
-    let hx0 = gate_x.min(entry_x);
-    let hx1 = gate_x.max(entry_x) + 1;
-    for y in bend_y..=(bend_y + 1) {
+    // Leg 1: south from bridgehead through staging pocket to bend_y (`lane_w` tiles wide)
+    for y in 7..=(bend_y + lane_w - 1) {
+        for x in leg1_x0..=leg1_x1 {
+            paint_road_tile(&mut grid, &mut road_tiles, &mut village_road_tiles, x, y);
+            spine_reserved.insert((x, y));
+        }
+    }
+    // Horizontal elbow from Leg 1 to Leg 2 (`lane_w` tiles tall)
+    let hx0 = leg1_x0.min(entry_x);
+    let hx1 = leg1_x1.max(entry_x + lane_w - 1);
+    for y in bend_y..=(bend_y + lane_w - 1) {
         for x in hx0..=hx1 {
-            paint_road_tile(&mut grid, &mut road_tiles, x, y);
+            paint_road_tile(&mut grid, &mut road_tiles, &mut village_road_tiles, x, y);
             spine_reserved.insert((x, y));
         }
     }
-    // Leg 2: south from bend_y into square
+    // Leg 2: south from bend_y through the village entrance into Oakhaven Square (`lane_w` tiles wide)
+    let leg2_x0 = entry_x;
+    let leg2_x1 = (entry_x + lane_w - 1).min(w - 3);
     for y in bend_y..=square_rect.y {
-        for x in entry_x..=(entry_x + 1) {
-            paint_road_tile(&mut grid, &mut road_tiles, x, y);
+        for x in leg2_x0..=leg2_x1 {
+            paint_road_tile(&mut grid, &mut road_tiles, &mut village_road_tiles, x, y);
             spine_reserved.insert((x, y));
         }
     }
 
-    // Secondary junction branches radiating from the square (painted as dirt; buildings may sit beside them)
+    // Secondary 3-tile-wide village street branches radiating from the square (inside village perimeter)
+    let branch_w = (lane_w - 1).max(3);
     let mut branch_dirs = vec![CardinalDir::West, CardinalDir::East, CardinalDir::South];
     branch_dirs.shuffle(rng);
     let num_branches = rng.gen_range(2..=3);
     for &bdir in branch_dirs.iter().take(num_branches) {
         match bdir {
             CardinalDir::West => {
-                let by = rng.gen_range(square_rect.y..=(square_rect.y + square_rect.h - 2));
-                let bx_end = rng.gen_range(3..=(square_rect.x - 2).max(3));
+                let by_max = (square_rect.y + square_rect.h - branch_w).max(square_rect.y);
+                let by = rng.gen_range(square_rect.y..=by_max);
+                let bx_end = rng.gen_range(4..=(square_rect.x - 3).max(4));
                 for x in bx_end..square_rect.x {
-                    for y in by..=(by + 1) {
-                        paint_road_tile(&mut grid, &mut road_tiles, x, y);
+                    for y in by..(by + branch_w) {
+                        paint_road_tile(&mut grid, &mut road_tiles, &mut village_road_tiles, x, y);
                     }
                 }
             }
             CardinalDir::East => {
-                let by = rng.gen_range(square_rect.y..=(square_rect.y + square_rect.h - 2));
+                let by_max = (square_rect.y + square_rect.h - branch_w).max(square_rect.y);
+                let by = rng.gen_range(square_rect.y..=by_max);
                 let start_x = square_rect.x + square_rect.w;
-                let bx_end = rng.gen_range((start_x + 2).min(w - 4)..=(w - 4).max(start_x));
+                let bx_end = rng.gen_range((start_x + 3).min(w - 5)..=(w - 5).max(start_x));
                 for x in start_x..=bx_end {
-                    for y in by..=(by + 1) {
-                        paint_road_tile(&mut grid, &mut road_tiles, x, y);
+                    for y in by..(by + branch_w) {
+                        paint_road_tile(&mut grid, &mut road_tiles, &mut village_road_tiles, x, y);
                     }
                 }
             }
             CardinalDir::South => {
-                let bx = rng.gen_range((square_rect.x + 1)..=(square_rect.x + square_rect.w - 3).max(square_rect.x + 1));
+                let bx_max = (square_rect.x + square_rect.w - branch_w).max(square_rect.x + 1);
+                let bx = rng.gen_range((square_rect.x + 1).min(bx_max)..=bx_max);
                 let start_y = square_rect.y + square_rect.h;
-                let by_end = rng.gen_range((start_y + 2).min(h - 4)..=(h - 4).max(start_y));
+                let by_end = rng.gen_range((start_y + 3).min(h - 5)..=(h - 5).max(start_y));
                 for y in start_y..=by_end {
-                    for x in bx..=(bx + 1) {
-                        paint_road_tile(&mut grid, &mut road_tiles, x, y);
+                    for x in bx..(bx + branch_w) {
+                        paint_road_tile(&mut grid, &mut road_tiles, &mut village_road_tiles, x, y);
                     }
                 }
             }
@@ -588,6 +662,14 @@ fn try_generate_village_candidate(
         }
     }
 
+    sub_regions.push(SubRegionBox {
+        x: 1,
+        y: 1,
+        w: (w - 2) as u32,
+        h: (village_perimeter_y - 1).max(1) as u32,
+        name: "Ashwater Bridge Road".to_string(),
+        building_id: None,
+    });
     sub_regions.push(SubRegionBox {
         x: square_rect.x,
         y: square_rect.y,
@@ -598,10 +680,12 @@ fn try_generate_village_candidate(
     });
 
     // =========================================================================
-    // 3. Place Buildings: Smithy (guaranteed stealth heist), Quest Hall, Apothecary, 1-2 Fillers
+    // 2b. Optional Militia Sparring Yard (10x10 walkable interior, 12x12 fenced exterior)
+    //     Placed inside the village perimeter near the northern exit toward the bridge road.
     // =========================================================================
     let mut placed_buildings: Vec<PlacedBuilding> = Vec::new();
-    let mut reserved_rects: Vec<Rect> = vec![gate_reserved];
+    let mut placed_building_rects: Vec<Rect> = Vec::new();
+    let mut reserved_rects: Vec<Rect> = vec![gate_reserved, staging_pocket];
     let mut used_facings: BTreeSet<CardinalDir> = BTreeSet::new();
 
     let overlaps_spine = |r: Rect| -> bool {
@@ -615,13 +699,220 @@ fn try_generate_village_candidate(
         false
     };
 
-    let road_dist_grid = compute_manhattan_dist_grid(w, h, &road_tiles);
+    let yard_inner_w = cfg.sparring_yard_inner_w.max(10);
+    let yard_inner_h = cfg.sparring_yard_inner_h.max(10);
+    let yard_ext_w = yard_inner_w + 2;
+    let yard_ext_h = yard_inner_h + 2;
+    let mut yard_candidates: Vec<(i32, Rect, CardinalDir, Footprint)> = Vec::new();
+
+    for yy in village_perimeter_y..=(h - 3 - yard_ext_h) {
+        for yx in 3..=(w - 3 - yard_ext_w) {
+            let ext = Rect::new(yx, yy, yard_ext_w, yard_ext_h);
+            if ext.overlaps(gate_reserved)
+                || ext.overlaps(staging_pocket)
+                || ext.overlaps(square_rect.expanded(1))
+                || overlaps_spine(ext)
+            {
+                continue;
+            }
+            // Choose the entrance side facing closest to the main village road / square
+            let road_cx = (leg2_x0 + leg2_x1) / 2;
+            let road_cy = square_rect.center().1;
+            let yc = ext.center();
+            let preferred_sides = if (road_cx - yc.0).abs() >= (road_cy - yc.1).abs() {
+                if road_cx >= yc.0 {
+                    [CardinalDir::East, CardinalDir::South, CardinalDir::North, CardinalDir::West]
+                } else {
+                    [CardinalDir::West, CardinalDir::South, CardinalDir::North, CardinalDir::East]
+                }
+            } else if road_cy >= yc.1 {
+                [CardinalDir::South, CardinalDir::East, CardinalDir::West, CardinalDir::North]
+            } else {
+                [CardinalDir::North, CardinalDir::East, CardinalDir::West, CardinalDir::South]
+            };
+            let Some((open_side, ent_apron)) = preferred_sides.into_iter().find_map(|side| {
+                let apron = match side {
+                    CardinalDir::South => Footprint::new(yx + yard_ext_w / 2 - 1, yy + yard_ext_h, 2, 2),
+                    CardinalDir::North => Footprint::new(yx + yard_ext_w / 2 - 1, yy - 2, 2, 2),
+                    CardinalDir::East => Footprint::new(yx + yard_ext_w, yy + yard_ext_h / 2 - 1, 2, 2),
+                    CardinalDir::West => Footprint::new(yx - 2, yy + yard_ext_h / 2 - 1, 2, 2),
+                };
+                if apron.x >= 2
+                    && apron.y >= village_perimeter_y
+                    && apron.x + apron.w as i32 <= w - 2
+                    && apron.y + apron.h as i32 <= h - 2
+                {
+                    Some((side, apron))
+                } else {
+                    None
+                }
+            }) else {
+                continue;
+            };
+            // Favor northern village edge beside the road leading out to Ashwater Bridge
+            let north_dist = (yy - village_perimeter_y).abs();
+            let road_dx = (yc.0 - road_cx).abs();
+            let score = north_dist * 3 + road_dx * 2;
+            yard_candidates.push((score, ext, open_side, ent_apron));
+        }
+    }
+    if yard_candidates.is_empty() {
+        return Err("no valid Militia Sparring Yard placement found".into());
+    }
+    yard_candidates.sort_by_key(|c| (c.0, c.1.x, c.1.y));
+    let yard_top = yard_candidates.len().clamp(1, 16);
+    let (_, yard_ext_rect, yard_open_side, yard_entrance_apron) =
+        yard_candidates[rng.gen_range(0..yard_top)];
+    let sparring_yard_inner = Rect::new(
+        yard_ext_rect.x + 1,
+        yard_ext_rect.y + 1,
+        yard_inner_w,
+        yard_inner_h,
+    );
+    let sparring_yard_bounds = Some((
+        sparring_yard_inner.x,
+        sparring_yard_inner.y,
+        sparring_yard_inner.w,
+        sparring_yard_inner.h,
+    ));
+
+    // Carve 10x10 walkable dirt ring + fenced perimeter with a 4-tile-wide open entrance
+    for y in sparring_yard_inner.y..(sparring_yard_inner.y + sparring_yard_inner.h) {
+        for x in sparring_yard_inner.x..(sparring_yard_inner.x + sparring_yard_inner.w) {
+            grid.set(x, y, TileKind::Floor);
+            grid.set_surface(x, y, TileSurface::Dirt);
+        }
+    }
+    let open_span_x0 = yard_ext_rect.x + yard_ext_w / 2 - 2;
+    let open_span_x1 = open_span_x0 + 3;
+    let open_span_y0 = yard_ext_rect.y + yard_ext_h / 2 - 2;
+    let open_span_y1 = open_span_y0 + 3;
+    for y in yard_ext_rect.y..(yard_ext_rect.y + yard_ext_rect.h) {
+        for x in yard_ext_rect.x..(yard_ext_rect.x + yard_ext_rect.w) {
+            let is_top = y == yard_ext_rect.y;
+            let is_bot = y == yard_ext_rect.y + yard_ext_rect.h - 1;
+            let is_left = x == yard_ext_rect.x;
+            let is_right = x == yard_ext_rect.x + yard_ext_rect.w - 1;
+            if !(is_top || is_bot || is_left || is_right) {
+                continue;
+            }
+            let in_opening = match yard_open_side {
+                CardinalDir::North => is_top && x >= open_span_x0 && x <= open_span_x1,
+                CardinalDir::South => is_bot && x >= open_span_x0 && x <= open_span_x1,
+                CardinalDir::West => is_left && y >= open_span_y0 && y <= open_span_y1,
+                CardinalDir::East => is_right && y >= open_span_y0 && y <= open_span_y1,
+            };
+            if in_opening {
+                grid.set(x, y, TileKind::Floor);
+                grid.set_surface(x, y, TileSurface::Dirt);
+                road_tiles.insert((x, y));
+                village_road_tiles.insert((x, y));
+            } else {
+                grid.set(x, y, TileKind::PropSolid);
+                grid.set_surface(x, y, TileSurface::Dirt);
+                let yaw = if (is_left || is_right) && !(is_top || is_bot) {
+                    90.0
+                } else {
+                    0.0
+                };
+                push_prop(
+                    &mut props,
+                    &mut next_prop_id,
+                    x,
+                    y,
+                    &cfg.fence_model,
+                    yaw,
+                    None,
+                    None,
+                    0.0,
+                );
+            }
+        }
+    }
+    // Paint entrance threshold and place a diegetic wooden signpost right beside the yard gate
+    for (tx, ty) in yard_entrance_apron.tiles() {
+        paint_road_tile(&mut grid, &mut road_tiles, &mut village_road_tiles, tx, ty);
+    }
+    let yard_sign_pos = match yard_open_side {
+        CardinalDir::South => (open_span_x0 - 1, yard_ext_rect.y + yard_ext_rect.h),
+        CardinalDir::North => (open_span_x0 - 1, yard_ext_rect.y - 1),
+        CardinalDir::East => (yard_ext_rect.x + yard_ext_rect.w, open_span_y0 - 1),
+        CardinalDir::West => (yard_ext_rect.x - 1, open_span_y0 - 1),
+    };
+    if yard_sign_pos.0 >= 2
+        && yard_sign_pos.0 <= w - 3
+        && yard_sign_pos.1 >= village_perimeter_y
+        && yard_sign_pos.1 <= h - 3
+        && grid.get(yard_sign_pos.0, yard_sign_pos.1) == Some(TileKind::Floor)
+        && !spine_reserved.contains(&yard_sign_pos)
+    {
+        grid.set(yard_sign_pos.0, yard_sign_pos.1, TileKind::PropSolid);
+        push_prop_labeled(
+            &mut props,
+            &mut next_prop_id,
+            yard_sign_pos.0,
+            yard_sign_pos.1,
+            &cfg.signpost_model,
+            0.0,
+            None,
+            None,
+            0.0,
+            Some(&cfg.sparring_yard_name),
+        );
+    }
+    sub_regions.push(SubRegionBox {
+        x: sparring_yard_inner.x,
+        y: sparring_yard_inner.y,
+        w: sparring_yard_inner.w as u32,
+        h: sparring_yard_inner.h as u32,
+        name: cfg.sparring_yard_name.clone(),
+        building_id: None,
+    });
+    // Reserve buffer around the Sparring Yard and entrance apron
+    reserved_rects.push(yard_ext_rect.expanded_dirs(2, 2, 2, 2));
+    reserved_rects.push(Rect::new(
+        yard_entrance_apron.x - 1,
+        yard_entrance_apron.y - 1,
+        4,
+        4,
+    ));
+
+    // =========================================================================
+    // 3. Place Buildings: Smithy (guaranteed stealth heist), Quest Hall, Apothecary, 1-2 Fillers
+    //    All strictly inside `y >= village_perimeter_y` with asymmetric roof-occluded spacing
+    //    and exterior front yards.
+    // =========================================================================
+    let road_dist_grid = compute_manhattan_dist_grid(w, h, &village_road_tiles);
     let min_dist_to_road = |tx: i32, ty: i32| -> i32 {
         if tx < 0 || ty < 0 || tx >= w || ty >= h {
             999
         } else {
             road_dist_grid[(ty * w + tx) as usize]
         }
+    };
+
+    let pad_n = cfg.building_pad_north;
+    let pad_s = cfg.building_pad_south;
+    let pad_w = cfg.building_pad_west;
+    let pad_e = cfg.building_pad_east;
+    let yard_front = cfg.yard_depth_front;
+
+    let front_yard_rect_for = |tf: &BuildingTransform| -> Rect {
+        let p0 = tf.tile(1, tf.local_h);
+        let p1 = tf.tile(tf.local_w - 2, tf.local_h + yard_front - 1);
+        let x0 = p0.0.min(p1.0);
+        let y0 = p0.1.min(p1.1);
+        let x1 = p0.0.max(p1.0);
+        let y1 = p0.1.max(p1.1);
+        Rect::new(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+    };
+
+    let clears_existing_buildings = |b_rect: Rect, existing: &[Rect]| -> bool {
+        let cand_roof_guard = b_rect.expanded_dirs(pad_w, pad_e, pad_n, pad_s);
+        existing.iter().all(|er| {
+            let er_roof_guard = er.expanded_dirs(pad_w, pad_e, pad_n, pad_s);
+            !cand_roof_guard.overlaps(*er) && !er_roof_guard.overlaps(b_rect)
+        })
     };
 
     // --- 3a. Shop / Smithy (local 9x10, with solid partition + locked backroom door + shadowed alley) ---
@@ -635,8 +926,8 @@ fn try_generate_village_candidate(
             CardinalDir::South | CardinalDir::North => (smithy_lw, smithy_lh),
             CardinalDir::East | CardinalDir::West => (smithy_lh, smithy_lw),
         };
-        for oy in 3..=(h - 2 - wh) {
-            for ox in 2..=(w - 2 - ww) {
+        for oy in village_perimeter_y..=(h - 3 - wh) {
+            for ox in 3..=(w - 3 - ww) {
                 let tf = BuildingTransform {
                     origin_x: ox,
                     origin_y: oy,
@@ -645,28 +936,43 @@ fn try_generate_village_candidate(
                     facing,
                 };
                 let b_rect = tf.world_rect();
-                if b_rect.overlaps(gate_reserved) || overlaps_spine(b_rect) {
+                if b_rect.overlaps(gate_reserved)
+                    || overlaps_spine(b_rect)
+                    || reserved_rects.iter().any(|r| b_rect.overlaps(*r))
+                    || !clears_existing_buildings(b_rect, &placed_building_rects)
+                {
+                    continue;
+                }
+                let fy_rect = front_yard_rect_for(&tf);
+                if fy_rect.x < 2
+                    || fy_rect.y < village_perimeter_y
+                    || fy_rect.x + fy_rect.w > w - 2
+                    || fy_rect.y + fy_rect.h > h - 2
+                    || fy_rect.overlaps(gate_reserved)
+                    || fy_rect.overlaps(yard_ext_rect)
+                {
                     continue;
                 }
                 let front_apron = tf.footprint_2x2(3, smithy_lh);
                 let front_rect = Rect::new(front_apron.x, front_apron.y, 2, 2);
-                if front_rect.x < 1
-                    || front_rect.y < 1
-                    || front_rect.x + front_rect.w > w - 1
-                    || front_rect.y + front_rect.h > h - 1
+                if front_rect.x < 2
+                    || front_rect.y < village_perimeter_y
+                    || front_rect.x + front_rect.w > w - 2
+                    || front_rect.y + front_rect.h > h - 2
                     || front_rect.overlaps(gate_reserved)
+                    || reserved_rects.iter().any(|r| front_rect.overlaps(*r))
                 {
                     continue;
                 }
                 let f_dist = min_dist_to_road(front_apron.x, front_apron.y);
                 let c = b_rect.center();
                 let c_dist = min_dist_to_road(c.0, c.1);
-                if f_dist > 8 || f_dist >= c_dist {
+                if f_dist > 11 || f_dist >= c_dist {
                     continue;
                 }
 
                 // Require at least one 2-tile flank around the building so the back alley connects
-                let has_flank = ox >= 3 || (ox + ww) <= w - 3 || oy >= 3 || (oy + wh) <= h - 3;
+                let has_flank = ox >= 3 || (ox + ww) <= w - 3 || oy >= village_perimeter_y + 2 || (oy + wh) <= h - 3;
                 if !has_flank {
                     continue;
                 }
@@ -675,25 +981,23 @@ fn try_generate_village_candidate(
                     let (_, (au, av)) = back_side.local_door_and_approach(smithy_lw);
                     let approach_fp = tf.footprint_2x2(au, av);
                     let approach_rect = Rect::new(approach_fp.x, approach_fp.y, 2, 2);
-                    // Must sit strictly inside playable bounds (1..=w-2, 1..=h-2)
-                    if approach_rect.x < 1
-                        || approach_rect.y < 1
-                        || approach_rect.x + approach_rect.w > w - 1
-                        || approach_rect.y + approach_rect.h > h - 1
+                    if approach_rect.x < 2
+                        || approach_rect.y < village_perimeter_y
+                        || approach_rect.x + approach_rect.w > w - 2
+                        || approach_rect.y + approach_rect.h > h - 2
                     {
                         continue;
                     }
                     if approach_rect.overlaps(gate_reserved)
                         || approach_rect.overlaps(square_rect)
+                        || approach_rect.overlaps(yard_ext_rect)
                         || overlaps_spine(approach_rect)
                     {
                         continue;
                     }
-                    // Ensure approach is away from the central square (>= 4 tiles from square center)
-                    // so street lamps lighting the square stay outside the alley exclusion buffer.
                     let sq_c = square_rect.center();
                     let alley_sq_dist = (approach_fp.x - sq_c.0).abs() + (approach_fp.y - sq_c.1).abs();
-                    if alley_sq_dist < 7 {
+                    if alley_sq_dist < 8 {
                         continue;
                     }
 
@@ -701,12 +1005,14 @@ fn try_generate_village_candidate(
                     let p0 = tf.tile(lu0, lv0);
                     let p1 = tf.tile(lu1, lv1);
                     let ax0 = p0.0.min(p1.0).max(1);
-                    let ay0 = p0.1.min(p1.1).max(1);
+                    let ay0 = p0.1.min(p1.1).max(village_perimeter_y);
                     let ax1 = p0.0.max(p1.0).min(w - 2);
                     let ay1 = p0.1.max(p1.1).min(h - 2);
                     let alley_rect = Rect::new(ax0, ay0, ax1 - ax0 + 1, ay1 - ay0 + 1);
+                    if alley_rect.overlaps(yard_ext_rect) || alley_rect.overlaps(square_rect) {
+                        continue;
+                    }
 
-                    // Score favors road-adjacent fronts and outer-flank back alleys
                     let score = f_dist * 3 - alley_sq_dist;
                     smithy_candidates.push((
                         score,
@@ -739,7 +1045,11 @@ fn try_generate_village_candidate(
         bucket[rng.gen_range(0..top_n)];
 
     used_facings.insert(smithy_tf.facing);
-    reserved_rects.push(smithy_tf.world_rect().expanded(2));
+    let smithy_world_rect = smithy_tf.world_rect();
+    placed_building_rects.push(smithy_world_rect);
+    reserved_rects.push(smithy_world_rect.expanded_dirs(pad_w, pad_e, pad_n, pad_s));
+    let smithy_front_yard = front_yard_rect_for(&smithy_tf);
+    reserved_rects.push(smithy_front_yard);
     reserved_rects.push(Rect::new(
         smithy_front_apron.x,
         smithy_front_apron.y,
@@ -747,6 +1057,22 @@ fn try_generate_village_candidate(
         2,
     ));
     reserved_rects.push(smithy_alley_rect);
+    // Paint Greta's front forge yard (dirt work apron with cobble threshold)
+    for y in smithy_front_yard.y..(smithy_front_yard.y + smithy_front_yard.h) {
+        for x in smithy_front_yard.x..(smithy_front_yard.x + smithy_front_yard.w) {
+            if grid.get_building_id(x, y).is_none()
+                && grid.get(x, y) == Some(TileKind::Floor)
+                && grid.get_surface(x, y) == TileSurface::Grass as u8
+            {
+                grid.set_surface(x, y, TileSurface::Dirt);
+            }
+        }
+    }
+    for (fx, fy) in smithy_front_apron.tiles() {
+        if grid.get_building_id(fx, fy).is_none() && grid.get(fx, fy) == Some(TileKind::Floor) {
+            grid.set_surface(fx, fy, TileSurface::Cobble);
+        }
+    }
 
     // Carve Smithy (building_id = 2)
     let smithy_bid = 2u16;
@@ -909,7 +1235,9 @@ fn try_generate_village_candidate(
     let pick_building_placement = |local_w: i32,
                                    local_h: i32,
                                    door_u: i32,
+                                   require_front_yard: bool,
                                    reserved: &[Rect],
+                                   existing_buildings: &[Rect],
                                    used_f: &BTreeSet<CardinalDir>,
                                    rng: &mut ChaCha8Rng|
      -> Option<(BuildingTransform, Footprint)> {
@@ -920,8 +1248,8 @@ fn try_generate_village_candidate(
                 CardinalDir::South | CardinalDir::North => (local_w, local_h),
                 CardinalDir::East | CardinalDir::West => (local_h, local_w),
             };
-            for oy in 3..=(h - 2 - wh) {
-                for ox in 2..=(w - 2 - ww) {
+            for oy in village_perimeter_y..=(h - 3 - wh) {
+                for ox in 3..=(w - 3 - ww) {
                     let tf = BuildingTransform {
                         origin_x: ox,
                         origin_y: oy,
@@ -930,15 +1258,31 @@ fn try_generate_village_candidate(
                         facing,
                     };
                     let b_rect = tf.world_rect();
-                    if overlaps_spine(b_rect) || reserved.iter().any(|r| b_rect.overlaps(*r)) {
+                    if overlaps_spine(b_rect)
+                        || reserved.iter().any(|r| b_rect.overlaps(*r))
+                        || !clears_existing_buildings(b_rect, existing_buildings)
+                    {
                         continue;
+                    }
+                    if require_front_yard {
+                        let fy_rect = front_yard_rect_for(&tf);
+                        if fy_rect.x < 2
+                            || fy_rect.y < village_perimeter_y
+                            || fy_rect.x + fy_rect.w > w - 2
+                            || fy_rect.y + fy_rect.h > h - 2
+                            || fy_rect.overlaps(gate_reserved)
+                            || fy_rect.overlaps(yard_ext_rect)
+                            || existing_buildings.iter().any(|er| fy_rect.overlaps(*er))
+                        {
+                            continue;
+                        }
                     }
                     let front_apron = tf.footprint_2x2(door_u, local_h);
                     let f_rect = Rect::new(front_apron.x, front_apron.y, 2, 2);
-                    if f_rect.x < 1
-                        || f_rect.y < 1
-                        || f_rect.x + f_rect.w > w - 1
-                        || f_rect.y + f_rect.h > h - 1
+                    if f_rect.x < 2
+                        || f_rect.y < village_perimeter_y
+                        || f_rect.x + f_rect.w > w - 2
+                        || f_rect.y + f_rect.h > h - 2
                         || reserved.iter().any(|r| f_rect.overlaps(*r))
                     {
                         continue;
@@ -946,7 +1290,7 @@ fn try_generate_village_candidate(
                     let f_dist = min_dist_to_road(front_apron.x, front_apron.y);
                     let c = b_rect.center();
                     let c_dist = min_dist_to_road(c.0, c.1);
-                    if f_dist > 9 || f_dist >= c_dist {
+                    if f_dist > 11 || f_dist >= c_dist {
                         continue;
                     }
                     by_facing
@@ -979,12 +1323,32 @@ fn try_generate_village_candidate(
     };
 
     // --- 3b. Quest-Giver's Hall (building_id = 1, local 8x8) ---
-    let (hall_tf, hall_apron) =
-        pick_building_placement(8, 8, 3, &reserved_rects, &used_facings, rng)
-            .ok_or_else(|| "no valid Quest-Giver's Hall placement found".to_string())?;
+    let (hall_tf, hall_apron) = pick_building_placement(
+        8,
+        8,
+        3,
+        true,
+        &reserved_rects,
+        &placed_building_rects,
+        &used_facings,
+        rng,
+    )
+    .ok_or_else(|| "no valid Quest-Giver's Hall placement found".to_string())?;
     used_facings.insert(hall_tf.facing);
-    reserved_rects.push(hall_tf.world_rect().expanded(2));
+    let hall_world_rect = hall_tf.world_rect();
+    placed_building_rects.push(hall_world_rect);
+    reserved_rects.push(hall_world_rect.expanded_dirs(pad_w, pad_e, pad_n, pad_s));
+    let hall_front_yard = front_yard_rect_for(&hall_tf);
+    reserved_rects.push(hall_front_yard);
     reserved_rects.push(Rect::new(hall_apron.x, hall_apron.y, 2, 2));
+    // Paint Mayor Aldric's cobbled hall forecourt
+    for y in hall_front_yard.y..(hall_front_yard.y + hall_front_yard.h) {
+        for x in hall_front_yard.x..(hall_front_yard.x + hall_front_yard.w) {
+            if grid.get_building_id(x, y).is_none() && grid.get(x, y) == Some(TileKind::Floor) {
+                grid.set_surface(x, y, TileSurface::Cobble);
+            }
+        }
+    }
 
     let hall_bid = 1u16;
     let hall_door_id = 101u32;
@@ -1077,12 +1441,33 @@ fn try_generate_village_candidate(
     });
 
     // --- 3c. Healer's Apothecary (building_id = 3, local 8x7) ---
-    let (apoth_tf, apoth_apron) =
-        pick_building_placement(8, 7, 3, &reserved_rects, &used_facings, rng)
-            .ok_or_else(|| "no valid Healer's Apothecary placement found".to_string())?;
+    let (apoth_tf, apoth_apron) = pick_building_placement(
+        8,
+        7,
+        3,
+        true,
+        &reserved_rects,
+        &placed_building_rects,
+        &used_facings,
+        rng,
+    )
+    .ok_or_else(|| "no valid Healer's Apothecary placement found".to_string())?;
     used_facings.insert(apoth_tf.facing);
-    reserved_rects.push(apoth_tf.world_rect().expanded(2));
+    let apoth_world_rect = apoth_tf.world_rect();
+    placed_building_rects.push(apoth_world_rect);
+    reserved_rects.push(apoth_world_rect.expanded_dirs(pad_w, pad_e, pad_n, pad_s));
+    let apoth_front_yard = front_yard_rect_for(&apoth_tf);
+    reserved_rects.push(apoth_front_yard);
     reserved_rects.push(Rect::new(apoth_apron.x, apoth_apron.y, 2, 2));
+    // Paint Sister Maren's front porch path while keeping flanking herb-garden grass border
+    for (ax, ay) in apoth_apron.tiles() {
+        if grid.get_building_id(ax, ay).is_none()
+            && grid.get(ax, ay) == Some(TileKind::Floor)
+            && grid.get_surface(ax, ay) == TileSurface::Grass as u8
+        {
+            grid.set_surface(ax, ay, TileSurface::Dirt);
+        }
+    }
 
     let apoth_bid = 3u16;
     let apoth_door_id = 104u32;
@@ -1180,13 +1565,22 @@ fn try_generate_village_candidate(
     filler_names.shuffle(rng);
     let mut filler_placed = 0usize;
     for fi in 0..filler_target {
-        let Some((f_tf, f_apron)) =
-            pick_building_placement(6, 6, 2, &reserved_rects, &used_facings, rng)
-        else {
+        let Some((f_tf, f_apron)) = pick_building_placement(
+            6,
+            6,
+            2,
+            false,
+            &reserved_rects,
+            &placed_building_rects,
+            &used_facings,
+            rng,
+        ) else {
             break;
         };
         used_facings.insert(f_tf.facing);
-        reserved_rects.push(f_tf.world_rect().expanded(2));
+        let f_world_rect = f_tf.world_rect();
+        placed_building_rects.push(f_world_rect);
+        reserved_rects.push(f_world_rect.expanded_dirs(pad_w, pad_e, pad_n, pad_s));
         reserved_rects.push(Rect::new(f_apron.x, f_apron.y, 2, 2));
 
         let f_bid = 4 + fi as u16;
@@ -1285,21 +1679,124 @@ fn try_generate_village_candidate(
         .flat_map(|b| b.door_tiles.iter().copied())
         .collect();
 
-    // Paint short 2-wide dirt spurs connecting every building's front door apron to the road/square
+    // Paint 2-wide dirt spurs connecting every building's front door apron and the Sparring Yard
+    // entrance cleanly to the road/square
     for b in &placed_buildings {
         if let Some(path) = bfs_outdoor_2x2_path(&grid, b.front_apron, |fp| {
-            fp.tiles().into_iter().any(|t| road_tiles.contains(&t))
+            fp.tiles().into_iter().any(|t| village_road_tiles.contains(&t))
         }) {
             for fp in path {
                 for (tx, ty) in fp.tiles() {
-                    paint_road_tile(&mut grid, &mut road_tiles, tx, ty);
+                    paint_road_tile(&mut grid, &mut road_tiles, &mut village_road_tiles, tx, ty);
                 }
+            }
+        }
+    }
+    if let Some(path) = bfs_outdoor_2x2_path(&grid, yard_entrance_apron, |fp| {
+        fp.tiles().into_iter().any(|t| village_road_tiles.contains(&t))
+    }) {
+        for fp in path {
+            for (tx, ty) in fp.tiles() {
+                paint_road_tile(&mut grid, &mut road_tiles, &mut village_road_tiles, tx, ty);
             }
         }
     }
 
     // =========================================================================
-    // 4. Safe Player Spawn on Public Road / Central Square
+    // 3e. Approach Road Wooden Fences & Bridge Direction Signpost
+    //     Keeps the 4-tile walkable lane + staging pocket (y=7..=11) completely open.
+    // =========================================================================
+    let mut try_place_approach_fence = |fx: i32, fy: i32, yaw: f32| {
+        if fx < 2 || fx > w - 3 || fy < 12 || fy >= village_perimeter_y - 1 {
+            return;
+        }
+        if grid.get(fx, fy) != Some(TileKind::Floor)
+            || grid.get_building_id(fx, fy).is_some()
+            || road_tiles.contains(&(fx, fy))
+            || spine_reserved.contains(&(fx, fy))
+            || staging_pocket.overlaps(Rect::new(fx, fy, 1, 1))
+            || yard_ext_rect.expanded(1).overlaps(Rect::new(fx, fy, 1, 1))
+            || smithy_alley_rect.overlaps(Rect::new(fx, fy, 1, 1))
+        {
+            return;
+        }
+        grid.set(fx, fy, TileKind::PropSolid);
+        push_prop(
+            &mut props,
+            &mut next_prop_id,
+            fx,
+            fy,
+            &cfg.fence_model,
+            yaw,
+            None,
+            None,
+            0.0,
+        );
+    };
+    // Fence runs flanking Leg 1 (above elbow), the horizontal elbow, and Leg 2 (below elbow)
+    for y in 12..(bend_y - 1) {
+        if (y - 12) % 6 == 5 {
+            continue;
+        }
+        try_place_approach_fence(leg1_x0 - 1, y, 90.0);
+        try_place_approach_fence(leg1_x1 + 1, y, 90.0);
+    }
+    for x in hx0..=hx1 {
+        if (x - hx0) % 6 == 5 {
+            continue;
+        }
+        if x < leg1_x0 || x > leg1_x1 {
+            try_place_approach_fence(x, bend_y - 1, 0.0);
+        }
+        if x < leg2_x0 || x > leg2_x1 {
+            try_place_approach_fence(x, bend_y + lane_w, 0.0);
+        }
+    }
+    for y in (bend_y + lane_w + 1)..(village_perimeter_y - 1) {
+        if (y - bend_y) % 6 == 5 {
+            continue;
+        }
+        try_place_approach_fence(leg2_x0 - 1, y, 90.0);
+        try_place_approach_fence(leg2_x1 + 1, y, 90.0);
+    }
+    // Wooden road signpost at the village edge pointing north toward Ashwater Bridge / Ironcrown Ridge
+    let mut signpost_positions: Vec<(i32, i32)> = vec![yard_sign_pos];
+    let road_sign_candidates = [
+        (leg2_x1 + 1, village_perimeter_y - 1),
+        (leg2_x0 - 1, village_perimeter_y - 1),
+        (leg2_x1 + 1, village_perimeter_y - 2),
+        (leg2_x0 - 1, village_perimeter_y - 2),
+    ];
+    for (sx, sy) in road_sign_candidates {
+        if sx >= 2
+            && sx <= w - 3
+            && sy >= 12
+            && sy < village_perimeter_y
+            && grid.get(sx, sy) == Some(TileKind::Floor)
+            && grid.get_building_id(sx, sy).is_none()
+            && !road_tiles.contains(&(sx, sy))
+            && !spine_reserved.contains(&(sx, sy))
+        {
+            grid.set(sx, sy, TileKind::PropSolid);
+            push_prop_labeled(
+                &mut props,
+                &mut next_prop_id,
+                sx,
+                sy,
+                &cfg.signpost_model,
+                0.0,
+                None,
+                None,
+                0.0,
+                Some("North: Ashwater Bridge"),
+            );
+            signpost_positions.push((sx, sy));
+            break;
+        }
+    }
+
+    // =========================================================================
+    // 4. Safe Player Spawn strictly inside Village Perimeter on Public Road / Central Square
     // =========================================================================
     let is_near_any_door = |fp: Footprint, min_dist: u32| -> bool {
         all_door_tiles
@@ -1308,7 +1805,7 @@ fn try_generate_village_candidate(
     };
 
     let mut spawn_candidates: Vec<(i32, i32)> = Vec::new();
-    for y in 2..(h - 2) {
+    for y in village_perimeter_y..(h - 2) {
         for x in 2..(w - 2) {
             let fp = Footprint::new(x, y, 2, 2);
             if !grid.can_place_footprint(fp) {
@@ -1323,6 +1820,7 @@ fn try_generate_village_candidate(
             }
             if fp.overlaps(gate_portal.footprint())
                 || fp.overlaps(gate_return_fp)
+                || yard_ext_rect.overlaps_fp(fp)
                 || smithy_alley_rect.overlaps_fp(fp)
                 || fp.edge_distance(smithy_approach_fp) <= 2
             {
@@ -1331,8 +1829,8 @@ fn try_generate_village_candidate(
             if is_near_any_door(fp, 2) {
                 continue;
             }
-            let on_road = fp.tiles().into_iter().all(|t| road_tiles.contains(&t));
-            if on_road {
+            let on_village_road = fp.tiles().into_iter().all(|t| village_road_tiles.contains(&t));
+            if on_village_road {
                 spawn_candidates.push((x, y));
             }
         }
@@ -1360,6 +1858,13 @@ fn try_generate_village_candidate(
         })
     };
 
+    let yard_center_fp = Footprint::new(
+        sparring_yard_inner.x + sparring_yard_inner.w / 2 - 1,
+        sparring_yard_inner.y + sparring_yard_inner.h / 2 - 1,
+        2,
+        2,
+    );
+
     let check_core_connectivity = |g: &TileGrid| -> bool {
         let reach = bfs_outdoor_2x2_all(g, player_fp);
         if !reach.contains(&(gate_return_spawn.0, gate_return_spawn.1)) {
@@ -1368,9 +1873,16 @@ fn try_generate_village_candidate(
         if !reach.contains(&(smithy_approach_fp.x, smithy_approach_fp.y)) {
             return false;
         }
+        if !reach.contains(&(yard_center_fp.x, yard_center_fp.y)) {
+            return false;
+        }
         placed_buildings
             .iter()
             .all(|b| reach.contains(&(b.front_apron.x, b.front_apron.y)))
+    };
+
+    let preserves_connectivity_fast = |g: &TileGrid, cx: i32, cy: i32| -> bool {
+        is_locally_open_5x5(g, cx, cy) || check_core_connectivity(g)
     };
 
     if !check_core_connectivity(&grid) {
@@ -1388,7 +1900,7 @@ fn try_generate_village_candidate(
     };
 
     let mut lamp_candidates: Vec<(i32, i32)> = Vec::new();
-    for y in 2..(h - 2) {
+    for y in 12..(h - 2) {
         for x in 2..(w - 2) {
             if grid.get(x, y) != Some(TileKind::Floor) || grid.get_building_id(x, y).is_some() {
                 continue;
@@ -1397,6 +1909,8 @@ fn try_generate_village_candidate(
             if tfp.overlaps(player_fp)
                 || tfp.overlaps(gate_portal.footprint())
                 || tfp.overlaps(gate_return_fp)
+                || yard_ext_rect.overlaps_fp(tfp)
+                || yard_entrance_apron.overlaps(tfp)
                 || smithy_alley_rect.overlaps_fp(tfp)
                 || placed_buildings
                     .iter()
@@ -1406,8 +1920,8 @@ fn try_generate_village_candidate(
             {
                 continue;
             }
-            // Place lamps along edges of the cobbled square or road spine
-            let near_road = final_dist_to_road(x, y) <= 1;
+            // Place lamps along edges of the cobbled square or road spine (outside the road surface)
+            let near_road = !road_tiles.contains(&(x, y)) && final_dist_to_road(x, y) <= 2;
             if near_road {
                 lamp_candidates.push((x, y));
             }
@@ -1423,12 +1937,12 @@ fn try_generate_village_candidate(
         }
         if placed_lamps
             .iter()
-            .any(|&(ox, oy)| (ox - lx).abs() + (oy - ly).abs() < 6)
+            .any(|&(ox, oy)| (ox - lx).abs() + (oy - ly).abs() < 7)
         {
             continue;
         }
         grid.set(lx, ly, TileKind::PropSolid);
-        if check_core_connectivity(&grid) {
+        if preserves_connectivity_fast(&grid, lx, ly) {
             let yaw = if rng.gen_bool(0.5) { 0.0 } else { 180.0 };
             push_prop(
                 &mut props,
@@ -1455,7 +1969,7 @@ fn try_generate_village_candidate(
     }
 
     // =========================================================================
-    // 6. Decorative Props (Village Well in Square, Crates/Barrels, Perimeter Trees)
+    // 6. Decorative Props (Village Well in Square, Crates/Barrels, Perimeter & Roadside Trees)
     // =========================================================================
     let can_place_decor = |g: &TileGrid, x: i32, y: i32| -> bool {
         if g.get(x, y) != Some(TileKind::Floor) || g.get_building_id(x, y).is_some() {
@@ -1465,9 +1979,14 @@ fn try_generate_village_candidate(
         !tfp.overlaps(player_fp)
             && !tfp.overlaps(gate_portal.footprint())
             && !tfp.overlaps(gate_return_fp)
+            && !yard_ext_rect.overlaps_fp(tfp)
+            && !yard_entrance_apron.overlaps(tfp)
             && !smithy_alley_rect.overlaps_fp(tfp)
             && !placed_buildings.iter().any(|b| tfp.overlaps(b.front_apron))
             && !is_near_any_door(tfp, 2)
+            && signpost_positions
+                .iter()
+                .all(|&(sx, sy)| (sx - x).abs().max((sy - y).abs()) >= 2)
     };
 
     // Village well on the cobbled square
@@ -1482,7 +2001,7 @@ fn try_generate_village_candidate(
     well_candidates.shuffle(rng);
     for (wx, wy) in well_candidates {
         grid.set(wx, wy, TileKind::PropSolid);
-        if check_core_connectivity(&grid) {
+        if preserves_connectivity_fast(&grid, wx, wy) {
             push_prop(
                 &mut props,
                 &mut next_prop_id,
@@ -1500,15 +2019,16 @@ fn try_generate_village_candidate(
         }
     }
 
-    // Decorative crates / barrels near buildings (kept clear of roads & bridgehead)
+    // Decorative crates / barrels near buildings & roadside shoulders (kept clear of roads & staging pocket)
     let decor_target = rng.gen_range(cfg.decor_prop_count_min..=cfg.decor_prop_count_max);
     let mut decor_candidates: Vec<(i32, i32)> = Vec::new();
-    for y in 2..(h - 2) {
+    for y in 12..(h - 2) {
         for x in 2..(w - 2) {
             if !can_place_decor(&grid, x, y)
                 || road_tiles.contains(&(x, y))
                 || final_dist_to_road(x, y) < 2
                 || gate_reserved.overlaps(Rect::new(x, y, 1, 1))
+                || staging_pocket.overlaps(Rect::new(x, y, 1, 1))
             {
                 continue;
             }
@@ -1516,7 +2036,8 @@ fn try_generate_village_candidate(
                 grid.get(x + dx, y + dy) == Some(TileKind::Wall)
                     && grid.get_building_id(x + dx, y + dy).is_some()
             });
-            if adjacent_to_wall {
+            let near_approach_fence = y < village_perimeter_y && final_dist_to_road(x, y) <= 3;
+            if adjacent_to_wall || near_approach_fence {
                 decor_candidates.push((x, y));
             }
         }
@@ -1528,7 +2049,7 @@ fn try_generate_village_candidate(
             break;
         }
         grid.set(dx, dy, TileKind::PropSolid);
-        if check_core_connectivity(&grid) {
+        if preserves_connectivity_fast(&grid, dx, dy) {
             let model = &cfg.decor_models[rng.gen_range(0..cfg.decor_models.len())];
             let yaw = [0.0, 15.0, 30.0, 90.0][rng.gen_range(0..4)];
             push_prop(
@@ -1548,15 +2069,16 @@ fn try_generate_village_candidate(
         }
     }
 
-    // Perimeter & grassy trees / pines
+    // Perimeter, roadside & grassy trees / pines (kept clear of roads, bridgehead & staging pocket)
     let tree_target = rng.gen_range(cfg.tree_count_min..=cfg.tree_count_max);
     let mut tree_candidates: Vec<(i32, i32)> = Vec::new();
-    for y in 1..(h - 1) {
+    for y in 4..(h - 1) {
         for x in 1..(w - 1) {
             if !can_place_decor(&grid, x, y)
                 || road_tiles.contains(&(x, y))
                 || grid.get_surface(x, y) != TileSurface::Grass as u8
                 || gate_reserved.overlaps(Rect::new(x, y, 1, 1))
+                || staging_pocket.overlaps(Rect::new(x, y, 1, 1))
             {
                 continue;
             }
@@ -1572,7 +2094,7 @@ fn try_generate_village_candidate(
             break;
         }
         grid.set(tx, ty, TileKind::PropSolid);
-        if check_core_connectivity(&grid) {
+        if preserves_connectivity_fast(&grid, tx, ty) {
             let model = &cfg.tree_models[rng.gen_range(0..cfg.tree_models.len())];
             let yaw = [0.0, 30.0, 75.0, 120.0, 210.0][rng.gen_range(0..5)];
             push_prop(
@@ -1590,6 +2112,10 @@ fn try_generate_village_candidate(
         } else {
             grid.set(tx, ty, TileKind::Floor);
         }
+    }
+
+    if !check_core_connectivity(&grid) {
+        return Err("decorated village layout failed final 2x2 connectivity check".into());
     }
 
     // =========================================================================
@@ -1719,14 +2245,18 @@ fn try_generate_village_candidate(
     actors.push(healer);
 
     // =========================================================================
-    // 8. Neutral Watchman Patrol (3-5 waypoints, mutually reachable, doorway-clear,
-    //    tick-0 zero LOS onto shop's stealth back alley)
+    // 8. Neutral Watchman Patrol (strictly inside village perimeter, 3-5 waypoints,
+    //    mutually reachable, doorway-clear, tick-0 zero LOS onto shop's stealth alley,
+    //    anchored beside the Sparring Yard with automatic fallback)
     // =========================================================================
     let outdoor_reach = bfs_outdoor_2x2_all(&grid, player_fp);
     let mut patrol_pool: Vec<(i32, i32)> = outdoor_reach
         .iter()
         .copied()
         .filter(|&(x, y)| {
+            if y < village_perimeter_y {
+                return false;
+            }
             let fp = Footprint::new(x, y, 2, 2);
             if !grid.can_place_footprint(fp) {
                 return false;
@@ -1741,6 +2271,7 @@ fn try_generate_village_candidate(
             if fp.overlaps(gate_portal.footprint())
                 || fp.overlaps(gate_return_fp)
                 || fp.overlaps(player_fp)
+                || yard_ext_rect.overlaps_fp(fp)
                 || smithy_alley_rect.overlaps_fp(fp)
                 || fp.edge_distance(smithy_approach_fp) <= 2
             {
@@ -1749,7 +2280,7 @@ fn try_generate_village_candidate(
             if is_near_any_door(fp, 2) {
                 return false;
             }
-            fp.tiles().into_iter().any(|t| road_tiles.contains(&t))
+            fp.tiles().into_iter().any(|t| village_road_tiles.contains(&t))
         })
         .collect();
 
@@ -1777,9 +2308,22 @@ fn try_generate_village_candidate(
     if start_pool.is_empty() {
         return Err("no tick-0 stealth-alley-clear Watchman start waypoint found".into());
     }
-    start_pool.shuffle(rng);
+    // Prefer anchoring Watchman Bram near the Sparring Yard entrance while preserving seed diversity;
+    // falls back cleanly to any valid village-interior LOS-clear start waypoint if Smithy alley LOS conflicts.
+    let mut near_yard_starts: Vec<(i32, i32)> = start_pool
+        .iter()
+        .copied()
+        .filter(|&(x, y)| Footprint::new(x, y, 2, 2).edge_distance(yard_entrance_apron) <= 7)
+        .collect();
+    let w_start_choice = if !near_yard_starts.is_empty() {
+        near_yard_starts.shuffle(rng);
+        near_yard_starts[0]
+    } else {
+        start_pool.shuffle(rng);
+        start_pool[0]
+    };
     let wp_target = rng.gen_range(cfg.watchman_waypoints_min..=cfg.watchman_waypoints_max);
-    let mut waypoints: Vec<(i32, i32)> = vec![start_pool[0]];
+    let mut waypoints: Vec<(i32, i32)> = vec![w_start_choice];
 
     patrol_pool.shuffle(rng);
     let mut spacing = cfg.watchman_min_waypoint_spacing;
@@ -1967,6 +2511,7 @@ fn try_generate_village_candidate(
         doors,
         portals: vec![gate_portal],
         sub_regions,
+        sparring_yard_bounds,
         archetype_id,
         character_spec: Some(norm_spec),
         starting_weapons,
@@ -1974,6 +2519,30 @@ fn try_generate_village_candidate(
         gate_return_spawn,
         attempts_used: attempt_num,
     })
+}
+
+/// Fast local openness check: if every tile in the 5x5 neighborhood around `(cx, cy)` (excluding
+/// `(cx, cy)` itself) is open outdoor `Floor`, placing a single `1x1` solid prop at `(cx, cy)`
+/// cannot disconnect any `2x2` outdoor path (the surrounding 2-wide ring stays fully navigable).
+fn is_locally_open_5x5(grid: &TileGrid, cx: i32, cy: i32) -> bool {
+    let w = grid.width as i32;
+    let h = grid.height as i32;
+    if cx < 2 || cy < 2 || cx >= w - 2 || cy >= h - 2 {
+        return false;
+    }
+    for dy in -2..=2 {
+        for dx in -2..=2 {
+            if dx == 0 && dy == 0 {
+                continue;
+            }
+            let tx = cx + dx;
+            let ty = cy + dy;
+            if grid.get(tx, ty) != Some(TileKind::Floor) || grid.get_building_id(tx, ty).is_some() {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Populates the Smithy's front displays, sealed backroom vault, and virtual merchant stock

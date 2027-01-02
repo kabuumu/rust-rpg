@@ -1,0 +1,68 @@
+{
+  "id": "road_signpost",
+  "name": "Wooden Road Signpost",
+  "footprint": [1, 1],
+  "scale": 1.0,
+  "surface_class": "prop",
+  "materials": {
+    "post": { "rgb": [104, 72, 44], "metalness": 0.02, "roughness": 0.88, "texture": "wood" },
+    "board": { "rgb": [154, 118, 76], "metalness": 0.02, "roughness": 0.82, "texture": "wood" },
+    "stone": { "rgb": [116, 114, 110], "metalness": 0.03, "roughness": 0.90, "texture": "flagstone" },
+    "iron": { "rgb": [74, 76, 82], "metalness": 0.55, "roughness": 0.52 }
+  },
+  "bones": [
+    { "id": "root", "parent": null, "offset": [0.0, 0.0, 0.0] }
+  ],
+  "parts": [
+    {
+      "bone": "root",
+      "material": "stone",
+      "offset": [0.0, 0.0, 0.0],
+      "kind": "frustum",
+      "bottom": [0.42, 0.42],
+      "top": [0.34, 0.34],
+      "height": 0.16,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "post",
+      "offset": [0.0, 0.14, 0.0],
+      "kind": "frustum",
+      "bottom": [0.16, 0.16],
+      "top": [0.13, 0.13],
+      "height": 1.38,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "iron",
+      "offset": [0.0, 1.48, 0.0],
+      "kind": "frustum",
+      "bottom": [0.17, 0.17],
+      "top": [0.08, 0.08],
+      "height": 0.10,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "board",
+      "offset": [0.0, 1.18, -0.18],
+      "kind": "frustum",
+      "bottom": [0.09, 0.72],
+      "top": [0.09, 0.66],
+      "height": 0.20,
+      "sides": 4
+    },
+    {
+      "bone": "root",
+      "material": "board",
+      "offset": [0.20, 0.94, 0.0],
+      "kind": "frustum",
+      "bottom": [0.64, 0.08],
+      "top": [0.58, 0.08],
+      "height": 0.18,
+      "sides": 4
+    }
+  ]
+}

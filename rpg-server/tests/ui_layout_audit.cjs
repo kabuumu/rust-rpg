@@ -97,41 +97,78 @@ async function main() {
     await page.waitForTimeout(400);
     results.push(await auditScreen(page, "oakhaven", opts.outDir));
 
-    // 3. Dialogue Modal (walk toward nearest dialogue NPC and open dialogue)
+    // 3. Dialogue Modal (BFS walk toward Watchman Bram or nearest reachable dialogue NPC and open dialogue)
     const talked = await page.evaluate(async () => {
       const getSt = async () => (await fetch("/api/state")).json();
+      const post = async (url, body) =>
+        (await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        })).json();
+      const isWalkable = (st, x, y, w, h, skipIds) => {
+        if (x < 0 || y < 0 || x + w > st.width || y + h > st.height) return false;
+        for (let dy = 0; dy < h; dy++) {
+          for (let dx = 0; dx < w; dx++) {
+            const t = st.tiles[(y + dy) * st.width + (x + dx)];
+            if (typeof t === "string") {
+              if (t === "Wall" || t === "Pillar" || t === "PropSolid" || t === "Grate1x1") return false;
+            }
+          }
+        }
+        for (const a of (st.actors || [])) {
+          if (!a.alive || skipIds.has(a.id)) continue;
+          if (x < a.x + a.w && x + w > a.x && y < a.y + a.h && y + h > a.y) return false;
+        }
+        return true;
+      };
+      const bfsNextStep = (st, p, target, stopDist = 2) => {
+        const skip = new Set([p.id]);
+        const q = [[p.x, p.y, null]];
+        const seen = new Set([`${p.x},${p.y}`]);
+        const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+        while (q.length > 0) {
+          const [cx, cy, first] = q.shift();
+          const ex = Math.max(0, target.x - (cx + p.w - 1), cx - (target.x + target.w - 1));
+          const ey = Math.max(0, target.y - (cy + p.h - 1), cy - (target.y + target.h - 1));
+          if (Math.max(ex, ey) <= stopDist && first) return first;
+          for (const [dx, dy] of dirs) {
+            const nx = cx + dx, ny = cy + dy;
+            const k = `${nx},${ny}`;
+            if (seen.has(k)) continue;
+            if (!isWalkable(st, nx, ny, p.w, p.h, skip)) continue;
+            seen.add(k);
+            q.push([nx, ny, first || [dx, dy]]);
+          }
+        }
+        return null;
+      };
       let st = await getSt();
-      const npcs = (st.actors || []).filter((a) => !a.is_player && a.hp > 0 && (a.can_parley || a.dialogue_id));
+      const npcs = (st.actors || []).filter((a) => !a.is_player && a.alive && (a.can_parley || a.dialogue_id));
       const player = (st.actors || []).find((a) => a.is_player);
       if (!player || npcs.length === 0) return false;
       npcs.sort((a, b) =>
         (Math.abs(a.x - player.x) + Math.abs(a.y - player.y)) -
         (Math.abs(b.x - player.x) + Math.abs(b.y - player.y))
       );
-      const target = npcs[0];
-      for (let step = 0; step < 20; step++) {
+      const target = npcs.find((a) => a.role === "npc_watchman") || npcs[0];
+      if (!target) return false;
+      for (let step = 0; step < 90; step++) {
         st = await getSt();
         if (st.active_dialogue) return true;
         const p = (st.actors || []).find((a) => a.is_player);
         const t = (st.actors || []).find((a) => a.id === target.id);
         if (!p || !t) break;
-        const dist = Math.max(Math.abs(t.x - p.x), Math.abs(t.y - p.y));
-        if (dist <= 3) {
-          await fetch("/api/action", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ type: "TalkTo", target_id: t.id }),
-          });
+        const ex = Math.max(0, t.x - (p.x + p.w - 1), p.x - (t.x + t.w - 1));
+        const ey = Math.max(0, t.y - (p.y + p.h - 1), p.y - (t.y + t.h - 1));
+        if (Math.max(ex, ey) <= 2) {
+          await post("/api/action", { type: "TalkTo", target_id: t.id });
           st = await getSt();
           if (st.active_dialogue) return true;
         }
-        const dx = Math.sign(t.x - p.x);
-        const dy = Math.sign(t.y - p.y);
-        await fetch("/api/action", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ type: "Move", dx, dy }),
-        });
+        const dir = bfsNextStep(st, p, t, 2);
+        if (!dir) break;
+        await post("/api/action", { type: "Move", dx: dir[0], dy: dir[1] });
       }
       return Boolean((await getSt()).active_dialogue);
     });
@@ -223,6 +260,9 @@ async function main() {
         return null;
       };
       await post("/api/reset", { seed: 42, zone: "village", preset: "traveller" });
+      const initSt = await getSt();
+      const initP = (initSt.actors || []).find((a) => a.is_player);
+      const spawnTarget = initP ? { x: initP.x, y: initP.y, w: 2, h: 2 } : { x: 28, y: 34, w: 2, h: 2 };
       const findDoorTarget = (st, visitedDoors) => {
         const coords = [];
         for (let y = 0; y < st.height; y++) {
@@ -236,9 +276,33 @@ async function main() {
         }
         return coords[0] || null;
       };
-      const walkAndTalk = async (role) => {
+      const findOutdoorFrontier = (st, p) => {
+        const skip = new Set([p.id]);
+        const q = [[p.x, p.y, null]];
+        const seen = new Set([`${p.x},${p.y}`]);
+        const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+        const vis = st.visible || [];
+        const bIds = st.building_ids || [];
+        while (q.length > 0) {
+          const [cx, cy, first] = q.shift();
+          const idx = cy * st.width + cx;
+          if (first && !vis[idx] && (bIds[idx] === null || bIds[idx] === undefined)) {
+            return first;
+          }
+          for (const [dx, dy] of dirs) {
+            const nx = cx + dx, ny = cy + dy;
+            const k = `${nx},${ny}`;
+            if (seen.has(k)) continue;
+            if (!isWalkable(st, nx, ny, p.w, p.h, skip)) continue;
+            seen.add(k);
+            q.push([nx, ny, first || [dx, dy]]);
+          }
+        }
+        return null;
+      };
+      const walkAndTalk = async (role, outdoorOnly = false) => {
         const visitedDoors = new Set();
-        for (let step = 0; step < 180; step++) {
+        for (let step = 0; step < 260; step++) {
           const st = await getSt();
           if (st.active_dialogue) return st;
           const p = (st.actors || []).find((a) => a.is_player);
@@ -257,9 +321,28 @@ async function main() {
             const stepDir = bfsNextStep(st, p, npc, 1);
             if (!stepDir) break;
             await post("/api/action", { type: "Move", dx: stepDir[0], dy: stepDir[1] });
+          } else if (outdoorOnly) {
+            const curBid = (st.building_ids || [])[p.y * st.width + p.x];
+            let stepDir = null;
+            if (curBid !== null && curBid !== undefined) {
+              stepDir = bfsNextStep(st, p, spawnTarget, 1);
+            }
+            if (!stepDir) {
+              stepDir = findOutdoorFrontier(st, p) || bfsNextStep(st, p, spawnTarget, 1);
+            }
+            if (!stepDir) {
+              await post("/api/action", { type: "Wait" });
+              continue;
+            }
+            await post("/api/action", { type: "Move", dx: stepDir[0], dy: stepDir[1] });
           } else {
             const doorTgt = findDoorTarget(st, visitedDoors);
-            if (!doorTgt) break;
+            if (!doorTgt) {
+              const frontier = findOutdoorFrontier(st, p);
+              if (!frontier) break;
+              await post("/api/action", { type: "Move", dx: frontier[0], dy: frontier[1] });
+              continue;
+            }
             const dist = Math.max(
               Math.max(0, doorTgt.x - (p.x + p.w - 1), p.x - doorTgt.x),
               Math.max(0, doorTgt.y - (p.y + p.h - 1), p.y - doorTgt.y)
@@ -280,12 +363,12 @@ async function main() {
         return getSt();
       };
       // Accept Ironcrown contract from Mayor Aldric
-      const stMayor = await walkAndTalk("npc_quest_giver");
+      const stMayor = await walkAndTalk("npc_quest_giver", false);
       if (!stMayor.active_dialogue) return { ok: false, reason: "mayor_not_reached" };
       await post("/api/action", { type: "DialogueReply", choice_id: "accept_standard" });
       await post("/api/action", { type: "CloseDialogue" });
       // Recruit Watchman Bram
-      const stBram = await walkAndTalk("npc_watchman");
+      const stBram = await walkAndTalk("npc_watchman", true);
       if (!stBram.active_dialogue) return { ok: false, reason: "bram_not_reached" };
       await post("/api/action", { type: "DialogueReply", choice_id: "watch_ask_recruit" });
       await post("/api/action", { type: "DialogueReply", choice_id: "watch_recruit_duty" });

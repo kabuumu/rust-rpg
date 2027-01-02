@@ -1404,6 +1404,22 @@ impl ProgressionConfig {
     }
 }
 
+fn default_sparring_yard_name() -> String {
+    "Militia Sparring Yard".to_string()
+}
+fn default_approach_road_buffer_min() -> i32 { 16 }
+fn default_approach_road_buffer_max() -> i32 { 20 }
+fn default_road_lane_width() -> i32 { 4 }
+fn default_building_pad_north() -> i32 { 4 }
+fn default_building_pad_south() -> i32 { 3 }
+fn default_building_pad_west() -> i32 { 4 }
+fn default_building_pad_east() -> i32 { 3 }
+fn default_yard_depth_front() -> i32 { 3 }
+fn default_sparring_yard_inner_w() -> i32 { 10 }
+fn default_sparring_yard_inner_h() -> i32 { 10 }
+fn default_fence_model() -> String { "wood_fence".to_string() }
+fn default_signpost_model() -> String { "road_signpost".to_string() }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CampaignVillageConfig {
     pub width: u32,
@@ -1428,13 +1444,35 @@ pub struct CampaignVillageConfig {
     pub smithy_backroom_name: String,
     pub smithy_alley_name: String,
     pub apothecary_name: String,
+    #[serde(default = "default_sparring_yard_name")]
+    pub sparring_yard_name: String,
     pub filler_names: Vec<String>,
     pub gate_x_min: i32,
     pub gate_x_max: i32,
+    #[serde(default = "default_approach_road_buffer_min")]
+    pub approach_road_buffer_min: i32,
+    #[serde(default = "default_approach_road_buffer_max")]
+    pub approach_road_buffer_max: i32,
+    #[serde(default = "default_road_lane_width")]
+    pub road_lane_width: i32,
+    #[serde(default = "default_building_pad_north")]
+    pub building_pad_north: i32,
+    #[serde(default = "default_building_pad_south")]
+    pub building_pad_south: i32,
+    #[serde(default = "default_building_pad_west")]
+    pub building_pad_west: i32,
+    #[serde(default = "default_building_pad_east")]
+    pub building_pad_east: i32,
+    #[serde(default = "default_yard_depth_front")]
+    pub yard_depth_front: i32,
     pub square_w_min: i32,
     pub square_w_max: i32,
     pub square_h_min: i32,
     pub square_h_max: i32,
+    #[serde(default = "default_sparring_yard_inner_w")]
+    pub sparring_yard_inner_w: i32,
+    #[serde(default = "default_sparring_yard_inner_h")]
+    pub sparring_yard_inner_h: i32,
     pub filler_building_min: usize,
     pub filler_building_max: usize,
     pub smithy_backroom_lock_dc_min: u32,
@@ -1470,6 +1508,10 @@ pub struct CampaignVillageConfig {
     pub chest_model: String,
     pub anvil_model: String,
     pub barrel_model: String,
+    #[serde(default = "default_fence_model")]
+    pub fence_model: String,
+    #[serde(default = "default_signpost_model")]
+    pub signpost_model: String,
     pub tree_models: Vec<String>,
     pub decor_models: Vec<String>,
 }
@@ -2653,6 +2695,26 @@ impl ContentRegistry {
             || v.square_h_min > v.square_h_max
         {
             return Err("village_gen.toml: invalid central square dimensions".into());
+        }
+        if v.approach_road_buffer_min < 0
+            || v.approach_road_buffer_min > v.approach_road_buffer_max
+            || 6 + v.approach_road_buffer_max + 16 >= v.height as i32
+        {
+            return Err("village_gen.toml: invalid approach_road_buffer range for map height".into());
+        }
+        if v.road_lane_width < 3 || v.road_lane_width > 6 {
+            return Err("village_gen.toml: road_lane_width must be in 3..=6".into());
+        }
+        if v.building_pad_north < 2
+            || v.building_pad_south < 2
+            || v.building_pad_west < 2
+            || v.building_pad_east < 2
+            || v.yard_depth_front < 2
+        {
+            return Err("village_gen.toml: invalid building padding or yard_depth_front".into());
+        }
+        if v.sparring_yard_inner_w < 8 || v.sparring_yard_inner_h < 8 {
+            return Err("village_gen.toml: sparring_yard_inner_w/h must be at least 8x8".into());
         }
         if v.filler_building_min < 1 || v.filler_building_min > v.filler_building_max {
             return Err("village_gen.toml: invalid filler_building range".into());
